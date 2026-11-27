@@ -218,6 +218,7 @@ export { ID_PROVINCE_CODES, isNikDigits, isNpwpDigits, scanIndonesianIds } from 
 export type { IdPiiKind, IdPiiMatch } from "./security/pii-id";
 export { thinToolOutput } from "./security/tool-thin";
 export {
+  SCAN_MAX_CHARS,
   scanInjection,
   scanJson,
   blockedInjectionOutput,
@@ -242,6 +243,11 @@ export {
   judgeUntrusted,
   installJudgeUsageSink,
   injectionJudgeMinChars,
+  injectionJudgeMaxChars,
+  injectionJudgeTimeoutMs,
+  INJECTION_JUDGE_MIN_CHARS_DEFAULT,
+  INJECTION_JUDGE_MAX_CHARS_DEFAULT,
+  INJECTION_JUDGE_TIMEOUT_MS_DEFAULT,
   setJudgeCallForTests,
 } from "./security/injection-judge";
 export { installAgentAllowlistLookup, agentAllowedTools } from "./runtime/agent-allowlist";

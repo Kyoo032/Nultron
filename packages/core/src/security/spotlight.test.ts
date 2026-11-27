@@ -104,6 +104,44 @@ describe("spotlight", () => {
     for (const key of ["split_clip", "move_clip", "trim_clip", "extend_clip", "send_list"]) {
       expect(isSensitiveTool(key)).toBe(true);
     }
+    // F6-H1: code execution, delegation, worker harnesses, and edit/media mutating tools are sensitive.
+    for (const key of [
+      "run_code",
+      "delegate",
+      "build_deck",
+      "research_dossier",
+      "finance_task",
+      "add_title",
+      "add_caption",
+      "reframe",
+      "split_at_scenes",
+      "run_recipe",
+      "export",
+      "match_look",
+      "propose_alt_cut",
+      "image_generate",
+      "video_generate",
+      "generate_image",
+      "generate_video",
+      "music_generate",
+      "speech_generate",
+    ]) {
+      expect(isSensitiveTool(key), `${key} must be sensitive`).toBe(true);
+    }
+    // Read-only SQL and MCP tools remain allowed on tainted runs.
+    for (const key of ["run_sql", "mcp_list_sources", "mcp_fetch", "past_sessions", "self_check"]) {
+      expect(isSensitiveTool(key), `${key} must stay read-only`).toBe(false);
+    }
+  });
+
+  it("F6-H1: nested runWithSpotlight inherits untrusted taint and supports explicit untrusted seeding", () => {
+    runWithSpotlight(() => {
+      markRunUntrusted();
+      expect(isRunUntrusted()).toBe(true);
+      const childUntrusted = runWithSpotlight(() => isRunUntrusted());
+      expect(childUntrusted).toBe(true);
+    });
+    expect(runWithSpotlight(() => isRunUntrusted(), { untrusted: true })).toBe(true);
   });
 
   it("the refusal names the tool and carries no attacker text", () => {

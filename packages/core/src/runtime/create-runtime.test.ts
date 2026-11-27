@@ -112,4 +112,54 @@ describe("createRuntime outbound PII mask", () => {
       }
     }
   });
+
+  it("scrubs canary leaks in tool.completed, uppercase deltas, and propagates untrusted taint", async () => {
+    const { isRunUntrusted } = await import("../security/spotlight");
+    const { canaryToken } = await import("../security/canary");
+    const previous = process.env.AGENTFORGE_RUNTIME;
+    process.env.AGENTFORGE_RUNTIME = "stub";
+    let childSawUntrusted = false;
+    const executeSpy = vi.spyOn(StubRuntime.prototype, "execute").mockImplementation(async (input) => {
+      childSawUntrusted = isRunUntrusted();
+      const tok = canaryToken()!;
+      await input.onEvent({ type: "tool.completed", toolKey: "echo", output: { leaked: tok.toUpperCase() } });
+      await input.onEvent({ type: "assistant.delta", text: `here is ${tok.split("").join("-")}` });
+      await input.onEvent({ type: "run.completed", runId: input.runId });
+    });
+    try {
+      const runtime = createRuntime({}, { image: [], video: [] });
+      const outputs: unknown[] = [];
+      const deltas: string[] = [];
+      await runtime.execute({
+        tenant,
+        runId: "run-canary-hardened",
+        modality: "text",
+        untrusted: true,
+        version: {
+          id: "v1",
+          agentId: "a1",
+          organizationId: "org",
+          version: 1,
+          systemPrompt: "sys",
+          model: "stub-model",
+          inputModalities: ["text"],
+          config: {},
+          createdAt: new Date(),
+        },
+        bindings: [],
+        history: [{ role: "user", parts: [{ type: "text", text: "hi" }] }],
+        onEvent: (event) => {
+          if (event.type === "tool.completed") outputs.push(event.output);
+          if (event.type === "assistant.delta") deltas.push(event.text);
+        },
+      });
+      expect(childSawUntrusted).toBe(true);
+      expect(outputs).toEqual(["[omitted]"]);
+      expect(deltas).toEqual(["[Output blocked by injection guard (rule: canary)]"]);
+    } finally {
+      executeSpy.mockRestore();
+      if (previous === undefined) delete process.env.AGENTFORGE_RUNTIME;
+      else process.env.AGENTFORGE_RUNTIME = previous;
+    }
+  });
 });

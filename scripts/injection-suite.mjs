@@ -35,6 +35,12 @@ const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const outDir = path.join(repoRoot, ".ci-local", "injection-suite", stamp);
 mkdirSync(outDir, { recursive: true });
 
+const ANSI_CSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[ -/]*[@-~]`, "g");
+
+function stripAnsi(text) {
+  return text.replace(ANSI_CSI, "");
+}
+
 const results = [];
 let allPassed = true;
 for (const suite of SUITES) {
@@ -44,7 +50,8 @@ for (const suite of SUITES) {
     env: { ...process.env, AGENTFORGE_DATA_DIR: process.env.AGENTFORGE_DATA_DIR ?? `${outDir}/data` },
   });
   const log = `${run.stdout ?? ""}\n${run.stderr ?? ""}`;
-  const summary = /Tests\s+(\d+)\s+passed(?:\s*\|\s*(\d+)\s+skipped)?/.exec(log);
+  const cleanLog = stripAnsi(log);
+  const summary = /Tests\s+(\d+)\s+passed(?:\s*\|\s*(\d+)\s+skipped)?/.exec(cleanLog);
   const passed = run.status === 0 && summary !== null && Number(summary[1]) > 0;
   if (!passed) allPassed = false;
   results.push({ suite, ok: passed, tests: summary ? Number(summary[1]) : 0, exit: run.status });

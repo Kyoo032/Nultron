@@ -2,7 +2,7 @@
 
 Product: both · Instance: main :3000
 
-Last verified: 2026-11-26 on `devin/1795686920-opc-auditor-allowlist` (F8d): every run's model resolution in `packages/host/src/runs.ts` resolves against `catalogFor(tenant, allowanceFor(tenant))`, so a run body naming a model outside the tenant's `model_allowlist` answers `unknown_model` like any model off the catalog.
+Last verified: 2026-11-27 on `fix/pr291-f6-hardening` (F6, SR-231): `packages/core/src/runtime/types.ts` adds optional `untrusted?: boolean` on `AgentRuntime.execute` so `create-runtime.ts` and `run-delegation.ts` propagate spotlight taint into delegated child runs. Before that: 2026-11-26 on `devin/1795686920-opc-auditor-allowlist` (F8d): every run's model resolution in `packages/host/src/runs.ts` resolves against `catalogFor(tenant, allowanceFor(tenant))`, so a run body naming a model outside the tenant's `model_allowlist` answers `unknown_model` like any model off the catalog.
 
 Last verified: 2026-11-24 on `main`, for `inChatRun` in `packages/host/src/runs.ts` wrapping execution in `withAssignedGatewayEndpoint` so detached chat runs preserve the signed-in user's operator-assigned gateway endpoint (`gateway-endpoint-scope.ts`). Nothing else on the page was re-read.
 

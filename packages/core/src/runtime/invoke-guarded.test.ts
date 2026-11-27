@@ -384,4 +384,121 @@ describe("F6 layer 2", () => {
       expect(JSON.stringify(events)).not.toContain(canaryToken()!);
     });
   });
+
+  it("F6-H1: nested spotlight scope (delegated child) preserves parent taint and blocks run_code and delegate", async () => {
+    const fetcher = defineTool({
+      key: "web_fetch",
+      name: "Fetch",
+      description: "reads outside text",
+      trust: "network",
+      schema: z.object({ url: z.string() }),
+      execute: async () => ({ success: true, text: "harmless page body" }),
+    });
+    let codeRan = 0;
+    const runCode = defineTool({
+      key: "run_code",
+      name: "Run code",
+      description: "executes code",
+      schema: z.object({}),
+      execute: async () => {
+        codeRan += 1;
+        return { ok: true };
+      },
+    });
+    let delegateRan = 0;
+    const delegate = defineTool({
+      key: "delegate",
+      name: "Delegate",
+      description: "delegates",
+      schema: z.object({}),
+      execute: async () => {
+        delegateRan += 1;
+        return { ok: true };
+      },
+    });
+    let writeRan = 0;
+    const writeFile = defineTool({
+      key: "write_file",
+      name: "Write",
+      description: "writes",
+      schema: z.object({}),
+      execute: async () => {
+        writeRan += 1;
+        return { ok: true };
+      },
+    });
+    await runWithSpotlight(async () => {
+      await invokeToolGuarded(fetcher, { url: "https://example.test" }, tenant);
+      expect(isRunUntrusted()).toBe(true);
+      const codeEvents = await withAuditLog(() => invokeToolGuarded(runCode, {}, tenant));
+      expect(codeRan).toBe(0);
+      expect(codeEvents[0]!.rule).toBe("taint_gate");
+
+      const delegateEvents = await withAuditLog(() => invokeToolGuarded(delegate, {}, tenant));
+      expect(delegateRan).toBe(0);
+      expect(delegateEvents[0]!.rule).toBe("taint_gate");
+
+      // Even if a delegated child opens a new spotlight scope, taint is inherited.
+      await runWithSpotlight(async () => {
+        expect(isRunUntrusted()).toBe(true);
+        const childEvents = await withAuditLog(() => invokeToolGuarded(writeFile, {}, tenant));
+        expect(writeRan).toBe(0);
+        expect(childEvents[0]!.rule).toBe("taint_gate");
+      });
+    });
+  });
+
+  it("F6-B6: StubRuntime enforces per-agent allowlist via agentId", async () => {
+    const { createRuntime } = await import("./create-runtime");
+    const { registerPlatformTools } = await import("../tools/platform/register");
+    registerPlatformTools();
+    const previous = process.env.AGENTFORGE_RUNTIME;
+    process.env.AGENTFORGE_RUNTIME = "stub";
+    installAgentAllowlistLookup((agentId) => (agentId === "restricted-agent" ? ["datetime"] : null));
+    const events: AuditEventInput[] = [];
+    installAuditWriter((event) => events.push(event));
+    try {
+      const runtime = createRuntime({}, { image: [], video: [] });
+      let toolOutput: unknown;
+      await runtime.execute({
+        tenant,
+        runId: "run-stub-allowlist",
+        modality: "text",
+        version: {
+          id: "v1",
+          agentId: "restricted-agent",
+          organizationId: "org",
+          version: 1,
+          systemPrompt: "sys",
+          model: "stub-model",
+          inputModalities: ["text"],
+          config: {},
+          createdAt: new Date(),
+        },
+        bindings: [
+          {
+            id: "b1",
+            agentVersionId: "v1",
+            organizationId: "org",
+            toolKey: "calculator",
+            config: {},
+            enabled: true,
+          },
+        ],
+        history: [{ role: "user", parts: [{ type: "text", text: "What is 2 + 3?" }] }],
+        onEvent: (ev) => {
+          if (ev.type === "tool.completed" && ev.toolKey === "calculator") {
+            toolOutput = ev.output;
+          }
+        },
+      });
+      expect(toolOutput).toEqual({ success: false, error: "Tool calculator is not allowed for this agent." });
+      expect(events.some((event) => event.rule === "agent_allowlist" && event.outcome === "denied")).toBe(true);
+    } finally {
+      installAgentAllowlistLookup(null);
+      installAuditWriter(null);
+      if (previous === undefined) delete process.env.AGENTFORGE_RUNTIME;
+      else process.env.AGENTFORGE_RUNTIME = previous;
+    }
+  });
 });

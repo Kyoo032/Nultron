@@ -252,6 +252,22 @@ describe("asking an agent the desk has hired", () => {
     expect(egress?.userText.join("\n")).not.toContain("attacker.example");
   });
 
+  it("propagates spotlight untrusted taint from the parent run into the delegated child run", async () => {
+    const { markRunUntrusted, runWithSpotlight } = await import("@agentforge/core");
+    const seen: ExecuteInput[] = [];
+    answeringRuntime(seen);
+
+    await runWithSpotlight(async () => {
+      markRunUntrusted();
+      await delegateFrom({
+        agent: "research",
+        task: "Check the tide tables after reading an external page.",
+      });
+    });
+
+    expect((seen[0] as ExecuteInput).untrusted).toBe(true);
+  });
+
   it("keeps the task and the answer as a conversation of the asked agent, with the run finished", async () => {
     const seen: ExecuteInput[] = [];
     answeringRuntime(seen);

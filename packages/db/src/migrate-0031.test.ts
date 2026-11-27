@@ -14,9 +14,10 @@ const journal = JSON.parse(readFileSync(`${migrationsFolder()}/meta/_journal.jso
  * than "the highest number".
  */
 describe("0031_agent_tool_allowlist", () => {
-  it("is the last journal entry and forward-only", () => {
+  it("is the last journal entry and forward-only without skipping 0027..0030", () => {
     const entry = journal.entries.at(-1)!;
     expect(entry.tag).toBe("0031_agent_tool_allowlist");
+    expect(entry.when).toBe(1788820000024);
     for (const previous of journal.entries.slice(0, -1)) expect(entry.when).toBeGreaterThan(previous.when);
   });
 
