@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -899,9 +899,9 @@ describe("backup/restore shell wiring", () => {
       [
         "#!/bin/sh",
         'if [ "$1" = "-czf" ]; then',
-        '  printf "czf exit=%s\\n" "${FAKE_TAR_EXIT:-2}" >> "$FAKE_TAR_LOG"',
+        '  printf "czf exit=%s\\n" "$FAKE_TAR_EXIT" >> "$FAKE_TAR_LOG"',
         '  cat "$STUB_TAR"',
-        '  exit "${FAKE_TAR_EXIT:-2}"',
+        '  exit "$FAKE_TAR_EXIT"',
         "fi",
         `exec "${realTar}" "$@"`,
         "",
@@ -911,7 +911,7 @@ describe("backup/restore shell wiring", () => {
 
     const baseEnv = {
       ...process.env,
-      PATH: `${bin}${delimiter}${process.env.PATH}`,
+      FAKE_BIN: posixPath(bin),
       STUB_TAR: posixPath(tarPath),
       FAKE_TAR_LOG: posixPath(fakeTarLog),
       BACKUP_OUT_DIR: posixPath(outDir),
@@ -919,18 +919,23 @@ describe("backup/restore shell wiring", () => {
       AEAD_CRYPT_SCRIPT: posixPath(join(SCRIPTS_DIR, "aead-crypt.mjs")),
     };
 
-    const failRun = runCapture("sh", ["webapp-deploy/k8s/base/scripts/encrypt.sh"], {
-      env: { ...baseEnv, FAKE_TAR_EXIT: "2" },
-    });
+    // Prepend FAKE_BIN inside sh so Git\bin\sh.exe (which prepends /usr/bin on startup on Windows)
+    // cannot shadow our stub tar with /usr/bin/tar.
+    const runEncrypt = (fakeTarExit) =>
+      runCapture(
+        "sh",
+        ["-c", 'PATH="$FAKE_BIN:$PATH"; export PATH; exec "$(command -v sh)" webapp-deploy/k8s/base/scripts/encrypt.sh'],
+        { env: { ...baseEnv, FAKE_TAR_EXIT: String(fakeTarExit) } },
+      );
+
+    const failRun = runEncrypt(2);
     assert.notEqual(failRun.status, 0, "encrypt.sh must fail when tar exits 2 after writing bytes");
     assert.match(failRun.output, /tar exit=2/);
     assert.match(readFileSync(fakeTarLog, "utf8"), /czf exit=2/, "fake tar must actually run and emit data before exiting 2");
     assert.deepEqual(readdirSync(outDir), [], "encrypt.sh must remove $OUT and leave no scratch files on tar failure");
 
     // Control: when tar exits 0, encrypt.sh succeeds, verifies via temp file, and leaves only the archive.
-    const okRun = runCapture("sh", ["webapp-deploy/k8s/base/scripts/encrypt.sh"], {
-      env: { ...baseEnv, FAKE_TAR_EXIT: "0" },
-    });
+    const okRun = runEncrypt(0);
     assert.equal(okRun.status, 0, okRun.output);
     assert.match(readFileSync(fakeTarLog, "utf8"), /czf exit=0/);
     const created = readdirSync(outDir);
