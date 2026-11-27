@@ -2,6 +2,8 @@
 
 Product: both · Instance: main :3000
 
+Last verified: 2026-11-27 on `fix/rfi-w0-main-hardening` (F8d): `listSelectableModels(scope)` and `modeCatalogPayload` (`packages/host/src/selectable-models.ts`) enforce the tenant's model allowlist directly so Chat (`runs.ts`), tier runs (`tier-resolve.ts`), and every mode runner inherit it; `runs.ts` also rejects a custom agent's pinned model when excluded by the allowlist.
+
 Last verified: 2026-11-26 on `devin/1795686920-opc-auditor-allowlist` (F8d): every run's model resolution in `packages/host/src/runs.ts` resolves against `catalogFor(tenant, allowanceFor(tenant))`, so a run body naming a model outside the tenant's `model_allowlist` answers `unknown_model` like any model off the catalog.
 
 Last verified: 2026-11-24 on `main`, for `inChatRun` in `packages/host/src/runs.ts` wrapping execution in `withAssignedGatewayEndpoint` so detached chat runs preserve the signed-in user's operator-assigned gateway endpoint (`gateway-endpoint-scope.ts`). Nothing else on the page was re-read.

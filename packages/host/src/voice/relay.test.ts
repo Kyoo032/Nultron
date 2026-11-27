@@ -1634,6 +1634,57 @@ describe("voice relay", () => {
     await until(() => box.frames.some((frame) => frame.type === "ended"), "ended");
   });
 
+  it("refuses a WebSocket upgrade with 403 when the session owner is demoted to auditor (F8a)", async () => {
+    talker = new FakeTalker();
+    transcriber = transcribeOk();
+    armWiring();
+    enableVoice();
+    hostedLikeNoMachineDesk();
+    const { db, ensurePortalOwner, resolvePortalTenant, syncPortalRole } = await import("@agentforge/db");
+    const identity = { tenantId: "voice-auditor-tenant", orgId: "voice-auditor-org", userId: "voice-auditor-user" };
+    await ensurePortalOwner(db, { ...identity, role: "member" });
+    const beforeDemotion = await resolvePortalTenant(db, identity);
+    if (!beforeDemotion.ok) throw new Error(`hosted member did not resolve: ${beforeDemotion.code}`);
+
+    const at = clock.now();
+    const sessions = createMemorySessionStore();
+    const signedIn = createSession({ ...identity, now: at });
+    await sessions.create(signedIn);
+    upgradeOptions.serverMode = true;
+    upgradeOptions.sessionStore = sessions;
+    upgradeOptions.portalCheck = portalCheck;
+    upgradeOptions.now = () => at;
+    process.env.AGENTFORGE_TRUSTED_ORIGINS = "https://desk.example";
+    const signIn = `${sessionCookieName({ secure: true })}=${signedIn.id}`;
+
+    // Open a live voice session while the user is still a member.
+    const opened = voiceSessions().open({
+      tenant: beforeDemotion.tenant,
+      threadId: "hosted-auditor-thread",
+      mode: "hands_free",
+      locale: "en",
+      model: "fake-talker",
+      talker,
+      transcriber,
+      transcriberModel: TRANSCRIBER_MODEL,
+    });
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+    const path = `/api/v1/voice/sessions/${opened.session.id}/stream`;
+
+    // Demote the user to auditor before the WebSocket upgrade lands.
+    await syncPortalRole(db, identity, "auditor");
+
+    expect(
+      await refused(path, {
+        origin: "https://desk.example",
+        host: "desk.example",
+        "x-forwarded-proto": "https",
+        cookie: `${signIn}; ${WORKSPACE_COOKIE}=${beforeDemotion.tenant.workspaceId}`,
+      }),
+    ).toBe(403);
+  });
+
   it("refuses an upgrade whose Host is not loopback, before it looks at anything else (off the hosted server)", async () => {
     talker = new FakeTalker();
     transcriber = transcribeOk();

@@ -537,6 +537,7 @@ export async function handleGatewayCheck(request: HostRequest): Promise<HostResu
 export const HOST_RESET_ENTRIES = [
   "settings.enc",
   "settings.json",
+  "model-allowlist.enc",
   ".master-key",
   "gateway-gate.json",
   "media",

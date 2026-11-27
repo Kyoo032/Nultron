@@ -106,10 +106,16 @@ desk_projects() {
 write_desk_meta() {
 	_cid="$1"
 	_desk="$2"
+	_snap="${3:-}"
 	docker exec "$_cid" sh -c '
-		printf "{\"desk\":\"%s\",\"createdAt\":\"%s\"}\n" "$1" "$2" \
-			> "${AGENTFORGE_DATA_DIR:-/data}/backup-meta.json"
-	' sh "$_desk" "$STAMP"
+		if [ -n "$3" ]; then
+			printf "{\"desk\":\"%s\",\"createdAt\":\"%s\",\"snapDir\":\"%s\"}\n" "$1" "$2" "$3" \
+				> "${AGENTFORGE_DATA_DIR:-/data}/backup-meta.json"
+		else
+			printf "{\"desk\":\"%s\",\"createdAt\":\"%s\"}\n" "$1" "$2" \
+				> "${AGENTFORGE_DATA_DIR:-/data}/backup-meta.json"
+		fi
+	' sh "$_desk" "$STAMP" "$_snap"
 }
 
 desk_container() {
@@ -198,8 +204,11 @@ INNER
 		_has_snap=""
 	fi
 
-	# Embed the desk's identity in the archive before tarring it up.
-	write_desk_meta "$_cid" "$_desk" 2>/dev/null || true
+	# Embed the desk's identity (and this run's snapshot dir when staged) before tarring it up.
+	# Failing to write backup-meta.json fails this desk so an unlabelled archive is never emitted.
+	if ! write_desk_meta "$_cid" "$_desk" "${_has_snap:+$SNAP_DIR}"; then
+		fail_desk "$_desk" "$_cid" "could not write backup-meta.json"; _clean_stage "$_cid"; return 1
+	fi
 
 	echo "==> [$_desk] archiving /data (minus components/ and logs/) and encrypting -> $_out"
 	umask 077
@@ -210,15 +219,25 @@ INNER
 	# The live agentforge.sqlite and its -wal/-shm are excluded, the same way the k8s
 	# archiver does it: the consistent copy in .backup-staging/ replaces them on restore,
 	# and a half-read WAL beside a snapshot is exactly what restore discards anyway.
-	# With them excluded, every remaining tar exit 1 means a non-database file changed
-	# mid-read (a truncated deck, a rewritten settings file) - damaged input, not WAL
-	# churn - so the strict check below accepts only exit 0.
-	if ! docker exec "$_cid" sh -c '
-		tar -czf - -C "${AGENTFORGE_DATA_DIR:-/data}" \
+	# Enumerate top-level entries explicitly so any overlapping backup run's .backup-staging-*
+	# dir is excluded while this run's own ./$SNAP_DIR is included cleanly.
+	if ! docker exec -e SNAP_DIR="$SNAP_DIR" "$_cid" sh -c '
+		root="${AGENTFORGE_DATA_DIR:-/data}"
+		set --
+		for _entry in "$root"/* "$root"/.[!.]* "$root"/..?*; do
+			[ -e "$_entry" ] || continue
+			_base="${_entry##*/}"
+			case "$_base" in
+			components | logs | .master-key | agentforge.sqlite | agentforge.sqlite-wal | agentforge.sqlite-shm) continue ;;
+			.backup-staging*) [ "$_base" = "$SNAP_DIR" ] || continue ;;
+			esac
+			set -- "$@" "./$_base"
+		done
+		tar -czf - -C "$root" \
 			--exclude=./components --exclude=./logs \
 			--exclude=./.master-key \
 			--exclude=./agentforge.sqlite --exclude=./agentforge.sqlite-wal \
-			--exclude=./agentforge.sqlite-shm .
+			--exclude=./agentforge.sqlite-shm "$@"
 		echo "tar_exit=$?" >&2
 	' 2>"$_tarlog" | node "$AEAD_CRYPT" encrypt --out "$_out" ||
 		! grep -q 'tar_exit=0' "$_tarlog"; then
@@ -235,20 +254,24 @@ INNER
 	# Remove only this run's staging dir; an overlapping run's stage belongs to its archive.
 	_clean_stage "$_cid"
 
-	# A backup nobody can open is not a backup, and one without the embedded desk meta is not
-	# restorable under its name either: an archive truncated at the front would still decrypt
-	# and list a few entries. When the desk staged a snapshot the archive must carry it too -
-	# a restored desk without it would replay a stale WAL over nothing.
+	# A backup nobody can open is not a backup, and one without the exact top-level desk meta is
+	# not restorable under its name either: a nested tenant file named backup-meta.json must never
+	# satisfy verification. When the desk staged a snapshot the archive must carry THIS run's exact
+	# snapshot member too.
 	if [ "$(setting BACKUP_VERIFY 1)" = "1" ]; then
 		echo "==> [$_desk] verifying (decrypt + list)"
 		_listing="$(node "$AEAD_CRYPT" decrypt --in "$_out" | tar -tzf - || true)"
 		_ok=1
-		case "$_listing" in *backup-meta.json*) : ;; *) _ok="" ;; esac
+		if ! printf '%s\n' "$_listing" | grep -qxF -e './backup-meta.json' -e 'backup-meta.json'; then
+			_ok=""
+		fi
 		if [ -n "$_has_snap" ]; then
-			case "$_listing" in *backup-staging*/agentforge.sqlite*) : ;; *) _ok="" ;; esac
+			if ! printf '%s\n' "$_listing" | grep -qxF -e "./${SNAP_DIR}/agentforge.sqlite" -e "${SNAP_DIR}/agentforge.sqlite"; then
+				_ok=""
+			fi
 		fi
 		if [ -z "$_ok" ]; then
-			fail_desk "$_desk" "$_cid" "the encrypted archive did not decrypt and untar cleanly with its meta and snapshot"; return
+			fail_desk "$_desk" "$_cid" "the encrypted archive did not decrypt and untar cleanly with its meta and snapshot"; return 1
 		fi
 	fi
 
