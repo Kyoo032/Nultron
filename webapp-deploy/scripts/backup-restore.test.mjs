@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -777,6 +778,164 @@ describe("backup/restore shell wiring", () => {
     const meta = JSON.parse(metaOut.stdout.trim());
     assert.equal(meta.desk, "pusat01");
     assert.match(meta.snapDir, /^\.backup-staging-\d{8}T\d{6}Z-\d+$/);
+  });
+
+  it("backup.sh self-check fails when a byte in the last AEAD chunk is flipped even though backup-meta.json sits in chunk 0 (DFIND-204)", { skip: SHELL_OPTS.shellSkip }, () => {
+    const dir = tempDir("backup-corrupt-tail-");
+    const data = join(dir, "data");
+    mkdirSync(data, { recursive: true });
+    // Put backup-meta.json first, then >128 KiB of incompressible random bytes so the gzipped tar
+    // spans multiple 64 KiB AEAD chunks with backup-meta.json completely inside chunk 0.
+    writeFileSync(join(data, "backup-meta.json"), '{"desk":"pusat01","createdAt":"stub"}\n');
+    writeFileSync(join(data, "payload.bin"), randomBytes(140 * 1024));
+    const tarPath = join(dir, "multichunk.tar.gz");
+    const pack = runCapture("tar", [
+      "-czf",
+      posixPath(tarPath),
+      "-C",
+      posixPath(data),
+      "./backup-meta.json",
+      "./payload.bin",
+    ]);
+    assert.equal(pack.status, 0, pack.output);
+
+    const outDir = join(dir, "backups");
+    mkdirSync(outDir, { recursive: true });
+    const stub = installBackupDockerStub(dir, { desks: ["pusat01"], tarPath });
+    // Corrupt the last byte of the newly encrypted archive during _clean_stage (right between
+    // encryption and backup.sh's verify step).
+    const dockerPath = join(stub.bin, "docker");
+    const orig = readFileSync(dockerPath, "utf8");
+    const tamperSnippet = [
+      '    *"rm -rf"*)',
+      `      node -e 'const fs=require("node:fs"),p=require("node:path");const d=${JSON.stringify(nativePath(outDir))};for(const f of fs.readdirSync(d)){if(f.endsWith(".tar.gz.enc")){const fp=p.join(d,f);const b=fs.readFileSync(fp);b[b.length-1]^=0xff;fs.writeFileSync(fp,b);}}'`,
+      "      ;;",
+    ].join("\n");
+    writeFileSync(dockerPath, orig.replace('    *"test -f"*) exit 1 ;;', `    *"test -f"*) exit 1 ;;\n${tamperSnippet}`));
+    chmodSync(dockerPath, 0o755);
+
+    const tmp = join(dir, "tmp");
+    mkdirSync(tmp, { recursive: true });
+    const run = runCapture("sh", ["webapp-deploy/scripts/backup.sh", posixPath(outDir)], {
+      env: {
+        ...process.env,
+        PATH: `${posixPath(stub.bin)}:${process.env.PATH}`,
+        DOCKER_STUB_LOG: posixPath(stub.log),
+        STUB_DESKS_FILE: posixPath(stub.desksFile),
+        STUB_TAR: posixPath(tarPath),
+        TMPDIR: posixPath(tmp),
+        BACKUP_KEY: KEY,
+        BACKUP_REQUIRE_OFFSITE: "0",
+      },
+    });
+    assert.notEqual(run.status, 0, "a corrupted final AEAD chunk must fail backup.sh self-check");
+    assert.match(run.output, /did not decrypt and untar cleanly/);
+    assert.match(run.output, /backup FAILED for:.*pusat01/);
+    assert.deepEqual(
+      readdirSync(outDir).filter((n) => n.endsWith(".tar.gz.enc")),
+      [],
+      "failed verification must not leave a corrupted archive behind",
+    );
+  });
+
+  it("backup.sh fails and removes the dump when pg_dump exits non-zero after emitting partial data (DFIND-204)", { skip: SHELL_OPTS.shellSkip }, () => {
+    const dir = tempDir("backup-pgdump-fail-");
+    const tarPath = makeTarFixture(dir, { meta: { desk: "pusat01" } });
+    const outDir = join(dir, "backups");
+    mkdirSync(outDir, { recursive: true });
+    const stub = installBackupDockerStub(dir, { desks: ["pusat01"], tarPath });
+    const dockerPath = join(stub.bin, "docker");
+    const orig = readFileSync(dockerPath, "utf8");
+    const portalStub = [
+      'if [ "$1" = "compose" ]; then',
+      '  case "$*" in',
+      '    *"ps -q portal-db"*) echo "cid_portal_db"; exit 0 ;;',
+      '    *"pg_dump"*) printf "PGDMP partial truncated dump\\n"; exit 2 ;;',
+      "  esac",
+      "  exit 0",
+      "fi",
+    ].join("\n");
+    writeFileSync(dockerPath, orig.replace('if [ "$1" = "compose" ]; then exit 0; fi', portalStub));
+    chmodSync(dockerPath, 0o755);
+
+    const tmp = join(dir, "tmp");
+    mkdirSync(tmp, { recursive: true });
+    const run = runCapture("sh", ["webapp-deploy/scripts/backup.sh", posixPath(outDir)], {
+      env: {
+        ...process.env,
+        PATH: `${posixPath(stub.bin)}:${process.env.PATH}`,
+        DOCKER_STUB_LOG: posixPath(stub.log),
+        STUB_DESKS_FILE: posixPath(stub.desksFile),
+        STUB_TAR: posixPath(tarPath),
+        TMPDIR: posixPath(tmp),
+        BACKUP_KEY: KEY,
+        BACKUP_PORTAL: "1",
+        BACKUP_REQUIRE_OFFSITE: "0",
+      },
+    });
+    assert.notEqual(run.status, 0, "pg_dump exiting 2 mid-stream must fail backup.sh");
+    assert.match(run.output, /pg_dump exit=2/);
+    assert.deepEqual(
+      readdirSync(outDir).filter((n) => n.endsWith(".dump.enc")),
+      [],
+      "a truncated portal dump must be removed on pg_dump failure",
+    );
+  });
+
+  it("k8s encrypt.sh exits non-zero and removes $OUT when tar exits 2 after emitting data (DFIND-203)", { skip: SHELL_OPTS.shellSkip }, () => {
+    const dir = tempDir("k8s-encrypt-tar-fail-");
+    const tarPath = makeTarFixture(dir, { meta: { desk: "k8s" } });
+    const outDir = join(dir, "backups");
+    mkdirSync(outDir, { recursive: true });
+    const bin = join(dir, "bin");
+    mkdirSync(bin, { recursive: true });
+    const realTar = runCapture("sh", ["-c", "command -v tar"]).stdout.trim();
+    assert.ok(realTar, "system tar path must resolve");
+
+    const fakeTar = join(bin, "tar");
+    const fakeTarLog = join(dir, "fake-tar.log");
+    writeFileSync(
+      fakeTar,
+      [
+        "#!/bin/sh",
+        'if [ "$1" = "-czf" ]; then',
+        '  printf "czf exit=%s\\n" "${FAKE_TAR_EXIT:-2}" >> "$FAKE_TAR_LOG"',
+        '  cat "$STUB_TAR"',
+        '  exit "${FAKE_TAR_EXIT:-2}"',
+        "fi",
+        `exec "${realTar}" "$@"`,
+        "",
+      ].join("\n"),
+    );
+    chmodSync(fakeTar, 0o755);
+
+    const baseEnv = {
+      ...process.env,
+      PATH: `${bin}${delimiter}${process.env.PATH}`,
+      STUB_TAR: posixPath(tarPath),
+      FAKE_TAR_LOG: posixPath(fakeTarLog),
+      BACKUP_OUT_DIR: posixPath(outDir),
+      BACKUP_KEY: KEY,
+      AEAD_CRYPT_SCRIPT: posixPath(join(SCRIPTS_DIR, "aead-crypt.mjs")),
+    };
+
+    const failRun = runCapture("sh", ["webapp-deploy/k8s/base/scripts/encrypt.sh"], {
+      env: { ...baseEnv, FAKE_TAR_EXIT: "2" },
+    });
+    assert.notEqual(failRun.status, 0, "encrypt.sh must fail when tar exits 2 after writing bytes");
+    assert.match(failRun.output, /tar exit=2/);
+    assert.match(readFileSync(fakeTarLog, "utf8"), /czf exit=2/, "fake tar must actually run and emit data before exiting 2");
+    assert.deepEqual(readdirSync(outDir), [], "encrypt.sh must remove $OUT and leave no scratch files on tar failure");
+
+    // Control: when tar exits 0, encrypt.sh succeeds, verifies via temp file, and leaves only the archive.
+    const okRun = runCapture("sh", ["webapp-deploy/k8s/base/scripts/encrypt.sh"], {
+      env: { ...baseEnv, FAKE_TAR_EXIT: "0" },
+    });
+    assert.equal(okRun.status, 0, okRun.output);
+    assert.match(readFileSync(fakeTarLog, "utf8"), /czf exit=0/);
+    const created = readdirSync(outDir);
+    assert.equal(created.length, 1, `expected only the encrypted archive, saw ${created}`);
+    assert.match(created[0], /^nultron-data-.*\.tar\.gz\.enc$/);
   });
 });
 

@@ -256,21 +256,31 @@ INNER
 
 	# A backup nobody can open is not a backup, and one without the exact top-level desk meta is
 	# not restorable under its name either: a nested tenant file named backup-meta.json must never
-	# satisfy verification. When the desk staged a snapshot the archive must carry THIS run's exact
+	# satisfy verification. Decrypt to a temp file first so AEAD verification runs to the final
+	# chunk before tar reads it (DFIND-204: a pipe with `|| true` would hide a corrupt tail once
+	# early entries listed). When the desk staged a snapshot the archive must carry THIS run's exact
 	# snapshot member too.
 	if [ "$(setting BACKUP_VERIFY 1)" = "1" ]; then
 		echo "==> [$_desk] verifying (decrypt + list)"
-		_listing="$(node "$AEAD_CRYPT" decrypt --in "$_out" | tar -tzf - || true)"
+		_verify_tmp="$(mktemp "${TMPDIR:-/tmp}/nultron-backup-verify.XXXXXX")"
 		_ok=1
-		if ! printf '%s\n' "$_listing" | grep -qxF -e './backup-meta.json' -e 'backup-meta.json'; then
+		_listing=""
+		if ! node "$AEAD_CRYPT" decrypt --in "$_out" --out "$_verify_tmp"; then
+			_ok=""
+		elif ! _listing="$(tar -tzf "$_verify_tmp")"; then
 			_ok=""
 		fi
-		if [ -n "$_has_snap" ]; then
+		rm -f "$_verify_tmp"
+		if [ -n "$_ok" ] && ! printf '%s\n' "$_listing" | grep -qxF -e './backup-meta.json' -e 'backup-meta.json'; then
+			_ok=""
+		fi
+		if [ -n "$_ok" ] && [ -n "$_has_snap" ]; then
 			if ! printf '%s\n' "$_listing" | grep -qxF -e "./${SNAP_DIR}/agentforge.sqlite" -e "${SNAP_DIR}/agentforge.sqlite"; then
 				_ok=""
 			fi
 		fi
 		if [ -z "$_ok" ]; then
+			rm -f "$_out"
 			fail_desk "$_desk" "$_cid" "the encrypted archive did not decrypt and untar cleanly with its meta and snapshot"; return 1
 		fi
 	fi
@@ -325,8 +335,23 @@ PORTAL_OUT=""
 if [ "$(setting BACKUP_PORTAL 1)" = "1" ] && [ -n "$(dc ps -q portal-db 2>/dev/null || true)" ]; then
 	PORTAL_OUT="$OUT_DIR/nultron-portal-$STAMP.dump.enc"
 	echo "==> portal database (pg_dump -Fc) and encrypting -> $PORTAL_OUT"
-	dc exec -T portal-db pg_dump -U portal -d tokotoken_portal -Fc |
-		node "$AEAD_CRYPT" encrypt --out "$PORTAL_OUT"
+	umask 077
+	# sh has no pipefail: record pg_dump's exit code beside the stream so a failing dump never
+	# produces a silently truncated encrypted file (DFIND-204).
+	_pg_rc="$(mktemp "${TMPDIR:-/tmp}/nultron-backup-pgdump.XXXXXX")"
+	_pg_enc_ok=1
+	{
+		_rc=0
+		dc exec -T portal-db pg_dump -U portal -d tokotoken_portal -Fc || _rc=$?
+		printf '%s\n' "$_rc" > "$_pg_rc"
+	} | node "$AEAD_CRYPT" encrypt --out "$PORTAL_OUT" || _pg_enc_ok=""
+	_pg_status="$(cat "$_pg_rc" 2>/dev/null || true)"
+	rm -f "$_pg_rc"
+	if [ -z "$_pg_enc_ok" ] || [ "$_pg_status" != "0" ]; then
+		echo "error: portal pg_dump or encryption step failed (pg_dump exit=${_pg_status:-unknown})" >&2
+		rm -f "$PORTAL_OUT"
+		exit 1
+	fi
 	[ -s "$PORTAL_OUT" ] || {
 		echo "error: the encrypted portal dump is empty" >&2
 		rm -f "$PORTAL_OUT"
@@ -334,11 +359,19 @@ if [ "$(setting BACKUP_PORTAL 1)" = "1" ] && [ -n "$(dc ps -q portal-db 2>/dev/n
 	}
 	if [ "$(setting BACKUP_VERIFY 1)" = "1" ]; then
 		echo "==> verifying the portal dump (decrypt + pg_restore --list)"
-		node "$AEAD_CRYPT" decrypt --in "$PORTAL_OUT" |
-			dc exec -T portal-db pg_restore --list >/dev/null || {
+		_portal_tmp="$(mktemp "${TMPDIR:-/tmp}/nultron-portal-verify.XXXXXX")"
+		_portal_ok=1
+		if ! node "$AEAD_CRYPT" decrypt --in "$PORTAL_OUT" --out "$_portal_tmp"; then
+			_portal_ok=""
+		elif ! dc exec -T portal-db pg_restore --list < "$_portal_tmp" >/dev/null; then
+			_portal_ok=""
+		fi
+		rm -f "$_portal_tmp"
+		if [ -z "$_portal_ok" ]; then
 			echo "error: the encrypted portal dump did not decrypt and list cleanly" >&2
+			rm -f "$PORTAL_OUT"
 			exit 1
-		}
+		fi
 	fi
 	cos_upload "$PORTAL_OUT" || {
 		[ "$REQUIRE_OFFSITE" = "1" ] && FAILED="$FAILED portal" || true
