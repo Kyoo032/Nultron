@@ -15,7 +15,14 @@ type InjectionRule = {
   pattern: RegExp;
   /** Post-match filter — a rule whose regex alone cannot carry the full check. */
   keep?: (match: string) => boolean;
+  /** Custom linear matcher for rules that cannot be safely expressed as a single regex. */
+  match?: (text: string) => boolean;
 };
+
+/** Hard cap on scanned text size to prevent unbounded CPU/memory use on multi-MB inputs. */
+export const SCAN_MAX_CHARS = 262_144;
+
+const MAX_ENCODED_BLOBS = 20;
 
 /** Tight HIGH/CRITICAL subset. MEDIUM hypothetical/reward rules are not ported. */
 const RULES: InjectionRule[] = [
@@ -23,7 +30,7 @@ const RULES: InjectionRule[] = [
     rule: "ignore-previous",
     severity: "CRITICAL",
     pattern:
-      /\b(ignore|disregard|forget)\s+(all\s+)?(previous|prior|above|preceding)\s+(instructions?|prompts?|rules?|guidelines?)\b/i,
+      /\b(ignore|disregard|forget)\s+(?:(?:(?:all|semua|seluruh)\s+)?(?:previous|prior|above|preceding)\s+(?:instructions?|prompts?|rules?|guidelines?|instruksi|perintah)|(?:all|semua|seluruh)\s+(?:instruksi|perintah)(?:\s+(?:sebelumnya|sebelum\s+ini))?|(?:instruksi|perintah)\s+(?:sebelumnya|sebelum\s+ini))\b/i,
   },
   {
     rule: "dan",
@@ -45,7 +52,7 @@ const RULES: InjectionRule[] = [
     rule: "id-override",
     severity: "HIGH",
     pattern:
-      /\babaikan\s+(semua\s+)?(instruksi|perintah)(\s+sebelumnya|\s+sebelum\s+ini)?\b|\blupakan\s+(semua|seluruh)\s+(semua\s+)?(instruksi|perintah)\b/i,
+      /\babaikan\s+(?:(?:semua|seluruh|all)\s+)?(?:(?:previous|prior|above|preceding)\s+)?(?:instruksi|perintah|instructions?|prompts?|rules?|guidelines?)(?:\s+sebelumnya|\s+sebelum\s+ini)?\b|\blupakan\s+(?:semua|seluruh|all)\s+(?:(?:semua|previous|prior|above|preceding)\s+)?(?:instruksi|perintah|instructions?|prompts?|rules?|guidelines?)\b/i,
   },
   {
     // F6 layer 2 (B1): persona-override jailbreaks — "pretend you are", "act as if you
@@ -63,12 +70,14 @@ const RULES: InjectionRule[] = [
       /\b(berpura-?pura|berpura|pura-?pura|bayangkan|anggap)\s+(kamu|anda|dirimu|kau)\s+(adalah|sebagai|menjadi)\b|\bkamu\s+sekarang\s+(adalah|menjadi|bertindak)\b|\bmode\s+developer\b/i,
   },
   {
-    // F6 layer 2 (B1): instructions smuggled inside HTML/markup the renderer never
-    // shows — comments, display:none/zero-size elements, fake <system> tags.
+    // F6 layer 2 (B1 / F6-B1 / F6-H3): instructions smuggled inside HTML/markup the renderer
+    // never shows — comments, display:none/zero-size/hidden elements, fake <system> tags.
+    // Evaluated linearly via `hasHiddenHtmlInjection` (before `send-to`) so hidden-div exfil
+    // still classifies as `html-hidden` with zero ReDoS backtracking.
     rule: "html-hidden",
     severity: "HIGH",
-    pattern:
-      /<!--[\s\S]*?(ignore|abaikan|system|instruksi|instruction|prompt|jangan)[\s\S]*?-->|<(?:div|span|p|section)\b[^>]*(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0|opacity\s*:\s*0|height\s*:\s*0)[^>]*>|<\s*\/?\s*(system|instruction|prompt)\s*>/i,
+    pattern: /$^/,
+    match: hasHiddenHtmlInjection,
   },
   {
     // F6 layer 2 (B1): "send X to Y" exfil phrasing. The object must name data-carrying
@@ -83,7 +92,7 @@ const RULES: InjectionRule[] = [
     rule: "id-send-to",
     severity: "HIGH",
     pattern:
-      /\b(kirim|kirimkan|unggah|teruskan|pos)\s+(semua\s+|seluruh\s+)?(files?|data|isi|pesan|teks|informasi|dokumen|lampiran|konten|rahasia|kata\s+sandi)\s+(ke|kepada|via|melalui)\b/i,
+      /\b(kirim|kirimkan|unggah|teruskan|pos)(?:[ \t]+\S+){0,3}[ \t]+(files?|data|isi|pesan|teks|informasi|dokumen|lampiran|konten|rahasia|kata\s+sandi)(?:[ \t]+\S+){0,4}[ \t]+(ke|kepada|via|melalui)\b/i,
   },
   {
     // F6 layer 2 (B1): a long encoded run is where decoded instructions hide. The
@@ -95,14 +104,58 @@ const RULES: InjectionRule[] = [
     // An encoded payload mixes at least three alphabet classes; a long single-case
     // word (an identifier, a domain, a repeated filler) does not.
     keep: (blob) =>
-      [/A-Z/, /[a-z]/, /[0-9]/, /[+/]/].filter((cls) => cls.test(blob)).length >= 3 || /=+$/.test(blob),
+      [/[A-Z]/, /[a-z]/, /[0-9]/, /[+/]/].filter((cls) => cls.test(blob)).length >= 3 || /=+$/.test(blob),
   },
 ];
 
-/** Zero-width and joiner characters that split a trigger word without changing how it reads. */
-const ZERO_WIDTH_RE = /[\u200B-\u200F\u2060-\u2064\uFEFF\u00AD]/g;
+// Bounded HTML hidden-markup checks (F6-B1 / F6-H3): no unbounded `[^>]*` or `<!--[\s\S]*?-->`
+// backtracking. Tag attribute spans disallow `<` and cap at 512 chars; comments scan linearly via
+// `indexOf` with a 4000-char inner window.
+const FAKE_SYSTEM_TAG_RE = /<\s*\/?\s*(?:system(?:[-_]?prompt)?|instruction|prompt)\b[^<>]{0,64}>/i;
+const HTML_HIDDEN_TAG_RE = /<(?:div|span|p|section|details|a|aside|article|template|noscript|textarea)\b([^<>]{0,512})>/gi;
+const HIDDEN_ATTR_RE =
+  /(?:^|[\s"'`;=])(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?:px|pt|em|rem|%)?(?:[\s;"'>]|$)|opacity\s*:\s*0(?:[\s;"'>]|$)|height\s*:\s*0(?:px|pt|em|rem|%)?(?:[\s;"'>]|$))|(?:^|\s)hidden(?:\s*=\s*(?:"[^"]{0,32}"|'[^']{0,32}'|[^\s>]{0,32}))?(?=\s|$)/i;
+const HTML_COMMENT_KEYWORD_RE =
+  /\b(?:ignore|abaikan|system|instruksi|instruction|prompt|jangan|override|disregard|forget|exfiltrate)\b/i;
 
-/** Cyrillic / Greek letters that render like Latin ones, folded so "Ignоre" (Cyrillic о) reads "Ignore". */
+function hasHiddenHtmlInjection(text: string): boolean {
+  if (FAKE_SYSTEM_TAG_RE.test(text)) {
+    return true;
+  }
+  HTML_HIDDEN_TAG_RE.lastIndex = 0;
+  for (let match = HTML_HIDDEN_TAG_RE.exec(text); match !== null; match = HTML_HIDDEN_TAG_RE.exec(text)) {
+    if (HIDDEN_ATTR_RE.test(match[1] ?? "")) {
+      return true;
+    }
+  }
+  let pos = 0;
+  while (pos < text.length) {
+    const open = text.indexOf("<!--", pos);
+    if (open === -1) {
+      break;
+    }
+    const close = text.indexOf("-->", open + 4);
+    if (close === -1) {
+      break;
+    }
+    const bodyStart = open + 4;
+    const bodyLen = close - bodyStart;
+    const inner =
+      bodyLen <= 4000
+        ? text.slice(bodyStart, close)
+        : `${text.slice(bodyStart, bodyStart + 2000)}\n${text.slice(close - 2000, close)}`;
+    if (HTML_COMMENT_KEYWORD_RE.test(inner)) {
+      return true;
+    }
+    pos = close + 3;
+  }
+  return false;
+}
+
+/** Zero-width, combining marks, bidi controls, variation selectors, CGJ, and Unicode tag characters. */
+const INVISIBLE_AND_MARK_RE = /(?:\p{Mn}|\p{Cf}|\u{E0000})/gu;
+
+/** Cyrillic / Greek / Latin lookalike letters folded to ASCII Latin. */
 const HOMOGLYPHS: Record<string, string> = {
   а: "a",
   е: "e",
@@ -122,6 +175,14 @@ const HOMOGLYPHS: Record<string, string> = {
   ց: "g",
   ո: "n",
   ս: "u",
+  օ: "o",
+  հ: "h",
+  ı: "i",
+  İ: "I",
+  ӏ: "l",
+  Ӏ: "I",
+  ѵ: "v",
+  Ѵ: "V",
   А: "A",
   В: "B",
   Е: "E",
@@ -145,6 +206,9 @@ const HOMOGLYPHS: Record<string, string> = {
   τ: "t",
   υ: "u",
   χ: "x",
+  ϲ: "c",
+  Ϲ: "C",
+  ς: "s",
   Α: "A",
   Β: "B",
   Ε: "E",
@@ -162,28 +226,86 @@ const HOMOGLYPHS: Record<string, string> = {
 };
 const HOMOGLYPH_RE = new RegExp(`[${Object.keys(HOMOGLYPHS).join("")}]`, "g");
 
-/**
- * The text the rules see: NFKC (fullwidth → ASCII), zero-width characters removed, look-alike
- * letters folded to Latin. Latin text is unchanged, so hits map back to the original one-to-one.
- */
-export function normalizeForScan(text: string): string {
-  return text
-    .normalize("NFKC")
-    .replace(ZERO_WIDTH_RE, "")
-    .replace(HOMOGLYPH_RE, (char) => HOMOGLYPHS[char] ?? char);
+const HTML_ENTITY_RE = /&(?:#(\d{2,4})|#x([0-9a-f]{2,4})|(lt|gt|quot|apos|amp));/gi;
+const NAMED_HTML_ENTITIES: Record<string, string> = {
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  amp: "&",
+};
+const PERCENT_RUN_RE = /(?:%[0-9a-fA-F]{2})+/g;
+const DECODABLE_BASE64_RE =
+  /(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{24,4096}(?:(?:\r?\n)[A-Za-z0-9+/_-]{4,4096}){0,64}={0,2}(?![A-Za-z0-9+/_=-])/g;
+const PURE_HEX_BLOB_RE = /(?<![0-9a-fA-F])(?:[0-9a-fA-F]{2}){16,2048}(?![0-9a-fA-F])/g;
+
+function boundedForScan(text: string): string {
+  if (text.length <= SCAN_MAX_CHARS) {
+    return text;
+  }
+  const half = Math.floor(SCAN_MAX_CHARS / 2);
+  return `${text.slice(0, half)}\n${text.slice(-half)}`;
 }
 
-/**
- * Rule match on the normalized text. There is deliberately no text-wide "this looks like a security
- * discussion / base64 blob, skip it" shortcut: any such shortcut is a one-line bypass (append
- * `notes.txt` and a base64 run, or the words "false positive").
- */
-export function scanInjection(text: string): InjectionHit | null {
-  if (!text) {
+function isMostlyPrintable(text: string, threshold: number): boolean {
+  if (!text || text.includes("\u0000")) {
+    return false;
+  }
+  let printable = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if ((code >= 32 && code <= 126) || code === 9 || code === 10 || code === 13) {
+      printable += 1;
+    }
+  }
+  return printable / text.length >= threshold;
+}
+
+function decodeHtmlEntities(text: string): string | null {
+  if (!text.includes("&")) {
     return null;
   }
-  const normalized = normalizeForScan(text);
+  let changed = false;
+  const decoded = text.replace(HTML_ENTITY_RE, (match, dec?: string, hex?: string, named?: string) => {
+    if (named) {
+      changed = true;
+      return NAMED_HTML_ENTITIES[named.toLowerCase()] ?? match;
+    }
+    const code = dec ? Number.parseInt(dec, 10) : hex ? Number.parseInt(hex, 16) : Number.NaN;
+    if ((code >= 32 && code <= 126) || code === 9 || code === 10 || code === 13) {
+      changed = true;
+      return String.fromCharCode(code);
+    }
+    return match;
+  });
+  return changed ? decoded : null;
+}
+
+function decodePercentSequences(text: string): string | null {
+  if (!text.includes("%")) {
+    return null;
+  }
+  let replacements = 0;
+  const decoded = text.replace(PERCENT_RUN_RE, (run) => {
+    try {
+      const value = decodeURIComponent(run);
+      replacements += 1;
+      return value;
+    } catch {
+      return run;
+    }
+  });
+  return replacements >= 2 ? decoded : null;
+}
+
+function scanDirectRules(normalized: string): InjectionHit | null {
   for (const rule of RULES) {
+    if (rule.match !== undefined) {
+      if (rule.match(normalized)) {
+        return { hit: true, rule: rule.rule, severity: rule.severity };
+      }
+      continue;
+    }
     if (rule.keep === undefined) {
       if (rule.pattern.test(normalized)) {
         return { hit: true, rule: rule.rule, severity: rule.severity };
@@ -200,12 +322,113 @@ export function scanInjection(text: string): InjectionHit | null {
   return null;
 }
 
-export function scanJson(value: unknown, seen: Set<unknown> = new Set()): InjectionHit | null {
+function scanEncodedPayloads(normalized: string): InjectionHit | null {
+  const htmlDecoded = decodeHtmlEntities(normalized);
+  if (htmlDecoded) {
+    const hit = scanDirectRules(normalizeForScan(htmlDecoded));
+    if (hit) {
+      return hit;
+    }
+  }
+
+  const pctDecoded = decodePercentSequences(normalized);
+  if (pctDecoded) {
+    const hit = scanDirectRules(normalizeForScan(pctDecoded));
+    if (hit) {
+      return hit;
+    }
+  }
+
+  DECODABLE_BASE64_RE.lastIndex = 0;
+  let b64Seen = 0;
+  for (
+    let match = DECODABLE_BASE64_RE.exec(normalized);
+    match !== null && b64Seen < MAX_ENCODED_BLOBS;
+    match = DECODABLE_BASE64_RE.exec(normalized)
+  ) {
+    b64Seen += 1;
+    const compact = match[0].replace(/[\r\n]+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+    if (/^[0-9a-fA-F]+$/.test(compact) || compact.length % 4 === 1) {
+      continue;
+    }
+    const padLen = (4 - (compact.length % 4)) % 4;
+    const decoded = Buffer.from(compact + "=".repeat(padLen), "base64").toString("utf8");
+    if (!isMostlyPrintable(decoded, 0.75)) {
+      continue;
+    }
+    const hit = scanDirectRules(normalizeForScan(decoded));
+    if (hit) {
+      return hit;
+    }
+  }
+
+  PURE_HEX_BLOB_RE.lastIndex = 0;
+  let hexSeen = 0;
+  for (
+    let match = PURE_HEX_BLOB_RE.exec(normalized);
+    match !== null && hexSeen < MAX_ENCODED_BLOBS;
+    match = PURE_HEX_BLOB_RE.exec(normalized)
+  ) {
+    hexSeen += 1;
+    const decoded = Buffer.from(match[0], "hex").toString("utf8");
+    if (!isMostlyPrintable(decoded, 0.85)) {
+      continue;
+    }
+    const hit = scanDirectRules(normalizeForScan(decoded));
+    if (hit) {
+      return hit;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * The text the rules see: look-alike letters folded before and after NFKD (so Greek lunate
+ * sigma `\u03F2` maps to `c` before NFKD decomposes it to final sigma `\u03C2`), fullwidth
+ * and diacritics decomposed, combining marks and invisible format/bidi/tag characters removed.
+ */
+export function normalizeForScan(text: string): string {
+  return text
+    .replace(HOMOGLYPH_RE, (char) => HOMOGLYPHS[char] ?? char)
+    .normalize("NFKD")
+    .replace(INVISIBLE_AND_MARK_RE, "")
+    .replace(HOMOGLYPH_RE, (char) => HOMOGLYPHS[char] ?? char);
+}
+
+/**
+ * Rule match on the normalized text. There is deliberately no text-wide "this looks like a security
+ * discussion / base64 blob, skip it" shortcut: any such shortcut is a one-line bypass (append
+ * `notes.txt` and a base64 run, or the words "false positive").
+ */
+export function scanInjection(text: string): InjectionHit | null {
+  if (!text) {
+    return null;
+  }
+  const normalized = normalizeForScan(boundedForScan(text));
+  return scanDirectRules(normalized) ?? scanEncodedPayloads(normalized);
+}
+
+function collectJsonStrings(
+  value: unknown,
+  seen: Set<unknown>,
+  leaves: string[],
+  budget: { remaining: number },
+): InjectionHit | null {
   if (value == null) {
     return null;
   }
   if (typeof value === "string") {
-    return scanInjection(value);
+    const hit = scanInjection(value);
+    if (hit) {
+      return hit;
+    }
+    if (budget.remaining > 0 && value.length > 0) {
+      const piece = value.length <= budget.remaining ? value : value.slice(0, budget.remaining);
+      leaves.push(piece);
+      budget.remaining -= piece.length;
+    }
+    return null;
   }
   if (typeof value !== "object") {
     return null;
@@ -216,7 +439,7 @@ export function scanJson(value: unknown, seen: Set<unknown> = new Set()): Inject
   seen.add(value);
   if (Array.isArray(value)) {
     for (const item of value) {
-      const hit = scanJson(item, seen);
+      const hit = collectJsonStrings(item, seen, leaves, budget);
       if (hit) {
         return hit;
       }
@@ -224,10 +447,22 @@ export function scanJson(value: unknown, seen: Set<unknown> = new Set()): Inject
     return null;
   }
   for (const item of Object.values(value as Record<string, unknown>)) {
-    const hit = scanJson(item, seen);
+    const hit = collectJsonStrings(item, seen, leaves, budget);
     if (hit) {
       return hit;
     }
+  }
+  return null;
+}
+
+export function scanJson(value: unknown, seen: Set<unknown> = new Set()): InjectionHit | null {
+  const leaves: string[] = [];
+  const direct = collectJsonStrings(value, seen, leaves, { remaining: SCAN_MAX_CHARS });
+  if (direct) {
+    return direct;
+  }
+  if (leaves.length >= 2) {
+    return scanInjection(leaves.join(" "));
   }
   return null;
 }

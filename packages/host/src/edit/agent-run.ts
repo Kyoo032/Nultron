@@ -348,7 +348,9 @@ async function runStub(
     const tool = getTool("run_recipe");
     const args = "buildArgs" in scenario ? scenario.buildArgs(input.text) : scenario.args;
     queue.push(encodeEditSse({ type: "tool.started", toolKey: "run_recipe", touching: [] }));
-    const output = tool ? await invokeToolGuarded(tool, args, input.tenant) : { error: "missing_tool" };
+    const output = tool
+      ? await invokeToolGuarded(tool, args, input.tenant, undefined, undefined, undefined, "edit")
+      : { error: "missing_tool" };
     const screenedRecipe = screenToolCompleted("run_recipe", output);
     queue.push(encodeSse(screenedRecipe));
     if (screenedRecipe.output && typeof screenedRecipe.output === "object" && "card" in screenedRecipe.output) {
@@ -362,7 +364,7 @@ async function runStub(
     const touching: string[] = [];
     queue.push(encodeEditSse({ type: "tool.started", toolKey: "clear_timeline", touching }));
     const output = tool
-      ? await invokeToolGuarded(tool, scenario.args, input.tenant)
+      ? await invokeToolGuarded(tool, scenario.args, input.tenant, undefined, undefined, undefined, "edit")
       : { success: false, refused: "confirm_required" };
     queue.push(encodeSse(screenToolCompleted("clear_timeline", output)));
     queue.push(encodeSse({ type: "run.completed", runId }));
@@ -473,7 +475,9 @@ async function runStub(
   const touching = typeof args.clipId === "string" ? [args.clipId] : [];
   queue.push(encodeEditSse({ type: "tool.started", toolKey: scenario.toolKey, touching }));
   const tool = getTool(scenario.toolKey);
-  const output = tool ? await invokeToolGuarded(tool, args, input.tenant) : { error: "missing_tool" };
+  const output = tool
+    ? await invokeToolGuarded(tool, args, input.tenant, undefined, undefined, undefined, "edit")
+    : { error: "missing_tool" };
   const screened = screenToolCompleted(scenario.toolKey, output);
   queue.push(encodeSse(screened));
   pushToolFrames(queue, screened.output);

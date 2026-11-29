@@ -95,7 +95,10 @@ export async function handlePostAgentSoul(request: HostRequest): Promise<HostRes
     // (back to unrestricted). Every key must name a registered tool — validated before
     // the soul writes so a bad list cannot publish a revision it did not ask for.
     let allowedTools: string[] | undefined;
-    if (Array.isArray(body.allowedTools)) {
+    if (body.allowedTools !== undefined) {
+      if (!Array.isArray(body.allowedTools)) {
+        throw new ApiError("invalid_request", "allowedTools must be an array of tool keys", 400);
+      }
       ensureToolsRegistered();
       const keys = body.allowedTools as unknown[];
       for (const key of keys) {
@@ -108,13 +111,9 @@ export async function handlePostAgentSoul(request: HostRequest): Promise<HostRes
     if (!hasSoulFields) {
       // Allowlist-only save: no revision to publish (the default Chat agent cannot get
       // one either — its soul edit restriction must not reject an allowlist update).
-      // The tenancy check comes before the write: the allowlist table keys on the bare
-      // agent id, so replacing it before the agent resolves would edit another
-      // organization's list behind a 404.
-      const agent = await agentService.get(tenant, request.params.agentId);
-      if (!agent) {
-        throw new ApiError("not_found", "Agent not found", 404);
-      }
+      // Ownership and tenancy checks come before the write: `requireOwned` refuses
+      // other organizations (404) and non-owner members/non-creator builders (403).
+      const agent = await agentService.requireOwned(tenant, request.params.agentId);
       if (allowedTools !== undefined) {
         agentToolAllowlistReplace(request.params.agentId, allowedTools);
       }

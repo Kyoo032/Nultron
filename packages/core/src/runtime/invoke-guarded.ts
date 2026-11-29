@@ -137,7 +137,10 @@ export async function invokeToolGuarded<TSchema extends ZodTypeAny>(
     // Marked as a model's tool call: a sender it reaches with no outbound guard open refuses (fails closed).
     full = await runInToolCall(() => invokeTool(tool, args, tenant));
   } catch (error) {
-    // A tool that read private material and then failed may have quoted it in its error.
+    // A tool that read private or untrusted material and then failed may have quoted it in its error.
+    if (!getInjectionGuardBypass() && tool.trust !== "internal") {
+      markRunUntrusted();
+    }
     egress?.afterCall(tool, undefined);
     auditCall("failed", Date.now() - started);
     throw error;
@@ -159,10 +162,10 @@ export async function invokeToolGuarded<TSchema extends ZodTypeAny>(
       outputBlockRule = "injection_output";
     } else {
       // F6 (B2): the second layer — a cheap judge on untrusted content the regex set
-      // did not catch (size-thresholded, masked inside the judge, fail-open).
+      // did not catch (size-thresholded, masked + secret-redacted before JSON serialization, fail-open).
       let judged = false;
       try {
-        const verdict = await judgeUntrusted(JSON.stringify(thin), tenant);
+        const verdict = await judgeUntrusted(thin, tenant);
         if (verdict?.malicious) {
           thin = { success: false, error: `Blocked by injection guard (rule: judge:${verdict.category})` };
           outputBlocked = true;
@@ -170,7 +173,17 @@ export async function invokeToolGuarded<TSchema extends ZodTypeAny>(
           judged = true;
         }
       } catch {
-        // The judge never fails a run closed: the regex layer already spoke.
+        reportAuditEvent({
+          tenantId: tenant.tenantId,
+          event: "guardrail.decision",
+          actorKind: "system",
+          agentId,
+          targetKind: "injection_judge",
+          targetId: tool.key,
+          outcome: "failed",
+          rule: "judge_error",
+        });
+        console.warn("injection_judge_failed: rule=judge_error");
       }
       if (!judged) {
         thin = spotlightWrapJson(thin);

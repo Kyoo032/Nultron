@@ -118,6 +118,11 @@ export type AgentRuntime = {
      * starts tainted: its only user message is a task a model wrote (`agents/delegation.ts`).
      */
     egress?: { userText: readonly string[]; tainted?: boolean };
+    /**
+     * Propagates spotlight taint (`F6 B4`) into child runs (such as delegated subagent runs) when
+     * the parent run has already read untrusted content.
+     */
+    untrusted?: boolean;
     onEvent: (event: RuntimeEvent) => Promise<void> | void;
   }): Promise<void>;
 };

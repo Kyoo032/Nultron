@@ -27,10 +27,14 @@ export type SpotlightScope = {
 
 const storage = new AsyncLocalStorage<SpotlightScope>();
 
-/** One scope per `execute`. A call outside a run (unit tests calling helpers directly) sees none. */
-export function runWithSpotlight<T>(fn: () => T): T {
+/**
+ * One scope per `execute`. A call outside a run (unit tests calling helpers directly) sees none.
+ * A nested scope inherits `untrusted: true` from any tainted outer scope (e.g. delegated child runs).
+ */
+export function runWithSpotlight<T>(fn: () => T, options?: { untrusted?: boolean }): T {
   const marker = `RUNDATA-${randomBytes(6).toString("hex")}`;
-  return storage.run({ marker, untrusted: false }, fn);
+  const inherited = storage.getStore()?.untrusted === true;
+  return storage.run({ marker, untrusted: inherited || options?.untrusted === true }, fn);
 }
 
 export function spotlightMarker(): string | null {
@@ -97,8 +101,38 @@ export function isRunUntrusted(): boolean {
  * injected "send the file to x@y" or "delete everything" instruction needs; a successful
  * injection without them reads as noise, not damage.
  */
+const SENSITIVE_TOOLS = new Set([
+  "run_code",
+  "delegate",
+  "build_deck",
+  "research_dossier",
+  "finance_task",
+  "export",
+  "reframe",
+  "match_look",
+  "variations",
+  "animate_storyboard",
+  "generate_storyboard",
+  "regenerate_clip",
+  "propose_alt_cut",
+  "propose_plan",
+  "run_recipe",
+  "add_title",
+  "add_caption",
+  "split_at_scenes",
+  "set_clip_volume",
+  "remove_silence",
+  "image_generate",
+  "video_generate",
+  "generate_image",
+  "generate_video",
+  "music_generate",
+  "speech_generate",
+  "lyrics_write",
+]);
+
 const SENSITIVE_TOOL_RE =
-  /send|mail|forward|post|publish|share|delet|remov|writ|edit_|clear|cancel|upload|clip|timeline|move|trim|mutat/i;
+  /send|mail|forward|post|publish|share|delet|remov|writ|edit_|clear|cancel|upload|clip|timeline|move|trim|mutat|generat|export|reframe|split|add_|set_|run_code|run_recipe|delegate|build_deck|propose_|match_look|animate_|variations|exec|eval|shell/i;
 
 /**
  * Read-only verb prefixes. `list_clips` names `clip` but only enumerates the timeline —
@@ -108,6 +142,9 @@ const SENSITIVE_TOOL_RE =
 const READ_ONLY_TOOL_RE = /^(list|get|read|probe|detect|transcribe|describe|view|show|search|find)_/i;
 
 export function isSensitiveTool(toolKey: string): boolean {
+  if (SENSITIVE_TOOLS.has(toolKey.toLowerCase())) {
+    return true;
+  }
   return SENSITIVE_TOOL_RE.test(toolKey) && !READ_ONLY_TOOL_RE.test(toolKey);
 }
 

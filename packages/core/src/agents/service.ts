@@ -515,7 +515,7 @@ export class AgentService {
     return added.length === 0 ? bindings : [...bindings, ...added];
   }
 
-  private async requireOwned(tenant: TenantContext, agentId: string): Promise<AgentRecord> {
+  async requireOwned(tenant: TenantContext, agentId: string): Promise<AgentRecord> {
     if (!canBuild(tenant.role)) {
       throw new ApiError("forbidden", "Builder role required", 403);
     }

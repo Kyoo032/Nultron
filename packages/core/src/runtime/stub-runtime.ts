@@ -90,7 +90,15 @@ export class StubRuntime implements AgentRuntime {
         const match = summary.match(/(\d+\s*[+\-*/]\s*\d+)/);
         const expression = match?.[1] ?? "1+1";
         await input.onEvent({ type: "tool.started", toolKey: "calculator", input: { expression } });
-        const output = await invokeToolGuarded(tool, { expression }, input.tenant, toolBudget, egressGuard);
+        const output = await invokeToolGuarded(
+          tool,
+          { expression },
+          input.tenant,
+          toolBudget,
+          egressGuard,
+          undefined,
+          input.version.agentId,
+        );
         await input.onEvent({ type: "tool.completed", toolKey: "calculator", output });
         const result = sentenceFromCalculator(expression, output);
         answers.push(result ?? JSON.stringify(output));
@@ -101,7 +109,15 @@ export class StubRuntime implements AgentRuntime {
       const tool = getTool("datetime");
       if (tool) {
         await input.onEvent({ type: "tool.started", toolKey: "datetime", input: {} });
-        const output = await invokeToolGuarded(tool, {}, input.tenant, toolBudget, egressGuard);
+        const output = await invokeToolGuarded(
+          tool,
+          {},
+          input.tenant,
+          toolBudget,
+          egressGuard,
+          undefined,
+          input.version.agentId,
+        );
         await input.onEvent({ type: "tool.completed", toolKey: "datetime", output });
         const result = sentenceFromDatetime(output);
         answers.push(result ?? JSON.stringify(output));
@@ -112,7 +128,15 @@ export class StubRuntime implements AgentRuntime {
       const tool = getTool("past_sessions");
       if (tool) {
         await input.onEvent({ type: "tool.started", toolKey: "past_sessions", input: { action: "list" } });
-        const output = await invokeToolGuarded(tool, { action: "list" }, input.tenant, toolBudget, egressGuard);
+        const output = await invokeToolGuarded(
+          tool,
+          { action: "list" },
+          input.tenant,
+          toolBudget,
+          egressGuard,
+          undefined,
+          input.version.agentId,
+        );
         await input.onEvent({ type: "tool.completed", toolKey: "past_sessions", output });
         answers.push(sentenceFromPastSessions(output, locale));
       }

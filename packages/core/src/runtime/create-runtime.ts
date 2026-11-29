@@ -39,54 +39,61 @@ function withToolSecrets(runtime: AgentRuntime, settings: StoredSecrets, mediaMo
 function withInjectionLayer2(runtime: AgentRuntime): AgentRuntime {
   return {
     execute: (input) =>
-      runWithSpotlight(() =>
-        runWithCanary(input.version.systemPrompt, (prompt) => {
-          const canaried = { ...input, version: { ...input.version, systemPrompt: prompt } };
-          let canaryStopped = false;
-          // The token can split across deltas; the tail carries the last few characters
-          // forward so a leak landing on an event boundary still trips.
-          let canaryTail = "";
-          const onEvent = canaried.onEvent;
-          return runtime.execute({
-            ...canaried,
-            onEvent: async (event) => {
-              if (event.type === "assistant.delta" || event.type === "assistant.thinking") {
-                if (canaryStopped) {
-                  return;
+      runWithSpotlight(
+        () =>
+          runWithCanary(input.version.systemPrompt, (prompt) => {
+            const canaried = { ...input, version: { ...input.version, systemPrompt: prompt } };
+            let canaryStopped = false;
+            // The token can split across deltas; the tail carries enough characters forward so
+            // plain, case-changed, or separator-inserted leaks across boundaries still trip.
+            let canaryTail = "";
+            const onEvent = canaried.onEvent;
+            const auditCanaryOutput = () =>
+              reportAuditEvent({
+                tenantId: input.tenant.tenantId,
+                event: "guardrail.decision",
+                actorKind: "system",
+                agentId: input.version.agentId,
+                targetKind: "run",
+                targetId: input.runId,
+                outcome: "denied",
+                rule: "canary_output",
+              });
+            return runtime.execute({
+              ...canaried,
+              onEvent: async (event) => {
+                if (event.type === "assistant.delta" || event.type === "assistant.thinking") {
+                  if (canaryStopped) {
+                    return;
+                  }
+                  canaryTail += event.text;
+                  if (canaryLeak(canaryTail)) {
+                    canaryStopped = true;
+                    auditCanaryOutput();
+                    return onEvent({
+                      type: "assistant.delta",
+                      text: "[Output blocked by injection guard (rule: canary)]",
+                    });
+                  }
+                  if (canaryTail.length > 128) {
+                    canaryTail = canaryTail.slice(-96);
+                  }
                 }
-                canaryTail += event.text;
-                if (canaryLeak(canaryTail)) {
-                  canaryStopped = true;
-                  reportAuditEvent({
-                    tenantId: input.tenant.tenantId,
-                    event: "guardrail.decision",
-                    actorKind: "system",
-                    agentId: input.version.agentId,
-                    targetKind: "run",
-                    targetId: input.runId,
-                    outcome: "denied",
-                    rule: "canary_output",
-                  });
-                  return onEvent({
-                    type: "assistant.delta",
-                    text: "[Output blocked by injection guard (rule: canary)]",
-                  });
+                // Tool arguments and tool outputs streaming to the UI are both leak paths:
+                // scrub any payload that echoes the canary token.
+                if (event.type === "tool.started" && canaryLeakJson(event.input)) {
+                  auditCanaryOutput();
+                  return onEvent({ ...event, input: "[omitted]" });
                 }
-                // Keep enough tail to catch a token split across events (token is 16
-                // hex chars); nothing older can still match.
-                if (canaryTail.length > 64) {
-                  canaryTail = canaryTail.slice(-32);
+                if (event.type === "tool.completed" && canaryLeakJson(event.output)) {
+                  auditCanaryOutput();
+                  return onEvent({ ...event, output: "[omitted]" });
                 }
-              }
-              // Tool arguments streaming to the UI are another leak path: a refused
-              // canary call must not show the token in the event payload either.
-              if (event.type === "tool.started" && canaryLeakJson(event.input)) {
-                return onEvent({ ...event, input: "[omitted]" });
-              }
-              return onEvent(event);
-            },
-          });
-        }),
+                return onEvent(event);
+              },
+            });
+          }),
+        { untrusted: input.untrusted === true },
       ),
   };
 }
