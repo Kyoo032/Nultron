@@ -49,7 +49,7 @@ const JSON_NAME_KEY_RE =
 
 /** Where the run's untrusted text goes for the second look. `AGENTFORGE_` prefix, operator config. */
 export function injectionJudgeModel(): string {
-  return process.env.AGENTFORGE_INJECTION_JUDGE_MODEL?.trim() || "gpt-5.6-luna";
+  return process.env.AGENTFORGE_INJECTION_JUDGE_MODEL?.trim() || "gpt-6-luna";
 }
 
 export function injectionJudgeMinChars(): number {

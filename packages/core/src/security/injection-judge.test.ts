@@ -4,11 +4,13 @@ import type { AuditEventInput } from "../audit/events";
 import {
   installJudgeUsageSink,
   injectionJudgeMinChars,
+  injectionJudgeModel,
   INJECTION_JUDGE_MAX_CHARS_DEFAULT,
   INJECTION_JUDGE_MIN_CHARS_DEFAULT,
   judgeUntrusted,
   setJudgeCallForTests,
 } from "./injection-judge";
+import { isSupersededModel } from "../models/superseded";
 import type { TenantContext } from "../tenancy/types";
 
 const tenant: TenantContext = {
@@ -22,6 +24,31 @@ const tenant: TenantContext = {
 afterEach(() => {
   setJudgeCallForTests(null);
   installJudgeUsageSink(null);
+});
+
+describe("injectionJudgeModel", () => {
+  it("defaults to gpt-6-luna, which is not superseded, when the env override is unset", () => {
+    const prev = process.env.AGENTFORGE_INJECTION_JUDGE_MODEL;
+    try {
+      delete process.env.AGENTFORGE_INJECTION_JUDGE_MODEL;
+      expect(injectionJudgeModel()).toBe("gpt-6-luna");
+      expect(isSupersededModel(injectionJudgeModel())).toBe(false);
+    } finally {
+      if (prev === undefined) delete process.env.AGENTFORGE_INJECTION_JUDGE_MODEL;
+      else process.env.AGENTFORGE_INJECTION_JUDGE_MODEL = prev;
+    }
+  });
+
+  it("honours the trimmed AGENTFORGE_INJECTION_JUDGE_MODEL override", () => {
+    const prev = process.env.AGENTFORGE_INJECTION_JUDGE_MODEL;
+    try {
+      process.env.AGENTFORGE_INJECTION_JUDGE_MODEL = "  gpt-6-sol  ";
+      expect(injectionJudgeModel()).toBe("gpt-6-sol");
+    } finally {
+      if (prev === undefined) delete process.env.AGENTFORGE_INJECTION_JUDGE_MODEL;
+      else process.env.AGENTFORGE_INJECTION_JUDGE_MODEL = prev;
+    }
+  });
 });
 
 describe("judgeUntrusted", () => {
