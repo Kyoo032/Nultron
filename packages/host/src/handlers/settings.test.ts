@@ -570,6 +570,8 @@ describe("POST /api/v1/settings/reset", () => {
     expect(marker.entries).toEqual([
       "settings.enc",
       "settings.json",
+      // The tenant model allowlist (F8d), sealed like settings.enc.
+      "model-allowlist.enc",
       ".master-key",
       "gateway-gate.json",
       "media",
@@ -582,6 +584,9 @@ describe("POST /api/v1/settings/reset", () => {
       "legal",
       // Channel lists and stored conversations; the bot token itself is inside settings.enc.
       "channels",
+      // Delegated subagent session records and MCP connector configs (tokens live in settings.enc).
+      "delegations",
+      "mcp",
       "models-cache.json",
       "models-dev-cache.json",
       "models-dev-cache.meta.json",

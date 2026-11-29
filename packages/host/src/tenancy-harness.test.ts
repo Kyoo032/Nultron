@@ -144,6 +144,14 @@ const FOLDER_PROPOSAL_WHY =
   "which finds nothing for tenant B. The survivor check below proves A's proposal is still " +
   "pending after approve and reject were both called with its id.";
 
+/** Shared by the three `/api/v1/mcp/connectors/:connectorId` rows. */
+const MCP_CONNECTOR_WHY =
+  "`:connectorId` is one of four fixed connector names, never a stored id, so a uuid in the " +
+      "path is refused by `parseConnectorId` (handlers/mcp.ts) with the same 400 `invalid_request` " +
+      "for A's would-be id and a ghost alike. Every handler reads and writes the connector through " +
+      "`mcpStore()` with the session's own tenant, so a real name only ever reaches the caller's " +
+      "connector; the survivor check below proves B's disconnect of `notion` leaves A's in place.";
+
 const BY_ID_ROUTES: readonly ByIdRoute[] = [
   // --- edit ---------------------------------------------------------------------------------
   { method: "GET", path: "/api/v1/edit/projects/:projectId", params: { projectId: "projectId" } },
@@ -234,6 +242,9 @@ const BY_ID_ROUTES: readonly ByIdRoute[] = [
   // --- threads and runs ---------------------------------------------------------------------
   { method: "GET", path: "/api/v1/threads/:threadId", params: { threadId: "threadId" } },
   { method: "DELETE", path: "/api/v1/threads/:threadId", params: { threadId: "threadId" } },
+  // `handleGetThreadSubagents` looks the thread up with `getThread(tenant, threadId)` before it lists
+  // any delegated session, so a foreign thread id is the same 404 as one nobody owns.
+  { method: "GET", path: "/api/v1/threads/:threadId/subagents", params: { threadId: "threadId" } },
   { method: "POST", path: "/api/v1/voice/sessions/:id/end", params: { id: "unseeded" }, body: {} },
   {
     method: "POST",
@@ -399,6 +410,34 @@ const BY_ID_ROUTES: readonly ByIdRoute[] = [
     params: { sourceId: "sourceId" },
     refusal: "indistinguishable",
     why: "Same as the memory delete: `deleteSource` is workspace-scoped and the handler ignores its boolean.",
+  },
+
+  // --- MCP connectors --------------------------------------------------------------------------
+  {
+    method: "POST",
+    path: "/api/v1/mcp/connectors/:connectorId",
+    params: { connectorId: "unseeded" },
+    body: {},
+    refusal: "indistinguishable",
+    notTenantData: "A connector name (gmail, google_drive, onedrive, notion), the same four for every tenant.",
+    why: MCP_CONNECTOR_WHY,
+  },
+  {
+    method: "DELETE",
+    path: "/api/v1/mcp/connectors/:connectorId",
+    params: { connectorId: "unseeded" },
+    refusal: "indistinguishable",
+    notTenantData: "A connector name (gmail, google_drive, onedrive, notion), the same four for every tenant.",
+    why: MCP_CONNECTOR_WHY,
+  },
+  {
+    method: "POST",
+    path: "/api/v1/mcp/connectors/:connectorId/test",
+    params: { connectorId: "unseeded" },
+    body: {},
+    refusal: "indistinguishable",
+    notTenantData: "A connector name (gmail, google_drive, onedrive, notion), the same four for every tenant.",
+    why: MCP_CONNECTOR_WHY,
   },
 
   // --- agents ----------------------------------------------------------------------------------
@@ -1087,6 +1126,31 @@ describe("every by-id route refuses another tenant's id", () => {
     expect(file.comments.map((comment) => comment.text)).toEqual([LEAK_MARKER]);
     const asks = await asA(`/api/v1/legal/matters/${seeds.matterId}/asks`);
     expect((asks as HostJsonResult).body).toMatchObject({ asks: [{ id: "harness-ask", question: LEAK_MARKER }] });
+  });
+
+  it("leaves tenant A's MCP connector alone when tenant B disconnects the same connector name", async () => {
+    const { mcpStore } = await import("./mcp/store");
+    mcpStore().saveConnection(tenantA, {
+      id: "notion",
+      endpointUrl: "https://mcp.example.com/notion",
+      token: `${LEAK_MARKER}-token`,
+    });
+    const asB = (method: string, path: string) =>
+      dispatch(
+        { method, path, query: {}, params: {}, headers: { cookie: `agentforge_session=${sessionB.id}` }, body: {} },
+        { serverMode: true, sessionStore: store, now: () => T0 },
+      );
+    const removed = await asB("DELETE", "/api/v1/mcp/connectors/notion");
+    expect(removed.status).toBe(200);
+    expect(await serialise(removed)).not.toContain(LEAK_MARKER);
+    // B has no notion connection of its own, so the test route refuses before any network call.
+    const tested = await asB("POST", "/api/v1/mcp/connectors/notion/test");
+    expect(tested.status).toBe(400);
+    expect(await serialise(tested)).not.toContain(LEAK_MARKER);
+
+    const survivor = mcpStore().getConnection(tenantA, "notion");
+    expect(survivor?.endpointUrl).toBe("https://mcp.example.com/notion");
+    expect(survivor?.token).toBe(`${LEAK_MARKER}-token`);
   });
 
   it("leaves tenant A's media row and its bytes alone, though the delete answered ok", async () => {
