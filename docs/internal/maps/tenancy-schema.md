@@ -6,6 +6,8 @@ Last verified: 2026-11-27 on `fix/rfi-w0-main-hardening` (F8d-2): `TENANT_STATE_
 
 Last verified: 2026-11-26 on `devin/1795694018-audit-log` (F2): `audit_events` joins the tenant-keyed tables with `tenant_id` on every row (`packages/db/drizzle/0026_audit_events.sql`), alongside `audit_checkpoints` and `audit_purge_window` for the retention purge. Re-checked 2026-11-29 (SR-218): every audit row also carries `org_id` (the company inside the partner tenant, part of the row hash), and the Activity Log reads, exports and verifies by `tenant_id` + `org_id` (`packages/host/src/audit/store.ts`, `packages/host/src/handlers/audit.ts`).
 
+Last verified: 2026-11-26 on `devin/1795687213-endpoint-integrity`, for `gatewayKey?: string | null` alongside `gatewayEndpoint` on `TenantContext` (`packages/core/src/tenancy/types.ts`), carrying the sealed per-endpoint issued key.
+
 Last verified: 2026-11-26 on `devin/1795686920-opc-auditor-allowlist` (F8a): `MEMBERSHIP_ROLES` and `PORTAL_ROLES` each carry a fourth role `auditor`; `canAudit` is `{owner, auditor}`, `canAdminister` stays `{owner, admin}`, `canUseAgents` is false only for `auditor`, and `membershipRoleForPortal` still defaults an unknown portal role to `member` (`packages/core/src/tenancy/types.ts`).
 
 Last verified: 2026-11-24 on `main`, for optional `gatewayEndpoint?: string | null` on `TenantContext` (`packages/core/src/tenancy/types.ts`, populated by `resolveFromSession` from the portal-assigned `auth_sessions.gateway_endpoint`). Earlier: 2026-09-20 at a053245 + the Phase 4 branch `feat/web-phase4-tenant-secrets-rcbu9c` (through e37b3a1).
