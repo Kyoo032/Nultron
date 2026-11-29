@@ -258,6 +258,9 @@ importers:
       mysql2:
         specifier: ^3.11.5
         version: 3.24.6(@types/node@24.13.3)
+      nodemailer:
+        specifier: ^10.1.4
+        version: 10.6.0
       pdf-lib:
         specifier: 1.17.1
         version: 1.17.1
