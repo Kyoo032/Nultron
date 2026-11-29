@@ -77,9 +77,10 @@ export const ADMINISTER_ROUTES: ReadonlySet<string> = new Set([
   "POST /api/v1/agents/:agentId/share",
   "POST /api/v1/agents/:agentId/product-modes",
   "POST /api/v1/agents/:agentId/generate-defaults",
-  // Team membership: hire/release enforce their own ownership rule (a builder manages the bot it
-  // created, `requireOwned` in handlers/team.ts), so they are `agents` — the auditor is refused
-  // anyway and a member who does not own the bot gets the handler's 403, not this gate's.
+  // Team membership: hire/release stay `agents` because a builder manages its own `tb-` bots.
+  // The shared-desk half is not open: handlers/team.ts requires `canAdminister` in server mode
+  // before writing workspace `productModes`, while team-bots.ts requires `canBuild` plus creator
+  // ownership (or `canAdminister`) before tombstoning a bot. The auditor is refused either way.
   // MCP connectors.
   "POST /api/v1/mcp/connectors/:connectorId",
   "DELETE /api/v1/mcp/connectors/:connectorId",

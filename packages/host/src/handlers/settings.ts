@@ -296,6 +296,7 @@ export const KNOWN_SETTINGS_FIELDS: ReadonlySet<string> = new Set<string>([
   "disabledTools",
   "injectionGuardBypass",
   "editTurnCapUsd",
+  "modelAllowlist",
 ]);
 
 /** The most names one answer carries, and the longest each may be. A body is the caller's own, but a response is not the place to echo an unbounded one. */
@@ -426,6 +427,7 @@ export async function handlePostSettings(request: HostRequest, deps: ServerModeD
       disabledTools: readStringArray(body.disabledTools),
       injectionGuardBypass: serverMode ? undefined : readOptionalBoolean(body.injectionGuardBypass),
       editTurnCapUsd: readOptionalNumber(body.editTurnCapUsd),
+      modelAllowlist: readStringArray(body.modelAllowlist),
     };
     // F2: read the state the write is about to replace, so each audit row can carry the hashes of
     // before and after — the field's name and proof a change happened, never a value (spec S2).
@@ -584,6 +586,7 @@ export async function handleGatewayCheck(request: HostRequest): Promise<HostResu
 export const HOST_RESET_ENTRIES = [
   "settings.enc",
   "settings.json",
+  "model-allowlist.enc",
   ".master-key",
   "gateway-gate.json",
   "media",

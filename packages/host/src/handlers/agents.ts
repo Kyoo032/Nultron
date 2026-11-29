@@ -4,6 +4,7 @@ import type { HostRequest, HostResult } from "../types";
 import { jsonError, jsonOk } from "../errors";
 import { agentService, getTenant } from "../tenant";
 import { defaultSelectableModel, listSelectableModels } from "../selectable-models";
+import { tenantAllowedModelIds } from "../model-allowance";
 import { ensureToolsRegistered } from "../register-tools";
 import { listThreads } from "../threads";
 import type { InputModality, Visibility } from "@agentforge/core";
@@ -177,13 +178,16 @@ export async function handlePostWorkspaceAgents(request: HostRequest): Promise<H
       return jsonOk({ error: { code: "not_found", message: "Workspace not found" } }, 404);
     }
     const body = (request.body ?? {}) as Record<string, unknown>;
+    const catalog = listSelectableModels(tenant);
     const created = await agentService.create(
       tenant,
       {
         name: body.name as string,
         description: body.description as string | undefined,
         systemPrompt: body.systemPrompt as string,
-        model: (body.model as string | undefined) ?? DEFAULT_CHAT_MODEL,
+        model:
+          (body.model as string | undefined) ??
+          (tenantAllowedModelIds(tenant) ? defaultSelectableModel(catalog, tenant) : DEFAULT_CHAT_MODEL),
         inputModalities: body.inputModalities as InputModality[] | undefined,
         productModes: body.productModes as never,
         visibility: body.visibility as never,
@@ -202,7 +206,7 @@ export async function handlePostWorkspaceAgents(request: HostRequest): Promise<H
               }
             : undefined,
       },
-      listSelectableModels(tenant),
+      catalog,
     );
     return jsonOk(created, 201);
   } catch (error) {

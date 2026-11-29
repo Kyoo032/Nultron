@@ -41,13 +41,24 @@ const model = (id: string): SelectableModel =>
   ({ id, name: id, provider: "test" }) as unknown as SelectableModel;
 
 afterAll(() => {
-  rmSync(dataDir, { recursive: true, force: true });
+  rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 describe("tenantModelAllowlist", () => {
   it("is null before anything reports one", () => {
-    clearTenantModelAllowlist(tenant.tenantId);
+    clearTenantModelAllowlist(tenant.tenantId, { persisted: true });
     expect(tenantModelAllowlist(tenant)).toBeNull();
+  });
+
+  it("persists the portal allowlist sealed across process restarts (F8d-2)", () => {
+    const persistedTenant: TenantContext = { ...tenant, tenantId: "restart-tenant" };
+    clearTenantModelAllowlist(persistedTenant.tenantId, { persisted: true });
+    recordTenantModelAllowlist(persistedTenant.tenantId, ["alpha-only"]);
+    // Dropping only the in-memory map simulates a process restart.
+    clearTenantModelAllowlist(persistedTenant.tenantId);
+    expect(tenantModelAllowlist(persistedTenant)).toEqual(["alpha-only"]);
+    expect(allowanceFor(persistedTenant).allows(model("alpha-only"), null)).toBe(true);
+    expect(allowanceFor(persistedTenant).allows(model("forbidden-model"), null)).toBe(false);
   });
 
   it("is the portal's record once a token carried it, and a missing field never clears it", () => {

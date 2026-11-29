@@ -82,6 +82,7 @@ import type { PortalClient } from "./auth/portal-client";
 import { endPortalSessionsBestEffort, type PortalSignOutReport } from "./auth/portal-sign-out";
 import { log } from "./log";
 import { clearGateState } from "./gateway-gate";
+import { clearTenantModelAllowlist } from "./model-allowlist-store";
 import { clearGatewayKeyEverywhere } from "./settings-store";
 import { clearThisKeyCache } from "./account-usage";
 import { resetEmbedCircuit } from "./knowledge-embed";
@@ -385,6 +386,7 @@ export async function resetTenant(
     // exactly the state a tenant who signed out of the gateway is.
     clearGatewayKeyEverywhere(tenant);
     clearGateState(tenant);
+    clearTenantModelAllowlist(tenant.tenantId, { persisted: true });
     clearThisKeyCache();
     resetEmbedCircuit();
     resetModelReliabilityState();

@@ -252,6 +252,75 @@ describe("Key 108: POST /api/v1/team/release enforces requireOwned", () => {
   });
 });
 
+describe("shared desk mode changes through the team routes", () => {
+  it("refuses a member hiring or releasing a mode with 403 and leaves productModes unchanged", async () => {
+    process.env.AGENTFORGE_SERVER = "1";
+    const { db, listLocalWorkspaces } = await import("@agentforge/db");
+    const owner = personTenant("owner");
+    const modesBefore = (await listLocalWorkspaces(db, owner.organizationId)).find((row) => row.id === owner.workspaceId)
+      ?.productModes;
+
+    const hire = await callAs("member", "POST", "/api/v1/team/hire", { modes: ["finance"] });
+    expect(hire.status).toBe(403);
+    expect(hire.body).toMatchObject({
+      error: { code: "forbidden", message: "Only an owner or an admin can change this." },
+    });
+
+    const release = await callAs("member", "POST", "/api/v1/team/release", { mode: "finance" });
+    expect(release.status).toBe(403);
+    expect(release.body).toMatchObject({
+      error: { code: "forbidden", message: "Only an owner or an admin can change this." },
+    });
+
+    const modesAfter = (await listLocalWorkspaces(db, owner.organizationId)).find((row) => row.id === owner.workspaceId)
+      ?.productModes;
+    expect(modesAfter).toEqual(modesBefore);
+  });
+
+  it("lets a builder hire bots when modes is an empty no-op array", async () => {
+    process.env.AGENTFORGE_SERVER = "1";
+
+    const hire = await callAs("builderA", "POST", "/api/v1/team/hire", {
+      modes: [],
+      bots: [{ name: "Ops Helper", role: "Ops", prompt: "Help" }],
+    });
+
+    expect(hire.status).toBe(200);
+    expect((hire.body.bots as Array<{ slug: string }>).some((bot) => bot.slug === "tb-ops-helper")).toBe(true);
+  });
+
+  it("refuses a member's mixed mode-and-bot hire before either write", async () => {
+    process.env.AGENTFORGE_SERVER = "1";
+    const { db, listLocalWorkspaces } = await import("@agentforge/db");
+    const { listTeamBots } = await import("./team-bots");
+    const owner = personTenant("owner");
+    const readModes = async () =>
+      (await listLocalWorkspaces(db, owner.organizationId)).find((row) => row.id === owner.workspaceId)?.productModes;
+
+    // The pin is specifically about adding finance, so make sure this shared desk does not already have it.
+    if ((await readModes())?.includes("finance")) {
+      const cleanup = await callAs("owner", "POST", "/api/v1/team/release", { mode: "finance" });
+      expect(cleanup.status).toBe(200);
+    }
+    const modesBefore = await readModes();
+    const botsBefore = (await listTeamBots(owner)).map((bot) => bot.slug);
+
+    const hire = await callAs("member", "POST", "/api/v1/team/hire", {
+      modes: ["finance"],
+      bots: [{ name: "Blocked Bot", role: "Ops", prompt: "Help" }],
+    });
+
+    expect(hire.status).toBe(403);
+    expect(hire.body).toMatchObject({
+      error: { code: "forbidden", message: "Only an owner or an admin can change this." },
+    });
+    expect(await readModes()).toEqual(modesBefore);
+    const botsAfter = (await listTeamBots(owner)).map((bot) => bot.slug);
+    expect(botsAfter).toEqual(botsBefore);
+    expect(botsAfter).not.toContain("tb-blocked-bot");
+  });
+});
+
 describe("Key 112: POST /api/v1/team/propose enforces gateway gate and records usage", () => {
   async function seedVerifiedKey(tenant: TenantContext, key: string): Promise<void> {
     const { saveSettings } = await import("./settings-store");

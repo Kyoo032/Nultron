@@ -51,6 +51,7 @@ export const TENANT_STATE_FILENAMES: Record<TenantStateKey, string> = {
   // Never used for a desk's model cache: that is the machine file `model-cache.ts` owns, which
   // `local-tenant`'s root happens to share. Listed so the map is total, and so "Start over" names it.
   model_cache: "models-cache.json",
+  model_allowlist: "model-allowlist.enc",
 };
 
 /**

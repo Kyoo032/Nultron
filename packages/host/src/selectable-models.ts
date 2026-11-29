@@ -45,6 +45,7 @@ import {
   type ModelCacheScope,
 } from "./model-cache";
 import { log } from "./log";
+import { tenantAllowedModelIds } from "./model-allowlist-store";
 import { dropRefusedModels, forgetLessons, resetAvailabilityMemo, withKeyId } from "./model-availability";
 import { loadSettings } from "./settings-store";
 import { loadModelsDevRegistry, modelsDevCacheStamp, refreshModelsDevRegistry } from "./models-dev-cache";
@@ -153,20 +154,35 @@ function routeForScope(models: ChatModel[], scope?: ModelCacheScope): RoutedMode
   return routed;
 }
 
+function filterAllowedModels<T extends { id: string }>(
+  models: T[],
+  scope?: ModelCacheScope,
+  allowedIds?: ReadonlySet<string> | null,
+): T[] {
+  if (allowedIds === undefined && !scope) {
+    return models;
+  }
+  const allowed = allowedIds !== undefined ? allowedIds : tenantAllowedModelIds(scope);
+  if (!allowed) {
+    return models;
+  }
+  return models.filter((model) => allowed.has(model.id.trim().toLowerCase()));
+}
+
 export function listRoutedModels(models?: ChatModel[], scope?: ModelCacheScope): RoutedModels<ChatModel> {
   return routeForScope(models ?? listCatalogModels(scope), scope);
 }
 
 export function listSelectableModels(scope?: ModelCacheScope): SelectableModel[] {
-  return applyCuration(listRoutedModels(undefined, scope).chat);
+  return filterAllowedModels(applyCuration(listRoutedModels(undefined, scope).chat), scope);
 }
 
 export function listImageModels(scope?: ModelCacheScope): ChatModel[] {
-  return listRoutedModels(undefined, scope).image;
+  return filterAllowedModels(listRoutedModels(undefined, scope).image, scope);
 }
 
 export function listVideoModels(scope?: ModelCacheScope): ChatModel[] {
-  return listRoutedModels(undefined, scope).video;
+  return filterAllowedModels(listRoutedModels(undefined, scope).video, scope);
 }
 
 /** Models the last refresh actually returned. No static catalog fill-in. */
@@ -185,9 +201,12 @@ export function listProbedModels(cache?: ModelCache, scope?: ModelCacheScope): C
 
 export function listProbedVideoModels(cache?: ModelCache, scope?: ModelCacheScope): ChatModel[] {
   const hints = (cache ?? loadModelCache(scope)).endpointHints;
-  return dropRefusedModels(
-    listProbedModels(cache, scope).filter(
-      (model) => mediaKind(model.id) === "video" || kindFromEndpointTypesOf(model.id, hints) === "video",
+  return filterAllowedModels(
+    dropRefusedModels(
+      listProbedModels(cache, scope).filter(
+        (model) => mediaKind(model.id) === "video" || kindFromEndpointTypesOf(model.id, hints) === "video",
+      ),
+      scope,
     ),
     scope,
   );
@@ -207,7 +226,7 @@ export function toolMediaModels(scope?: ModelCacheScope): MediaModelCatalog {
  * for a studio: a song request sent to a transcriber bills the desk and returns nothing.
  */
 export function listAudioModels(scope?: ModelCacheScope): ChatModel[] {
-  return listRoutedModels(undefined, scope).audio;
+  return filterAllowedModels(listRoutedModels(undefined, scope).audio, scope);
 }
 
 /** A picker row for an id the live catalog does not carry. Minimal on purpose: no price, no hints. */
@@ -245,8 +264,11 @@ export function withRelayMusicModels(
 }
 
 export function listMusicModels(scope?: ModelCacheScope): ChatModel[] {
-  return dropRefusedModels(
-    withRelayMusicModels(listAudioModels(scope).filter((model) => isMusicModelId(model.id))),
+  return filterAllowedModels(
+    dropRefusedModels(
+      withRelayMusicModels(listAudioModels(scope).filter((model) => isMusicModelId(model.id))),
+      scope,
+    ),
     scope,
   );
 }
@@ -257,7 +279,10 @@ export function listMusicModels(scope?: ModelCacheScope): ChatModel[] {
  */
 export function listSpeechModels(scope?: ModelCacheScope): ChatModel[] {
   const tts = listAudioModels(scope).filter((model) => isSpeechModelId(model.id));
-  const omni = listRoutedModels(undefined, scope).chat.filter((model) => isOmniSpeechModelId(model.id));
+  const omni = filterAllowedModels(
+    listRoutedModels(undefined, scope).chat.filter((model) => isOmniSpeechModelId(model.id)),
+    scope,
+  );
   return [...tts, ...omni];
 }
 
@@ -312,19 +337,25 @@ export type ModeCatalogModes = RoutedModels<SelectableModel> & {
 export function modeCatalogPayload(
   models?: ChatModel[],
   scope?: ModelCacheScope,
+  allowedIds?: ReadonlySet<string> | null,
 ): {
   modes: ModeCatalogModes;
   defaults: ModeModelDefaults;
 } {
-  const all = models ?? listCatalogModels(scope);
+  const allowed = allowedIds !== undefined ? allowedIds : scope ? tenantAllowedModelIds(scope) : null;
+  const all = filterAllowedModels(models ?? listCatalogModels(scope), scope, allowed);
   const routed = routeForScope(all, scope);
   const curated = curateRouted(routed);
   const embedding = listEmbeddingModels(all, scope);
   const chatDefault = defaultSelectableModel(curated.chat, scope);
   // The relay music model is merged here too, so `/api/v1/models` cannot report a music mode whose
   // list is missing the very id `defaults.music` names.
-  const music = applyCuration(
-    dropRefusedModels(withRelayMusicModels(curated.audio.filter((model) => isMusicModelId(model.id))), scope),
+  const music = filterAllowedModels(
+    applyCuration(
+      dropRefusedModels(withRelayMusicModels(curated.audio.filter((model) => isMusicModelId(model.id))), scope),
+    ),
+    scope,
+    allowed,
   );
   return {
     modes: {
@@ -359,13 +390,10 @@ export type ModelCatalogBody = {
  * `modelsForMode` in `@agentforge/core/mode-catalog`, which knows which modes are the chat catalogue.
  */
 export function modelCatalogBody(scope?: ModelCacheScope, allowedIds?: ReadonlySet<string>): ModelCatalogBody {
-  // F8d: a tenant with a non-empty `model_allowlist` only ever sees the ids on it — the picker's
-  // chat list, every mode list and the mode defaults all come from the same filtered catalog.
-  const catalog = allowedIds
-    ? listCatalogModels(scope).filter((model) => allowedIds.has(model.id.trim().toLowerCase()))
-    : listCatalogModels(scope);
+  const allowed = allowedIds !== undefined ? allowedIds : scope ? tenantAllowedModelIds(scope) : null;
+  const catalog = filterAllowedModels(listCatalogModels(scope), scope, allowed);
   const models = applyCuration(routeForScope(catalog, scope).chat);
-  const { modes, defaults } = modeCatalogPayload(catalog, scope);
+  const { modes, defaults } = modeCatalogPayload(catalog, scope, allowed);
   const { chat: _chat, ...ownLists } = modes;
   return { models, defaultModel: defaultSelectableModel(models, scope), modes: ownLists, defaults };
 }
