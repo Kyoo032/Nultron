@@ -7613,7 +7613,7 @@ extract and render; a playlist, a concat script and a metadata file are refused;
   at the probe, so this stays closed unless detection differs between the probe and the run. Do not remove the gate
   as redundant.
 
-### SR-231 {#sr-231}
+### SR-235 {#sr-235}
 
 **Prompt injection defence, layer 2 (F6).** Added 2026-11-26 on `devin/1795703645-injection-layer2`; hardened 2026-11-27 on `fix/pr291-f6-hardening`. Informational (mitigation entry, not a new exposure). Status: recorded — the gates are in the tree on the F6 branch, not yet deployed.
 
