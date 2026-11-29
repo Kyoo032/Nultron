@@ -57,13 +57,20 @@ export const COLUMNS_FOR_TEST = [
   "row_hash",
 ] as const;
 
-/** Canonical digest input: one fixed field order, NUL-joined so field boundaries cannot smudge. */
+/**
+ * Canonical digest input: one fixed field order, NUL-joined so field boundaries cannot smudge.
+ *
+ * `org_id` joins the input only when it is set. A row with no company — every row an earlier 0026
+ * wrote before the column existed (`ensureAuditTables` adds it as NULL without touching the row),
+ * and the system rows no company owns — hashes exactly as before, so retained rows still verify after
+ * the upgrade. Setting or clearing `org_id` on a stored row still changes its input, so either is caught.
+ */
 export function auditRowHash(row: Omit<AuditRow, "row_hash">): string {
   const parts: readonly (string | number | null)[] = [
     row.seq,
     row.id,
     row.tenant_id,
-    row.org_id,
+    ...(row.org_id === null || row.org_id === undefined ? [] : [row.org_id]),
     row.at,
     row.actor_kind,
     row.actor_id,

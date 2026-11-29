@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ensureSchema } from "@agentforge/db/ensure-schema";
-import { appendAuditEvent } from "./store";
+import { AUDIT_GENESIS_HASH, appendAuditEvent, auditRowHash } from "./store";
 import { purgeAuditEvents } from "./purge";
 import { verifyAuditChain } from "./verify";
 
@@ -11,6 +12,93 @@ const EVENT = {
   actorKind: "user" as const,
   outcome: "ok" as const,
 };
+
+describe("audit verify across the org_id upgrade", () => {
+  // The digest an earlier 0026 wrote, before `org_id` existed — computed here independently of `auditRowHash`.
+  const legacyHash = (fields: (string | number | null)[]) =>
+    createHash("sha256")
+      .update(fields.map((part) => (part === null ? "" : String(part))).join("\u0000"))
+      .digest("hex");
+
+  it("still verifies retained pre-upgrade rows, then a company-scoped row appended after them", () => {
+    const db = new Database(":memory:");
+    try {
+      ensureSchema(db);
+      db.exec("DROP TRIGGER audit_events_no_update; DROP TRIGGER audit_events_no_delete; DROP TABLE audit_events");
+      db.exec(
+        `CREATE TABLE audit_events (seq integer PRIMARY KEY AUTOINCREMENT NOT NULL, id text NOT NULL,
+          tenant_id text NOT NULL, at integer NOT NULL, actor_kind text NOT NULL, actor_id text,
+          agent_id text, event text NOT NULL, target_kind text, target_id text, outcome text,
+          duration_ms integer, item_count integer, ref_hash text, channel text, rule text,
+          prev_hash text NOT NULL, row_hash text NOT NULL)`,
+      );
+      let prev = AUDIT_GENESIS_HASH;
+      for (const seq of [1, 2]) {
+        const fields = [
+          seq,
+          `legacy-${seq}`,
+          "t1",
+          1_000 + seq,
+          "user",
+          "u1",
+          null,
+          "tool.call",
+          "tool",
+          "web_search",
+          "ok",
+          5,
+          null,
+          null,
+          null,
+          null,
+          prev,
+        ];
+        const rowHash = legacyHash(fields);
+        db.prepare(
+          `INSERT INTO audit_events (seq, id, tenant_id, at, actor_kind, actor_id, agent_id, event, target_kind,
+            target_id, outcome, duration_ms, item_count, ref_hash, channel, rule, prev_hash, row_hash)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(...fields, rowHash);
+        prev = rowHash;
+      }
+      ensureSchema(db);
+      appendAuditEvent(db, { ...EVENT, orgId: "o1" });
+      expect(verifyAuditChain(db)).toEqual({ ok: true, checked: 3 });
+      expect(verifyAuditChain(db, { tenantId: "t1", orgId: "o1" })).toEqual({ ok: true, checked: 1 });
+      // A company stamped onto a retained row afterwards is still a tamper.
+      db.exec("DROP TRIGGER audit_events_no_update");
+      db.prepare("UPDATE audit_events SET org_id = 'o1' WHERE seq = 1").run();
+      expect(verifyAuditChain(db)).toEqual({ ok: false, firstBadSeq: 1, checked: 1 });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("binds org_id into the hash of a company row", () => {
+    const base = {
+      seq: 1,
+      id: "e",
+      tenant_id: "t1",
+      org_id: "o1",
+      at: 1,
+      actor_kind: "user",
+      actor_id: null,
+      agent_id: null,
+      event: "tool.call",
+      target_kind: null,
+      target_id: null,
+      outcome: "ok",
+      duration_ms: null,
+      item_count: null,
+      ref_hash: null,
+      channel: null,
+      rule: null,
+      prev_hash: AUDIT_GENESIS_HASH,
+    } as const;
+    expect(auditRowHash(base)).not.toBe(auditRowHash({ ...base, org_id: "o2" }));
+    expect(auditRowHash(base)).not.toBe(auditRowHash({ ...base, org_id: null }));
+  });
+});
 
 describe("audit verify (AC-2.4, AC-2.8)", () => {
   let db: Database.Database;
