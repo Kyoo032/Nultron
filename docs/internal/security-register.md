@@ -7286,7 +7286,7 @@ Residual: a bucket writer can still swap an archive for an older valid archive o
 
 Gate: none; the fix ships with the per-desk backup change it protects.
 
-### SR-216 {#sr-216}
+### SR-218 {#sr-218}
 
 **The Activity Log (F2 audit trail) read, verified and exported partner-wide, and its settings digests were keyed by the vault secret itself.** Enterprise. Raised 2026-11-29 by Devin Review on PR #288 (three threads); fixed on `devin/1795694018-audit-log`; in the tree, not deployed. Severity: high (cross-company read inside one partner tenant), medium (verify disclosure), low (offline oracle for a weak desk vault secret).
 
