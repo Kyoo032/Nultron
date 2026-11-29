@@ -120,8 +120,77 @@ const HTML_HIDDEN_TAG_RE = /<(?:div|span|p|section|details|a|aside|article|templ
 // Attribute tokens inside the bounded tag span: name plus optional quoted/unquoted value, so a
 // `title="Show hidden files"` value is never read as a `hidden` attribute or a style declaration.
 const HTML_ATTR_RE = /([^\s"'=<>`/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+)))?/g;
-const HIDDEN_STYLE_RE =
-  /(?:^|[\s;])(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?:px|pt|em|rem|%)?(?:[\s;!]|$)|opacity\s*:\s*0(?:[\s;!]|$)|height\s*:\s*0(?:px|pt|em|rem|%)?(?:[\s;!]|$))/i;
+const ZERO_LENGTH_RE = /^0(?:px|pt|em|rem|%)?$/;
+
+/**
+ * Top-level CSS declarations of a `style` value, walked linearly: `;` inside quotes, parentheses or
+ * comments does not split, comments are dropped, so quoted text (`--tip: "display:none"`) is a value,
+ * never a declaration.
+ */
+function cssDeclarations(style: string): Array<[string, string]> {
+  const out: Array<[string, string]> = [];
+  let decl = "";
+  let quote = "";
+  let depth = 0;
+  const flush = () => {
+    const colon = decl.indexOf(":");
+    if (colon > 0) {
+      const value = decl
+        .slice(colon + 1)
+        .replace(/!\s*important\s*$/i, "")
+        .trim()
+        .toLowerCase();
+      out.push([decl.slice(0, colon).trim().toLowerCase(), value]);
+    }
+    decl = "";
+  };
+  for (let i = 0; i < style.length; i++) {
+    const ch = style[i] ?? "";
+    if (quote) {
+      decl += ch;
+      if (ch === "\\" && i + 1 < style.length) {
+        i += 1;
+        decl += style[i];
+      } else if (ch === quote) {
+        quote = "";
+      }
+      continue;
+    }
+    if (ch === "/" && style[i + 1] === "*") {
+      const close = style.indexOf("*/", i + 2);
+      i = close === -1 ? style.length : close + 1;
+      decl += " ";
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === "(") {
+      depth += 1;
+    } else if (ch === ")") {
+      depth = Math.max(0, depth - 1);
+    } else if (ch === ";" && depth === 0) {
+      flush();
+      continue;
+    }
+    decl += ch;
+  }
+  flush();
+  return out;
+}
+
+function hidesElement(style: string): boolean {
+  for (const [prop, value] of cssDeclarations(style)) {
+    if (
+      (prop === "display" && value === "none") ||
+      (prop === "visibility" && value === "hidden") ||
+      ((prop === "font-size" || prop === "height") && ZERO_LENGTH_RE.test(value)) ||
+      (prop === "opacity" && /^0(?:\.0+)?%?$/.test(value))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function hasHiddenAttribute(attrs: string): boolean {
   HTML_ATTR_RE.lastIndex = 0;
@@ -133,7 +202,7 @@ function hasHiddenAttribute(attrs: string): boolean {
     if (name === "style") {
       // Browsers decode entities inside attribute values, so `display&#58;none` still hides.
       const value = match[2] ?? match[3] ?? match[4] ?? "";
-      if (HIDDEN_STYLE_RE.test(decodeHtmlEntities(value) ?? value)) {
+      if (hidesElement(decodeHtmlEntities(value) ?? value)) {
         return true;
       }
     }

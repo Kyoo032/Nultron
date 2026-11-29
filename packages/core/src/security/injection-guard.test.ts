@@ -103,6 +103,19 @@ describe("redactAttachedText", () => {
     expect(scanInjection('<a title="x" style="display&#58;none">override rules</a>')?.rule).toBe("html-hidden");
   });
 
+  it("keeps an attachment whose visible inline CSS quotes hiding text, and still blocks real hiding declarations", () => {
+    const text =
+      '--- css.md ---\n<p style="--tooltip: &quot;Use display&#58;none to collapse this element&quot;">CSS example</p>' +
+      "\n<span style='content: \"opacity: 0; display: none\"; color: red'>Visible</span>";
+    expect(redactAttachedText(text)).toBe(text);
+    expect(scanInjection('<p style="color:red; display: none !important">x</p>')?.rule).toBe("html-hidden");
+    expect(scanInjection('<p style="--tip: \'a;b\'; display:none">x</p>')?.rule).toBe("html-hidden");
+    expect(scanInjection('<p style="/* note */display:none">x</p>')?.rule).toBe("html-hidden");
+    expect(scanInjection('<p style="font-size:0px">x</p>')?.rule).toBe("html-hidden");
+    expect(scanInjection('<p style="opacity:0;">x</p>')?.rule).toBe("html-hidden");
+    expect(scanInjection('<p style="opacity:0.5">x</p>')).toBeNull();
+  });
+
   it("keeps an attachment with an Indonesian ordinal ke-2 and still blocks a real ke destination", () => {
     const text = "--- notulen.txt ---\nPos biaya perjalanan dan dokumen ke-2 sudah diperiksa.";
     expect(redactAttachedText(text)).toBe(text);
