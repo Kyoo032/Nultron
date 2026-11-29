@@ -25,7 +25,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ApiError } from "@agentforge/core";
 import { trackChild } from "../child-processes";
-import { componentsRootDir } from "../components/paths";
+import { componentsRootDir, downloadedComponentsAllowed } from "../components/paths";
 import { FileExtractError, type FileExtractErrorCode } from "./errors";
 import type { ExtractedFile } from "./index";
 
@@ -122,16 +122,29 @@ export function parseChildExecArgv(root: string, maxOldSpaceMb: number, componen
 }
 
 /**
+ * The components root the child may load a downloaded converter from, or `undefined` when the host
+ * itself may not (`downloadedComponentsAllowed`: a hosted server without an operator-managed root).
+ * Decided HERE, against the host's own locators, because the child cannot repeat the check: handed
+ * an explicit `AGENTFORGE_COMPONENTS_DIR` without `AGENTFORGE_SETTINGS_PATH`, it would compare that
+ * path against a different data dir and accept a folder on the tenant volume as managed.
+ */
+export function parseChildComponentsDir(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return downloadedComponentsAllowed(env) ? componentsRootDir(env) : undefined;
+}
+
+/**
  * Never the parent's env. The loader override is set explicitly, the components root is resolved
  * HERE and passed as the answer — the child would resolve `localDataDir()` again from its own cwd
  * (the repository root) and without `AGENTFORGE_SETTINGS_PATH`, naming a different directory than
  * the one the fs grant (and the installed converter) lives in — and only the other two locators the
- * child needs pass through. Never a secret or a tenant key.
+ * child needs pass through. Never a secret or a tenant key. When the host may not load downloaded
+ * components the variable is left unset, so the child (in server mode too) refuses them as well.
  */
 export function parseChildEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const componentsDir = parseChildComponentsDir(env);
   const out: Record<string, string> = {
     TSX_DISABLE_CACHE: "1",
-    AGENTFORGE_COMPONENTS_DIR: componentsRootDir(env),
+    ...(componentsDir ? { AGENTFORGE_COMPONENTS_DIR: componentsDir } : {}),
     ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
   };
   for (const key of ["AGENTFORGE_DATA_DIR", "AGENTFORGE_SERVER"] as const) {
@@ -158,7 +171,7 @@ export function spawnParseChild(root: string = repoRoot() ?? ""): ChildProcess {
   }
   const options: ForkOptions & { windowsHide: boolean } = {
     execPath: process.execPath,
-    execArgv: parseChildExecArgv(root, parseChildMaxMb(), componentsRootDir()),
+    execArgv: parseChildExecArgv(root, parseChildMaxMb(), parseChildComponentsDir()),
     env: parseChildEnv(),
     serialization: "advanced",
     stdio: ["ignore", "pipe", "pipe", "ipc"],

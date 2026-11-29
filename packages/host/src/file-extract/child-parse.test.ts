@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import {
   ParseChild,
   ParseChildUnavailableError,
+  parseChildComponentsDir,
   parseChildEnv,
   parseChildExecArgv,
   parseFileInChild,
@@ -61,6 +62,22 @@ describe("parse child flags", () => {
     // the one the fs grant — and the installed converter — lives in.
     const env = parseChildEnv({ AGENTFORGE_SETTINGS_PATH: "/desk-a/settings.enc" });
     expect(env.AGENTFORGE_COMPONENTS_DIR).toBe("/desk-a/components");
+  });
+
+  it("never hands a hosted child a components root on the tenant volume", () => {
+    // Hosted, no operator-managed root: the host refuses downloaded components, so the child must
+    // not receive the default `<data>/components` as an explicit override it would then trust.
+    const hosted = { AGENTFORGE_SERVER: "1", AGENTFORGE_SETTINGS_PATH: "/data/settings.enc" };
+    expect(parseChildComponentsDir(hosted)).toBeUndefined();
+    expect(parseChildEnv(hosted).AGENTFORGE_COMPONENTS_DIR).toBeUndefined();
+    const inside = { ...hosted, AGENTFORGE_COMPONENTS_DIR: "/data/components" };
+    expect(parseChildEnv(inside).AGENTFORGE_COMPONENTS_DIR).toBeUndefined();
+    const root = repoRoot() as string;
+    const argv = parseChildExecArgv(root, 384, parseChildComponentsDir(hosted));
+    expect(argv.filter((flag) => flag.startsWith("--allow-fs-read="))).toEqual([`--allow-fs-read=${root}`]);
+    // An operator-managed root outside the volume still passes through.
+    const managed = { ...hosted, AGENTFORGE_COMPONENTS_DIR: "/opt/components" };
+    expect(parseChildEnv(managed).AGENTFORGE_COMPONENTS_DIR).toBe("/opt/components");
   });
 });
 
