@@ -12,7 +12,7 @@
  */
 import type { PortalRuntime } from "../flows/context";
 import { type AuthorizeParams, checkClient, readAuthorizeParams } from "../flows/authorize";
-import { mustChangePasswordFirst, webSessionCookieFor } from "../flows/web-session";
+import { mustChangePasswordFirst, ssoStandsInForChange, webSessionCookieFor } from "../flows/web-session";
 import { hashEquals, normaliseUserCode, sha256 } from "../crypto";
 import { createDiscovery, type OidcDiscovery } from "../oidc/discovery";
 import { createJwks } from "../oidc/jwks";
@@ -353,7 +353,7 @@ async function callbackOidc(
       }
       await ops.oidc.bindIdentity({ tenantId, userId: candidate.id, issuer, subject });
     }
-    return { kind: "member" as const, member: candidate, ssoRequired };
+    return { kind: "member" as const, member: candidate };
   });
   if (matched.kind === "none") {
     return failed("oidc.denied");
@@ -374,10 +374,6 @@ async function callbackOidc(
     });
   });
 
-  // `orgs.sso_required` leaves a non-owner no password door: a pending forced change can never
-  // be satisfied by them, so the provider's proof stands in for it. Everyone else keeps it.
-  const mustChangeExempt = matched.ssoRequired;
-
   if (sealed.d === "a") {
     const params = readAuthorizeParams({ get: (name) => sealed.p[name] ?? null });
     // Validated again on this hop: a client or redirect_uri withdrawn while the browser was at
@@ -386,9 +382,9 @@ async function callbackOidc(
     if (!client.ok || client.tenantId !== tenantId) {
       return failed("oidc.denied");
     }
-    const response = await completeSignIn(runtime, context, params, tenantId, member.id, {
-      mustChangeExempt,
-    });
+    // A pending forced change is waived only if `sso_required` still holds for this non-owner
+    // in the transaction that issues the code (`ssoStandsInForChange`), not on `matched`.
+    const response = await completeSignIn(runtime, context, params, tenantId, member.id, { viaSso: true });
     return response ?? failed("oidc.denied");
   }
 
@@ -398,7 +394,11 @@ async function callbackOidc(
   const userCode = sealed.p.user_code;
   const landing = `/activate?code=${encodeURIComponent(userCode)}`;
   const cookie = await runtime.store.tx(tenantId, async (ops) => {
-    if (!mustChangeExempt && (await mustChangePasswordFirst(runtime, ops, member.id))) {
+    const current = await ops.users.findById(member.id);
+    if (!current) {
+      return null;
+    }
+    if ((await mustChangePasswordFirst(runtime, ops, current.id)) && !(await ssoStandsInForChange(ops, current))) {
       return null;
     }
     return webSessionCookieFor(runtime, ops, {

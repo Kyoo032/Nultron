@@ -29,7 +29,7 @@ import { redirectErrorReason } from "../flows/reasons";
 import { verifyLoginOtp } from "../otp/verify";
 import { OTP_TTL_MINUTES } from "../otp/send";
 import { normaliseEmail } from "../crypto";
-import { mustChangePasswordFirst, versionIsLive, webSessionCookieFor } from "../flows/web-session";
+import { mustChangePasswordFirst, ssoStandsInForChange, versionIsLive, webSessionCookieFor } from "../flows/web-session";
 import { boundedField, stringField } from "../security/body";
 import { redirectResponse } from "../security/headers";
 import { oidcSsoLinks } from "./oidc";
@@ -362,10 +362,11 @@ export async function completeSignIn(
     readonly resume?: WebSession;
     readonly ifChangeRequired?: () => PortalResponse;
     /**
-     * An OIDC sign-in under `orgs.sso_required` for a non-owner: their password door is off, so
-     * a pending forced change can never be satisfied and the provider's proof stands in for it.
+     * The person was proved by the org's OIDC provider. That alone exempts nothing: the forced
+     * change is waived only when `ssoStandsInForChange` holds on the rows read in the transaction
+     * below, the one that issues the code.
      */
-    readonly mustChangeExempt?: boolean;
+    readonly viaSso?: boolean;
   } = {},
 ): Promise<PortalResponse | null> {
   const clientId = params.clientId as string;
@@ -384,7 +385,10 @@ export async function completeSignIn(
       return { kind: "unknown_user" as const };
     }
     // Neither a cookie nor a password that was right a moment ago is a way past the forced change.
-    if (!options.mustChangeExempt && (await mustChangePasswordFirst(runtime, ops, userId))) {
+    if (
+      (await mustChangePasswordFirst(runtime, ops, userId)) &&
+      !(options.viaSso && (await ssoStandsInForChange(ops, user)))
+    ) {
       return { kind: "change_required" as const };
     }
     const gate = await runBrowserLoginGate(ops, { tenantId, user, installId });

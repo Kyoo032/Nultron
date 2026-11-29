@@ -7,7 +7,7 @@
 import { describe, expect, it, beforeAll, afterAll } from "vitest";
 import { randomToken } from "../crypto";
 import { addUser, type Fixture } from "../testing/fixtures";
-import { REDIRECT, authorizeUrl, browserAt, setupPilot } from "../testing/sign-in-kit";
+import { CLIENT_ID, REDIRECT, authorizeUrl, browserAt, setupPilot } from "../testing/sign-in-kit";
 import { emailStep, otpMails, startPage, verifyStep } from "../testing/sign-in-kit";
 import {
   makePerson,
@@ -17,6 +17,8 @@ import {
 } from "../testing/password-kit";
 import { startTestPortal, type PortalHarness } from "../testing/server";
 import type { IdTokenResult } from "../oidc/verify-id-token";
+import { completeSignIn } from "./authorize";
+import type { RequestContext } from "./support";
 
 const IDP = "https://idp.test";
 /** The Entra tenant GUID the microsoft stub's discovery document resolves its tenant domain to. */
@@ -377,6 +379,42 @@ describe("sso_required under the password sign-in", () => {
       const reply = await postPassword(agent, page, "st-pw", person.username, "Chosen-Password-1");
       expect(reply.status).toBe(403);
       expect(reply.text).toContain("single sign-on");
+    } finally {
+      await pilot.portal.close();
+    }
+  });
+
+  it("waives a pending forced change only while sso_required holds in the code-issuing transaction", async () => {
+    const pilot = await startPasswordPilot();
+    try {
+      // must_change still set, as after an operator's reset-password.
+      const person = await makePerson(pilot, { role: "member" });
+      const { tenant, org } = pilot.fixture;
+      const params = { responseType: "code", clientId: CLIENT_ID, redirectUri: REDIRECT, state: "st-race" };
+      const context = {
+        locale: "en",
+        t: (key: string) => key,
+        ip: "127.0.0.1",
+        ipKey: "127.0.0.1",
+        userAgent: null,
+        cookies: {},
+        webSession: null,
+      } as unknown as RequestContext;
+      const signIn = () =>
+        completeSignIn(pilot.portal.runtime, context, params, tenant.id, person.userId, { viaSso: true });
+
+      // The OIDC match saw sso_required, then the Owner turned it off before the code was issued:
+      // the password door is open again, so the provider's proof no longer stands in for the change.
+      expect(await signIn()).toBeNull();
+
+      await pilot.portal.store.store.tx(tenant.id, (ops) => ops.orgs.setSsoRequired(org.id, true));
+      const waived = await signIn();
+      expect(waived?.status).toBe(302);
+      expect(waived?.headers?.location).toContain(REDIRECT);
+
+      // A promotion to owner between the match and the mint reopens the door the same way.
+      await pilot.portal.store.store.tx(tenant.id, (ops) => ops.users.setRole(person.userId, "owner"));
+      expect(await signIn()).toBeNull();
     } finally {
       await pilot.portal.close();
     }

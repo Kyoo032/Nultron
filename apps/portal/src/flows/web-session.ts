@@ -96,6 +96,22 @@ export async function mustChangePasswordFirst(
 }
 
 /**
+ * `orgs.sso_required` and not an owner: this person has no password door on which a pending
+ * forced change could be satisfied, so the provider's verified sign-in stands in for it.
+ *
+ * Read from the user row and org row of the caller's own transaction -- the one that mints the
+ * code or cookie -- never carried in from an earlier one: an Owner who turns `sso_required` off,
+ * or a promotion to owner, between the OIDC match and the mint reopens the password door, and
+ * the forced change must hold again.
+ */
+export async function ssoStandsInForChange(ops: PortalOps, user: User): Promise<boolean> {
+  if (user.role === "owner") {
+    return false;
+  }
+  return (await ops.orgs.findById(user.orgId))?.ssoRequired === true;
+}
+
+/**
  * The member a cookie speaks for, when the cookie is still good: its version is current (SR-21)
  * AND that member still exists and is `active` (and, in the password mode, is not still owed a new
  * password: `mustChangePasswordFirst`).
@@ -122,16 +138,11 @@ export async function liveWebSessionUser(
       if (user?.status !== "active") {
         return null;
       }
-      if (await mustChangePasswordFirst(runtime, ops, user.id)) {
-        // `orgs.sso_required` gives a non-owner no password door to satisfy a forced change on:
-        // the OIDC callback mints their cookie exempting this read (`mustChangeExempt` in
-        // routes/oidc.ts), and the provider's proof stands in at use too, or the cookie it just
-        // made would be dead on arrival. An owner, or anyone whose org still allows passwords,
-        // is held to the change exactly as before.
-        const org = await ops.orgs.findById(user.orgId);
-        if (!(org?.ssoRequired === true && user.role !== "owner")) {
-          return null;
-        }
+      // The OIDC callback mints a cookie past a pending forced change only under
+      // `ssoStandsInForChange`; the same read stands in at use, or that cookie would be dead on
+      // arrival. An owner, or anyone whose org still allows passwords, is held to the change.
+      if ((await mustChangePasswordFirst(runtime, ops, user.id)) && !(await ssoStandsInForChange(ops, user))) {
+        return null;
       }
       return user;
     });
