@@ -111,6 +111,68 @@ describe("the role × action matrix", () => {
     } as unknown as HostRequest;
   }
 
+  type SpecPinnedCase = {
+    role: MembershipRole;
+    method: string;
+    path: string;
+    body?: unknown;
+    denied: boolean;
+    message: string;
+  };
+
+  /**
+   * The request shape `handleNodeRequest` produces. In particular, a browser-sent
+   * `agentforge_workspace` cookie has already become `workspaceId` by the time `dispatch` runs;
+   * setting both here drives the same path rather than testing the adapter's cookie parser.
+   */
+  function specRequestFor(entry: SpecPinnedCase, forgedWorkspace = false): HostRequest {
+    const request = requestFor({ method: entry.method, path: entry.path }, entry.role);
+    if (entry.body !== undefined) {
+      request.body = entry.body;
+    }
+    if (forgedWorkspace) {
+      request.workspaceId = "nonexistent";
+      request.headers.cookie = `${request.headers.cookie ?? ""}; agentforge_workspace=nonexistent`;
+    }
+    return request;
+  }
+
+  function errorEnvelope(result: HostResult): { code?: string; message?: string } | null {
+    if (result.type !== "json") {
+      return null;
+    }
+    const body = (result.body ?? {}) as { error?: { code?: string; message?: string } };
+    return body.error ?? null;
+  }
+
+  async function expectSpecPinnedDenial(entry: SpecPinnedCase, forgedWorkspace = false): Promise<void> {
+    const result = await dispatch(specRequestFor(entry, forgedWorkspace), { serverMode: true, sessionStore: store });
+    const error = errorEnvelope(result);
+    const denied = result.status === 403 && error?.code === "forbidden";
+    const label = `${entry.role} ${entry.method} ${entry.path}${forgedWorkspace ? " with forged workspace" : ""}`;
+    const detail = `${label}: status ${result.status}, error ${JSON.stringify(error)}`;
+    expect(denied, detail).toBe(entry.denied);
+    if (entry.denied) {
+      expect(result.status, label).toBe(403);
+      expect(error?.message, label).toBe(entry.message);
+    }
+  }
+
+  /** Handlers read `isServerMode()` from the environment; `dispatch`'s option alone does not reach them. */
+  async function withHostedServerEnv<T>(run: () => Promise<T>): Promise<T> {
+    const previous = process.env.AGENTFORGE_SERVER;
+    process.env.AGENTFORGE_SERVER = "1";
+    try {
+      return await run();
+    } finally {
+      if (previous === undefined) {
+        delete process.env.AGENTFORGE_SERVER;
+      } else {
+        process.env.AGENTFORGE_SERVER = previous;
+      }
+    }
+  }
+
   /** `true` when the answer is the role gate's own 403, not a handler's refusal. */
   function isRoleDenial(result: HostResult, role: MembershipRole, gate: RouteGate): boolean {
     if (result.type !== "json" || result.status !== 403) {
@@ -145,6 +207,73 @@ describe("the role × action matrix", () => {
       }
     }
   }, 120_000);
+
+  it("pins the member denials the spec names, independently of the policy tables", async () => {
+    const administerMessage = "Only an owner or an admin can change this.";
+    const cases: SpecPinnedCase[] = [
+      { role: "member", method: "DELETE", path: "/api/v1/workspaces/:workspaceId", denied: true, message: administerMessage },
+      { role: "member", method: "POST", path: "/api/v1/mcp/connectors/:connectorId", denied: true, message: administerMessage },
+      { role: "member", method: "PUT", path: "/api/v1/knowledge/models", denied: true, message: administerMessage },
+      {
+        role: "member",
+        method: "POST",
+        path: "/api/v1/team/hire",
+        body: { modes: ["finance"] },
+        denied: true,
+        message: administerMessage,
+      },
+      {
+        role: "member",
+        method: "POST",
+        path: "/api/v1/team/release",
+        body: { mode: "finance" },
+        denied: true,
+        message: administerMessage,
+      },
+    ];
+    await withHostedServerEnv(async () => {
+      for (const entry of cases) {
+        await expectSpecPinnedDenial(entry);
+      }
+    });
+  });
+
+  it("pins the auditor denials the spec names, with and without a forged workspace cookie", async () => {
+    const cases: SpecPinnedCase[] = [
+      {
+        role: "auditor",
+        method: "POST",
+        path: "/api/v1/finance/import",
+        denied: true,
+        message: "An auditor cannot run agents.",
+      },
+      {
+        role: "auditor",
+        method: "POST",
+        path: "/api/v1/market/board",
+        denied: true,
+        message: "An auditor cannot run agents.",
+      },
+      {
+        role: "auditor",
+        method: "GET",
+        path: "/api/v1/edit/doctor",
+        denied: true,
+        message: "An auditor sees the Activity Log and Usage, not content.",
+      },
+      {
+        role: "auditor",
+        method: "GET",
+        path: "/api/v1/videos/examples",
+        denied: true,
+        message: "An auditor sees the Activity Log and Usage, not content.",
+      },
+    ];
+    for (const entry of cases) {
+      await expectSpecPinnedDenial(entry);
+      await expectSpecPinnedDenial(entry, true);
+    }
+  });
 
   /**
    * A few cells pinned by hand, not derived from `routeGate`/`roleDenied`: the loop above proves

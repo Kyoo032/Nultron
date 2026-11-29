@@ -292,6 +292,7 @@ export const KNOWN_SETTINGS_FIELDS: ReadonlySet<string> = new Set<string>([
   "disabledTools",
   "injectionGuardBypass",
   "editTurnCapUsd",
+  "modelAllowlist",
 ]);
 
 /** The most names one answer carries, and the longest each may be. A body is the caller's own, but a response is not the place to echo an unbounded one. */
@@ -415,6 +416,7 @@ export async function handlePostSettings(request: HostRequest, deps: ServerModeD
       disabledTools: readStringArray(body.disabledTools),
       injectionGuardBypass: serverMode ? undefined : readOptionalBoolean(body.injectionGuardBypass),
       editTurnCapUsd: readOptionalNumber(body.editTurnCapUsd),
+      modelAllowlist: readStringArray(body.modelAllowlist),
     };
     const saved = saveSettings(patch, tenant);
     // SR-163: on the server the key is the company's, so it reaches every desk of the company.
