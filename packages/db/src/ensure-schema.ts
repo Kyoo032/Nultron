@@ -255,6 +255,7 @@ export function ensureSchema(sqlite: Database.Database): void {
   ensureDataSourceTables(sqlite);
   ensureDestinationAllowlistTable(sqlite);
   ensureEmailChannelTables(sqlite);
+  ensureAgentToolAllowlistTable(sqlite);
   assertKernelTables(sqlite);
 }
 
@@ -1221,4 +1222,18 @@ export function assertKernelTables(sqlite: Database.Database): void {
   if (missing.length > 0) {
     throw new Error(`SQLite kernel tables missing: ${missing.join(", ")}`);
   }
+}
+
+/**
+ * F6 per-agent allowlist (drizzle/0031_agent_tool_allowlist.sql), healed for
+ * baseline-stamped databases whose journal claims it is already applied.
+ */
+function ensureAgentToolAllowlistTable(sqlite: Database.Database): void {
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS agent_tool_allowlist (
+      agent_id text NOT NULL,
+      tool_key text NOT NULL,
+      PRIMARY KEY (agent_id, tool_key)
+    )
+  `);
 }

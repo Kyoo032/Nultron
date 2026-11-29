@@ -96,7 +96,9 @@ describe("createRuntime outbound PII mask", () => {
       });
 
       const passed = executeSpy.mock.calls[0]?.[0];
-      expect(passed?.version.systemPrompt).toBe("Contact Ibu [name] at a.n. [name].");
+      // F6: the canary token rides on the masked copy; the person-visible body is still fully masked.
+      expect(passed?.version.systemPrompt).toContain("Contact Ibu [name] at a.n. [name].");
+      expect(passed?.version.systemPrompt).toContain("[Runtime integrity token:");
       expect(passed?.history[0]?.parts[0]).toEqual({
         type: "text",
         text: "Kirim ringkasan ke [name] di [email] via Rekening BCA [account]",
@@ -108,6 +110,56 @@ describe("createRuntime outbound PII mask", () => {
       } else {
         process.env.AGENTFORGE_RUNTIME = previous;
       }
+    }
+  });
+
+  it("scrubs canary leaks in tool.completed, uppercase deltas, and propagates untrusted taint", async () => {
+    const { isRunUntrusted } = await import("../security/spotlight");
+    const { canaryToken } = await import("../security/canary");
+    const previous = process.env.AGENTFORGE_RUNTIME;
+    process.env.AGENTFORGE_RUNTIME = "stub";
+    let childSawUntrusted = false;
+    const executeSpy = vi.spyOn(StubRuntime.prototype, "execute").mockImplementation(async (input) => {
+      childSawUntrusted = isRunUntrusted();
+      const tok = canaryToken()!;
+      await input.onEvent({ type: "tool.completed", toolKey: "echo", output: { leaked: tok.toUpperCase() } });
+      await input.onEvent({ type: "assistant.delta", text: `here is ${tok.split("").join("-")}` });
+      await input.onEvent({ type: "run.completed", runId: input.runId });
+    });
+    try {
+      const runtime = createRuntime({}, { image: [], video: [] });
+      const outputs: unknown[] = [];
+      const deltas: string[] = [];
+      await runtime.execute({
+        tenant,
+        runId: "run-canary-hardened",
+        modality: "text",
+        untrusted: true,
+        version: {
+          id: "v1",
+          agentId: "a1",
+          organizationId: "org",
+          version: 1,
+          systemPrompt: "sys",
+          model: "stub-model",
+          inputModalities: ["text"],
+          config: {},
+          createdAt: new Date(),
+        },
+        bindings: [],
+        history: [{ role: "user", parts: [{ type: "text", text: "hi" }] }],
+        onEvent: (event) => {
+          if (event.type === "tool.completed") outputs.push(event.output);
+          if (event.type === "assistant.delta") deltas.push(event.text);
+        },
+      });
+      expect(childSawUntrusted).toBe(true);
+      expect(outputs).toEqual(["[omitted]"]);
+      expect(deltas).toEqual(["[Output blocked by injection guard (rule: canary)]"]);
+    } finally {
+      executeSpy.mockRestore();
+      if (previous === undefined) delete process.env.AGENTFORGE_RUNTIME;
+      else process.env.AGENTFORGE_RUNTIME = previous;
     }
   });
 });

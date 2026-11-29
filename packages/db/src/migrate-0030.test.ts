@@ -98,7 +98,8 @@ describe("0030_email_channel", () => {
         "CREATE TABLE IF NOT EXISTS `__drizzle_migrations` (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric)",
       );
       const stamp = sqlite.prepare("INSERT INTO `__drizzle_migrations` (hash, created_at) VALUES (?, ?)");
-      const before = journal.entries.slice(0, -1);
+      const index = journal.entries.findIndex((row) => row.tag === "0030_email_channel");
+      const before = journal.entries.slice(0, index);
       for (const entry of before) {
         const file = readFileSync(join(migrationsFolder(), `${entry.tag}.sql`), "utf8");
         for (const statement of file.split("--> statement-breakpoint")) {
@@ -109,7 +110,7 @@ describe("0030_email_channel", () => {
         }
         stamp.run(`replayed-${entry.tag}`, entry.when);
       }
-      stamp.run("stamped-0030", journal.entries[journal.entries.length - 1].when);
+      stamp.run("stamped-0030", journal.entries[index].when);
       sqlite.pragma("foreign_keys = ON");
       ensureSchema(sqlite);
       expect(
