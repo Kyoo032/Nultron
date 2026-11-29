@@ -7272,7 +7272,7 @@ Gate: none for week one (voice is Rizky's only); before customer voice or any al
 - **Residual.** The gate resolves the tenant through `getTenant` per request; a session whose membership cannot resolve skips the check and the handler answers with its own tenancy error (the pre-gate behaviour, kept so unprovisioned test identities behave as before).
 
 
-### SR-215 {#sr-215}
+### SR-232 {#sr-232}
 
 **Desk public API keys (F5a, DFIND-174) — built 2026-11-26, branch `devin/1795703635-f5a-versioned-api`; in the tree, not deployed.** Control entry.
 
