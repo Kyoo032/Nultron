@@ -7613,7 +7613,7 @@ extract and render; a playlist, a concat script and a metadata file are refused;
   at the probe, so this stays closed unless detection differs between the probe and the run. Do not remove the gate
   as redundant.
 
-### SR-215 {#sr-215}
+### SR-222 {#sr-222}
 
 **The read-only SQL guard missed relationless server-side reads.** Raised by Devin Review on the F1
 data-sources PR (2026-11-26). High. **Fixed in this change** (commit 7862d5fe).
@@ -7633,7 +7633,7 @@ FROM/JOIN allowlist.
 
 Gate: closed — the function names are refused before the query reaches Postgres.
 
-### SR-216 {#sr-216}
+### SR-223 {#sr-223}
 
 **Destination allowlist lookups ignored the tenant.** Raised by Devin Review on the F1 data-sources PR
 (2026-11-26). High. **Fixed in this change** (commit c4a00e13).
@@ -7650,7 +7650,7 @@ take the caller's `tenantId` and fail closed without one; the host reader scopes
 
 Gate: closed — a tenant cannot reach another tenant's approved destination.
 
-### SR-217 {#sr-217}
+### SR-224 {#sr-224}
 
 **`secretLast4` returned short secrets whole.** Raised by Devin Review on the F1 data-sources PR
 (2026-11-26). Medium. **Fixed in this change** (commit 7862d5fe).
@@ -7663,7 +7663,7 @@ Fix: secrets of ≤4 characters return a fixed `••••` mask; longer ones 
 
 Gate: closed — no response body can carry a whole stored credential.
 
-### SR-218 {#sr-218}
+### SR-225 {#sr-225}
 
 **Data-source sync skipped the injection scan and PII masking.** Raised by Devin Review on the F1
 data-sources PR (2026-11-26). Medium. **Fixed in this change** (commit 7862d5fe).
@@ -7679,7 +7679,7 @@ matching the manual-upload path.
 
 Gate: closed — synced content gets the same gates as an upload.
 
-### SR-219 {#sr-219}
+### SR-226 {#sr-226}
 
 **Synced objects shared one knowledge origin, so only the last file survived.** Raised by Devin Review on
 the F1 data-sources PR (2026-11-26). Low (correctness; listed here because it was raised as a finding on a
@@ -7691,13 +7691,13 @@ row each write.
 
 Fix: each object gets `id: "<row.id>/<object.key>"`, so files coexist in the knowledge base.
 
-### SR-220 {#sr-220}
+### SR-227 {#sr-227}
 
 **The orphan sweep deleted every synced data-source card.** Found by local QA on the F1 data-sources PR
 (2026-11-26): after a successful sync the knowledge rows were present, and one `GET /api/v1/knowledge`
 later they were all gone. Medium (data loss on a security-adjacent feature). **Fixed in this change.**
 
-Evidence: `syncDataSource` stamps each object `origin: "<source id>/<object key>"` (SR-219), but the
+Evidence: `syncDataSource` stamps each object `origin: "<source id>/<object key>"` (SR-226), but the
 orphan sweep (`packages/host/src/knowledge.ts:756`) matched `origin_id` against bare `data_sources.id`
 values, so a composite origin never matched a live connector and `sweepOrphanSources` — which runs on
 every Knowledge page read — deleted every synced card and its projections.
@@ -7709,7 +7709,7 @@ connector owns").
 
 Gate: closed — synced cards survive Knowledge reads; orphaned ones are still swept.
 
-### SR-221 {#sr-221}
+### SR-228 {#sr-228}
 
 **The sync pipeline trusted the key's extension over the object's bytes, and an empty file counted as
 synced.** Found by Devin Review on the F1 data-sources PR (2026-11-26). Medium (unvetted binary and
@@ -7729,7 +7729,7 @@ instead of a synced file.
 
 Gate: closed — extension decides nothing the bytes contradict; empty objects no longer report `ok`.
 
-### SR-222 {#sr-222}
+### SR-229 {#sr-229}
 
 **The MySQL connector could outlive its deadline, buffer an unbounded result, and round BIGINTs.**
 Found by Devin Review on the F1 data-sources PR (2026-11-26). Medium (resource exhaustion on the
@@ -7747,7 +7747,7 @@ connection rolls its read-only transaction back — instead of awaiting `ROLLBAC
 
 Gate: closed — deadline, buffer and precision all fail closed; `mysql.test.ts` pins the dispatch.
 
-### SR-223 {#sr-223}
+### SR-230 {#sr-230}
 
 **Backtick-quoted tables walked past the data-source table allowlist.** Found by local QA on the F1
 head `b7bb643a`, still open at `ccc232d0` (2026-11-26): the table scan in `runSourceQuery` matched
@@ -7767,9 +7767,9 @@ before the allowlist compare (`packages/host/src/data-sources/sql-query.ts`). Re
 
 Gate: closed when `mysql.test.ts` ("routes mysql through the shared query door…") refuses both
 backticked forms with `table_not_allowed` and passes ``SELECT * FROM `orders``` — superseded and
-widened by SR-232, whose `table allowlist (shared door, SR-223/SR-232)` suite is the live gate.
+widened by SR-231, whose `table allowlist (shared door, SR-230/SR-231)` suite is the live gate.
 
-### SR-232 {#sr-232}
+### SR-231 {#sr-231}
 
 **The SQL data-source guard read table names, literals and LIMIT differently from the server.**
 Found by Devin Review on the F1 data-sources PR #292 (head `29e49ec8`, 2026-11-29) and in the
@@ -7808,7 +7808,7 @@ Postgres `public`). `capMysqlQueryText` skips a `limit` beside a qualification d
 count token by its span, and refuses a LIMIT it cannot cap instead of sending it uncapped.
 
 Gate: closed — `packages/host/src/data-sources/mysql.test.ts` (`table allowlist (shared door,
-SR-223/SR-232)`, `caps the count, never the offset…`, ``reads a qualified `limit` column…``) and
+SR-230/SR-231)`, `caps the count, never the offset…`, ``reads a qualified `limit` column…``) and
 `sql-guard.test.ts` (`tokenizes backticks, refuses backslashes…`) fail on `29e49ec8` and pass
 here. Follow-up (Devin Review, head `6123f9e7`): `checkedSelect` lowercased Postgres allowlist
 entries (`sql-query.ts:164-165`), refusing an allowlisted mixed-case `"OrderItems"`, and

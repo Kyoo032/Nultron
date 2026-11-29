@@ -99,7 +99,7 @@ describe("mysql connector (F1 W1)", () => {
       code: "table_not_allowed",
     });
     // Backtick-quoted identifiers are MySQL's own quoting style: missing them in the table scan
-    // is how a backticked table would have walked past the allowlist entirely (SR-223).
+    // is how a backticked table would have walked past the allowlist entirely (SR-230).
     await expect(runSourceQuery(active, "SELECT * FROM `salaries`")).rejects.toMatchObject({
       code: "table_not_allowed",
     });
@@ -173,7 +173,7 @@ describe("mysql connector (F1 W1)", () => {
   });
 });
 
-describe("table allowlist (shared door, SR-223/SR-232)", () => {
+describe("table allowlist (shared door, SR-230/SR-231)", () => {
   const add = (kind: "mysql" | "postgres", name: string, tableAllowlist: string[]) =>
     insertDataSource({
       tenantId: TENANT,

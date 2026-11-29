@@ -2,7 +2,7 @@
 
 Product: both · Instance: hosted (server mode); the desk API is tenant-scoped
 
-Last verified: 2026-11-29, `devin/1795703673-data-sources` after the SR-232 table-scan and LIMIT fixes, for the whole page (read from `packages/host/src/data-sources/` incl. `mysql.ts` and `sql-query.ts`, `handlers/data-sources.ts`, `security/tcp-pin.ts`, migrations `0027`/`0028`, proven by `data-sources.test.ts`, `mysql.test.ts`, `tcp-pin.test.ts`, `sql-guard.test.ts`, `s3.test.ts`, `migrate-0027.test.ts`, `migrate-0028.test.ts`, `safe-fetch.test.ts`; not driven in a browser).
+Last verified: 2026-11-29, `devin/1795703673-data-sources` after the SR-231 table-scan and LIMIT fixes, for the whole page (read from `packages/host/src/data-sources/` incl. `mysql.ts` and `sql-query.ts`, `handlers/data-sources.ts`, `security/tcp-pin.ts`, migrations `0027`/`0028`, proven by `data-sources.test.ts`, `mysql.test.ts`, `tcp-pin.test.ts`, `sql-guard.test.ts`, `s3.test.ts`, `migrate-0027.test.ts`, `migrate-0028.test.ts`, `safe-fetch.test.ts`; not driven in a browser).
 
 ## Overview
 
@@ -80,7 +80,7 @@ refused before the handler. A strict schema per kind splits config and secret fi
 through `indexKnowledgeSource` with `origin: { kind: "data_source", id: "<source id>/<object key>" }` —
 which is what the Knowledge page's *Synced sources* section (`knowledge-synced-sources`) filters on.
 The composite origin is why the orphan sweep's `data_source` arm matches on the id-plus-`/` prefix
-(`knowledge.ts` `orphansOfKind`; SR-220: bare-id matching swept every synced card on the next
+(`knowledge.ts` `orphansOfKind`; SR-227: bare-id matching swept every synced card on the next
 Knowledge read). Each run is
 a row in `data_source_sync_runs` with file counts and an error code; `last_sync_*` on the source
 carries the last outcome. There is no scheduler — W1 is manual sync only (the daily job is part
@@ -97,7 +97,7 @@ tables as the server resolves them — quoted names decoded and case-kept, bare 
 Postgres only, digit-prefixed MySQL names (`2024_orders`) kept whole, allowlist entries
 compared as exact catalog names (`OrderItems` matches `"OrderItems"`, not a bare `OrderItems`),
 a qualifier only when it is the source's own database/`public` — and any table
-shape the scan cannot read is refused (SR-232). `rowCount` is the rows in the response; on
+shape the scan cannot read is refused (SR-231). `rowCount` is the rows in the response; on
 `truncated` the total is not counted. MySQL's cap rewrites the statement's own LIMIT count
 (`capMysqlQueryText`) and refuses a LIMIT it cannot cap.
 It never returns credentials, and the refusal paths (`off-allowlist`, `sql_read_only`,

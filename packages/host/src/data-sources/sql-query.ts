@@ -170,7 +170,7 @@ function checkedSelect(row: DataSourceRow, sqlText: string, dialect: SqlDialect)
   }
   // A qualified name passes when the whole name is listed, or when its bare table is listed and
   // the qualifier is the source's own namespace (the configured MySQL database, Postgres
-  // `public`) — `otherdb.orders` is a different table from the allowlisted `orders` (SR-232).
+  // `public`) — `otherdb.orders` is a different table from the allowlisted `orders` (SR-231).
   const home = dialect === "mysql" ? mysqlConfig(row).database : "public";
   for (const parts of tableReferences(tokenizeSql(checked, dialect), dialect)) {
     const full = parts.join(".");
