@@ -7769,3 +7769,210 @@ Residuals: (1) `--allow-addons` and `--allow-worker` are structural grants the p
 Review fix 2026-11-29 (Devin Review, PR #289): the host handed the child `componentsRootDir()` as an explicit `AGENTFORGE_COMPONENTS_DIR` even on a hosted server with no operator-managed root. The child does not see `AGENTFORGE_SETTINGS_PATH`, so its `managedComponentsRoot` compared that tenant-volume path (`/data/components`) against a different data dir, judged it managed, and `loadDownloadedAnydoc` would load a converter out of the volume when the bundled one was missing — the H3 load rule bypassed. Severity: medium. Status: fixed. `parseChildComponentsDir` (`packages/host/src/file-extract/child-parse.ts:131-133`) now decides with the host's own locators via `downloadedComponentsAllowed`; when refused, neither the env override nor the extra `--allow-fs-read` grant is passed (`child-parse.ts:145-151`, `:178`), so the server-mode child refuses downloaded components too. `child-parse.test.ts` "never hands a hosted child a components root on the tenant volume" pins it.
 
 Gate: none. Proof against the live compose waits for the hold to lift.
+
+### SR-222 {#sr-222}
+
+**The read-only SQL guard missed relationless server-side reads.** Raised by Devin Review on the F1
+data-sources PR (2026-11-26). High. **Fixed in this change** (commit 7862d5fe).
+
+Evidence before the fix: `packages/host/src/data-sources/sql-guard.ts` enforced single-statement SELECT +
+read-only transaction + a FROM/JOIN table allowlist, but functions like `pg_read_file(...)`,
+`pg_ls_dir(...)`, `dblink(...)`, `pg_logical_slot_get_changes(...)` and `http_get(...)` return rows without
+naming a relation, so a query like `SELECT pg_read_file('/etc/passwd')` passed every check and read outside
+the table allowlist.
+
+Fix: the guard's FORBIDDEN set now names the server-side read functions (`pg_read_file`,
+`pg_read_binary_file`, `pg_ls_dir`, `pg_stat_file`, `pg_ls_*` catalog variants, `pg_export_snapshot`, the
+`dblink_*` family, replication-slot functions, `pg_logical_slot_*_changes`, and the `http*` extension
+functions — `packages/host/src/data-sources/sql-guard.ts:84`). `sql-guard.test.ts:35` adds a refusal case
+for each class. Catalog views were already covered by the
+FROM/JOIN allowlist.
+
+Gate: closed — the function names are refused before the query reaches Postgres.
+
+### SR-223 {#sr-223}
+
+**Destination allowlist lookups ignored the tenant.** Raised by Devin Review on the F1 data-sources PR
+(2026-11-26). High. **Fixed in this change** (commit c4a00e13).
+
+Evidence before the fix: `installDestinationAllowlist` in `packages/host/src/data-sources/allowlist.ts`
+matched `host`+`port` without `tenant_id`, so one tenant's approved destination allowed every tenant's
+connector to reach it.
+
+Fix: `DestinationAllowlist` (`packages/core/src/security/safe-fetch.ts`) and `assertAllowedDestination`
+take the caller's `tenantId` and fail closed without one; the host reader scopes the row lookup by
+`tenant_id`; S3 and Postgres connectors pass their row's tenant
+(`packages/core/src/security/safe-fetch.ts:229`, `packages/host/src/data-sources/allowlist.ts:53`).
+`handlers/data-sources.test.ts` adds a cross-tenant refusal case.
+
+Gate: closed — a tenant cannot reach another tenant's approved destination.
+
+### SR-224 {#sr-224}
+
+**`secretLast4` returned short secrets whole.** Raised by Devin Review on the F1 data-sources PR
+(2026-11-26). Medium. **Fixed in this change** (commit 7862d5fe).
+
+Evidence before the fix: `packages/host/src/data-sources/store.ts` returned `raw.slice(-4)`, which is the
+entire secret when it is four characters or shorter — the list endpoint then exposed it.
+
+Fix: secrets of ≤4 characters return a fixed `••••` mask; longer ones still show their last four
+(`packages/host/src/data-sources/store.ts:80`).
+
+Gate: closed — no response body can carry a whole stored credential.
+
+### SR-225 {#sr-225}
+
+**Data-source sync skipped the injection scan and PII masking.** Raised by Devin Review on the F1
+data-sources PR (2026-11-26). Medium. **Fixed in this change** (commit 7862d5fe).
+
+Evidence before the fix: `syncDataSource` (`packages/host/src/data-sources/sync.ts`) indexed parsed text
+straight into the knowledge base, while manual uploads through `knowledge.ts` run `injectionRule` (prompt
+injection / secret-shaped content) and `maskPii` first — so a hostile or sensitive file pulled from a
+connected source bypassed both gates.
+
+Fix: sync runs `injectionRule(tenant, key, text)` per object (a hit counts the file failed with
+`injection_blocked`) and indexes `maskPii(text)` (`packages/host/src/data-sources/sync.ts:56` and `:66`),
+matching the manual-upload path.
+
+Gate: closed — synced content gets the same gates as an upload.
+
+### SR-226 {#sr-226}
+
+**Synced objects shared one knowledge origin, so only the last file survived.** Raised by Devin Review on
+the F1 data-sources PR (2026-11-26). Low (correctness; listed here because it was raised as a finding on a
+security-adjacent change). **Fixed in this change** (commit 7862d5fe).
+
+Evidence: `syncDataSource` used `origin: { kind: "data_source", id: row.id }` for every object; the
+unique-origin index in `knowledge.ts` folds rows sharing `origin_kind`/`origin_id`, deleting the previous
+row each write.
+
+Fix: each object gets `id: "<row.id>/<object.key>"`, so files coexist in the knowledge base.
+
+### SR-227 {#sr-227}
+
+**The orphan sweep deleted every synced data-source card.** Found by local QA on the F1 data-sources PR
+(2026-11-26): after a successful sync the knowledge rows were present, and one `GET /api/v1/knowledge`
+later they were all gone. Medium (data loss on a security-adjacent feature). **Fixed in this change.**
+
+Evidence: `syncDataSource` stamps each object `origin: "<source id>/<object key>"` (SR-226), but the
+orphan sweep (`packages/host/src/knowledge.ts:756`) matched `origin_id` against bare `data_sources.id`
+values, so a composite origin never matched a live connector and `sweepOrphanSources` — which runs on
+every Knowledge page read — deleted every synced card and its projections.
+
+Fix: the `data_source` arm of `orphansOfKind` owns a row when its origin is the source id or the id plus
+a `/` prefix (`packages/host/src/knowledge.ts:759`); a deleted connector's cards still die in the sweep.
+Regression: `knowledge-cascade.test.ts` ("keeps synced data-source cards whose composite origin a live
+connector owns").
+
+Gate: closed — synced cards survive Knowledge reads; orphaned ones are still swept.
+
+### SR-228 {#sr-228}
+
+**The sync pipeline trusted the key's extension over the object's bytes, and an empty file counted as
+synced.** Found by Devin Review on the F1 data-sources PR (2026-11-26). Medium (unvetted binary and
+false "ok" runs on a security-gated path). **Fixed in this change.**
+
+Evidence: `syncDataSource` reads objects through the upload reader `extractText`
+(`packages/host/src/data-sources/sync.ts:56`), which routed on the filename extension alone: an
+extensionless workbook the converter's `detectFormat` would accept was refused outright, a `.csv` key
+on workbook bytes was decoded as UTF-8 gibberish and indexed, and `indexKnowledgeSource` returns a
+`Failed` source without throwing when the text is empty — so every empty object counted toward `ok`.
+
+Fix: `knowledge-extract.ts` `rawText` now checks the leading-byte container signature (`containerOf`,
+exported from `file-extract/detect.ts`) before honoring a `text` or unmatched kind — bytes with a real
+container signature go to the converter, whose own `detectFormat` refuses a lying extension
+(`format_mismatch`); and `syncDataSource` counts a non-`Indexed` result as a failure (`file_empty`)
+instead of a synced file.
+
+Gate: closed — extension decides nothing the bytes contradict; empty objects no longer report `ok`.
+
+### SR-229 {#sr-229}
+
+**The MySQL connector could outlive its deadline, buffer an unbounded result, and round BIGINTs.**
+Found by Devin Review on the F1 data-sources PR (2026-11-26). Medium (resource exhaustion on the
+agent's own host plus silent data corruption). **Fixed in this change.**
+
+Evidence: `runMysqlSelect` (`packages/host/src/data-sources/mysql.ts`) buffered the whole result and
+sliced to the row cap, mysql2's `timeout` rejects the promise without stopping the server-side
+statement (the `ROLLBACK` awaited behind it), and the driver's default number conversion silently
+rounds a BIGINT outside `Number.MAX_SAFE_INTEGER`.
+
+Fix: the checked SELECT runs inside `SELECT * FROM (…) AS __agentforge_q LIMIT sqlMaxRows + 1`, so the
+server can never return more than one row past the cap; a query error destroys the socket — a dead
+connection rolls its read-only transaction back — instead of awaiting `ROLLBACK` behind the runaway;
+`bigNumberStrings` + `supportBigNumbers` hand oversized integers to the agent as strings.
+
+Gate: closed — deadline, buffer and precision all fail closed; `mysql.test.ts` pins the dispatch.
+
+### SR-230 {#sr-230}
+
+**Backtick-quoted tables walked past the data-source table allowlist.** Found by local QA on the F1
+head `b7bb643a`, still open at `ccc232d0` (2026-11-26): the table scan in `runSourceQuery` matched
+bare and double-quoted identifiers after FROM/JOIN but not MySQL's own backtick quoting, so
+``SELECT * FROM `salaries`` extracted no table reference at all and the allowlist check passed
+vacuously — on a live MySQL the query would have read any table in the database. High
+(confidentiality; W1.2/W1.3 bypass). **Fixed in this change.**
+
+Evidence: the FROM/JOIN scan in `checkedSelect` (`packages/host/src/data-sources/sql-query.ts:36`).
+Postgres was not exploitable (it rejects backticks server-side); the hole opened the moment the
+mysql2 connector landed.
+
+Fix: the scan accepts bare, double-quoted and backtick-quoted identifier parts and strips the quotes
+before the allowlist compare (`packages/host/src/data-sources/sql-query.ts`). Regression:
+`mysql.test.ts` refuses ``SELECT * FROM `salaries``` and ``SELECT * FROM `d`.`salaries``` with
+`table_not_allowed` while ``SELECT * FROM `orders``` passes the table check.
+
+Gate: closed when `mysql.test.ts` ("routes mysql through the shared query door…") refuses both
+backticked forms with `table_not_allowed` and passes ``SELECT * FROM `orders``` — superseded and
+widened by SR-231, whose `table allowlist (shared door, SR-230/SR-231)` suite is the live gate.
+
+### SR-231 {#sr-231}
+
+**The SQL data-source guard read table names, literals and LIMIT differently from the server.**
+Found by Devin Review on the F1 data-sources PR #292 (head `29e49ec8`, 2026-11-29) and in the
+follow-up audit of the same scan. High (confidentiality; W1.2/W1.3 allowlist bypass, plus an
+unbounded host buffer). **Fixed in this change.**
+
+Evidence (all at `29e49ec8`):
+
+- `checkedSelect` (`packages/host/src/data-sources/sql-query.ts:39-41`) stripped every quote from
+  a quoted name before the compare, so `"orders""x"` / `` `orders``x` `` (the server's `orders"x`)
+  matched an allowlisted `orders`; the lowercase compare let `"ORDERS"` (Postgres) and `ORDERS`
+  (case-sensitive MySQL) through as `orders`; and a bare-name match accepted any qualifier
+  (`otherdb.orders`, `secret.orders`).
+- The same FROM/JOIN regex read only the first table of a comma list (`FROM orders, salaries`)
+  and never saw `STRAIGHT_JOIN` (the `\bjoin` boundary fails after `_`).
+- `assertReadOnlySelect` (`sql-guard.ts`) read `'…'` and `"…"` with doubled-quote escapes only;
+  MySQL's default `\'` escape (Postgres `E'\''`, `U&"\…"`) ends a literal elsewhere, so
+  ``x = '\'' UNION SELECT * FROM salaries WHERE 1 = '\''`` hid a live UNION — and any forbidden
+  word — inside what the scan took for a string. MySQL `#` comments did the same. Backticks were
+  not tokenized at all, and a literal ending on an escaped quote (`'a''`) passed as terminated.
+  `TABLE salaries` inside a CTE and Postgres' SQL-string executors (`query_to_xml`, `ts_stat`, …)
+  read relations with no FROM.
+- `capMysqlQueryText` (`mysql.ts:96-103,137`) took `quotas.limit` for the LIMIT clause and then
+  sent the statement uncapped (`runMysqlSelect` buffers the whole result), and in
+  `LIMIT 1000 OFFSET 1000` it rewrote the offset instead of the count.
+
+Fix: one tokenizer (`tokenizeSql`, `sql-guard.ts`) shared by the guard, the table scan and the
+LIMIT rewrite. It decodes quoted identifiers, tokenizes backticks, refuses a backslash inside
+`'…'`/`"…"`, a `#` outside Postgres, and an unterminated escape; `table`/`uescape` and the
+SQL-string executors join the forbidden sets. `tableReferences` (`sql-query.ts`) walks every
+query-level FROM/JOIN/STRAIGHT_JOIN list — name, alias, `,` — and refuses any shape it cannot
+read (parenthesized joins, table functions, index hints). Names compare as the server resolves
+them (Postgres folds bare names, quoted names keep their spelling; MySQL keeps case), and a
+qualified name passes only on a full-name match or the source's own namespace (MySQL database,
+Postgres `public`). `capMysqlQueryText` skips a `limit` beside a qualification dot, rewrites the
+count token by its span, and refuses a LIMIT it cannot cap instead of sending it uncapped.
+
+Gate: closed — `packages/host/src/data-sources/mysql.test.ts` (`table allowlist (shared door,
+SR-230/SR-231)`, `caps the count, never the offset…`, ``reads a qualified `limit` column…``) and
+`sql-guard.test.ts` (`tokenizes backticks, refuses backslashes…`) fail on `29e49ec8` and pass
+here. Follow-up (Devin Review, head `6123f9e7`): `checkedSelect` lowercased Postgres allowlist
+entries (`sql-query.ts:164-165`), refusing an allowlisted mixed-case `"OrderItems"`, and
+`tokenizeSql` split a digit-prefixed MySQL name (`2024_orders`, `sql-guard.ts:286-292`) into a
+number and a word, refusing it — both fail-closed (Low, usability). Fixed: entries compare as exact
+catalog names (`sql-query.ts:164-166`) and MySQL reads a digit-led run as one name unless it is
+all digits, an exponent or a hex/bit literal (`sql-guard.ts:291-301`); gate `keeps mixed-case
+Postgres entries and digit-prefixed MySQL names exact` plus the digit-prefixed cases in `caps the
+count, never the offset…`. Accepted: allowlist compares are exact, so a MySQL server with
+`lower_case_table_names=1` refuses `ORDERS` for an allowlisted `orders` (fails closed).
