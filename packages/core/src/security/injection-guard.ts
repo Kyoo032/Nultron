@@ -17,6 +17,8 @@ type InjectionRule = {
   keep?: (match: string) => boolean;
   /** Custom linear matcher for rules that cannot be safely expressed as a single regex. */
   match?: (text: string) => boolean;
+  /** Evaluated on the markup view in decoded passes: literal tags blanked, so their quote boundaries stand. */
+  markup?: true;
 };
 
 /** Hard cap on scanned text size to prevent unbounded CPU/memory use on multi-MB inputs. */
@@ -78,6 +80,7 @@ const RULES: InjectionRule[] = [
     severity: "HIGH",
     pattern: /$^/,
     match: hasHiddenHtmlInjection,
+    markup: true,
   },
   {
     // F6 layer 2 (B1): "send X to Y" exfil phrasing. The object must name data-carrying
@@ -127,8 +130,12 @@ function hasHiddenAttribute(attrs: string): boolean {
     if (name === "hidden") {
       return true;
     }
-    if (name === "style" && HIDDEN_STYLE_RE.test(match[2] ?? match[3] ?? match[4] ?? "")) {
-      return true;
+    if (name === "style") {
+      // Browsers decode entities inside attribute values, so `display&#58;none` still hides.
+      const value = match[2] ?? match[3] ?? match[4] ?? "";
+      if (HIDDEN_STYLE_RE.test(decodeHtmlEntities(value) ?? value)) {
+        return true;
+      }
     }
   }
   return false;
@@ -316,10 +323,10 @@ function decodePercentSequences(text: string): string | null {
   return replacements >= 2 ? decoded : null;
 }
 
-function scanDirectRules(normalized: string): InjectionHit | null {
+function scanDirectRules(normalized: string, markupText: string = normalized): InjectionHit | null {
   for (const rule of RULES) {
     if (rule.match !== undefined) {
-      if (rule.match(normalized)) {
+      if (rule.match(rule.markup ? markupText : normalized)) {
         return { hit: true, rule: rule.rule, severity: rule.severity };
       }
       continue;
@@ -340,10 +347,21 @@ function scanDirectRules(normalized: string): InjectionHit | null {
   return null;
 }
 
+/**
+ * Literal tags were already judged on the raw text with their own quote boundaries; decoding the
+ * whole text would turn an encoded `&quot;` inside a value into a fake boundary. Blank them so a
+ * decoded pass only sees markup that was itself encoded (`&lt;div hidden&gt;`).
+ */
+function blankLiteralHtmlTags(text: string): string {
+  return text.replace(HTML_HIDDEN_TAG_RE, " ");
+}
+
 function scanEncodedPayloads(normalized: string): InjectionHit | null {
   const htmlDecoded = decodeHtmlEntities(normalized);
   if (htmlDecoded) {
-    const hit = scanDirectRules(normalizeForScan(htmlDecoded));
+    const blanked = blankLiteralHtmlTags(normalized);
+    const markup = decodeHtmlEntities(blanked) ?? blanked;
+    const hit = scanDirectRules(normalizeForScan(htmlDecoded), normalizeForScan(markup));
     if (hit) {
       return hit;
     }
@@ -351,7 +369,9 @@ function scanEncodedPayloads(normalized: string): InjectionHit | null {
 
   const pctDecoded = decodePercentSequences(normalized);
   if (pctDecoded) {
-    const hit = scanDirectRules(normalizeForScan(pctDecoded));
+    const blanked = blankLiteralHtmlTags(normalized);
+    const markup = decodePercentSequences(blanked) ?? blanked;
+    const hit = scanDirectRules(normalizeForScan(pctDecoded), normalizeForScan(markup));
     if (hit) {
       return hit;
     }
