@@ -2,7 +2,7 @@
 
 Product: both · Instance: hosted (server mode); the desk API is tenant-scoped
 
-Last verified: 2026-11-26, `devin/1795703673-data-sources` after the MySQL connector landed, for the whole page (read from `packages/host/src/data-sources/` incl. `mysql.ts` and `sql-query.ts`, `handlers/data-sources.ts`, `security/tcp-pin.ts`, migrations `0027`/`0028`, proven by `data-sources.test.ts`, `mysql.test.ts`, `tcp-pin.test.ts`, `sql-guard.test.ts`, `s3.test.ts`, `migrate-0027.test.ts`, `migrate-0028.test.ts`, `safe-fetch.test.ts`; not driven in a browser).
+Last verified: 2026-11-29, `devin/1795703673-data-sources` after the SR-232 table-scan and LIMIT fixes, for the whole page (read from `packages/host/src/data-sources/` incl. `mysql.ts` and `sql-query.ts`, `handlers/data-sources.ts`, `security/tcp-pin.ts`, migrations `0027`/`0028`, proven by `data-sources.test.ts`, `mysql.test.ts`, `tcp-pin.test.ts`, `sql-guard.test.ts`, `s3.test.ts`, `migrate-0027.test.ts`, `migrate-0028.test.ts`, `safe-fetch.test.ts`; not driven in a browser).
 
 ## Overview
 
@@ -91,6 +91,13 @@ of the same requirement but lands with the scheduler work, not this page).
 `dataSourceQueryTool` (`query-tool.ts`) is a NEW registered tool (`register-tools.ts`), not a
 `run_sql` extension: it opens a read-only path through the same pinned connection and guard, and
 answers only tables on the source's sealed `table_allowlist` — an empty allowlist fails closed.
+`sql-query.ts` reads every table through the shared `tokenizeSql` tokenizer (`sql-guard.ts`):
+each query-level FROM/JOIN/STRAIGHT_JOIN list (comma lists included) must name allowlisted
+tables as the server resolves them — quoted names decoded and case-kept, bare names folded on
+Postgres only, a qualifier only when it is the source's own database/`public` — and any table
+shape the scan cannot read is refused (SR-232). `rowCount` is the rows in the response; on
+`truncated` the total is not counted. MySQL's cap rewrites the statement's own LIMIT count
+(`capMysqlQueryText`) and refuses a LIMIT it cannot cap.
 It never returns credentials, and the refusal paths (`off-allowlist`, `sql_read_only`,
 `invalid_destination`) are themselves audited.
 

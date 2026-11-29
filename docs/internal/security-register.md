@@ -7764,3 +7764,51 @@ Fix: the scan accepts bare, double-quoted and backtick-quoted identifier parts a
 before the allowlist compare (`packages/host/src/data-sources/sql-query.ts`). Regression:
 `mysql.test.ts` refuses ``SELECT * FROM `salaries``` and ``SELECT * FROM `d`.`salaries``` with
 `table_not_allowed` while ``SELECT * FROM `orders``` passes the table check.
+
+Gate: closed when `mysql.test.ts` ("routes mysql through the shared query door…") refuses both
+backticked forms with `table_not_allowed` and passes ``SELECT * FROM `orders``` — superseded and
+widened by SR-232, whose `table allowlist (shared door, SR-223/SR-232)` suite is the live gate.
+
+### SR-232 {#sr-232}
+
+**The SQL data-source guard read table names, literals and LIMIT differently from the server.**
+Found by Devin Review on the F1 data-sources PR #292 (head `29e49ec8`, 2026-11-29) and in the
+follow-up audit of the same scan. High (confidentiality; W1.2/W1.3 allowlist bypass, plus an
+unbounded host buffer). **Fixed in this change.**
+
+Evidence (all at `29e49ec8`):
+
+- `checkedSelect` (`packages/host/src/data-sources/sql-query.ts:39-41`) stripped every quote from
+  a quoted name before the compare, so `"orders""x"` / `` `orders``x` `` (the server's `orders"x`)
+  matched an allowlisted `orders`; the lowercase compare let `"ORDERS"` (Postgres) and `ORDERS`
+  (case-sensitive MySQL) through as `orders`; and a bare-name match accepted any qualifier
+  (`otherdb.orders`, `secret.orders`).
+- The same FROM/JOIN regex read only the first table of a comma list (`FROM orders, salaries`)
+  and never saw `STRAIGHT_JOIN` (the `\bjoin` boundary fails after `_`).
+- `assertReadOnlySelect` (`sql-guard.ts`) read `'…'` and `"…"` with doubled-quote escapes only;
+  MySQL's default `\'` escape (Postgres `E'\''`, `U&"\…"`) ends a literal elsewhere, so
+  ``x = '\'' UNION SELECT * FROM salaries WHERE 1 = '\''`` hid a live UNION — and any forbidden
+  word — inside what the scan took for a string. MySQL `#` comments did the same. Backticks were
+  not tokenized at all, and a literal ending on an escaped quote (`'a''`) passed as terminated.
+  `TABLE salaries` inside a CTE and Postgres' SQL-string executors (`query_to_xml`, `ts_stat`, …)
+  read relations with no FROM.
+- `capMysqlQueryText` (`mysql.ts:96-103,137`) took `quotas.limit` for the LIMIT clause and then
+  sent the statement uncapped (`runMysqlSelect` buffers the whole result), and in
+  `LIMIT 1000 OFFSET 1000` it rewrote the offset instead of the count.
+
+Fix: one tokenizer (`tokenizeSql`, `sql-guard.ts`) shared by the guard, the table scan and the
+LIMIT rewrite. It decodes quoted identifiers, tokenizes backticks, refuses a backslash inside
+`'…'`/`"…"`, a `#` outside Postgres, and an unterminated escape; `table`/`uescape` and the
+SQL-string executors join the forbidden sets. `tableReferences` (`sql-query.ts`) walks every
+query-level FROM/JOIN/STRAIGHT_JOIN list — name, alias, `,` — and refuses any shape it cannot
+read (parenthesized joins, table functions, index hints). Names compare as the server resolves
+them (Postgres folds bare names, quoted names keep their spelling; MySQL keeps case), and a
+qualified name passes only on a full-name match or the source's own namespace (MySQL database,
+Postgres `public`). `capMysqlQueryText` skips a `limit` beside a qualification dot, rewrites the
+count token by its span, and refuses a LIMIT it cannot cap instead of sending it uncapped.
+
+Gate: closed — `packages/host/src/data-sources/mysql.test.ts` (`table allowlist (shared door,
+SR-223/SR-232)`, `caps the count, never the offset…`, ``reads a qualified `limit` column…``) and
+`sql-guard.test.ts` (`tokenizes backticks, refuses backslashes…`) fail on `29e49ec8` and pass
+here. Accepted: allowlist compares are exact, so a MySQL server with
+`lower_case_table_names=1` refuses `ORDERS` for an allowlisted `orders` (fails closed).

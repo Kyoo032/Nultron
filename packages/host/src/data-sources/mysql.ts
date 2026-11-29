@@ -14,6 +14,7 @@ import { ApiError, resolvePinnedDestination } from "@agentforge/core";
 import type { DataSourceRow } from "./store";
 import { openSourceConfig, openSourceSecret } from "./store";
 import type { SourceQueryResult } from "./sql-query";
+import { type SqlToken, tokenizeSql } from "./sql-guard";
 
 export type MysqlConfig = { kind: "mysql"; host: string; port: number; database: string; user: string };
 type MysqlSecret = { secret: string };
@@ -64,46 +65,25 @@ export async function testMysql(row: DataSourceRow): Promise<void> {
   }
 }
 
-/** One top-level `limit` keyword's position in the checked text, or null. */
-function scanTopLevelLimit(sql: string): { index: number; length: number } | null {
+/**
+ * The statement's own top-level LIMIT keyword, or null. A `limit` right after (or before) a
+ * qualification dot is an identifier — MySQL reads `quotas.limit` as a column — not the clause.
+ */
+function topLevelLimit(tokens: SqlToken[]): number | null {
   let depth = 0;
-  let i = 0;
-  const n = sql.length;
-  let found: { index: number; length: number } | null = null;
-  while (i < n) {
-    const c = sql[i]!;
-    if (c === "'" || c === '"' || c === "`") {
-      // Quoted span: the guard's tokenizer already proved these terminate, and a doubled
-      // quote escapes itself inside one.
-      const q = c;
-      i += 1;
-      while (i < n) {
-        if (sql[i] === q && sql[i + 1] === q) {
-          i += 2;
-        } else if (sql[i] === q) {
-          i += 1;
-          break;
-        } else {
-          i += 1;
-        }
-      }
-      continue;
-    }
-    if (c === "(") {
+  let found: number | null = null;
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i]!;
+    if (token.kind === "punct" && token.text === "(") {
       depth += 1;
-    } else if (c === ")") {
+    } else if (token.kind === "punct" && token.text === ")") {
       depth -= 1;
-    } else if (depth === 0 && /[A-Za-z_]/.test(c)) {
-      const start = i;
-      while (i < n && /[A-Za-z0-9_]/.test(sql[i]!)) {
-        i += 1;
+    } else if (depth === 0 && token.kind === "word" && token.text === "limit") {
+      const isDot = (t: SqlToken | undefined) => t?.kind === "punct" && t.text === ".";
+      if (!isDot(tokens[i - 1]) && !isDot(tokens[i + 1])) {
+        found = i;
       }
-      if (sql.slice(start, i).toLowerCase() === "limit") {
-        found = { index: start, length: i - start };
-      }
-      continue;
     }
-    i += 1;
   }
   return found;
 }
@@ -114,28 +94,35 @@ function scanTopLevelLimit(sql: string): { index: number; length: number } | nul
  * not a derived-table wrap: MySQL demands unique column names inside a derived table, and a join
  * of two allowlisted tables legitimately selects two columns both named `id`, so the wrap failed
  * valid queries outright. A query whose own LIMIT already binds tighter keeps it; one that binds
- * looser is tightened to the cap, never widened.
+ * looser is tightened to the cap, never widened. A LIMIT this cannot read is refused — the
+ * statement never leaves without a server-side cap.
  */
 export function capMysqlQueryText(checked: string, maxRows: number): string {
   const cap = maxRows + 1;
-  const limit = scanTopLevelLimit(checked);
-  if (!limit) {
+  const tokens = tokenizeSql(checked, "mysql");
+  const at = topLevelLimit(tokens);
+  if (at === null) {
     return `${checked} LIMIT ${cap}`;
   }
-  const rest = checked.slice(limit.index + limit.length);
-  const match = /^\s*(\d+)(?:\s*,\s*(\d+)|\s+offset\s+(\d+))?/i.exec(rest);
-  if (!match) {
-    // A LIMIT the scanner cannot read is malformed SQL and fails closed on the server.
+  // `LIMIT count`, `LIMIT offset, count` or `LIMIT count OFFSET offset` — only the count caps.
+  const first = tokens[at + 1];
+  const sep = tokens[at + 2];
+  const second = tokens[at + 3];
+  let count: SqlToken | undefined;
+  if (first?.kind === "number" && sep?.kind === "punct" && sep.text === ",") {
+    count = second?.kind === "number" ? second : undefined;
+  } else if (first?.kind === "number" && sep?.kind === "word" && sep.text === "offset") {
+    count = second?.kind === "number" ? first : undefined;
+  } else if (first?.kind === "number") {
+    count = first;
+  }
+  if (count?.kind !== "number") {
+    throw new ApiError("sql_read_only", "LIMIT must be a literal row count", 400);
+  }
+  if (Number(count.text) <= maxRows) {
     return checked;
   }
-  // `LIMIT offset, count` or `LIMIT count` / `LIMIT count OFFSET n` — the count is what caps.
-  const countText = match[2] ?? match[1]!;
-  const count = Number(countText);
-  if (count <= maxRows) {
-    return checked;
-  }
-  const countIndex = limit.index + limit.length + match[0].lastIndexOf(countText);
-  return `${checked.slice(0, countIndex)}${cap}${checked.slice(countIndex + countText.length)}`;
+  return `${checked.slice(0, count.start)}${cap}${checked.slice(count.end)}`;
 }
 
 /**
@@ -165,6 +152,8 @@ export async function runMysqlSelect(
     return {
       columns: (fields as Array<{ name: string }>).map((f) => f.name),
       rows: result.slice(0, limits.sqlMaxRows),
+      // Rows in this response (the `SourceQueryResult` contract both dialects share): the cap
+      // stops the server one row past `sqlMaxRows`, so a truncated total is never known.
       rowCount: Math.min(result.length, limits.sqlMaxRows),
       truncated,
     };

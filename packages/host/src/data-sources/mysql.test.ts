@@ -134,4 +134,107 @@ describe("mysql connector (F1 W1)", () => {
     expect(capMysqlQueryText("SELECT * FROM (SELECT * FROM orders LIMIT 3) t", 500).endsWith("LIMIT 501")).toBe(true);
     expect(capMysqlQueryText("SELECT * FROM orders WHERE name = 'limit 5'", 500).endsWith("LIMIT 501")).toBe(true);
   });
+
+  it("caps the count, never the offset, when both carry the same digits", () => {
+    expect(capMysqlQueryText("SELECT * FROM orders LIMIT 1000 OFFSET 1000", 500)).toBe(
+      "SELECT * FROM orders LIMIT 501 OFFSET 1000",
+    );
+    expect(capMysqlQueryText("SELECT * FROM orders LIMIT 1000, 1000", 500)).toBe(
+      "SELECT * FROM orders LIMIT 1000, 501",
+    );
+    expect(capMysqlQueryText("SELECT * FROM orders LIMIT 10 OFFSET 1000", 500)).toBe(
+      "SELECT * FROM orders LIMIT 10 OFFSET 1000",
+    );
+  });
+
+  it("reads a qualified `limit` column as a column, and refuses a LIMIT it cannot cap", () => {
+    expect(capMysqlQueryText("SELECT quotas.limit FROM quotas", 500)).toBe("SELECT quotas.limit FROM quotas LIMIT 501");
+    expect(capMysqlQueryText("SELECT quotas.limit FROM quotas LIMIT 1000", 500)).toBe(
+      "SELECT quotas.limit FROM quotas LIMIT 501",
+    );
+    expect(capMysqlQueryText("SELECT q.limit FROM quotas q ORDER BY q . limit", 500).endsWith("LIMIT 501")).toBe(true);
+    for (const sql of [
+      "SELECT * FROM orders LIMIT ?",
+      "SELECT * FROM orders LIMIT 5, ?",
+      "SELECT * FROM orders LIMIT",
+    ]) {
+      expect(() => capMysqlQueryText(sql, 500), sql).toThrow(/literal row count/);
+    }
+  });
+});
+
+describe("table allowlist (shared door, SR-223/SR-232)", () => {
+  const add = (kind: "mysql" | "postgres", name: string, tableAllowlist: string[]) =>
+    insertDataSource({
+      tenantId: TENANT,
+      kind,
+      name,
+      config: { host: "db.invalid", port: kind === "mysql" ? 3306 : 5432, database: "d", user: "u" },
+      secret: { password: "p" },
+      secretLast4: null,
+      tableAllowlist,
+      createdBy: null,
+    });
+  const code = async (row: ReturnType<typeof add>, sql: string) =>
+    ((await runSourceQuery(row, sql).catch((e: unknown) => e)) as ApiError).code;
+
+  beforeAll(async () => {
+    await import("@agentforge/db");
+  });
+
+  it("refuses quoted names whose decoded spelling is not an allowlisted table", async () => {
+    const pg = add("postgres", "pg-quoted", ["orders"]);
+    const my = add("mysql", "my-quoted", ["orders"]);
+    // The doubled quote is part of the name the server reads: `orders"x`, not `orders`.
+    expect(await code(pg, 'SELECT * FROM "orders""x"')).toBe("table_not_allowed");
+    expect(await code(my, "SELECT * FROM `orders``x`")).toBe("table_not_allowed");
+    // A quoted name keeps its case on Postgres; MySQL table names are case-sensitive.
+    expect(await code(pg, 'SELECT * FROM "ORDERS"')).toBe("table_not_allowed");
+    expect(await code(my, "SELECT * FROM ORDERS")).toBe("table_not_allowed");
+    // Exact spellings still pass the table check (failing later at the unroutable host).
+    for (const sql of ['SELECT * FROM "orders"', "SELECT * FROM ORDERS o", "SELECT * FROM public.orders"]) {
+      expect(await code(pg, sql), sql).not.toMatch(/table_not_allowed|sql_read_only/);
+    }
+    for (const sql of ["SELECT * FROM `orders`", "SELECT * FROM d.orders", "SELECT 1 FROM dual"]) {
+      expect(await code(my, sql), sql).not.toMatch(/table_not_allowed|sql_read_only/);
+    }
+  });
+
+  it("checks every table in a comma list, STRAIGHT_JOIN, other schemas and odd FROM shapes", async () => {
+    const my = add("mysql", "my-shapes", ["orders"]);
+    const pg = add("postgres", "pg-shapes", ["orders"]);
+    for (const sql of [
+      "SELECT * FROM orders, salaries",
+      "SELECT * FROM orders o, salaries s WHERE o.id = s.id",
+      "SELECT * FROM orders STRAIGHT_JOIN salaries",
+      "SELECT * FROM otherdb.orders",
+      "SELECT * FROM (orders JOIN salaries ON 1 = 1)",
+      "SELECT * FROM orders USE INDEX (pk), salaries",
+      "SELECT * FROM orders WHERE id IN (SELECT id FROM salaries)",
+    ]) {
+      expect(await code(my, sql), sql).toBe("table_not_allowed");
+    }
+    expect(await code(pg, "SELECT * FROM secret.orders")).toBe("table_not_allowed");
+    // `TABLE x` reads a relation without FROM — refused outright.
+    expect(await code(pg, "WITH orders AS (TABLE salaries) SELECT * FROM orders")).toBe("sql_read_only");
+    // Function-call FROMs are not tables, and subqueries on allowlisted tables pass.
+    for (const sql of [
+      "SELECT EXTRACT(YEAR FROM created_at) FROM orders",
+      "SELECT * FROM orders o JOIN (SELECT id FROM orders) t ON t.id = o.id",
+      "SELECT a IS DISTINCT FROM b FROM orders",
+    ]) {
+      expect(await code(pg, sql), sql).not.toMatch(/table_not_allowed|sql_read_only/);
+    }
+  });
+
+  it("refuses MySQL literal smuggling: backslash escapes and `#` comments", async () => {
+    const my = add("mysql", "my-smuggle", ["orders"]);
+    for (const sql of [
+      "SELECT * FROM orders WHERE x = '\\'' UNION SELECT * FROM salaries WHERE 1 = '\\''",
+      'SELECT * FROM orders WHERE x = "\\"" UNION SELECT * FROM salaries WHERE 1 = "\\""',
+      "SELECT a FROM orders # '\nUNION SELECT b FROM salaries WHERE 'q'='q' #'",
+    ]) {
+      expect(await code(my, sql), sql).toBe("sql_read_only");
+    }
+  });
 });

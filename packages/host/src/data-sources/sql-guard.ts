@@ -75,6 +75,10 @@ const FORBIDDEN = new Set([
   "import",
   "load",
   "extension",
+  // `TABLE x` reads a relation with no FROM (`WITH orders AS (TABLE salaries) …`), and
+  // `UESCAPE` re-spells a `U&"…"` identifier, so neither leaves the allowlist scan a true name.
+  "table",
+  "uescape",
 ]);
 
 // Functions with side effects (or reads that bypass the table allowlist) a bare SELECT can
@@ -162,17 +166,76 @@ const FORBIDDEN_FUNCTIONS = new Set([
   "sys_get",
   "sys_set",
   "sys_get_config",
+  // Postgres functions that run a SQL string (or a named relation) server-side, so the table
+  // they read never appears after FROM/JOIN: the XML/JSON exporters, `ts_stat`, large objects.
+  "query_to_xml",
+  "query_to_xmlschema",
+  "query_to_xml_and_xmlschema",
+  "table_to_xml",
+  "table_to_xmlschema",
+  "table_to_xml_and_xmlschema",
+  "cursor_to_xml",
+  "cursor_to_xmlschema",
+  "schema_to_xml",
+  "schema_to_xmlschema",
+  "schema_to_xml_and_xmlschema",
+  "database_to_xml",
+  "database_to_xmlschema",
+  "database_to_xml_and_xmlschema",
+  "ts_stat",
+  "lo_get",
+  "loread",
+  "lo_open",
   // `comment`/`explain` can't appear mid-SELECT as a statement — the first-word check below is
   // what refuses them, and keeping them out of the scan keeps `SELECT comment FROM …` working.
 ]);
 
 const REFUSED = (message: string) => new ApiError("sql_read_only", message, 400);
 
-type Token = { word: string } | { other: string };
+export type SqlDialect = "postgres" | "mysql";
 
-/** Strip string literals, then refuse comments, `;` and `$$` bodies; return word tokens. */
-function tokenize(sqlText: string): Token[] {
-  const tokens: Token[] = [];
+/**
+ * One lexical token of the checked text, with its span. `word` keeps the raw spelling (`raw`)
+ * and a lowercased `text`; `quoted` is a `"…"` / `` `…` `` identifier with its escapes decoded.
+ */
+export type SqlToken =
+  | { kind: "word"; text: string; raw: string; start: number; end: number }
+  | { kind: "quoted"; text: string; quote: '"' | "`"; start: number; end: number }
+  | { kind: "string"; start: number; end: number }
+  | { kind: "number"; text: string; start: number; end: number }
+  | { kind: "punct"; text: string; start: number; end: number };
+
+const WORD_START = /[A-Za-z_\u0080-\uffff]/;
+const WORD_PART = /[A-Za-z0-9_\u0080-\uffff]/;
+
+/** Read a quoted span opening at `i` (a doubled quote escapes itself); return its decoded body. */
+function readQuoted(sqlText: string, i: number, q: string): { body: string; end: number } {
+  let body = "";
+  let j = i + 1;
+  while (j < sqlText.length) {
+    const c = sqlText[j]!;
+    if (c === q && sqlText[j + 1] === q) {
+      body += q;
+      j += 2;
+    } else if (c === q) {
+      return { body, end: j + 1 };
+    } else {
+      body += c;
+      j += 1;
+    }
+  }
+  throw REFUSED(q === "'" ? "Unterminated string literal" : "Unterminated identifier");
+}
+
+/**
+ * Tokenize the way both servers read the text, refusing everything where they could read it
+ * differently from us: comments (`--`, `/*`, and MySQL's `#`), `;`, `$`-bodies, and a backslash
+ * inside `'…'` or `"…"` — MySQL's default `\'` escape (and Postgres `E'\''`/`U&"\…"`) would end
+ * or extend a literal where the doubled-quote rule above does not, hiding live SQL inside what
+ * this scan takes for a string. Backticks are MySQL identifiers (no backslash escapes).
+ */
+export function tokenizeSql(sqlText: string, dialect?: SqlDialect): SqlToken[] {
+  const tokens: SqlToken[] = [];
   let i = 0;
   const n = sqlText.length;
   while (i < n) {
@@ -181,42 +244,15 @@ function tokenize(sqlText: string): Token[] {
       i += 1;
       continue;
     }
-    // String literal: '' escapes a quote inside. Dollar-quoting is refused outright below.
-    if (c === "'") {
-      i += 1;
-      while (i < n) {
-        if (sqlText[i] === "'" && sqlText[i + 1] === "'") {
-          i += 2;
-        } else if (sqlText[i] === "'") {
-          i += 1;
-          break;
-        } else {
-          i += 1;
-        }
+    if (c === "'" || c === '"' || c === "`") {
+      const { body, end } = readQuoted(sqlText, i, c);
+      if (c !== "`" && body.includes("\\")) {
+        throw REFUSED("Backslashes inside quoted text are not allowed");
       }
-      if (i > n || sqlText[i - 1] !== "'") {
-        throw REFUSED("Unterminated string literal");
-      }
-      tokens.push({ other: "''" });
-      continue;
-    }
-    if (c === '"') {
-      // Quoted identifier — read past it like a string ("" escapes a quote).
-      i += 1;
-      while (i < n) {
-        if (sqlText[i] === '"' && sqlText[i + 1] === '"') {
-          i += 2;
-        } else if (sqlText[i] === '"') {
-          i += 1;
-          break;
-        } else {
-          i += 1;
-        }
-      }
-      if (i > n || sqlText[i - 1] !== '"') {
-        throw REFUSED("Unterminated identifier");
-      }
-      tokens.push({ other: '""' });
+      tokens.push(
+        c === "'" ? { kind: "string", start: i, end } : { kind: "quoted", text: body, quote: c, start: i, end },
+      );
+      i = end;
       continue;
     }
     if (c === "-" && sqlText[i + 1] === "-") {
@@ -225,21 +261,37 @@ function tokenize(sqlText: string): Token[] {
     if (c === "/" && sqlText[i + 1] === "*") {
       throw REFUSED("Comments are not allowed");
     }
+    if (c === "#" && dialect !== "postgres") {
+      // MySQL line comment; Postgres reads `#` as an operator (`#>>`), so only it keeps it.
+      throw REFUSED("Comments are not allowed");
+    }
     if (c === ";") {
       throw REFUSED("Only a single statement is allowed");
     }
     if (c === "$") {
       throw REFUSED("Dollar-quoted bodies are not allowed");
     }
-    if (/[A-Za-z_]/.test(c)) {
+    if (c === "\\") {
+      throw REFUSED("Backslashes are not allowed");
+    }
+    if (WORD_START.test(c)) {
       const start = i;
-      while (i < n && /[A-Za-z0-9_]/.test(sqlText[i]!)) {
+      while (i < n && WORD_PART.test(sqlText[i]!)) {
         i += 1;
       }
-      tokens.push({ word: sqlText.slice(start, i).toLowerCase() });
+      const raw = sqlText.slice(start, i);
+      tokens.push({ kind: "word", text: raw.toLowerCase(), raw, start, end: i });
       continue;
     }
-    tokens.push({ other: c });
+    if (/[0-9]/.test(c)) {
+      const start = i;
+      while (i < n && /[0-9]/.test(sqlText[i]!)) {
+        i += 1;
+      }
+      tokens.push({ kind: "number", text: sqlText.slice(start, i), start, end: i });
+      continue;
+    }
+    tokens.push({ kind: "punct", text: c, start: i, end: i + 1 });
     i += 1;
   }
   return tokens;
@@ -247,15 +299,15 @@ function tokenize(sqlText: string): Token[] {
 
 /**
  * Throw `sql_read_only` on anything but a single SELECT (or WITH…SELECT); return the text the
- * caller may send. `maxRows`/`timeoutMs` come from the env so the runner's caps are set here too.
+ * caller may send. `dialect` only relaxes what one server reads unambiguously (Postgres `#`).
  */
-export function assertReadOnlySelect(sqlText: string): string {
+export function assertReadOnlySelect(sqlText: string, dialect?: SqlDialect): string {
   const trimmed = sqlText.trim();
   if (!trimmed) {
     throw REFUSED("Empty query");
   }
-  const tokens = tokenize(trimmed);
-  const words = tokens.filter((t): t is { word: string } => "word" in t).map((t) => t.word);
+  const tokens = tokenizeSql(trimmed, dialect);
+  const words = tokens.flatMap((t) => (t.kind === "word" ? [t.text] : []));
   const first = words[0];
   if (first !== "select" && first !== "with") {
     throw REFUSED("Only SELECT queries are allowed");
@@ -272,8 +324,8 @@ export function assertReadOnlySelect(sqlText: string): string {
   for (let t = 0; t < tokens.length - 1; t += 1) {
     const token = tokens[t]!;
     const next = tokens[t + 1]!;
-    if ("word" in token && FORBIDDEN_FUNCTIONS.has(token.word) && "other" in next && next.other === "(") {
-      throw REFUSED(`Only read-only SELECT queries are allowed (saw "${token.word.toUpperCase()}")`);
+    if (token.kind === "word" && FORBIDDEN_FUNCTIONS.has(token.text) && next.kind === "punct" && next.text === "(") {
+      throw REFUSED(`Only read-only SELECT queries are allowed (saw "${token.text.toUpperCase()}")`);
     }
   }
   // WITH is fine only while it still leads to a SELECT — checked by the word scan above, since

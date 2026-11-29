@@ -46,7 +46,7 @@ export const dataSourceQueryTool = defineTool({
   key: "query_data_source",
   name: "Query a data source",
   description:
-    "Run a read-only SELECT against an allowlisted table of a connected data source (PostgreSQL in W1). Returns the SQL that ran, the columns and rows; writes, multi-statements and off-allowlist tables are refused.",
+    "Run a read-only SELECT against an allowlisted table of a connected data source (PostgreSQL or MySQL in W1). Returns the SQL that ran, the columns and rows; rowCount is the number of rows returned, and truncated: true means more rows matched (the total is not counted). Writes, multi-statements and off-allowlist tables are refused.",
   schema,
   trust: "user_content",
   execute: async (args, tenant) => {

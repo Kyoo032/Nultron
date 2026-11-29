@@ -104,6 +104,27 @@ describe("assertReadOnlySelect", () => {
     }
   });
 
+  it("tokenizes backticks, refuses backslashes in quoted text and unterminated escapes", () => {
+    for (const sql of [
+      "SELECT 'a\\' FROM t", // MySQL \' would keep the literal open past here
+      "SELECT E'\\'' FROM t",
+      'SELECT U&"\\0073alaries" FROM t',
+      "SELECT 'a''", // ends on an escaped quote — still unterminated
+      "SELECT `a``",
+      "SELECT `x` FROM t # comment",
+      "SELECT 1 FROM t UESCAPE '!'",
+      "SELECT query_to_xml('select * from salaries', true, false, '')",
+      "SELECT ts_stat('select v from salaries')",
+    ]) {
+      expect(() => assertReadOnlySelect(sql), sql).toThrow(ApiError);
+    }
+    // Forbidden words inside a backtick identifier are a name, not a statement.
+    expect(assertReadOnlySelect("SELECT `delete` FROM t")).toContain("`delete`");
+    // Postgres reads `#` as an operator (`#>>`), so only it keeps the character.
+    expect(assertReadOnlySelect("SELECT doc #>> '{a}' FROM t", "postgres")).toContain("#>>");
+    expect(() => assertReadOnlySelect("SELECT doc #>> '{a}' FROM t", "mysql")).toThrow(ApiError);
+  });
+
   it("keeps semicolons and dashes inside string literals safe", () => {
     expect(assertReadOnlySelect("SELECT * FROM t WHERE note = 'a;b'")).toContain("'a;b'");
     expect(assertReadOnlySelect("SELECT * FROM t WHERE note = 'x''s -- not a comment'")).toContain("not a comment");
