@@ -16,7 +16,7 @@
  * stay exactly where it is; `settings` is what the payload IS. A column that carried the filename
  * would make the row backend a description of the file layout rather than an alternative to it.
  */
-export const TENANT_STATE_KEYS = ["settings", "gateway_gate", "model_cache"] as const;
+export const TENANT_STATE_KEYS = ["settings", "gateway_gate", "model_cache", "model_allowlist"] as const;
 
 export type TenantStateKey = (typeof TENANT_STATE_KEYS)[number];
 

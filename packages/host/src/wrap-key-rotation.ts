@@ -141,8 +141,9 @@ function sessionLabel(id: string): string {
   return `${id.slice(0, 8)}…`;
 }
 
-/** The payload the wrap key seals. The other `TenantStateKey` holds no secret. */
+/** The payloads the wrap key seals. The other `TenantStateKey` values hold no secret. */
 const SETTINGS_KEY = "settings" as const;
+const MODEL_ALLOWLIST_KEY = "model_allowlist" as const;
 
 export type RotateWrapKeyInput = {
   /** The secret the payloads are sealed under today, in the shapes `vault-key.ts` accepts. */
@@ -398,6 +399,40 @@ export function rotateWrapKey(input: RotateWrapKeyInput): RotateWrapKeyResult {
       resealed.push({ tenantId, value: `${JSON.stringify(encryptJson(payload, newKey))}\n` });
     }
 
+    const resealedAllowlists: Resealed[] = [];
+    for (const tenantId of backend.tenantsWith(MODEL_ALLOWLIST_KEY)) {
+      const stored = backend.read(tenantId, MODEL_ALLOWLIST_KEY);
+      if (!stored) {
+        continue;
+      }
+      let envelope: unknown;
+      try {
+        envelope = JSON.parse(stored.value);
+      } catch (error) {
+        throw new WrapKeyRotationError(
+          `${backend.describe(tenantId, MODEL_ALLOWLIST_KEY)} is not valid JSON, so it cannot be re-sealed: ${detail(error)}`,
+          tenantId,
+        );
+      }
+      if (!isEnvelope(envelope)) {
+        throw new WrapKeyRotationError(
+          `${backend.describe(tenantId, MODEL_ALLOWLIST_KEY)} is not a sealed envelope, so it cannot be re-sealed.`,
+          tenantId,
+        );
+      }
+      let payload: unknown;
+      try {
+        payload = decryptJson<unknown>(envelope, oldKey);
+      } catch {
+        throw new WrapKeyRotationError(
+          `This tenant's model allowlist does not open with the current wrap key, so NOTHING has been rotated. ` +
+            "Check that --from is the key it was sealed with.",
+          tenantId,
+        );
+      }
+      resealedAllowlists.push({ tenantId, value: `${JSON.stringify(encryptJson(payload, newKey))}\n` });
+    }
+
     const sessionTokens = input.sessionTokens ?? defaultSessionTokens();
     const resealedSessions: Array<{ id: string; expected: string; next: string }> = [];
     for (const { id, sealed } of sessionTokens.list()) {
@@ -529,6 +564,9 @@ export function rotateWrapKey(input: RotateWrapKeyInput): RotateWrapKeyResult {
     for (const entry of resealed) {
       backend.write(entry.tenantId, SETTINGS_KEY, entry.value);
     }
+    for (const entry of resealedAllowlists) {
+      backend.write(entry.tenantId, MODEL_ALLOWLIST_KEY, entry.value);
+    }
     const writtenSessions = resealedSessions.filter((entry) =>
       sessionTokens.replace(entry.id, entry.expected, entry.next),
     );
@@ -578,6 +616,24 @@ export function rotateWrapKey(input: RotateWrapKeyInput): RotateWrapKeyResult {
       } catch {
         throw new WrapKeyRotationError(
           `${backend.describe(entry.tenantId, SETTINGS_KEY)} was written but does not open with the new wrap key.`,
+          entry.tenantId,
+        );
+      }
+    }
+    for (const entry of resealedAllowlists) {
+      const stored = backend.read(entry.tenantId, MODEL_ALLOWLIST_KEY);
+      const parsed: unknown = stored ? safeJson(stored.value) : null;
+      if (!parsed || !isEnvelope(parsed)) {
+        throw new WrapKeyRotationError(
+          `${backend.describe(entry.tenantId, MODEL_ALLOWLIST_KEY)} did not read back as a sealed envelope after rotation.`,
+          entry.tenantId,
+        );
+      }
+      try {
+        decryptJson<unknown>(parsed, newKey);
+      } catch {
+        throw new WrapKeyRotationError(
+          `${backend.describe(entry.tenantId, MODEL_ALLOWLIST_KEY)} was written but does not open with the new wrap key.`,
           entry.tenantId,
         );
       }

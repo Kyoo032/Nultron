@@ -129,16 +129,30 @@ tar -tzf "$PLAIN" >/dev/null || {
 	exit 1
 }
 
-# The desk id inside the archive beats the one in its name: backup.sh writes backup-meta.json
-# into /data before tarring, so a bucket-level rename (a valid archive of desk A re-offered as
-# desk B's) is caught here instead of overwriting the wrong desk. Old archives carry no meta
-# and keep the name-based behaviour.
-META_MEMBER="$(tar -tzf "$PLAIN" 2>/dev/null | grep -m1 'backup-meta.json' || true)"
+# The desk id inside the archive beats the one in its name: backup.sh writes top-level
+# backup-meta.json into /data before tarring, so a bucket-level rename (a valid archive of desk A
+# re-offered as desk B's) is caught here instead of overwriting the wrong desk. Match ONLY the
+# exact top-level member so a tenant-uploaded nested backup-meta.json can never spoof or override it.
+META_MEMBER="$(tar -tzf "$PLAIN" 2>/dev/null | grep -xF -e './backup-meta.json' -e 'backup-meta.json' | head -n 1 || true)"
+META_JSON=""
 META_DESK=""
+META_SNAP_DIR=""
 if [ -n "$META_MEMBER" ]; then
-	META_DESK="$(tar -xzf "$PLAIN" -O "$META_MEMBER" 2>/dev/null |
-		sed -n 's/.*"desk"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+	META_JSON="$(tar -xzf "$PLAIN" -O "$META_MEMBER" 2>/dev/null || true)"
+	META_DESK="$(printf '%s\n' "$META_JSON" |
+		sed -n 's/.*"desk"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+	META_SNAP_DIR="$(printf '%s\n' "$META_JSON" |
+		sed -n 's/.*"snapDir"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
 fi
+case "$META_SNAP_DIR" in
+"") ;;
+.backup-staging-[!/.]*)
+	case "$META_SNAP_DIR" in
+	*/* | *..* | *[[:space:]]*) META_SNAP_DIR="" ;;
+	esac
+	;;
+*) META_SNAP_DIR="" ;;
+esac
 if [ -n "$META_DESK" ]; then
 	if [ -z "$DESK" ]; then
 		DESK="$META_DESK"
@@ -201,20 +215,38 @@ if [ -n "$DESK" ]; then
 	# cap_drop: ALL takes CHOWN away even from root, and both tar -x and the chown below
 	# need it. Hand back exactly those three for this one-shot container.
 	cat "$PLAIN" | docker run --rm --volumes-from "$APP_CID" -i \
+		-e META_SNAP_DIR="$META_SNAP_DIR" \
 		--user root --cap-add CHOWN --cap-add FOWNER --cap-add DAC_OVERRIDE \
 		--entrypoint sh "$APP_IMAGE" -c '
 set -e
 rm -rf /data/..?* /data/.[!.]* /data/* 2>/dev/null || true
 tar -xzf - -C /data
-# backup.sh stages under a per-run name (.backup-staging-<stamp>-<pid>) so overlapping
-# runs cannot delete the snapshot another run staged; promote whichever member this archive carries.
-for _snap in /data/.backup-staging*/agentforge.sqlite; do
-  if [ -f "$_snap" ]; then
+# Promote only the archive'\''s own staging snapshot named by backup-meta.json (snapDir).
+# Legacy archives without snapDir promote only when exactly one staging snapshot exists.
+if [ -n "${META_SNAP_DIR:-}" ]; then
+  if [ -f "/data/$META_SNAP_DIR/agentforge.sqlite" ]; then
     rm -f /data/agentforge.sqlite-wal /data/agentforge.sqlite-shm
-    mv -f "$_snap" /data/agentforge.sqlite
+    mv -f "/data/$META_SNAP_DIR/agentforge.sqlite" /data/agentforge.sqlite
     echo "promoted the consistent snapshot"
   fi
-done
+else
+  _snap_count=0
+  _only_snap=""
+  for _snap in /data/.backup-staging*/agentforge.sqlite; do
+    if [ -f "$_snap" ]; then
+      _snap_count=$((_snap_count + 1))
+      _only_snap="$_snap"
+    fi
+  done
+  if [ "$_snap_count" -eq 1 ]; then
+    rm -f /data/agentforge.sqlite-wal /data/agentforge.sqlite-shm
+    mv -f "$_only_snap" /data/agentforge.sqlite
+    echo "promoted the consistent snapshot"
+  elif [ "$_snap_count" -gt 1 ]; then
+    echo "error: archive carries multiple .backup-staging snapshots without snapDir metadata - refusing to guess" >&2
+    exit 1
+  fi
+fi
 rm -rf /data/.backup-staging*
 chown -R node:node /data
 '
@@ -238,20 +270,38 @@ echo "==> emptying and unpacking /data"
 # cap_drop: ALL in compose.yml takes CHOWN away even from root, and both tar -x and
 # the chown below need it. Hand back exactly those three for this one-shot container.
 cat "$PLAIN" | dc run --rm --no-deps -T --user root \
+	-e META_SNAP_DIR="$META_SNAP_DIR" \
 	--cap-add CHOWN --cap-add FOWNER --cap-add DAC_OVERRIDE \
 	--entrypoint sh app -c '
 set -e
 rm -rf /data/..?* /data/.[!.]* /data/* 2>/dev/null || true
 tar -xzf - -C /data
-# backup.sh stages under a per-run name (.backup-staging-<stamp>-<pid>) so overlapping
-# runs cannot delete the snapshot another run staged; promote whichever member this archive carries.
-for _snap in /data/.backup-staging*/agentforge.sqlite; do
-  if [ -f "$_snap" ]; then
+# Promote only the archive'\''s own staging snapshot named by backup-meta.json (snapDir).
+# Legacy archives without snapDir promote only when exactly one staging snapshot exists.
+if [ -n "${META_SNAP_DIR:-}" ]; then
+  if [ -f "/data/$META_SNAP_DIR/agentforge.sqlite" ]; then
     rm -f /data/agentforge.sqlite-wal /data/agentforge.sqlite-shm
-    mv -f "$_snap" /data/agentforge.sqlite
+    mv -f "/data/$META_SNAP_DIR/agentforge.sqlite" /data/agentforge.sqlite
     echo "promoted the consistent snapshot"
   fi
-done
+else
+  _snap_count=0
+  _only_snap=""
+  for _snap in /data/.backup-staging*/agentforge.sqlite; do
+    if [ -f "$_snap" ]; then
+      _snap_count=$((_snap_count + 1))
+      _only_snap="$_snap"
+    fi
+  done
+  if [ "$_snap_count" -eq 1 ]; then
+    rm -f /data/agentforge.sqlite-wal /data/agentforge.sqlite-shm
+    mv -f "$_only_snap" /data/agentforge.sqlite
+    echo "promoted the consistent snapshot"
+  elif [ "$_snap_count" -gt 1 ]; then
+    echo "error: archive carries multiple .backup-staging snapshots without snapDir metadata - refusing to guess" >&2
+    exit 1
+  fi
+fi
 rm -rf /data/.backup-staging*
 chown -R node:node /data
 '

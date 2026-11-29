@@ -133,6 +133,50 @@ describe("a tenant with no plan row", () => {
   });
 });
 
+describe("an unknown stored status", () => {
+  it("fails closed with plan_unavailable while leaving the row repairable", () => {
+    const period = calendarMonthPeriod(Date.now());
+    db.prepare(
+      `INSERT INTO tenant_plan
+         (tenant_id, kind, status, allowance_usd_micros, spent_usd_micros, unpriced_count,
+          period_start, period_end, seat_cap, margin_multiple_micros, currency, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      TENANT,
+      "personal",
+      "suspended",
+      null,
+      0,
+      0,
+      period.periodStart,
+      period.periodEnd,
+      null,
+      1_000_000,
+      "USD",
+      MARCH,
+    );
+
+    let error: unknown;
+    try {
+      store.requireEntitlementAllowed(TENANT, MARCH);
+    } catch (caught) {
+      error = caught;
+    }
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ code: "plan_unavailable", status: 503 });
+    expect((error as ApiError).message).not.toContain("suspended");
+
+    // Read-only and recovery paths still see a row: the billing screen can answer, and the webhook
+    // can apply an `entitlement.set` that writes a known status back over the corrupted one.
+    const current = store.currentPlanRecord(TENANT, MARCH);
+    expect(current.tenantId).toBe(TENANT);
+    store.savePlanRecord({ ...current, status: "active" });
+    expect(db.prepare("SELECT status FROM tenant_plan WHERE tenant_id = ?").get(TENANT)).toEqual({ status: "active" });
+    expect(() => store.requireEntitlementAllowed(TENANT, MARCH)).not.toThrow();
+  });
+});
+
 describe("the allowance", () => {
   it("passes at 99% and refuses at 101%", () => {
     givePlan(TENANT, { allowanceUsdMicros: 100_000, spentUsdMicros: 99_000 });

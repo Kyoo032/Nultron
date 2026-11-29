@@ -96,9 +96,9 @@ type PlanRow = {
 function recordFrom(row: PlanRow): TenantPlanRecord {
   return {
     tenantId: row.tenant_id,
-    // A value the enum does not know is treated as the safe end of its range rather than trusted:
-    // an unreadable `kind` is `personal`, an unreadable `status` is `active`. Neither invents a
-    // refusal, and the row is still visible to an operator exactly as the provider wrote it.
+    // Rows have to stay readable even when the enum drifts: the billing screen and the webhook are
+    // how a corrupted row is inspected and repaired. This fallback never decides admission by itself;
+    // `requireEntitlementAllowed` checks the raw stored status and refuses one the enum does not know.
     kind: (isPlanKind(row.kind) ? row.kind : "personal") as PlanKind,
     status: (isPlanStatus(row.status) ? row.status : "active") as PlanStatus,
     allowanceUsdMicros: typeof row.allowance_usd_micros === "number" ? row.allowance_usd_micros : null,
@@ -156,6 +156,17 @@ export function findPlanRecord(tenantId: string): TenantPlanRecord | null {
     | PlanRow
     | undefined;
   return row ? recordFrom(row) : null;
+}
+
+/**
+ * The status exactly as stored, before `recordFrom`'s total-read fallback. Enforcement uses this
+ * so an enum value it does not know cannot be coerced into the one status that admits a call.
+ */
+function readPlanStatus(tenantId: string): string | null {
+  const row = requireSql().prepare("SELECT status FROM tenant_plan WHERE tenant_id = ?").get(tenantId) as
+    | { status: string }
+    | undefined;
+  return row?.status ?? null;
 }
 
 /**
@@ -462,6 +473,11 @@ export function requireEntitlementAllowed(tenantId: string, nowMs = Date.now()):
   }
   let entitlement: TenantEntitlement | null;
   try {
+    const rawStatus = readPlanStatus(tenantId);
+    if (rawStatus !== null && !isPlanStatus(rawStatus)) {
+      log.error("entitlement_read_failed", { tenantId, detail: "Unknown tenant_plan status" });
+      throw new ApiError("plan_unavailable", "This account's plan could not be read. Try again shortly.", 503);
+    }
     entitlement = resolveTenantEntitlement(tenantId, nowMs);
   } catch (error) {
     if (error instanceof ApiError) {

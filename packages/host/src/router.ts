@@ -665,15 +665,18 @@ export async function dispatch(request: HostRequest, options: DispatchOptions = 
     }
     // The OPC role gate (./role-policy.ts): the membership role the portal's word resolves to is
     // checked against the route's class before the handler ever runs — an auditor's run or content
-    // read, and a member's administer change, are refused here with one 403 shape.
+    // read, and a member's administer change, are refused here with one 403 shape. Fails closed
+    // whenever a session exists and membership/tenant cannot be resolved.
     try {
-      const denial = roleDenied((await getTenant(scoped)).role, routeGate(method, route.path));
+      const denial = roleDenied((await getTenant({ session })).role, routeGate(method, route.path));
       if (denial) {
         return jsonError(new ApiError("forbidden", denial, 403));
       }
-    } catch {
-      // The tenant could not be resolved here (no membership in this test or an unprovisioned
-      // session): the handler runs its own getTenant and gives the same answer it always has.
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 403) {
+        return jsonError(error);
+      }
+      return jsonError(new ApiError("forbidden", "Unable to verify workspace membership.", 403));
     }
     // Phase 3 lane C: the verified session is the tenant, for this handler and for everything it
     // awaits. Lane E swept every host call site to `getTenant(request)`, so the session now reaches
