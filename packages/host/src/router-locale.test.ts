@@ -10,13 +10,32 @@
  * Off server mode there is no session and nothing is set: the desktop and webdev keep the frozen
  * boot locale exactly as before.
  */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AppLocale } from "@agentforge/core";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { SESSION_COOKIE, createSession } from "./auth/session";
 import { createMemorySessionStore } from "./auth/session-store";
 import type { HostJsonResult, HostRequest } from "./types";
 
 const T0 = Date.UTC(2026, 8, 23, 9, 0, 0);
+
+// The router's role gate fails closed when a session's membership cannot be resolved, so every
+// signed-in person below is provisioned in this file's own SQLite.
+const dataDir = mkdtempSync(join(tmpdir(), "agentforge-router-locale-"));
+process.env.AGENTFORGE_DATA_DIR = dataDir;
+process.env.AGENTFORGE_SECRETS_KEY = "a".repeat(64);
+delete process.env.AGENTFORGE_SETTINGS_PATH;
+delete process.env.DATABASE_URL;
+delete process.env.AGENTFORGE_SERVER;
+
+const PEOPLE = [
+  { tenantId: "tnt_a", userId: "usr_id" },
+  { tenantId: "tnt_a", userId: "usr_new" },
+  { tenantId: "tnt_a", userId: "usr_broken" },
+  { tenantId: "tnt_b", userId: "usr_en" },
+] as const;
 
 const state = vi.hoisted(() => ({
   boot: "id" as string,
@@ -65,6 +84,19 @@ vi.mock("./handlers/misc", async (importOriginal) => {
 });
 
 const { dispatch } = await import("./router");
+
+beforeAll(async () => {
+  const { db, ensurePortalOwner } = await import("@agentforge/db");
+  for (const who of PEOPLE) {
+    await ensurePortalOwner(db, { ...who, orgId: `org_${who.tenantId}`, role: "owner" });
+  }
+}, 60_000);
+
+afterAll(async () => {
+  const { sql } = await import("@agentforge/db");
+  sql.close();
+  rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
 
 afterEach(() => {
   state.boot = "id";
