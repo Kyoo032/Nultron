@@ -18,6 +18,7 @@ import {
 import { startTestPortal, type PortalHarness } from "../testing/server";
 import type { IdTokenResult } from "../oidc/verify-id-token";
 import { completeSignIn } from "./authorize";
+import { mintActivateCookie } from "./oidc";
 import type { RequestContext } from "./support";
 
 const IDP = "https://idp.test";
@@ -401,7 +402,7 @@ describe("sso_required under the password sign-in", () => {
         webSession: null,
       } as unknown as RequestContext;
       const signIn = () =>
-        completeSignIn(pilot.portal.runtime, context, params, tenant.id, person.userId, { viaSso: true });
+        completeSignIn(pilot.portal.runtime, context, params, tenant.id, person.userId, { viaSso: { provider: "google" } });
 
       // The OIDC match saw sso_required, then the Owner turned it off before the code was issued:
       // the password door is open again, so the provider's proof no longer stands in for the change.
@@ -415,6 +416,57 @@ describe("sso_required under the password sign-in", () => {
       // A promotion to owner between the match and the mint reopens the door the same way.
       await pilot.portal.store.store.tx(tenant.id, (ops) => ops.users.setRole(person.userId, "owner"));
       expect(await signIn()).toBeNull();
+    } finally {
+      await pilot.portal.close();
+    }
+  });
+
+  it("re-checks the named provider where the code and cookie are minted, so a demotion from owner skips nothing", async () => {
+    const pilot = await startPasswordPilot();
+    try {
+      // An owner owed a forced change, matched through microsoft (owners skip the provider rule),
+      // then demoted before the mint while sso_required names google.
+      const person = await makePerson(pilot, { role: "owner" });
+      const { tenant, org } = pilot.fixture;
+      await pilot.portal.store.store.tx(tenant.id, async (ops) => {
+        await ops.orgs.setSsoRequired(org.id, true);
+        await ops.tenantConfig.upsert({ tenantId: tenant.id, featureFlags: { sso_provider: "google" } });
+        await ops.users.setRole(person.userId, "member");
+      });
+      const params = { responseType: "code", clientId: CLIENT_ID, redirectUri: REDIRECT, state: "st-demote" };
+      const context = {
+        locale: "en",
+        t: (key: string) => key,
+        ip: "127.0.0.1",
+        ipKey: "127.0.0.1",
+        userAgent: null,
+        cookies: {},
+        webSession: null,
+      } as unknown as RequestContext;
+      const runtime = pilot.portal.runtime;
+      const deniedBefore = (await auditActions(pilot.portal, tenant.id)).filter(
+        (a) => a === "login.denied:oidc_wrong_provider",
+      ).length;
+
+      expect(
+        await completeSignIn(runtime, context, params, tenant.id, person.userId, { viaSso: { provider: "microsoft" } }),
+      ).toBeNull();
+      expect(await mintActivateCookie(runtime, tenant.id, person.userId, "microsoft", "127.0.0.1")).toEqual({
+        kind: "refused",
+      });
+      const deniedAfter = (await auditActions(pilot.portal, tenant.id)).filter(
+        (a) => a === "login.denied:oidc_wrong_provider",
+      ).length;
+      expect(deniedAfter - deniedBefore).toBe(2);
+
+      // The named provider still gets in, past the forced change it cannot satisfy.
+      const viaGoogle = await completeSignIn(runtime, context, params, tenant.id, person.userId, {
+        viaSso: { provider: "google" },
+      });
+      expect(viaGoogle?.status).toBe(302);
+      expect(viaGoogle?.headers?.location).toContain(REDIRECT);
+      const cookie = await mintActivateCookie(runtime, tenant.id, person.userId, "google", "127.0.0.1");
+      expect(cookie.kind === "ok" && cookie.cookie).toBeTruthy();
     } finally {
       await pilot.portal.close();
     }

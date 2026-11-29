@@ -29,7 +29,13 @@ import { redirectErrorReason } from "../flows/reasons";
 import { verifyLoginOtp } from "../otp/verify";
 import { OTP_TTL_MINUTES } from "../otp/send";
 import { normaliseEmail } from "../crypto";
-import { mustChangePasswordFirst, ssoStandsInForChange, versionIsLive, webSessionCookieFor } from "../flows/web-session";
+import {
+  mustChangePasswordFirst,
+  ssoProviderRefused,
+  ssoStandsInForChange,
+  versionIsLive,
+  webSessionCookieFor,
+} from "../flows/web-session";
 import { boundedField, stringField } from "../security/body";
 import { redirectResponse } from "../security/headers";
 import { oidcSsoLinks } from "./oidc";
@@ -362,11 +368,12 @@ export async function completeSignIn(
     readonly resume?: WebSession;
     readonly ifChangeRequired?: () => PortalResponse;
     /**
-     * The person was proved by the org's OIDC provider. That alone exempts nothing: the forced
-     * change is waived only when `ssoStandsInForChange` holds on the rows read in the transaction
-     * below, the one that issues the code.
+     * The person was proved by this OIDC provider. That alone exempts nothing: in the transaction
+     * below, the one that issues the code, a provider `sso_provider` does not name is refused
+     * (`ssoProviderRefused`), and the forced change is waived only when `ssoStandsInForChange`
+     * holds on the rows read there.
      */
-    readonly viaSso?: boolean;
+    readonly viaSso?: { readonly provider: string };
   } = {},
 ): Promise<PortalResponse | null> {
   const clientId = params.clientId as string;
@@ -383,6 +390,19 @@ export async function completeSignIn(
     const user = await ops.users.findById(userId);
     if (!user) {
       return { kind: "unknown_user" as const };
+    }
+    if (options.viaSso && (await ssoProviderRefused(ops, tenantId, user, options.viaSso.provider))) {
+      await ops.audit.append({
+        tenantId,
+        orgId: user.orgId,
+        actorKind: "system",
+        action: "login.denied",
+        targetKind: "user",
+        targetId: user.id,
+        reasonCode: "oidc_wrong_provider",
+        ip: context.ip,
+      });
+      return { kind: "sso_refused" as const };
     }
     // Neither a cookie nor a password that was right a moment ago is a way past the forced change.
     if (
@@ -426,7 +446,7 @@ export async function completeSignIn(
     return { kind: "ok" as const, code, cookie };
   });
 
-  if (outcome.kind === "unknown_user") {
+  if (outcome.kind === "unknown_user" || outcome.kind === "sso_refused") {
     return null;
   }
   if (outcome.kind === "change_required") {

@@ -112,6 +112,25 @@ export async function ssoStandsInForChange(ops: PortalOps, user: User): Promise<
 }
 
 /**
+ * Mandatory SSO names its provider through `tenant_config.feature_flags.sso_provider`: for a
+ * person `ssoStandsInForChange` covers, a sign-in through another enabled provider is not the SSO
+ * the org required. Like that helper, it is read on the caller's transaction -- the OIDC match
+ * and again the one that mints -- so a demotion from owner in between cannot skip it.
+ */
+export async function ssoProviderRefused(
+  ops: PortalOps,
+  tenantId: string,
+  user: User,
+  providerId: string,
+): Promise<boolean> {
+  if (!(await ssoStandsInForChange(ops, user))) {
+    return false;
+  }
+  const named = (await ops.tenantConfig.get(tenantId))?.featureFlags.sso_provider;
+  return Boolean(named && named !== providerId);
+}
+
+/**
  * The member a cookie speaks for, when the cookie is still good: its version is current (SR-21)
  * AND that member still exists and is `active` (and, in the password mode, is not still owed a new
  * password: `mustChangePasswordFirst`).

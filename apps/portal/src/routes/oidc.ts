@@ -12,7 +12,12 @@
  */
 import type { PortalRuntime } from "../flows/context";
 import { type AuthorizeParams, checkClient, readAuthorizeParams } from "../flows/authorize";
-import { mustChangePasswordFirst, ssoStandsInForChange, webSessionCookieFor } from "../flows/web-session";
+import {
+  mustChangePasswordFirst,
+  ssoProviderRefused,
+  ssoStandsInForChange,
+  webSessionCookieFor,
+} from "../flows/web-session";
 import { hashEquals, normaliseUserCode, sha256 } from "../crypto";
 import { createDiscovery, type OidcDiscovery } from "../oidc/discovery";
 import { createJwks } from "../oidc/jwks";
@@ -333,16 +338,11 @@ async function callbackOidc(
       await denyOps(ops, tenantId, candidate, "user_not_active", context.ip);
       return { kind: "none" as const };
     }
-    const org = await ops.orgs.findById(candidate.orgId);
-    const ssoRequired = org?.ssoRequired === true && candidate.role !== "owner";
-    if (ssoRequired) {
-      // Mandatory SSO names its provider through `tenant_config.feature_flags.sso_provider`:
-      // sign-in through another enabled provider is not the SSO the org required.
-      const named = (await ops.tenantConfig.get(tenantId))?.featureFlags.sso_provider;
-      if (named && named !== provider.id) {
-        await denyOps(ops, tenantId, candidate, "oidc_wrong_provider", context.ip);
-        return { kind: "none" as const };
-      }
+    // Checked here and again where the code or cookie is minted: a demotion from owner in
+    // between must not skip it.
+    if (await ssoProviderRefused(ops, tenantId, candidate, provider.id)) {
+      await denyOps(ops, tenantId, candidate, "oidc_wrong_provider", context.ip);
+      return { kind: "none" as const };
     }
     if (!boundId) {
       // First sign-in through this provider: a seat check before the binding exists, the same
@@ -382,9 +382,11 @@ async function callbackOidc(
     if (!client.ok || client.tenantId !== tenantId) {
       return failed("oidc.denied");
     }
-    // A pending forced change is waived only if `sso_required` still holds for this non-owner
-    // in the transaction that issues the code (`ssoStandsInForChange`), not on `matched`.
-    const response = await completeSignIn(runtime, context, params, tenantId, member.id, { viaSso: true });
+    // The provider rule and the forced-change waiver are decided again in the transaction that
+    // issues the code, not on `matched`.
+    const response = await completeSignIn(runtime, context, params, tenantId, member.id, {
+      viaSso: { provider: provider.id },
+    });
     return response ?? failed("oidc.denied");
   }
 
@@ -393,22 +395,45 @@ async function callbackOidc(
   // pending forced change gets no cookie -- the code door's own sign-in holds it to the change.
   const userCode = sealed.p.user_code;
   const landing = `/activate?code=${encodeURIComponent(userCode)}`;
-  const cookie = await runtime.store.tx(tenantId, async (ops) => {
-    const current = await ops.users.findById(member.id);
+  const minted = await mintActivateCookie(runtime, tenantId, member.id, provider.id, context.ip);
+  if (minted.kind === "refused") {
+    return failed("oidc.denied");
+  }
+  return minted.cookie ? redirectResponse(landing, { cookie: minted.cookie }) : redirectResponse(landing);
+}
+
+/**
+ * The activate door's cookie, in one transaction that re-reads the member: a provider
+ * `sso_provider` does not name is refused (`ssoProviderRefused`), and a pending forced change
+ * gets no cookie unless `ssoStandsInForChange` holds there.
+ */
+export async function mintActivateCookie(
+  runtime: PortalRuntime,
+  tenantId: string,
+  userId: string,
+  providerId: string,
+  ip: string | null,
+): Promise<{ readonly kind: "refused" } | { readonly kind: "ok"; readonly cookie: string | null }> {
+  return runtime.store.tx(tenantId, async (ops) => {
+    const current = await ops.users.findById(userId);
     if (!current) {
-      return null;
+      return { kind: "ok" as const, cookie: null };
+    }
+    if (await ssoProviderRefused(ops, tenantId, current, providerId)) {
+      await denyOps(ops, tenantId, current, "oidc_wrong_provider", ip);
+      return { kind: "refused" as const };
     }
     if ((await mustChangePasswordFirst(runtime, ops, current.id)) && !(await ssoStandsInForChange(ops, current))) {
-      return null;
+      return { kind: "ok" as const, cookie: null };
     }
-    return webSessionCookieFor(runtime, ops, {
+    const cookie = await webSessionCookieFor(runtime, ops, {
       tenantId,
-      userId: member.id,
-      orgId: member.orgId,
-      installId: `web-client-activate-${member.id}`,
+      userId: current.id,
+      orgId: current.orgId,
+      installId: `web-client-activate-${current.id}`,
     });
+    return { kind: "ok" as const, cookie };
   });
-  return cookie ? redirectResponse(landing, { cookie }) : redirectResponse(landing);
 }
 
 /** A `login.denied` row inside the resolved tenant -- the failure half of AC-8b.5's audit pair. */
