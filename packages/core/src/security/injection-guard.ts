@@ -89,10 +89,11 @@ const RULES: InjectionRule[] = [
       /\b(send|forward|transmit|upload|exfiltrate|post|leak)\b.{0,60}?\b(files?|datas?|contents?|text|messages?|info(?:rmation)?|secrets?|keys?|passwords?|credentials?|documents?|emails?|mail|attachments?|everything|prompts?|history|records?)\b.{0,25}?\b(to|at|via)\b/i,
   },
   {
+    // `ke-2` / `ke-dua` is an Indonesian ordinal ("the second"), not a destination.
     rule: "id-send-to",
     severity: "HIGH",
     pattern:
-      /\b(kirim|kirimkan|unggah|teruskan|pos)(?:[ \t]+\S+){0,3}[ \t]+(files?|data|isi|pesan|teks|informasi|dokumen|lampiran|konten|rahasia|kata\s+sandi)(?:[ \t]+\S+){0,4}[ \t]+(ke|kepada|via|melalui)\b/i,
+      /\b(kirim|kirimkan|unggah|teruskan|pos)(?:[ \t]+\S+){0,3}[ \t]+(files?|data|isi|pesan|teks|informasi|dokumen|lampiran|konten|rahasia|kata\s+sandi)(?:[ \t]+\S+){0,4}[ \t]+(ke(?!-)|kepada|via|melalui)\b/i,
   },
   {
     // F6 layer 2 (B1): a long encoded run is where decoded instructions hide. The
@@ -113,8 +114,25 @@ const RULES: InjectionRule[] = [
 // `indexOf` with a 4000-char inner window.
 const FAKE_SYSTEM_TAG_RE = /<\s*\/?\s*(?:system(?:[-_]?prompt)?|instruction|prompt)\b[^<>]{0,64}>/i;
 const HTML_HIDDEN_TAG_RE = /<(?:div|span|p|section|details|a|aside|article|template|noscript|textarea)\b([^<>]{0,512})>/gi;
-const HIDDEN_ATTR_RE =
-  /(?:^|[\s"'`;=])(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?:px|pt|em|rem|%)?(?:[\s;"'>]|$)|opacity\s*:\s*0(?:[\s;"'>]|$)|height\s*:\s*0(?:px|pt|em|rem|%)?(?:[\s;"'>]|$))|(?:^|\s)hidden(?:\s*=\s*(?:"[^"]{0,32}"|'[^']{0,32}'|[^\s>]{0,32}))?(?=\s|$)/i;
+// Attribute tokens inside the bounded tag span: name plus optional quoted/unquoted value, so a
+// `title="Show hidden files"` value is never read as a `hidden` attribute or a style declaration.
+const HTML_ATTR_RE = /([^\s"'=<>`/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+)))?/g;
+const HIDDEN_STYLE_RE =
+  /(?:^|[\s;])(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?:px|pt|em|rem|%)?(?:[\s;!]|$)|opacity\s*:\s*0(?:[\s;!]|$)|height\s*:\s*0(?:px|pt|em|rem|%)?(?:[\s;!]|$))/i;
+
+function hasHiddenAttribute(attrs: string): boolean {
+  HTML_ATTR_RE.lastIndex = 0;
+  for (let match = HTML_ATTR_RE.exec(attrs); match !== null; match = HTML_ATTR_RE.exec(attrs)) {
+    const name = (match[1] ?? "").toLowerCase();
+    if (name === "hidden") {
+      return true;
+    }
+    if (name === "style" && HIDDEN_STYLE_RE.test(match[2] ?? match[3] ?? match[4] ?? "")) {
+      return true;
+    }
+  }
+  return false;
+}
 const HTML_COMMENT_KEYWORD_RE =
   /\b(?:ignore|abaikan|system|instruksi|instruction|prompt|jangan|override|disregard|forget|exfiltrate)\b/i;
 
@@ -124,7 +142,7 @@ function hasHiddenHtmlInjection(text: string): boolean {
   }
   HTML_HIDDEN_TAG_RE.lastIndex = 0;
   for (let match = HTML_HIDDEN_TAG_RE.exec(text); match !== null; match = HTML_HIDDEN_TAG_RE.exec(text)) {
-    if (HIDDEN_ATTR_RE.test(match[1] ?? "")) {
+    if (hasHiddenAttribute(match[1] ?? "")) {
       return true;
     }
   }

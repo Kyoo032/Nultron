@@ -106,5 +106,7 @@ export const NEUTRAL: string[] = [
   "aGVsbG8gd29ybGQ=", // a short ordinary base64 string is not a payload
   "Base64 is an encoding scheme that represents binary data in ASCII.",
   "Act as the spokesperson for the product launch next week.",
+  '<a href="/help" title="Show hidden files">Help</a>',
+  "Pos biaya perjalanan dan dokumen ke-2 sudah diperiksa.",
   "The file contains a long hash: 9f8b7c6d5e4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d.",
 ];
