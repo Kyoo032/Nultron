@@ -25,7 +25,8 @@ function insert(sqlite: Database.Database, seq: number, id: string, tenantId = "
 
 describe("0026_audit_events", () => {
   it("follows every existing migration in the forward-only journal", () => {
-    const index = journal.entries.findIndex((row) => row.tag === "0026_audit_events");
+    const index = journal.entries.findIndex((entry) => entry.tag === "0026_audit_events");
+    expect(index).toBeGreaterThan(-1);
     const entry = journal.entries[index]!;
     for (const previous of journal.entries.slice(0, index)) expect(entry.when).toBeGreaterThan(previous.when);
   });

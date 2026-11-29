@@ -2,6 +2,8 @@
 
 Product: both · Instance: main :3000
 
+Last verified: 2026-11-26 on `devin/1795703635-f5a-versioned-api` (F5a, DFIND-174): `SettingsApiKeysCard` (`apps/web/components/settings-api-keys.tsx`) joins the Advanced panel — create (name, allowed agents, expiry days, rpm), list (prefix + last4, last used), revoke, rotate against `/api/v1/api-keys*`; the raw `nk_live_` key renders exactly once in a shown-once banner, stored hash-only (en + id locales in `settings.json`).
+
 Last verified: 2026-11-26 on `devin/1795694018-audit-log` (F2, branch head `5fd2adfe`): `SettingsShell` gains an Activity Log tab at `/settings/activity` (`settings-shell.tsx`, `apps/web/components/activity-log-page.tsx`, `apps/web/lib/audit-client.ts`) with filters, a Verify integrity button, and CSV/JSONL export; `handlePostSettings` (`packages/host/src/handlers/settings.ts`) emits a per-field `settings.change` audit event whose `refHash` is keyed `sha256(before)/sha256(after)` digests — `locale` hashes `loadUserLocale(tenant)`/`body.locale` since it lives outside the `loadSettings` snapshot.
 
 Last verified: 2026-11-26 on `devin/1795687213-endpoint-integrity`, for `needs_key` in `gateway-gate.ts`: an assigned endpoint without an issued per-endpoint key never sends a probe (zero requests) and a second member assigned the same endpoint without a key is refused at the gate (DFIND-155). Earlier: 2026-11-25 on working tree over `d9131193` for `apps/web/components/settings-shell.tsx` only: removed the `Team` tab (`/team`) from `SETTINGS_TABS` (moved into `AgentsShell` alongside `/workspaces`), leaving `General`, `Channels`, `Customers`, and `Connectors (MCP)` in Settings.
