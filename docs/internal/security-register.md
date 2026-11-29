@@ -7271,7 +7271,7 @@ Gate: none for week one (voice is Rizky's only); before customer voice or any al
 - **Model allowlist.** `model_allowlist` travels in the `POST /auth/token` body (`apps/portal/src/flows/token.ts`, from `tenant_config.model_allowlist`); the host holds it per tenant in memory (`packages/host/src/model-allowance.ts`) — no host migration. A `null` body field never clears a list an older token carried. Off-portal, the desk's `modelAllowlist` setting is the fallback (`mergeSecrets`). Empty or absent keeps allow-everything.
 - **Residual.** The gate resolves the tenant through `getTenant` per request; a session whose membership cannot resolve skips the check and the handler answers with its own tenancy error (the pre-gate behaviour, kept so unprovisioned test identities behave as before).
 
-### SR-215 {#sr-215}
+### SR-219 {#sr-219}
 
 **OIDC sign-in for the portal (F8b) — built 2026-11-26, branch `devin/1795703668-oidc-signin` stacked on `devin/1795694018-audit-log`; in the tree, not deployed.** Control entry, not a finding: Authorization Code + PKCE for Google and Microsoft, no third-party library, ending on the code sign-in's own tail.
 
@@ -7286,7 +7286,7 @@ Proof: `src/oidc/verify-id-token.test.ts` (6), `pkce.test.ts` (4), `jwks.test.ts
 
 Residual: client secrets for the providers are operator config (`PORTAL_OIDC_*`), shipped through environment like every other portal secret; ID-token verification trusts the provider's own discovery document, which is the stated model.
 
-### SR-216 {#sr-216}
+### SR-220 {#sr-220}
 
 **OIDC review-round hardening (Devin Review on PR #293) — fixed 2026-11-26, same branch.** Twelve findings triaged, ten fixed, two dismissed as recorded decisions; two more (round 3) fixed below.
 
