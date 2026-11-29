@@ -288,6 +288,18 @@ export function tokenizeSql(sqlText: string, dialect?: SqlDialect): SqlToken[] {
       while (i < n && /[0-9]/.test(sqlText[i]!)) {
         i += 1;
       }
+      if (dialect === "mysql") {
+        // MySQL names may start with a digit (`2024_orders`); a run that is all digits, an
+        // exponent (`1e3`) or a hex/bit literal (`0x1F`, `0b01`) stays a number.
+        while (i < n && WORD_PART.test(sqlText[i]!)) {
+          i += 1;
+        }
+        const raw = sqlText.slice(start, i);
+        if (!/^(\d+|\d+e\d*|0x[0-9a-f]*|0b[01]*)$/i.test(raw)) {
+          tokens.push({ kind: "word", text: raw.toLowerCase(), raw, start, end: i });
+          continue;
+        }
+      }
       tokens.push({ kind: "number", text: sqlText.slice(start, i), start, end: i });
       continue;
     }

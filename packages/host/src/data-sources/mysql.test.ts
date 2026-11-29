@@ -145,6 +145,16 @@ describe("mysql connector (F1 W1)", () => {
     expect(capMysqlQueryText("SELECT * FROM orders LIMIT 10 OFFSET 1000", 500)).toBe(
       "SELECT * FROM orders LIMIT 10 OFFSET 1000",
     );
+    // A digit-prefixed name is a table, not a LIMIT count; the count beside it still caps.
+    expect(capMysqlQueryText("SELECT * FROM 2024_orders", 500)).toBe("SELECT * FROM 2024_orders LIMIT 501");
+    expect(capMysqlQueryText("SELECT * FROM 2024_orders LIMIT 1000 OFFSET 1000", 500)).toBe(
+      "SELECT * FROM 2024_orders LIMIT 501 OFFSET 1000",
+    );
+    expect(capMysqlQueryText("SELECT * FROM 2024_orders LIMIT 1000, 1000", 500)).toBe(
+      "SELECT * FROM 2024_orders LIMIT 1000, 501",
+    );
+    expect(capMysqlQueryText("SELECT * FROM orders LIMIT 1e3", 500)).toBe("SELECT * FROM orders LIMIT 501");
+    expect(() => capMysqlQueryText("SELECT * FROM orders LIMIT 10abc", 500)).toThrow(/literal row count/);
   });
 
   it("reads a qualified `limit` column as a column, and refuses a LIMIT it cannot cap", () => {
@@ -198,6 +208,28 @@ describe("table allowlist (shared door, SR-223/SR-232)", () => {
     for (const sql of ["SELECT * FROM `orders`", "SELECT * FROM d.orders", "SELECT 1 FROM dual"]) {
       expect(await code(my, sql), sql).not.toMatch(/table_not_allowed|sql_read_only/);
     }
+  });
+
+  it("keeps mixed-case Postgres entries and digit-prefixed MySQL names exact", async () => {
+    const pg = add("postgres", "pg-case", ["OrderItems", "orderlines"]);
+    expect(await code(pg, 'SELECT id FROM "OrderItems"')).not.toMatch(/table_not_allowed|sql_read_only/);
+    expect(await code(pg, 'SELECT id FROM public."OrderItems"')).not.toMatch(/table_not_allowed|sql_read_only/);
+    // A bare name folds to `orderitems` — a different table from the allowlisted `"OrderItems"`.
+    expect(await code(pg, "SELECT id FROM OrderItems")).toBe("table_not_allowed");
+    expect(await code(pg, 'SELECT id FROM "OrderLines"')).toBe("table_not_allowed");
+    expect(await code(pg, "SELECT id FROM OrderLines")).not.toMatch(/table_not_allowed|sql_read_only/);
+
+    const my = add("mysql", "my-digits", ["2024_orders"]);
+    for (const sql of [
+      "SELECT id FROM 2024_orders",
+      "SELECT id FROM d.2024_orders",
+      "SELECT o.id FROM 2024_orders o LIMIT 5",
+      "SELECT id FROM 2024_orders LIMIT 5, 10",
+    ]) {
+      expect(await code(my, sql), sql).not.toMatch(/table_not_allowed|sql_read_only/);
+    }
+    expect(await code(my, "SELECT id FROM 2024_salaries")).toBe("table_not_allowed");
+    expect(await code(my, "SELECT id FROM 2024_orders, 2025_orders")).toBe("table_not_allowed");
   });
 
   it("checks every table in a comma list, STRAIGHT_JOIN, other schemas and odd FROM shapes", async () => {

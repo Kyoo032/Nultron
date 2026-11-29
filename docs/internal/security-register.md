@@ -7810,5 +7810,12 @@ count token by its span, and refuses a LIMIT it cannot cap instead of sending it
 Gate: closed — `packages/host/src/data-sources/mysql.test.ts` (`table allowlist (shared door,
 SR-223/SR-232)`, `caps the count, never the offset…`, ``reads a qualified `limit` column…``) and
 `sql-guard.test.ts` (`tokenizes backticks, refuses backslashes…`) fail on `29e49ec8` and pass
-here. Accepted: allowlist compares are exact, so a MySQL server with
+here. Follow-up (Devin Review, head `6123f9e7`): `checkedSelect` lowercased Postgres allowlist
+entries (`sql-query.ts:164-165`), refusing an allowlisted mixed-case `"OrderItems"`, and
+`tokenizeSql` split a digit-prefixed MySQL name (`2024_orders`, `sql-guard.ts:286-292`) into a
+number and a word, refusing it — both fail-closed (Low, usability). Fixed: entries compare as exact
+catalog names (`sql-query.ts:164-166`) and MySQL reads a digit-led run as one name unless it is
+all digits, an exponent or a hex/bit literal (`sql-guard.ts:291-301`); gate `keeps mixed-case
+Postgres entries and digit-prefixed MySQL names exact` plus the digit-prefixed cases in `caps the
+count, never the offset…`. Accepted: allowlist compares are exact, so a MySQL server with
 `lower_case_table_names=1` refuses `ORDERS` for an allowlisted `orders` (fails closed).

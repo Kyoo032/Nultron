@@ -94,7 +94,9 @@ answers only tables on the source's sealed `table_allowlist` — an empty allowl
 `sql-query.ts` reads every table through the shared `tokenizeSql` tokenizer (`sql-guard.ts`):
 each query-level FROM/JOIN/STRAIGHT_JOIN list (comma lists included) must name allowlisted
 tables as the server resolves them — quoted names decoded and case-kept, bare names folded on
-Postgres only, a qualifier only when it is the source's own database/`public` — and any table
+Postgres only, digit-prefixed MySQL names (`2024_orders`) kept whole, allowlist entries
+compared as exact catalog names (`OrderItems` matches `"OrderItems"`, not a bare `OrderItems`),
+a qualifier only when it is the source's own database/`public` — and any table
 shape the scan cannot read is refused (SR-232). `rowCount` is the rows in the response; on
 `truncated` the total is not counted. MySQL's cap rewrites the statement's own LIMIT count
 (`capMysqlQueryText`) and refuses a LIMIT it cannot cap.

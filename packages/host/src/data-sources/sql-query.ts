@@ -161,8 +161,9 @@ export function tableReferences(tokens: SqlToken[], dialect: SqlDialect): string
 
 function checkedSelect(row: DataSourceRow, sqlText: string, dialect: SqlDialect): string {
   const checked = assertReadOnlySelect(sqlText, dialect);
-  const fold = (name: string) => (dialect === "postgres" ? name.toLowerCase() : name);
-  const allowed = new Set(openTableAllowlist(row).map((t) => fold(t.trim())));
+  // Entries are catalog names, compared exactly: folding them would erase a mixed-case
+  // Postgres table (`"OrderItems"`), while query references fold as the server reads them.
+  const allowed = new Set(openTableAllowlist(row).map((t) => t.trim()));
   if (allowed.size === 0) {
     // No table is open until the operator names one — the query surface fails closed.
     throw REFUSED_TABLE("This source has no allowlisted tables");
