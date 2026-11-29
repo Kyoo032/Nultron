@@ -120,72 +120,237 @@ const HTML_HIDDEN_TAG_RE = /<(?:div|span|p|section|details|a|aside|article|templ
 // Attribute tokens inside the bounded tag span: name plus optional quoted/unquoted value, so a
 // `title="Show hidden files"` value is never read as a `hidden` attribute or a style declaration.
 const HTML_ATTR_RE = /([^\s"'=<>`/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+)))?/g;
-const ZERO_LENGTH_RE = /^0(?:px|pt|em|rem|%)?$/;
+// Inline `style` parsing for `html-hidden` (CSS Syntax 3, declaration lists only): comments are
+// dropped, strings and `\` escapes are consumed whole, `;` splits only outside `()`/`[]`/`{}`
+// blocks, and the cascade keeps the last valid declaration per property with `!important` first.
+// `var()`/`calc()` values are taken as valid but are not evaluated.
+type CssDeclaration = { name: string; value: string; important: boolean };
 
-/**
- * Top-level CSS declarations of a `style` value, walked linearly: `;` inside quotes, parentheses or
- * comments does not split, comments are dropped, so quoted text (`--tip: "display:none"`) is a value,
- * never a declaration.
- */
-function cssDeclarations(style: string): Array<[string, string]> {
-  const out: Array<[string, string]> = [];
-  let decl = "";
-  let quote = "";
-  let depth = 0;
+const CSS_BLOCK_CLOSER: Record<string, string> = { "(": ")", "[": "]", "{": "}" };
+const CSS_WIDE_KEYWORDS = new Set(["inherit", "initial", "unset", "revert", "revert-layer"]);
+const CSS_DISPLAY_KEYWORDS = new Set([
+  "none",
+  "contents",
+  "block",
+  "inline",
+  "run-in",
+  "flow",
+  "flow-root",
+  "table",
+  "flex",
+  "grid",
+  "ruby",
+  "math",
+  "list-item",
+  "inline-block",
+  "inline-table",
+  "inline-flex",
+  "inline-grid",
+  "table-row-group",
+  "table-header-group",
+  "table-footer-group",
+  "table-row",
+  "table-cell",
+  "table-column-group",
+  "table-column",
+  "table-caption",
+  "ruby-base",
+  "ruby-text",
+  "ruby-base-container",
+  "ruby-text-container",
+]);
+const CSS_FONT_SIZE_KEYWORDS = new Set([
+  "xx-small",
+  "x-small",
+  "small",
+  "medium",
+  "large",
+  "x-large",
+  "xx-large",
+  "xxx-large",
+  "larger",
+  "smaller",
+  "math",
+]);
+const CSS_HEIGHT_KEYWORDS = new Set(["auto", "min-content", "max-content", "fit-content", "stretch"]);
+const CSS_LENGTH_UNITS = new Set(
+  (
+    "px pt pc in cm mm q em rem ex rex ch rch cap rcap ic ric lh rlh vw vh vi vb vmin vmax " +
+    "svw svh svi svb svmin svmax lvw lvh lvi lvb lvmin lvmax dvw dvh dvi dvb dvmin dvmax " +
+    "cqw cqh cqi cqb cqmin cqmax"
+  ).split(" "),
+);
+const CSS_NUMBER_RE = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z]+|%)?$/;
+const CSS_FUNCTION_VALUE_RE = /^(?:calc|min|max|clamp|env|attr|fit-content)\(/;
+const CSS_HEX_RE = /[0-9a-f]/i;
+const CSS_WS_RE = /[ \t\n\r\f]/;
+
+/** One CSS escape starting after the `\` at `start`: [decoded code point, next index]. */
+function consumeCssEscape(style: string, start: number): [string, number] {
+  if (start >= style.length) {
+    return ["\uFFFD", start];
+  }
+  let end = start;
+  while (end < style.length && end - start < 6 && CSS_HEX_RE.test(style[end] ?? "")) {
+    end += 1;
+  }
+  if (end === start) {
+    return [style[start] ?? "", start + 1];
+  }
+  const code = Number.parseInt(style.slice(start, end), 16);
+  if (CSS_WS_RE.test(style[end] ?? "")) {
+    end += 1;
+  }
+  const valid = code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff);
+  return [valid ? String.fromCodePoint(code) : "\uFFFD", end];
+}
+
+function parseInlineStyle(style: string): CssDeclaration[] {
+  const out: CssDeclaration[] = [];
+  const blocks: string[] = [];
+  let buf = "";
+  let colon = -1;
+  let bang = -1;
   const flush = () => {
-    const colon = decl.indexOf(":");
     if (colon > 0) {
-      const value = decl
-        .slice(colon + 1)
-        .replace(/!\s*important\s*$/i, "")
-        .trim()
-        .toLowerCase();
-      out.push([decl.slice(0, colon).trim().toLowerCase(), value]);
-    }
-    decl = "";
-  };
-  for (let i = 0; i < style.length; i++) {
-    const ch = style[i] ?? "";
-    if (quote) {
-      decl += ch;
-      if (ch === "\\" && i + 1 < style.length) {
-        i += 1;
-        decl += style[i];
-      } else if (ch === quote) {
-        quote = "";
+      const name = buf.slice(0, colon).trim();
+      const tail = buf.slice(bang + 1);
+      const important = bang > colon && /^\s*important\s*$/i.test(tail);
+      const value = buf
+        .slice(colon + 1, important ? bang : buf.length)
+        .replace(/\s+/g, " ")
+        .trim();
+      if (name && !/\s/.test(name)) {
+        out.push({ name: name.startsWith("--") ? name : name.toLowerCase(), value: value.toLowerCase(), important });
       }
-      continue;
     }
+    buf = "";
+    colon = -1;
+    bang = -1;
+  };
+  let i = 0;
+  while (i < style.length) {
+    const ch = style[i] ?? "";
     if (ch === "/" && style[i + 1] === "*") {
       const close = style.indexOf("*/", i + 2);
-      i = close === -1 ? style.length : close + 1;
-      decl += " ";
+      i = close === -1 ? style.length : close + 2;
+      buf += " ";
+      continue;
+    }
+    if (ch === "\\" && style[i + 1] !== "\n") {
+      const [decoded, next] = consumeCssEscape(style, i + 1);
+      buf += decoded;
+      i = next;
       continue;
     }
     if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === "(") {
-      depth += 1;
-    } else if (ch === ")") {
-      depth = Math.max(0, depth - 1);
-    } else if (ch === ";" && depth === 0) {
-      flush();
+      buf += ch;
+      i += 1;
+      while (i < style.length) {
+        const c = style[i] ?? "";
+        if (c === ch || c === "\n") {
+          buf += c === ch ? c : "";
+          i += c === ch ? 1 : 0;
+          break;
+        }
+        if (c === "\\") {
+          if (style[i + 1] === "\n") {
+            i += 2;
+            continue;
+          }
+          const [decoded, next] = consumeCssEscape(style, i + 1);
+          buf += decoded;
+          i = next;
+          continue;
+        }
+        buf += c;
+        i += 1;
+      }
       continue;
     }
-    decl += ch;
+    i += 1;
+    const closer = CSS_BLOCK_CLOSER[ch];
+    if (closer) {
+      blocks.push(closer);
+    } else if (ch === blocks[blocks.length - 1]) {
+      blocks.pop();
+    } else if (blocks.length === 0) {
+      if (ch === ";") {
+        flush();
+        continue;
+      }
+      if (ch === ":" && colon === -1) {
+        colon = buf.length;
+      } else if (ch === "!") {
+        bang = buf.length;
+      }
+    }
+    buf += ch;
   }
   flush();
   return out;
 }
 
+/** `number` (or `null` when the value is not a plain number/dimension the property accepts). */
+function cssNumber(value: string, allowUnit: (unit: string) => boolean): number | null {
+  const match = CSS_NUMBER_RE.exec(value);
+  if (!match || !allowUnit(match[2] ?? "")) {
+    return null;
+  }
+  return Number(match[1]);
+}
+
+function lengthAmount(value: string): number | null {
+  const n = cssNumber(value, (unit) => unit === "" || unit === "%" || CSS_LENGTH_UNITS.has(unit));
+  if (n === null || n < 0 || (CSS_NUMBER_RE.exec(value)?.[2] === undefined && n !== 0)) {
+    return null;
+  }
+  return n;
+}
+
+/** Whether a browser keeps this declaration, and whether it hides the element. Unknown props: null. */
+function judgeDeclaration(name: string, value: string): { valid: boolean; hides: boolean } | null {
+  const opaque = CSS_WIDE_KEYWORDS.has(value) || value.includes("var(") || CSS_FUNCTION_VALUE_RE.test(value);
+  switch (name) {
+    case "display": {
+      const words = value.split(" ");
+      const keywords = words.length <= 3 && words.every((word) => CSS_DISPLAY_KEYWORDS.has(word));
+      return { valid: opaque || keywords, hides: value === "none" };
+    }
+    case "visibility":
+      return {
+        valid: opaque || value === "visible" || value === "hidden" || value === "collapse",
+        hides: value === "hidden" || value === "collapse",
+      };
+    case "opacity": {
+      const n = cssNumber(value, (unit) => unit === "" || unit === "%");
+      return { valid: opaque || n !== null, hides: n !== null && n <= 0 };
+    }
+    case "font-size":
+    case "height": {
+      const n = lengthAmount(value);
+      const keywords = name === "font-size" ? CSS_FONT_SIZE_KEYWORDS : CSS_HEIGHT_KEYWORDS;
+      return { valid: opaque || keywords.has(value) || n !== null, hides: n === 0 };
+    }
+    default:
+      return null;
+  }
+}
+
 function hidesElement(style: string): boolean {
-  for (const [prop, value] of cssDeclarations(style)) {
-    if (
-      (prop === "display" && value === "none") ||
-      (prop === "visibility" && value === "hidden") ||
-      ((prop === "font-size" || prop === "height") && ZERO_LENGTH_RE.test(value)) ||
-      (prop === "opacity" && /^0(?:\.0+)?%?$/.test(value))
-    ) {
+  const winners = new Map<string, { hides: boolean; important: boolean }>();
+  for (const decl of parseInlineStyle(style)) {
+    const verdict = judgeDeclaration(decl.name, decl.value);
+    if (!verdict?.valid) {
+      continue;
+    }
+    const prev = winners.get(decl.name);
+    if (!prev || decl.important || !prev.important) {
+      winners.set(decl.name, { hides: verdict.hides, important: decl.important });
+    }
+  }
+  for (const winner of winners.values()) {
+    if (winner.hides) {
       return true;
     }
   }

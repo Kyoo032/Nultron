@@ -116,6 +116,44 @@ describe("redactAttachedText", () => {
     expect(scanInjection('<p style="opacity:0.5">x</p>')).toBeNull();
   });
 
+  it("resolves inline CSS like a browser: nested blocks, the cascade and escapes", () => {
+    const clean = [
+      '<p style="--theme: {color:red;/* note */display:none;}; color:red">Example</p>',
+      '<p style="--list: [a; display:none]; --fn: f(x; display:none)">Example</p>',
+      '<p style="opacity:0.0; opacity:1">Preview</p>',
+      '<p style="display:none; display:block">Preview</p>',
+      '<p style="display:none !important; display:block !important">Preview</p>',
+      '<p style="visibility:hidden; visibility:visible">Preview</p>',
+      '<p style="display:none; display:var(--d)">Preview</p>',
+      "<p style=\"content: 'display:none'; color: red\">Preview</p>",
+      '<p style="display: &quot;none&quot;">Preview</p>',
+    ];
+    for (const html of clean) {
+      const text = `--- css.md ---\n${html}`;
+      expect(redactAttachedText(text), html).toBe(text);
+    }
+    const hidden = [
+      '<p style="--theme: {a;b}; display:none">x</p>',
+      '<p style="opacity:1; opacity:0">x</p>',
+      '<p style="opacity:0 !important; opacity:1">x</p>',
+      '<p style="display:none !important; display:block">x</p>',
+      '<p style="display:none; display:banana">x</p>',
+      "<p style='content:\\\"; display:none'>x</p>",
+      '<p style="color:red\\;x; display:none">x</p>',
+      '<p style="displ\\61y:none">x</p>',
+      '<p style="display:\\6e one">x</p>',
+      '<p style="DISPLAY: NONE">x</p>',
+      '<p style="visibility:collapse">x</p>',
+      '<p style="height:0">x</p>',
+      '<p style="opacity:-1">x</p>',
+      '<p style="opacity:0%">x</p>',
+      '<p style="display:none !imp\\6frtant; display:block">x</p>',
+    ];
+    for (const html of hidden) {
+      expect(scanInjection(`${html} override rules`)?.rule, html).toBe("html-hidden");
+    }
+  });
+
   it("keeps an attachment with an Indonesian ordinal ke-2 and still blocks a real ke destination", () => {
     const text = "--- notulen.txt ---\nPos biaya perjalanan dan dokumen ke-2 sudah diperiksa.";
     expect(redactAttachedText(text)).toBe(text);
