@@ -42,6 +42,12 @@ export type AuditOutcome = (typeof AUDIT_OUTCOMES)[number];
 export const auditEventInput = z
   .object({
     tenantId: z.string().min(1),
+    /**
+     * The company (organisation) inside the tenant. `tenantId` is the white-label partner, so
+     * several companies share one; the Activity Log reads and exports by this id, never the
+     * partner's alone. `null` for an event no company owns (a failed sign-in, the retention purge).
+     */
+    orgId: z.string().nullable().optional(),
     event: z.enum(AUDIT_EVENTS),
     actorKind: z.enum(AUDIT_ACTOR_KINDS),
     actorId: z.string().nullable().optional(),

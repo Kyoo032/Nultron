@@ -13,6 +13,7 @@ const COLUMNS = [
   "seq",
   "id",
   "tenant_id",
+  "org_id",
   "at",
   "actor_kind",
   "actor_id",

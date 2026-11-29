@@ -1044,6 +1044,7 @@ function ensureAuditTables(sqlite: Database.Database): void {
       seq integer PRIMARY KEY AUTOINCREMENT NOT NULL,
       id text NOT NULL,
       tenant_id text NOT NULL,
+      org_id text,
       at integer NOT NULL,
       actor_kind text NOT NULL,
       actor_id text,
@@ -1063,8 +1064,18 @@ function ensureAuditTables(sqlite: Database.Database): void {
       CONSTRAINT audit_events_actor_kind_check CHECK(actor_kind IN ('user','api_key','system','operator')),
       CONSTRAINT audit_events_outcome_check CHECK(outcome IN ('ok','denied','failed'))
     );
+  `);
+  // A table created by an earlier 0026 (before the company column) gains it here; ADD COLUMN is
+  // not an UPDATE, so the append-only trigger does not fire. Its old rows keep `org_id` NULL and
+  // so stay out of every company's Activity Log.
+  const columns = sqlite.prepare("PRAGMA table_info(audit_events)").all() as Array<{ name: string }>;
+  if (!columns.some((column) => column.name === "org_id")) {
+    sqlite.exec("ALTER TABLE audit_events ADD COLUMN org_id text");
+  }
+  sqlite.exec(`
     CREATE INDEX IF NOT EXISTS audit_events_tenant_at_idx ON audit_events (tenant_id, at);
     CREATE INDEX IF NOT EXISTS audit_events_tenant_event_at_idx ON audit_events (tenant_id, event, at);
+    CREATE INDEX IF NOT EXISTS audit_events_tenant_org_at_idx ON audit_events (tenant_id, org_id, at);
     CREATE TABLE IF NOT EXISTS audit_checkpoints (
       seq integer PRIMARY KEY NOT NULL,
       row_hash text NOT NULL,

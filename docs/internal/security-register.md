@@ -7286,6 +7286,20 @@ Residual: a bucket writer can still swap an archive for an older valid archive o
 
 Gate: none; the fix ships with the per-desk backup change it protects.
 
+### SR-216 {#sr-216}
+
+**The Activity Log (F2 audit trail) read, verified and exported partner-wide, and its settings digests were keyed by the vault secret itself.** Enterprise. Raised 2026-11-29 by Devin Review on PR #288 (three threads); fixed on `devin/1795694018-audit-log`; in the tree, not deployed. Severity: high (cross-company read inside one partner tenant), medium (verify disclosure), low (offline oracle for a weak desk vault secret).
+
+Evidence: `tenantId` is the white-label partner and `organizationId` the company (`packages/core/src/tenancy/types.ts`), so several companies share one `tenant_id`. `GET /audit/events` and `/audit/export` filtered `tenant_id` only, so an owner or auditor of one company read every other company's log under the same partner. `POST /audit/verify` walked the one global chain and returned the global `checked` count and the `firstBadSeq` of a broken row even when it belonged to another tenant or company. `settings.change` `refHash` was HMAC-SHA256 keyed directly by `getLocalVaultKey()`; on a desk whose `AGENTFORGE_SECRETS_KEY` is a typed password (allowed outside server mode, only warned), an exported digest of `locale` (two valid values) let a reader test password guesses offline.
+
+Fix: every row carries `org_id` (`packages/db/drizzle/0026_audit_events.sql`, healed onto older 0026 tables by `ensureAuditTables` with `ADD COLUMN`, `packages/db/src/ensure-schema.ts`) and it is part of the row hash (`packages/host/src/audit/store.ts`). Reads and exports require it: `listAuditEvents` filters `tenant_id = ? AND org_id = ?` (`store.ts:175`) and the handler passes the server-resolved `tenant.organizationId` (`packages/host/src/handlers/audit.ts:43`, `:97`). Every emitter sets it (`auth/routes.ts`, `auth/index.ts`, `handlers/settings.ts:456`, `core/src/runtime/invoke-guarded.ts`); rows no company owns (a failed sign-in with no tokens, the retention purge) keep `org_id` NULL and so appear in no company's log. `verifyAuditChain(db, scope)` still walks the whole chain (one deleted row is caught on whichever row follows it) but counts only the caller's rows and names `firstBadSeq` only when the broken row is the caller's own (`packages/host/src/audit/verify.ts:28-48`, called with the scope at `handlers/audit.ts:73`). Digests are keyed by `auditRefKey()` (`packages/host/src/audit/ref-key.ts`): an HKDF-SHA256 subkey (`audit-ref-v1`) of the wrap key, never the wrap key itself, and on a desk whose vault secret fails the server-mode strength checks (`vaultKeyEntropyBytes`, `hasKeyLikeVariety`) a random per-process key, so no digest is derived from a guessable secret.
+
+Proof: `packages/host/src/audit/store.test.ts` "never lists another company's rows inside the same partner tenant"; `packages/host/src/audit/verify.test.ts` "with a company scope, counts only that company's rows and never names another's broken row"; `packages/host/src/audit/ref-key.test.ts` (HKDF subkey ≠ wrap key; weak secret gives neither the wrap key nor its HKDF subkey); `packages/db/src/migrate-0026.test.ts` "adds the company column to a table an earlier 0026 created without it"; `handlers/settings.test.ts` settings digest test keyed by `auditRefKey`.
+
+Residual: `ok` from `/audit/verify` stays global — one bit that the shared chain is broken somewhere — because per-company chains would need a schema change; it discloses neither count nor position of another company's rows. On a weak-secret desk the before/after digests are comparable only within one process run. Rows written before this change on an already-migrated 0026 table keep `org_id` NULL and are not shown to any company (F2 is not deployed, so no such desk exists today).
+
+Gate: none; ships with F2 (PR #288).
+
 ## Must be true before the Tencent Cloud deploy
 
 Each line names the row that owns it. A line that cannot be ticked is a reason not to hand out the

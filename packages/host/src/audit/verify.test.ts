@@ -77,4 +77,19 @@ describe("audit verify (AC-2.4, AC-2.8)", () => {
     db.prepare("UPDATE audit_events SET prev_hash = '0' WHERE seq = 4").run();
     expect(verifyAuditChain(db).firstBadSeq).toBe(4);
   });
+
+  it("with a company scope, counts only that company's rows and never names another's broken row", () => {
+    const own = { ...EVENT, orgId: "o1" };
+    const other = { ...EVENT, orgId: "o2" };
+    appendAuditEvent(db, own);
+    appendAuditEvent(db, other);
+    appendAuditEvent(db, other);
+    appendAuditEvent(db, own);
+    expect(verifyAuditChain(db, { tenantId: "t1", orgId: "o1" })).toEqual({ ok: true, checked: 2 });
+    db.exec("DROP TRIGGER audit_events_no_update");
+    db.prepare("UPDATE audit_events SET event = 'auth.sign_in' WHERE seq = 2").run();
+    // The other company's tampered row: the chain is not proven, but its seq is not disclosed.
+    expect(verifyAuditChain(db, { tenantId: "t1", orgId: "o1" })).toEqual({ ok: false, checked: 1 });
+    expect(verifyAuditChain(db, { tenantId: "t1", orgId: "o2" })).toEqual({ ok: false, firstBadSeq: 2, checked: 1 });
+  });
 });

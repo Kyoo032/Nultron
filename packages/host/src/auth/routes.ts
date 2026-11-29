@@ -541,6 +541,7 @@ export function createAuthRoutes(deps: AuthRouteDeps): AuthRoutes {
     } catch (error) {
       reportAuditEvent({
         tenantId: tokens.tenantId,
+        orgId: tokens.orgId,
         event: "auth.sign_in",
         actorKind: "user",
         actorId: tokens.userId,
@@ -557,6 +558,7 @@ export function createAuthRoutes(deps: AuthRouteDeps): AuthRoutes {
     if (!seat.ok) {
       reportAuditEvent({
         tenantId: tokens.tenantId,
+        orgId: tokens.orgId,
         event: "auth.sign_in",
         actorKind: "user",
         actorId: tokens.userId,
@@ -584,6 +586,7 @@ export function createAuthRoutes(deps: AuthRouteDeps): AuthRoutes {
     });
     reportAuditEvent({
       tenantId: session.tenantId,
+      orgId: session.orgId,
       event: "auth.sign_in",
       actorKind: "user",
       actorId: session.userId,
@@ -651,6 +654,7 @@ export function createAuthRoutes(deps: AuthRouteDeps): AuthRoutes {
     }
     reportAuditEvent({
       tenantId: session.tenantId,
+      orgId: session.orgId,
       event: "auth.sign_out",
       actorKind: "user",
       actorId: session.userId,

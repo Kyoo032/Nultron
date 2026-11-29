@@ -24,7 +24,6 @@ import { jsonError, jsonOk } from "../errors";
 import { getTenant } from "../tenant";
 import {
   clearGatewayKeyEverywhere,
-  getLocalVaultKey,
   loadSettings,
   loadUserGuide,
   loadUserKeyLater,
@@ -51,6 +50,7 @@ import { clearThisKeyCache, loadAccountUsage } from "../account-usage";
 import { probeSummary } from "../model-cache";
 import { db, hasPendingDataReset, listLocalWorkspaces, pendingResetPath, requestDataReset } from "@agentforge/db";
 import { createHmac } from "node:crypto";
+import { auditRefKey } from "../audit/ref-key";
 import { rmSync } from "node:fs";
 import { resetEmbedCircuit } from "../knowledge-embed";
 import { resetModelReliabilityState } from "../job-model-fallback";
@@ -443,16 +443,17 @@ export async function handlePostSettings(request: HostRequest, deps: ServerModeD
       const values = saved as unknown as Record<string, unknown>;
       const before = settingsBefore as unknown as Record<string, unknown>;
       for (const field of auditedFields) {
-        // HMAC under the desk's wrap key, not bare sha256: a digest over a small value space
-        // (locale has two valid values) is a lookup table for any reader of the log, so the
-        // keyed hash keeps "proof of change" without disclosing which value was saved.
-        const auditKey = getLocalVaultKey();
+        // Keyed, not bare sha256: a digest over a small value space (locale has two valid values)
+        // is a lookup table for any reader of the log. `auditRefKey` is never a weak vault secret
+        // itself, so the digest is not an offline oracle for one either.
+        const auditKey = auditRefKey();
         const digest = (value: unknown) =>
           createHmac("sha256", auditKey)
             .update(JSON.stringify(value ?? null))
             .digest("hex");
         reportAuditEvent({
           tenantId: tenant.tenantId,
+          orgId: tenant.organizationId,
           event: "settings.change",
           actorKind: "user",
           actorId: tenant.userId ?? null,

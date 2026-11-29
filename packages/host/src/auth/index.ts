@@ -253,6 +253,7 @@ async function hostApplyRole(identity: PortalIdentity, role: PortalRole | null):
     // `rule`, the field the table gives to "what was decided".
     reportAuditEvent({
       tenantId: identity.tenantId,
+      orgId: identity.orgId,
       event: "role.change",
       actorKind: "system",
       targetKind: "membership",
@@ -303,6 +304,7 @@ export function hostAuthRoutes(): AuthRoutes {
         if (before && before !== provisioned.role) {
           reportAuditEvent({
             tenantId: provisioned.tenantId,
+            orgId: provisioned.organizationId,
             event: "role.change",
             actorKind: "system",
             actorId: "portal",

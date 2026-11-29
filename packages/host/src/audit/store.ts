@@ -16,6 +16,7 @@ export type AuditRow = {
   seq: number;
   id: string;
   tenant_id: string;
+  org_id: string | null;
   at: number;
   actor_kind: string;
   actor_id: string | null;
@@ -38,6 +39,7 @@ export const COLUMNS_FOR_TEST = [
   "seq",
   "id",
   "tenant_id",
+  "org_id",
   "at",
   "actor_kind",
   "actor_id",
@@ -61,6 +63,7 @@ export function auditRowHash(row: Omit<AuditRow, "row_hash">): string {
     row.seq,
     row.id,
     row.tenant_id,
+    row.org_id,
     row.at,
     row.actor_kind,
     row.actor_id,
@@ -84,9 +87,9 @@ export function auditRowHash(row: Omit<AuditRow, "row_hash">): string {
 const LAST_ROW = "SELECT seq, row_hash FROM audit_events ORDER BY seq DESC LIMIT 1";
 
 const INSERT_ROW = `INSERT INTO audit_events
-  (id, tenant_id, at, actor_kind, actor_id, agent_id, event, target_kind, target_id,
+  (id, tenant_id, org_id, at, actor_kind, actor_id, agent_id, event, target_kind, target_id,
    outcome, duration_ms, item_count, ref_hash, channel, rule, prev_hash, row_hash)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
 /**
  * Append one already-validated event; returns the new row's `seq`. The event is trusted to have
@@ -108,6 +111,7 @@ export function appendAuditEvent(db: Database.Database, event: AuditEventInput):
       seq,
       id: randomUUID(),
       tenant_id: event.tenantId,
+      org_id: event.orgId ?? null,
       at: event.at ?? Date.now(),
       actor_kind: event.actorKind,
       actor_id: event.actorId ?? null,
@@ -127,6 +131,7 @@ export function appendAuditEvent(db: Database.Database, event: AuditEventInput):
     db.prepare(INSERT_ROW).run(
       base.id,
       base.tenant_id,
+      base.org_id,
       base.at,
       base.actor_kind,
       base.actor_id,
@@ -149,6 +154,8 @@ export function appendAuditEvent(db: Database.Database, event: AuditEventInput):
 
 export type AuditEventFilter = {
   tenantId: string;
+  /** The caller's company. Required: a partner-wide read would show one company another's log. */
+  orgId: string;
   from?: number;
   to?: number;
   actor?: string;
@@ -165,8 +172,8 @@ export type AuditEventFilter = {
  * append order) rather than OFFSET, so a live tail cannot shift a page under the reader.
  */
 export function listAuditEvents(db: Database.Database, filter: AuditEventFilter): AuditRow[] {
-  const clauses: string[] = ["tenant_id = ?"];
-  const args: (string | number)[] = [filter.tenantId];
+  const clauses: string[] = ["tenant_id = ?", "org_id = ?"];
+  const args: (string | number)[] = [filter.tenantId, filter.orgId];
   const add = (clause: string, value: string | number | undefined) => {
     if (value !== undefined) {
       clauses.push(clause);

@@ -42,6 +42,7 @@ export async function invokeToolGuarded<TSchema extends ZodTypeAny>(
   const auditCall = (outcome: "ok" | "denied" | "failed", durationMs?: number, rule?: string) =>
     reportAuditEvent({
       tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
       event: "tool.call",
       actorKind: "user",
       actorId: tenant.userId || null,

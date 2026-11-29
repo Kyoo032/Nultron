@@ -5,6 +5,7 @@ import { AUDIT_GENESIS_HASH, appendAuditEvent, auditRowHash, listAuditEvents } f
 
 const EVENT = {
   tenantId: "t1",
+  orgId: "o1",
   event: "tool.call" as const,
   actorKind: "user" as const,
   actorId: "u1",
@@ -54,18 +55,26 @@ describe("audit store (AC-2.1, AC-2.2)", () => {
     appendAuditEvent(db, { ...EVENT, event: "auth.sign_in", actorId: "u2", outcome: "denied", at: 2_000 });
     appendAuditEvent(db, { ...EVENT, event: "tool.call", agentId: "agent-7", outcome: "failed", at: 3_000 });
 
-    expect(listAuditEvents(db, { tenantId: "t1", event: "tool.call" })).toHaveLength(2);
-    expect(listAuditEvents(db, { tenantId: "t1", actor: "u2" })).toHaveLength(1);
-    expect(listAuditEvents(db, { tenantId: "t1", agent: "agent-7" })).toHaveLength(1);
-    expect(listAuditEvents(db, { tenantId: "t1", outcome: "denied" })).toHaveLength(1);
-    expect(listAuditEvents(db, { tenantId: "t1", from: 1_500, to: 2_500 })).toHaveLength(1);
+    expect(listAuditEvents(db, { tenantId: "t1", orgId: "o1", event: "tool.call" })).toHaveLength(2);
+    expect(listAuditEvents(db, { tenantId: "t1", orgId: "o1", actor: "u2" })).toHaveLength(1);
+    expect(listAuditEvents(db, { tenantId: "t1", orgId: "o1", agent: "agent-7" })).toHaveLength(1);
+    expect(listAuditEvents(db, { tenantId: "t1", orgId: "o1", outcome: "denied" })).toHaveLength(1);
+    expect(listAuditEvents(db, { tenantId: "t1", orgId: "o1", from: 1_500, to: 2_500 })).toHaveLength(1);
     // Newest first, and the cursor resumes where the page ended.
-    const page1 = listAuditEvents(db, { tenantId: "t1", limit: 2 });
+    const page1 = listAuditEvents(db, { tenantId: "t1", orgId: "o1", limit: 2 });
     expect(page1.map((row) => row.seq)).toEqual([3, 2]);
-    const page2 = listAuditEvents(db, { tenantId: "t1", limit: 2, cursor: page1.at(-1)!.seq });
+    const page2 = listAuditEvents(db, { tenantId: "t1", orgId: "o1", limit: 2, cursor: page1.at(-1)!.seq });
     expect(page2.map((row) => row.seq)).toEqual([1]);
     // Another tenant's rows are never listed.
     appendAuditEvent(db, { ...EVENT, tenantId: "t2" });
-    expect(listAuditEvents(db, { tenantId: "t1" })).toHaveLength(3);
+    expect(listAuditEvents(db, { tenantId: "t1", orgId: "o1" })).toHaveLength(3);
+  });
+
+  it("never lists another company's rows inside the same partner tenant", () => {
+    appendAuditEvent(db, EVENT);
+    appendAuditEvent(db, { ...EVENT, orgId: "o2", actorId: "u9" });
+    appendAuditEvent(db, { ...EVENT, orgId: null });
+    expect(listAuditEvents(db, { tenantId: "t1", orgId: "o1" }).map((row) => row.org_id)).toEqual(["o1"]);
+    expect(listAuditEvents(db, { tenantId: "t1", orgId: "o2" }).map((row) => row.actor_id)).toEqual(["u9"]);
   });
 });

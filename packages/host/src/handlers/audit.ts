@@ -26,9 +26,10 @@ function readInt(value: string | undefined, name: string): number | undefined {
   return parsed;
 }
 
-function auditActor(request: HostRequest, tenantId: string) {
+function auditActor(request: HostRequest, tenant: { tenantId: string; organizationId: string }) {
   return {
-    tenantId,
+    tenantId: tenant.tenantId,
+    orgId: tenant.organizationId,
     actorKind: "user" as const,
     actorId: request.session?.userId ?? null,
   };
@@ -39,6 +40,7 @@ export async function handleGetAuditEvents(request: HostRequest): Promise<HostRe
     const tenant = await getTenant(request);
     const filter = {
       tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
       from: readInt(request.query.from, "from"),
       to: readInt(request.query.to, "to"),
       actor: request.query.actor,
@@ -50,7 +52,7 @@ export async function handleGetAuditEvents(request: HostRequest): Promise<HostRe
     };
     const rows = listAuditEvents(sql, filter);
     reportAuditEvent({
-      ...auditActor(request, tenant.tenantId),
+      ...auditActor(request, tenant),
       event: "audit.read",
       targetKind: "audit_events",
       outcome: "ok",
@@ -68,9 +70,9 @@ export async function handleGetAuditEvents(request: HostRequest): Promise<HostRe
 export async function handlePostAuditVerify(request: HostRequest): Promise<HostResult> {
   try {
     const tenant = await getTenant(request);
-    const result = verifyAuditChain(sql);
+    const result = verifyAuditChain(sql, { tenantId: tenant.tenantId, orgId: tenant.organizationId });
     reportAuditEvent({
-      ...auditActor(request, tenant.tenantId),
+      ...auditActor(request, tenant),
       event: "audit.read",
       targetKind: "audit_chain",
       outcome: result.ok ? "ok" : "failed",
@@ -92,6 +94,7 @@ export async function handleGetAuditExport(request: HostRequest): Promise<HostRe
       sql,
       {
         tenantId: tenant.tenantId,
+        orgId: tenant.organizationId,
         from: readInt(request.query.from, "from"),
         to: readInt(request.query.to, "to"),
         actor: request.query.actor,
@@ -102,7 +105,7 @@ export async function handleGetAuditExport(request: HostRequest): Promise<HostRe
       format,
     );
     reportAuditEvent({
-      ...auditActor(request, tenant.tenantId),
+      ...auditActor(request, tenant),
       event: "audit.export",
       targetKind: "audit_events",
       outcome: "ok",

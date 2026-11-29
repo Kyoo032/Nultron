@@ -335,9 +335,9 @@ describe("POST /api/v1/settings audit rows (F2)", () => {
   it("logs a locale change as keyed hashes of the old and new language, never the values' neighbours", async () => {
     const { createHmac } = await import("node:crypto");
     const { sql } = await import("@agentforge/db");
-    const { getLocalVaultKey } = await import("@agentforge/db/vault-key");
+    const { auditRefKey } = await import("../audit/ref-key");
     const digest = (value: unknown) =>
-      createHmac("sha256", getLocalVaultKey()).update(JSON.stringify(value ?? null)).digest("hex");
+      createHmac("sha256", auditRefKey()).update(JSON.stringify(value ?? null)).digest("hex");
 
     await json("POST", "/api/v1/settings", { locale: "en" });
     const response = await json("POST", "/api/v1/settings", { locale: "id" });
@@ -596,6 +596,8 @@ describe("POST /api/v1/settings/reset", () => {
     expect(marker.entries).toEqual([
       "settings.enc",
       "settings.json",
+      // F8d: the sealed tenant model allowlist (desk fallback of `tenant_state` key `model_allowlist`).
+      "model-allowlist.enc",
       ".master-key",
       "gateway-gate.json",
       "media",

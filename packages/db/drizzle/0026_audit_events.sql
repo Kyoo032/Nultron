@@ -2,6 +2,7 @@ CREATE TABLE IF NOT EXISTS `audit_events` (
 	`seq` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`id` text NOT NULL,
 	`tenant_id` text NOT NULL,
+	`org_id` text,
 	`at` integer NOT NULL,
 	`actor_kind` text NOT NULL,
 	`actor_id` text,
@@ -25,6 +26,8 @@ CREATE TABLE IF NOT EXISTS `audit_events` (
 CREATE INDEX IF NOT EXISTS `audit_events_tenant_at_idx` ON `audit_events` (`tenant_id`,`at`);
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS `audit_events_tenant_event_at_idx` ON `audit_events` (`tenant_id`,`event`,`at`);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS `audit_events_tenant_org_at_idx` ON `audit_events` (`tenant_id`,`org_id`,`at`);
 --> statement-breakpoint
 CREATE TABLE IF NOT EXISTS `audit_checkpoints` (
 	`seq` integer PRIMARY KEY NOT NULL,

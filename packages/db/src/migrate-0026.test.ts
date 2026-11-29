@@ -96,4 +96,29 @@ describe("0026_audit_events", () => {
       sqlite.close();
     }
   });
+
+  it("adds the company column to a table an earlier 0026 created without it", () => {
+    const sqlite = new Database(":memory:");
+    try {
+      ensureSchema(sqlite);
+      sqlite.exec(
+        "DROP TRIGGER audit_events_no_update; DROP TRIGGER audit_events_no_delete; DROP TABLE audit_events",
+      );
+      sqlite.exec(
+        `CREATE TABLE audit_events (seq integer PRIMARY KEY AUTOINCREMENT NOT NULL, id text NOT NULL,
+          tenant_id text NOT NULL, at integer NOT NULL, actor_kind text NOT NULL, actor_id text,
+          agent_id text, event text NOT NULL, target_kind text, target_id text, outcome text,
+          duration_ms integer, item_count integer, ref_hash text, channel text, rule text,
+          prev_hash text NOT NULL, row_hash text NOT NULL)`,
+      );
+      insert(sqlite, 1, "evt-old");
+      ensureSchema(sqlite);
+      const columns = sqlite.prepare("PRAGMA table_info(audit_events)").all() as Array<{ name: string }>;
+      expect(columns.map((column) => column.name)).toContain("org_id");
+      expect(sqlite.prepare("SELECT org_id FROM audit_events WHERE seq = 1").get()).toEqual({ org_id: null });
+      expect(() => sqlite.prepare("UPDATE audit_events SET event = 'x' WHERE seq = 1").run()).toThrow();
+    } finally {
+      sqlite.close();
+    }
+  });
 });
