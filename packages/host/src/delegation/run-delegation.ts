@@ -8,6 +8,7 @@ import {
   delegatedRunPrompt,
   delegatedTaskMessage,
   delegatedThreadTitle,
+  isRunUntrusted,
   productModeLabel,
   redactSecrets,
   redactSecretsDeep,
@@ -274,6 +275,7 @@ export async function runDelegation(args: DelegateArgs, tenant: TenantContext): 
     recordChatRunUsage(tenant, run.id, finished, usage);
   };
 
+  const parentUntrusted = isRunUntrusted();
   const delegation = { agent: agentKey, fromThreadId: asking.threadId, threadId: thread.id };
   try {
     await withDelegation(delegation, () =>
@@ -297,6 +299,7 @@ export async function runDelegation(args: DelegateArgs, tenant: TenantContext): 
                 signal,
                 budget: DELEGATE_BUDGET,
                 egress: { userText: knownSites, tainted: true },
+                untrusted: parentUntrusted,
                 onEvent: async (event) => {
                   switch (event.type) {
                     case "assistant.delta":

@@ -69,7 +69,9 @@ async function invoke(
   const touching = typeof args.clipId === "string" ? [args.clipId] : [];
   push(encodeEditSse({ type: "tool.started", toolKey, touching }));
   const tool = getTool(toolKey);
-  const output = tool ? await invokeToolGuarded(tool, args, tenant) : { error: "missing_tool" };
+  const output = tool
+    ? await invokeToolGuarded(tool, args, tenant, undefined, undefined, undefined, "edit")
+    : { error: "missing_tool" };
   const screened = screenToolCompleted(toolKey, output);
   push(encodeSse(screened));
   pushTool(push, screened.output);

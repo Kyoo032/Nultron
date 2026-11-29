@@ -18,6 +18,12 @@ import "./health-db";
 // 2026-11-11: installs the sink the generation tools report real calls to, so a model a key was refused
 // stops being offered (`model-availability.ts`). Importing it is the install; it holds no connection.
 import "./model-availability";
+// F2: installs the audit-event sink's database writer — the same import-is-install seam; without
+// it `reportAuditEvent` is a no-op and the desk has no activity log.
+import "./audit/install";
+// F6 (B6+B2): installs the per-agent allowlist lookup and the judge's usage sink —
+// import-is-install, same seam as the audit writer.
+import "./agent-tool-allowlist";
 import { hostAuthRoutes, hostPortalCheck, hostSessionStore, isSessionExemptPath, requireSessionFor } from "./auth";
 import type { PortalSessionCheck, SessionStore } from "./auth";
 import { jsonError, jsonOk } from "./errors";
@@ -49,6 +55,13 @@ import {
   handleGetArtifacts,
 } from "./handlers/artifacts";
 import { DESK_FILE_ROUTES } from "./desk-files/routes";
+import {
+  handleGetApiKeys,
+  handlePostApiKeyRevoke,
+  handlePostApiKeyRotate,
+  handlePostApiKeys,
+} from "./handlers/api-keys";
+import { dispatchPublicApi, isPublicApiPath } from "./public-api/routes";
 import { FOLDER_ROUTES } from "./folder-root";
 import {
   handleDeleteConversation,
@@ -64,6 +77,17 @@ import {
 } from "./handlers/customers";
 import { handleWhatsAppWebhookGet, handleWhatsAppWebhookPost } from "./inbox/webhook";
 import { WHATSAPP_WEBHOOK_PATH } from "./inbox/webhook-path";
+import { EMAIL_WEBHOOK_PATH } from "./channels/email/path";
+import { handleEmailWebhook } from "./channels/email/inbound";
+import { emailStore } from "./channels/email/db";
+import {
+  handleAddEmailAllowlist,
+  handleCreateEmailChannel,
+  handleDeleteEmailChannel,
+  handleListEmailAllowlist,
+  handleListEmailChannels,
+  handleRemoveEmailAllowlist,
+} from "./channels/email/routes";
 import {
   handleDeleteChannel,
   handleDeleteTelegramBot,
@@ -84,12 +108,7 @@ import {
 } from "./handlers/billing";
 import { handleGetChat } from "./handlers/chat";
 import { handleGetVirtualAgents } from "./handlers/virtual-agents";
-import {
-  handleGetTeam,
-  handlePostTeamHire,
-  handlePostTeamPropose,
-  handlePostTeamRelease,
-} from "./handlers/team";
+import { handleGetTeam, handlePostTeamHire, handlePostTeamPropose, handlePostTeamRelease } from "./handlers/team";
 import { handlePostChatDocument } from "./chat-documents/handler";
 import { handlePostChatDocumentSave } from "./chat-documents/save-handler";
 import { handleGetHealth } from "./handlers/health";
@@ -236,6 +255,7 @@ import { handleGetModels, handlePostModels } from "./handlers/models";
 import { handleRun } from "./handlers/runs";
 import { handlePostGuide } from "./handlers/guide";
 import { handlePostKeyLater } from "./handlers/key-later";
+import { handleGetAuditEvents, handleGetAuditExport, handlePostAuditVerify } from "./handlers/audit";
 import {
   handleApplyLocale,
   handleCancelReset,
@@ -258,6 +278,15 @@ import {
   handlePostMcpConnector,
   handlePostMcpConnectorTest,
 } from "./handlers/mcp";
+import "./data-sources/install";
+import {
+  handleDeleteDataSourceCredentials,
+  handleGetDataSources,
+  handlePostDataSourceDisable,
+  handlePostDataSourceSync,
+  handlePostDataSourceTest,
+  handlePostDataSources,
+} from "./handlers/data-sources";
 import { handleGetUsage } from "./handlers/usage";
 import { handleGetStorageUsage } from "./handlers/storage";
 import { handleGetVideoExampleFile, handleGetVideoExamples } from "./handlers/video-examples";
@@ -346,6 +375,11 @@ const routes: Route[] = [
   compile("POST", "/api/v1/edit/projects/:projectId/parity", handlePostEditParity),
   compile("GET", "/api/v1/settings", handleGetSettings),
   compile("POST", "/api/v1/settings", handlePostSettings),
+  // F5a: desk API-key management. Owner/Admin only — see role-policy.ts ADMINISTER_ROUTES.
+  compile("GET", "/api/v1/api-keys", handleGetApiKeys),
+  compile("POST", "/api/v1/api-keys", handlePostApiKeys),
+  compile("POST", "/api/v1/api-keys/:id/revoke", handlePostApiKeyRevoke),
+  compile("POST", "/api/v1/api-keys/:id/rotate", handlePostApiKeyRotate),
   compile("POST", "/api/v1/settings/apply-locale", handleApplyLocale),
   compile("POST", "/api/v1/settings/gateway/check", handleGatewayCheck),
   compile("POST", "/api/v1/settings/guide", handlePostGuide),
@@ -354,6 +388,11 @@ const routes: Route[] = [
   compile("POST", "/api/v1/settings/reset", handleResetApp),
   compile("DELETE", "/api/v1/settings/reset", handleCancelReset),
   compile("GET", "/api/v1/usage", handleGetUsage),
+  // F2 Activity Log: metadata only, `canAudit` in role-policy (owner or auditor). There is no edit
+  // or delete route and never will be — the SQLite triggers refuse both at the storage layer.
+  compile("GET", "/api/v1/audit/events", handleGetAuditEvents),
+  compile("POST", "/api/v1/audit/verify", handlePostAuditVerify),
+  compile("GET", "/api/v1/audit/export", handleGetAuditExport),
   // Phase 6: what this tenant is holding and what it is allowed to hold.
   compile("GET", "/api/v1/storage/usage", handleGetStorageUsage),
   // Phase 8, readiness. Session-gated like everything else under /api; the UNAUTHENTICATED
@@ -405,6 +444,12 @@ const routes: Route[] = [
   compile("POST", "/api/v1/mcp/connectors/:connectorId", (req) => handlePostMcpConnector(req)),
   compile("DELETE", "/api/v1/mcp/connectors/:connectorId", handleDeleteMcpConnector),
   compile("POST", "/api/v1/mcp/connectors/:connectorId/test", (req) => handlePostMcpConnectorTest(req)),
+  compile("GET", "/api/v1/data-sources", handleGetDataSources),
+  compile("POST", "/api/v1/data-sources", handlePostDataSources),
+  compile("POST", "/api/v1/data-sources/:id/test", handlePostDataSourceTest),
+  compile("POST", "/api/v1/data-sources/:id/sync", handlePostDataSourceSync),
+  compile("POST", "/api/v1/data-sources/:id/disable", handlePostDataSourceDisable),
+  compile("DELETE", "/api/v1/data-sources/:id/credentials", handleDeleteDataSourceCredentials),
   compile("POST", "/api/v1/threads/:threadId/runs/text", (req) => handleRun(req, "text")),
   compile("POST", "/api/v1/threads/:threadId/runs/image", (req) => handleRun(req, "image")),
   compile("POST", "/api/v1/threads/:threadId/runs/video", (req) => handleRun(req, "video")),
@@ -476,16 +521,27 @@ const routes: Route[] = [
   compile("POST", "/api/v1/channels/telegram/poll", (req) => handlePostTelegramPoll(req)),
   compile("GET", "/api/v1/channels", handleGetChannels),
   compile("POST", "/api/v1/channels", (req) => handlePostChannels(req)),
-  compile("GET", "/api/v1/channels/:channelId", handleGetChannel),
-  compile("DELETE", "/api/v1/channels/:channelId", handleDeleteChannel),
-  compile("GET", "/api/v1/channels/:channelId/messages", handleGetChannelMessages),
-  compile("POST", "/api/v1/channels/:channelId/send", (req) => handlePostChannelSend(req)),
   // The customer inbox (docs/internal/whatsapp-omnichannel-plan.md). The webhook is the one route a
   // stranger can reach: it is exempt from the session gate and the CSRF rule (`UNGATED_GETS`,
   // `UNGATED_POSTS`, `CSRF_EXEMPT_PATHS`) and authenticates by Meta's signature instead. It is a
   // literal path, listed before the `:channelId` routes so `whatsapp` is never read as a channel id.
   compile("GET", WHATSAPP_WEBHOOK_PATH, async (req) => handleWhatsAppWebhookGet(req)),
   compile("POST", WHATSAPP_WEBHOOK_PATH, (req) => handleWhatsAppWebhookPost(req)),
+  // The email channel (F5b): one webhook a stranger can POST to, held to the provider's signature
+  // instead of the session gate — the same contract as WhatsApp's above. Session routes manage the
+  // channel and its allowlist; the literal `email/*` paths sit above `:channelId` so `email` is
+  // never read as a channel id.
+  compile("POST", EMAIL_WEBHOOK_PATH, (req) => handleEmailWebhook(req, { store: emailStore() })),
+  compile("GET", "/api/v1/channels/email", handleListEmailChannels),
+  compile("POST", "/api/v1/channels/email", handleCreateEmailChannel),
+  compile("DELETE", "/api/v1/channels/email/:channelId", handleDeleteEmailChannel),
+  compile("GET", "/api/v1/channels/email/:channelId/allowlist", handleListEmailAllowlist),
+  compile("POST", "/api/v1/channels/email/:channelId/allowlist", handleAddEmailAllowlist),
+  compile("DELETE", "/api/v1/channels/email/:channelId/allowlist/:entryId", handleRemoveEmailAllowlist),
+  compile("GET", "/api/v1/channels/:channelId", handleGetChannel),
+  compile("DELETE", "/api/v1/channels/:channelId", handleDeleteChannel),
+  compile("GET", "/api/v1/channels/:channelId/messages", handleGetChannelMessages),
+  compile("POST", "/api/v1/channels/:channelId/send", (req) => handlePostChannelSend(req)),
   compile("GET", "/api/v1/customers/whatsapp", (req) => handleGetWhatsApp(req)),
   compile("POST", "/api/v1/customers/whatsapp", (req) => handlePostWhatsApp(req)),
   compile("DELETE", "/api/v1/customers/whatsapp", (req) => handleDeleteWhatsApp(req)),
@@ -646,6 +702,12 @@ export async function dispatch(request: HostRequest, options: DispatchOptions = 
   // Read per request, never once at module load: a process that is told it is a server after this
   // module was imported (and every test that stubs the variable) still gets the gate.
   const serverMode = options.serverMode ?? isServerMode();
+  // F5a: `/api/public/v1/*` and `/v1/chat/completions` are bearer-key paths, resolved by
+  // their own table BEFORE the session gate — a key never meets `requireSessionFor`, and
+  // the gate never sees a service identity. Every other path keeps the gate's behaviour.
+  if (isPublicApiPath(path)) {
+    return dispatchPublicApi(request);
+  }
   let session: HostSession | undefined;
   if (serverMode) {
     const verdict = await gate(request, method, path, options);

@@ -248,6 +248,8 @@ routes and queries over a real Postgres, and the default mode's screens and rout
 | [SR-212](#sr-212) | Medium | A spoken, or misheard, request could make the voice thinker write a file, send something, spend money or start long work | `fixed-unverified`, not hosted (2026-11-10, `tester`; rewritten from the code 2026-11-11): the thinker is offered only the tools on `VOICE_READ_TOOLS` and `VOICE_DELEGATE_TOOLS` plus `request_tap`; a `request_tap` call stops the run and returns a card, and the tap ends voice and sends a normal Chat turn. `web_search` and `web_fetch` are on the list, behind the same outbound guard as Chat; whether voice may reach the web is Rizky's open decision V12. Since 2026-11-20 `delegate` itself runs from voice because the run it starts is already fenced — no picture or clip tools, the desk's files only and never the owner's folder, a tainted egress guard, its own budget and the worker ceiling — while every generalist worker stays tap-only. Built on `tester`, not merged to `main`, never run on the hosted server | Merge of voice from `tester` to `main`; V12 |
 | [SR-213](#sr-213) | Low | An aborted talker stream reports no usage, so the host writes no row for it, and audio has no list price, so its seconds rows are unpriced | Open, accepted for week one (2026-11-10, `tester`; rewritten from the code 2026-11-11): voice writes token rows and seconds rows under mode `voice` and the thinker's tokens under mode `chat`; a cut or abandoned talker reply, the short-speech check and the acknowledgement call write nothing; seconds rows carry `no_list_price` | An audio list price in `media-pricing.ts` and a rule for aborted calls, before any allowance or bill counts voice |
 | [SR-215](#sr-215) | Medium | A bucket writer could re-offer one desk's valid archive under another desk's name and `restore.sh` would overwrite the named desk with it | Fixed in PR #285 (2026-11-26): `backup.sh` embeds `backup-meta.json` (`{"desk","createdAt"}`) in every archive before tarring, and `restore.sh` reads the desk id from that member and refuses a mismatch with `--desk` or the filename; a run pinned by `COMPOSE_PROJECT_NAME`/`-p` refuses any desk outside the pin. Unit-tested (`webapp-deploy/scripts/backup-restore.test.mjs`), not driven on a real server | — |
+| [SR-234](#sr-234) | Medium | F5b review: the email channel could overreach its desk (member-written allowlists, forged From, unverified addresses, shared mail threads, removed members, plaintext SMTP) or drop mail permanently | `fixed in tree, unverified live` (2026-11-26, `devin/1795703647-email-channel`): mutations administer-gated + member-checked, relay envelope sender preferred, addresses generated/domain-bound, per-user mail threads + stale refile, member check in resolveEmailActor, STARTTLS required on remote smtp, transient failures unmark dedupe, desk delete frees addresses | Live drive with a real relay |
+| [SR-233](#sr-233) | Medium | The email inbound webhook is a second unauthenticated route: a forged or replayed delivery could start runs or mail the desk | `fixed in tree, unverified live` (2026-11-26, F5b `devin/1795703647-email-channel`): HMAC-SHA256 signature verified constant-time before parsing (503 unconfigured, 401 bad), dedupe PK on `(channel_id, provider_message_id)`, auto-submitted mail never answered, per-sender hourly cap, unknown senders ignored or refused by policy, bodies sealed in the message store only, audit carries sender hash + rule, never text | Deploy with `AGENTFORGE_EMAIL_WEBHOOK_SECRET` + `AGENTFORGE_SMTP_URL`; live drive with a real relay |
 | [SR-82](#sr-82) | Low | Open Slide port must not grow a new outbound host | Checked, not an issue (2026-09-27) | — |
 | [SR-83](#sr-83) | Low | The Nultron rename leaves the old DPSBuddy desk, its keychain entry and its server-side names behind | Open — accepted by design (2026-09-29) | Personal: none. Enterprise: blocks calling the migration done |
 | [SR-01](#sr-01) | Low | `apps/portal/compose.yml` hardcodes `POSTGRES_PASSWORD: portal` | Accepted for dev only | Dev only |
@@ -7366,6 +7368,92 @@ vault key is the boundary every sealed value in the product already stands on.
 
 Gate: Marcus review before merge (secrets and migration paths touched).
 
+### SR-218 {#sr-218}
+
+**The Activity Log (F2 audit trail) read, verified and exported partner-wide, and its settings digests were keyed by the vault secret itself.** Enterprise. Raised 2026-11-29 by Devin Review on PR #288 (three threads); fixed on `devin/1795694018-audit-log`; in the tree, not deployed. Severity: high (cross-company read inside one partner tenant), medium (verify disclosure), low (offline oracle for a weak desk vault secret).
+
+Evidence: `tenantId` is the white-label partner and `organizationId` the company (`packages/core/src/tenancy/types.ts`), so several companies share one `tenant_id`. `GET /audit/events` and `/audit/export` filtered `tenant_id` only, so an owner or auditor of one company read every other company's log under the same partner. `POST /audit/verify` walked the one global chain and returned the global `checked` count and the `firstBadSeq` of a broken row even when it belonged to another tenant or company. `settings.change` `refHash` was HMAC-SHA256 keyed directly by `getLocalVaultKey()`; on a desk whose `AGENTFORGE_SECRETS_KEY` is a typed password (allowed outside server mode, only warned), an exported digest of `locale` (two valid values) let a reader test password guesses offline.
+
+Fix: every row carries `org_id` (`packages/db/drizzle/0026_audit_events.sql`, healed onto older 0026 tables by `ensureAuditTables` with `ADD COLUMN`, `packages/db/src/ensure-schema.ts`) and it is part of the row hash when set (`auditRowHash`, `packages/host/src/audit/store.ts`): a row with `org_id` NULL — every row an earlier 0026 wrote before the column existed, and system rows — hashes in the pre-upgrade layout, so retained rows still verify after `ADD COLUMN` (raised by a follow-up Devin Review thread on the same PR; proof `verify.test.ts` "still verifies retained pre-upgrade rows, then a company-scoped row appended after them"). Reads and exports require it: `listAuditEvents` filters `tenant_id = ? AND org_id = ?` (`store.ts:175`) and the handler passes the server-resolved `tenant.organizationId` (`packages/host/src/handlers/audit.ts:43`, `:97`). Every emitter sets it (`auth/routes.ts`, `auth/index.ts`, `handlers/settings.ts:456`, `core/src/runtime/invoke-guarded.ts`); rows no company owns (a failed sign-in with no tokens, the retention purge) keep `org_id` NULL and so appear in no company's log. `verifyAuditChain(db, scope)` still walks the whole chain (one deleted row is caught on whichever row follows it) but counts only the caller's rows and names `firstBadSeq` only when the broken row is the caller's own (`packages/host/src/audit/verify.ts:28-48`, called with the scope at `handlers/audit.ts:73`). Digests are keyed by `auditRefKey()` (`packages/host/src/audit/ref-key.ts`): an HKDF-SHA256 subkey (`audit-ref-v1`) of the wrap key, never the wrap key itself, and on a desk whose vault secret fails the server-mode strength checks (`vaultKeyEntropyBytes`, `hasKeyLikeVariety`) a random per-process key, so no digest is derived from a guessable secret.
+
+Proof: `packages/host/src/audit/store.test.ts` "never lists another company's rows inside the same partner tenant"; `packages/host/src/audit/verify.test.ts` "with a company scope, counts only that company's rows and never names another's broken row"; `packages/host/src/audit/ref-key.test.ts` (HKDF subkey ≠ wrap key; weak secret gives neither the wrap key nor its HKDF subkey); `packages/db/src/migrate-0026.test.ts` "adds the company column to a table an earlier 0026 created without it"; `handlers/settings.test.ts` settings digest test keyed by `auditRefKey`.
+
+Residual: `ok` from `/audit/verify` stays global — one bit that the shared chain is broken somewhere — because per-company chains would need a schema change; it discloses neither count nor position of another company's rows. On a weak-secret desk the before/after digests are comparable only within one process run. Rows written before this change on an already-migrated 0026 table keep `org_id` NULL and are not shown to any company (F2 is not deployed, so no such desk exists today).
+
+Gate: none; ships with F2 (PR #288).
+
+### SR-219 {#sr-219}
+
+**OIDC sign-in for the portal (F8b) — built 2026-11-26, branch `devin/1795703668-oidc-signin` stacked on `devin/1795694018-audit-log`; in the tree, not deployed.** Control entry, not a finding: Authorization Code + PKCE for Google and Microsoft, no third-party library, ending on the code sign-in's own tail.
+
+- **Provider trust.** `verifyIdToken` (`apps/portal/src/oidc/verify-id-token.ts`) checks the `alg` header **before** any key lookup and refuses everything but RS256 (`alg:none` and the HS* family can never reach a symmetric-key confusion). Signature, `iss`, `aud`, `exp`, `iat` (120 s skew, 24 h max age), `nonce` (SHA-256 of the minted nonce, OAuth `at_hash`-style binding) and `sub` are all checked; the discovery document and JWKS come only over the provider's own https discovery URL (`oidc/discovery.ts`, `oidc/jwks.ts`), fetched once and cached, with exactly one refetch on an unknown `kid` so a rotation cannot be replayed into a fetch loop.
+- **Login state is single-use and sealed.** `mintPkce` (`oidc/pkce.ts`) makes `state`, `nonce` and the S256 `code_verifier`/`code_challenge` pair; the verifier and the door context travel sealed with AES-256-GCM under a key derived from the signing key (`oidc/seal.ts`), so the row in `oidc_login_states` holds `state_hash`, `nonce_hash` and the sealed verifier — no plaintext secret at rest, consistent with every other credential table. `consumeState` deletes the row inside the callback transaction, so a replayed `state` resolves to nothing. The callback has no tenant of its own: `resolve_tenant_for_oidc_state(bytea)` (`migrations/0017_oidc_identities.sql`) is the SECURITY DEFINER resolver and returns only the tenant id of a live state.
+- **The seat is matched, never created.** A verified e-mail (`email_verified` for Google; the `tid`-checked tenant issuer plus the verified e-mail claim for Microsoft) matches `findUserByIdentity` then `findByEmail`; a stranger gets `login.denied` with `oidc_no_member` and the dead-end page — no JIT account. `bindIdentity` writes `user_oidc_identities` only after `orgs.hasSeatFor` passes, so a seatless org cannot gain members through SSO.
+- **Audit.** `oidc.sign_in` (actor `user`) and `login.denied` (`oidc_no_member`, `user_not_active`, `seat_cap_reached`, `oidc_token_exchange`, `oidc_token_<verify reason>`) go through `ops.audit.append`; no code, verifier, token or claims reach a row.
+- **`sso_required`.** `orgs.sso_required` plus `tenant_config.feature_flags.sso_provider` turn the e-mailed code and the password off for non-owners (`ssoRequired`, 403): the check sits in `flows/sign-in.ts` (e-mail step and post-invite-redeem) and `flows/password-sign-in.ts` (after the active-member check, before derivation, with the dummy verify so the refusal costs the same). The owner keeps the password/OTP path as recovery.
+- **Doors.** One literal route pair per configured provider — `GET /oidc/<provider>/start`, `GET /oidc/<provider>/callback` — on both `/authorize` and `/activate` contexts, each behind its own per-IP limiter (`oidcStartIp` 30/15 min, `oidcCallbackIp` 60/15 min). An unconfigured provider's path 404s. Door "a" ends on `completeSignIn`, door "c" on the web-session cookie and `/activate?code=` — the same tail as the e-mailed code.
+
+Proof: `src/oidc/verify-id-token.test.ts` (6), `pkce.test.ts` (4), `jwks.test.ts` (4), `routes/oidc.test.ts` (10: round-trip, identity binding, no-member denial, `sso_required` gating, activate door), `store/postgres/migrate.test.ts` (0017 case). The code-mode byte pin (`routes/code-mode-unchanged.test.ts`) still holds: no providers configured means the sign-in page is byte-identical to `main`.
+
+Residual: client secrets for the providers are operator config (`PORTAL_OIDC_*`), shipped through environment like every other portal secret; ID-token verification trusts the provider's own discovery document, which is the stated model.
+
+### SR-220 {#sr-220}
+
+**OIDC review-round hardening (Devin Review on PR #293) — fixed 2026-11-26, same branch.** Twelve findings triaged, ten fixed, two dismissed as recorded decisions; two more (round 3) fixed below.
+
+- **Login CSRF (fixed).** `callbackOidc` accepted a valid callback in a browser that never started the sign-in, planting the signer's session there. `start` now sets `portal_oidc_tx` (`__Host-` in secure mode) carrying `sha256(state)` for the state's TTL (`src/routes/oidc.ts`, `security/cookies.ts`); the callback requires the same hash back in constant-time comparison before the state row is consumed.
+- **Entra UPN scope (fixed).** `preferred_username` proved tenant control, not mailbox ownership: an attacker-administered Entra tenant could set a victim's address as UPN and claim the seat. `microsoftEmail` accepts the UPN only when the token's `tid` is the configured `PORTAL_OIDC_MICROSOFT_TENANT` (`src/oidc/providers.ts`); anything else needs `email_verified`.
+- **Device code in proxy logs (fixed).** The activate door's start URL carried the live approval code as `user_code`; the deploy proxy strips only `code` and `state`. The parameter is renamed `code` (`src/routes/oidc.ts`).
+- **Redirect revalidation (fixed).** Door "a" reused the start-time client check; a `redirect_uri` withdrawn mid-round-trip still received the authorization code. The callback re-runs `checkClient` on the sealed params and requires the same tenant (`src/routes/oidc.ts`).
+- **Unbounded audit rows (fixed).** The SSO-blocked password path wrote `password.withheld` before any attempt was counted; the row is removed (`src/flows/password-sign-in.ts`), restoring "no row for an uncounted attempt".
+- **Forced-change lockout (fixed).** Under `orgs.sso_required` a non-owner has no password door, so `must_change` could never be satisfied — a permanent lockout after an operator reset. OIDC sign-in passed `mustChangeExempt` only for that case (since round 3: `viaSso` plus `ssoStandsInForChange`, below) (`src/routes/authorize.ts`, `src/routes/oidc.ts`); door "c" now reads `mustChangePasswordFirst` inside the minting transaction like every other cookie path.
+- **Forced-change waiver read out of transaction (fixed 2026-11-29, Devin Review round 3, Medium).** The waiver was decided on the OIDC match transaction (`matched.ssoRequired`) and carried into the code/cookie-minting one, so an Owner turning `sso_required` off, or a promotion to owner, in between would still mint past a pending `must_change` while the password door was open again. `ssoStandsInForChange` (`apps/portal/src/flows/web-session.ts:107`) now reads role and `orgs.sso_required` from the minting transaction itself: `completeSignIn` takes only `viaSso` provenance (`apps/portal/src/routes/authorize.ts:410`), door "c" re-reads the user (`mintActivateCookie`, `apps/portal/src/routes/oidc.ts:426`), and `liveWebSessionUser` shares the helper (`web-session.ts:163`). The waiver itself stays a decision: a non-owner under `sso_required` has no password door to satisfy a forced change on; `disable` remains the way to cut access. Gate: `routes/oidc.test.ts:387`.
+- **SSO provider bypass after demotion (fixed 2026-11-29, Devin Review round 3, High).** The named-provider rule (`sso_provider`) was checked only on the OIDC match, where an owner skips it; an owner owed a forced change, matched through another enabled provider and demoted before the mint, then had the change waived by the new role with no proof from the named provider, on both doors. `ssoProviderRefused` (`apps/portal/src/flows/web-session.ts:120`) is now the one definition, applied on the match (`apps/portal/src/routes/oidc.ts:343`) and again in each minting transaction: `completeSignIn` with `viaSso: { provider }` (`apps/portal/src/routes/authorize.ts:394`) and `mintActivateCookie` (`apps/portal/src/routes/oidc.ts:422`), each writing `login.denied` / `oidc_wrong_provider`. Gate: `routes/oidc.test.ts:424`.
+- **Outstanding OTPs (fixed).** Codes minted before `sso_required` flipped still verified. `verifyLoginOtp` refuses non-owners under `sso_required` before the code is touched (`src/otp/verify.ts`); the Owner keeps them.
+- **Wrong-provider SSO (fixed).** Under `sso_required` with `sso_provider` named, a callback through another enabled provider no longer satisfies the requirement (`src/routes/oidc.ts`, `login.denied` with `oidc_wrong_provider`).
+- **Loopback prefix check (fixed).** `fetchDiscovery` matched `http://127.0.0.1` by prefix, admitting `http://127.0.0.1.evil.test`; the check is now on the parsed hostname (`src/oidc/discovery.ts`).
+- **Per-tenant bindings (fixed).** `user_oidc_identities` keyed on `(issuer, subject)` alone silently dropped the same identity's binding in a second tenant; the key is now `(tenant_id, issuer, subject)` (`migrations/0017_oidc_identities.sql`).
+- **Dismissed:** Google's `email_verified` is the spec'd seat-match signal (F8b); the SSO dead-end's member disclosure is the e-mail-step oracle the owner already approved, at the same derivation cost.
+
+
+### SR-232 {#sr-232}
+
+**Desk public API keys (F5a, DFIND-174) — built 2026-11-26, branch `devin/1795703635-f5a-versioned-api`; in the tree, not deployed.** Control entry.
+
+- **Hash-only at rest.** `createApiKey` (`packages/host/src/public-api/keys.ts`) mints `nk_live_<48 hex>`; the row keeps `sha256(raw)` as BLOB(32) UNIQUE, the `key_prefix` and `last4` for display (`packages/db/drizzle/0029_agent_api_keys.sql`). The raw value exists only in the create/rotate response — no route re-derives it (`handlers/api-keys.ts`).
+- **Constant-time verify, one 401.** `resolveApiKey` looks the row up by prefix and compares hashes with `timingSafeEqual`; malformed, unknown, revoked and expired keys are the same `401 invalid_api_key`. An out-of-scope agent is `403 forbidden` (`allowsAgent`), over `rate_limit_rpm` is `429` + `Retry-After` (`checkApiKeyRate` in `rate-limit.ts`).
+- **Two audiences, disjoint.** `dispatch` routes `/api/public/v1/*` and `/v1/chat/completions` to the public table before `gate()` (`router.ts`); a bearer key never meets `requireSessionFor`, and `session-routes-refuse-keys.test.ts` walks `routeRegistrations()` so a public path can never land in the session table.
+- **Service identity.** A key resolves to `userId: apikey-<id>`, desk role `admin` (`public-api/auth.ts`) — admin only widens desk-agent visibility; it is never an owner identity, it cannot open a session route (the public table is disjoint by construction) and F3 approvals are session-only, so key-started runs cannot approve actions. The key is bound to the desk it was minted on (`agent_api_keys.workspace_id`). Every call lands in `audit_events` as `api_key.request` with key id, a matched-route target and outcome, no content.
+- **Sealed results.** `api_jobs.result_sealed` is AES-256-GCM under the desk vault key (`public-api/jobs.ts`), re-sealed on wrap-key rotation (`SINGLE_COLUMN_TABLES`); a job is readable only by the key that created it (`getApiJob` scopes `tenant_id` + `key_id`).
+- **Residual.** A leaked key is usable until revoked; `expires_at` is optional and unlimited keys have no rotation schedule (F9 owns richer policy). The per-key bucket is per-process, like every limiter on this single-process deployment.
+- **QA pass 2026-11-26 (PR #290, verified non-issues and fixes).** The OpenAI facade checked `allowsAgent` but not the agent's existence, so an unknown `model` answered `500` on a foreign key inside `createThread`; it now answers `404 not_found` like `requireAgent` on the sibling routes (`public-api/openai-facade.ts`). `rotateApiKey` re-parents `api_jobs.key_id` and `threads.user_id` to the replacement id, so a rotated key keeps its own history while other keys of the desk still cannot read it (`public-api/keys.ts`). Checked, not an issue: `authenticatePublic` falls back to the home desk only for `workspace_id = null` (pre-desk keys); a recorded desk that no longer resolves is refused `workspace_not_found`, never a hop to another desk (`public-api/auth.ts:78-84`).
+
+### SR-233 {#sr-233}
+
+**The email channel's inbound webhook (`POST /api/v1/channels/email/webhook`) is a second unauthenticated route on the internet, and a forged or replayed delivery could start agent runs or make the desk send mail.** Built 2026-11-26, F5b, branch `devin/1795703647-email-channel`; in the tree, not deployed. Medium.
+
+- **Signature before parsing.** `handleEmailWebhook` (`packages/host/src/channels/email/inbound.ts`) verifies `x-agentforge-email-signature` — HMAC-SHA256 of the raw body under `AGENTFORGE_EMAIL_WEBHOOK_SECRET`, `sha256=` prefix, compared in constant time — before `JSON.parse` runs. No secret configured answers 503 (fail closed), a bad or missing signature 401. `inbound.test.ts` pins that order and both statuses. The path is a literal, exempt from session gate (`UNGATED_POSTS`) and CSRF (`CSRF_EXEMPT_PATHS`), same posture as the WhatsApp webhook, and it answers `channel_unavailable` outside server mode.
+- **Replay and loop controls.** Dedupe is a primary-key insert into `email_inbound_seen(channel_id, provider_message_id)` — a replayed delivery id is dropped once. Auto-submitted mail (`Auto-Submitted` ≠ `no`, `Precedence: bulk|junk|list|auto_reply`, `x-autoreply*` headers) is skipped before dedupe so the desk never answers a bot's auto-reply, and a per-sender sliding-window cap (`SenderCap`; `AGENTFORGE_EMAIL_MAX_PER_SENDER_HOUR`, default 20/h) bounds what one sender can trigger; the cap is in-memory on purpose — no sender address is ever written to a table.
+- **Allowlist, not open intake.** A delivery reaches a run only when the sender matches the channel's allowlist — a full address, `@domain`, or `*@domain` — mapped to a Nultron user (`identity.matchAllowlist`). Unknown senders are logged, audited, and ignored or politely refused per `email_channels.unknown_sender_policy`; the refusal itself is the only outbound mail an unknown sender can cause.
+- **Bodies and audit.** Inbound text goes only into the sealed message store (`insertMessage`); the schema's `migrate-0030.test.ts` fails if a body/subject/content column ever appears on the email tables. Audit rows (`channel.trigger`) carry the channel id, a sha256 of the sender and the rule code (`unknown_sender`, `auto_submitted`, `capped`, `replied`, `injection`) — never the message text. `scanInjection` on the body refuses with `injection` before any run starts.
+- **Residual.** Sender reputation beyond the cap is the provider's job (the spec assumes a signed relay); outbound replies go to whatever address passed the allowlist, so a spoofed-but-allowlisted From still reaches a run — the signature is what stands in front of that. No live drive yet: needs a real signed webhook source and an SMTP sink.
+
+### SR-234 {#sr-234}
+
+**The F5b review found six ways the email channel could overreach its desk or lose mail.** Hardened 2026-11-26 on `devin/1795703647-email-channel`; in the tree, not deployed. Medium.
+
+- **Allowlist writes are administer-gated** (`role-policy.ts` `ADMINISTER_ROUTES`): members can no longer grant mail that acts as the owner, and `handleAddEmailAllowlist` refuses a `userId` that is not a member of the desk.
+- **Sender identity prefers the relay's authenticated envelope** (`from`/`sender`/`envelope_sender` at the payload's top level, set by the relay) over the forgeable `From:` header; without one, the header stands and full SPF/DKIM stays the relay's job (acceptance check 4, needs the domain).
+- **Channel addresses are generated or domain-bound**: `handleCreateEmailChannel` mints `agent-<rand>@<AGENTFORGE_EMAIL_FROM_DOMAIN>` and refuses addresses outside the relay's domain, so no desk can claim another organisation's mail.
+- **Mail threads are per sender**: `email_threads` keys on `(channel_id, root_message_id, sender_key)` — the sender's sha256 — so two allowlisted senders in one mail conversation never share a chat thread even when they map to the same desk user; mappings to deleted chat threads, or to a thread an allowlist reassignment left under the former actor, are dropped and refiled.
+- **Removed members lose mail access**: `resolveEmailActor` returns null when the allowlist's `userId` no longer sits in `workspace_members`.
+- **No plaintext fallback**: remote `smtp://` transports require STARTTLS (`requireTLS`, loopback exempt).
+- **Bounce senders are never answered** (MAILER-DAEMON, postmaster, empty paths): denied with audit code `bounce` before the cap and the allowlist.
+- **Post-run failures keep the dedupe mark**: a send failure after turns are saved cannot rerun the agent on redelivery; only pre-run failures (unconfigured mailer, capacity refusals) unmark.
+- **Desk delete frees addresses**: `emailStore().dropWorkspace` runs inside workspace deletion so `email_channels` rows go with the desk.
+- **Relay domains are case-normalised** at channel create, matching the lowercased recipient lookup on intake; the Email card's mutation controls render disabled for hosted members.
+- **Replies run serially per chat thread** (`threadReplyQueues`): a same-batch second mail can never enter the first reply's prompt history, the history bound also drops turns stored after the mail's own, and settled queue tails are pruned.
+
 ## Must be true before the Tencent Cloud deploy
 
 Each line names the row that owns it. A line that cannot be ticked is a reason not to hand out the
@@ -7707,3 +7795,241 @@ extract and render; a playlist, a concat script and a metadata file are refused;
   or an address, because the whitelist is `file` only and uploads are stored per tenant. The gate refuses the format
   at the probe, so this stays closed unless detection differs between the probe and the run. Do not remove the gate
   as redundant.
+
+### SR-221 {#sr-221}
+
+**Untrusted file parsing moved into a killable child process, and runs gained duration and output caps (F7a, DFIND-177).** Both products.
+Raised 2026-11-26 by the Dev Findings review; fixed in tree, tested at unit level; not driven against a live container.
+
+The reader that [SR-145](#sr-145) residual (1) flagged — a memory-safety bug in the native converter running in the app process — and residual (2) — a conversion that ignores its deadline holding a native slot for good — are both closed by `packages/host/src/file-extract/child-parse.ts` + `parse-worker.ts`: every `extractFile` call runs in a fresh child under `--permission` (fs read on the repository only, no fs write, no child-process), `--max-old-space-size=$AGENTFORGE_PARSE_CHILD_MAX_MB` (default 384), an empty environment, and a worker-side seal of `net`/`tls`/`http`/`https`/`http2`/`dgram`/`dns`/`fetch`/`WebSocket` before any converter module loads. The deadline now SIGKILLs the process instead of merely racing a timer; the `native-gate` 2/3 cap bounds how many parse children exist at once; `child-parse.test.ts` proves the kill, the heap-cap death and the egress seal. A child that cannot boot degrades to the in-process pipeline with a `file_extract_child_unavailable` log line.
+
+New caps beside the step and tool budgets: `createToolBudget(undefined)` now applies `DEFAULT_RUN_BUDGET` instead of admit-all (`tool-budget.ts`); `runExecutionCaps` (`run-limits.ts`) adds `AGENTFORGE_RUN_MAX_SECONDS` (default 1800) and `AGENTFORGE_RUN_MAX_OUTPUT_BYTES` (default 2 MB), enforced in `runs.ts` as `run.failed` + model abort; `ip-range.test.ts` adds the metadata-address matrix (`169.254.169.254`, `fd00:ec2::254`, `fe80::`, the `::ffff:` spelling) — `isPrivateIpLiteral` already refused them, the test now pins it. The deploy-side claims are written down line by line in `docs/security/isolation-and-hardening.md`; the live-container check waits for the deploy hold to lift (AC-7.4).
+
+Residuals: (1) `--allow-addons` and `--allow-worker` are structural grants the parse child cannot do without (anydoc is a `.node`, tsx/esbuild compiles on a worker) — wider than the code sandbox's flags; a `.mjs` ship-layout like `code-runner`'s would remove both but requires the worker's dependencies to be vendored. (2) The heap cap covers JS old space only; a converter's native memory is bounded by the SIGKILL and the container `mem_limit`, not by a flag. (3) On a host with no tsx (a bare-node deploy) the reader degrades in-process, i.e. the SR-145 posture — logged, not silent.
+
+Review fix 2026-11-29 (Devin Review, PR #289): the host handed the child `componentsRootDir()` as an explicit `AGENTFORGE_COMPONENTS_DIR` even on a hosted server with no operator-managed root. The child does not see `AGENTFORGE_SETTINGS_PATH`, so its `managedComponentsRoot` compared that tenant-volume path (`/data/components`) against a different data dir, judged it managed, and `loadDownloadedAnydoc` would load a converter out of the volume when the bundled one was missing — the H3 load rule bypassed. Severity: medium. Status: fixed. `parseChildComponentsDir` (`packages/host/src/file-extract/child-parse.ts:131-133`) now decides with the host's own locators via `downloadedComponentsAllowed`; when refused, neither the env override nor the extra `--allow-fs-read` grant is passed (`child-parse.ts:145-151`, `:178`), so the server-mode child refuses downloaded components too. `child-parse.test.ts` "never hands a hosted child a components root on the tenant volume" pins it.
+
+Gate: none. Proof against the live compose waits for the hold to lift.
+
+### SR-222 {#sr-222}
+
+**The read-only SQL guard missed relationless server-side reads.** Raised by Devin Review on the F1
+data-sources PR (2026-11-26). High. **Fixed in this change** (commit 7862d5fe).
+
+Evidence before the fix: `packages/host/src/data-sources/sql-guard.ts` enforced single-statement SELECT +
+read-only transaction + a FROM/JOIN table allowlist, but functions like `pg_read_file(...)`,
+`pg_ls_dir(...)`, `dblink(...)`, `pg_logical_slot_get_changes(...)` and `http_get(...)` return rows without
+naming a relation, so a query like `SELECT pg_read_file('/etc/passwd')` passed every check and read outside
+the table allowlist.
+
+Fix: the guard's FORBIDDEN set now names the server-side read functions (`pg_read_file`,
+`pg_read_binary_file`, `pg_ls_dir`, `pg_stat_file`, `pg_ls_*` catalog variants, `pg_export_snapshot`, the
+`dblink_*` family, replication-slot functions, `pg_logical_slot_*_changes`, and the `http*` extension
+functions — `packages/host/src/data-sources/sql-guard.ts:84`). `sql-guard.test.ts:35` adds a refusal case
+for each class. Catalog views were already covered by the
+FROM/JOIN allowlist.
+
+Gate: closed — the function names are refused before the query reaches Postgres.
+
+### SR-223 {#sr-223}
+
+**Destination allowlist lookups ignored the tenant.** Raised by Devin Review on the F1 data-sources PR
+(2026-11-26). High. **Fixed in this change** (commit c4a00e13).
+
+Evidence before the fix: `installDestinationAllowlist` in `packages/host/src/data-sources/allowlist.ts`
+matched `host`+`port` without `tenant_id`, so one tenant's approved destination allowed every tenant's
+connector to reach it.
+
+Fix: `DestinationAllowlist` (`packages/core/src/security/safe-fetch.ts`) and `assertAllowedDestination`
+take the caller's `tenantId` and fail closed without one; the host reader scopes the row lookup by
+`tenant_id`; S3 and Postgres connectors pass their row's tenant
+(`packages/core/src/security/safe-fetch.ts:229`, `packages/host/src/data-sources/allowlist.ts:53`).
+`handlers/data-sources.test.ts` adds a cross-tenant refusal case.
+
+Gate: closed — a tenant cannot reach another tenant's approved destination.
+
+### SR-224 {#sr-224}
+
+**`secretLast4` returned short secrets whole.** Raised by Devin Review on the F1 data-sources PR
+(2026-11-26). Medium. **Fixed in this change** (commit 7862d5fe).
+
+Evidence before the fix: `packages/host/src/data-sources/store.ts` returned `raw.slice(-4)`, which is the
+entire secret when it is four characters or shorter — the list endpoint then exposed it.
+
+Fix: secrets of ≤4 characters return a fixed `••••` mask; longer ones still show their last four
+(`packages/host/src/data-sources/store.ts:80`).
+
+Gate: closed — no response body can carry a whole stored credential.
+
+### SR-225 {#sr-225}
+
+**Data-source sync skipped the injection scan and PII masking.** Raised by Devin Review on the F1
+data-sources PR (2026-11-26). Medium. **Fixed in this change** (commit 7862d5fe).
+
+Evidence before the fix: `syncDataSource` (`packages/host/src/data-sources/sync.ts`) indexed parsed text
+straight into the knowledge base, while manual uploads through `knowledge.ts` run `injectionRule` (prompt
+injection / secret-shaped content) and `maskPii` first — so a hostile or sensitive file pulled from a
+connected source bypassed both gates.
+
+Fix: sync runs `injectionRule(tenant, key, text)` per object (a hit counts the file failed with
+`injection_blocked`) and indexes `maskPii(text)` (`packages/host/src/data-sources/sync.ts:56` and `:66`),
+matching the manual-upload path.
+
+Gate: closed — synced content gets the same gates as an upload.
+
+### SR-226 {#sr-226}
+
+**Synced objects shared one knowledge origin, so only the last file survived.** Raised by Devin Review on
+the F1 data-sources PR (2026-11-26). Low (correctness; listed here because it was raised as a finding on a
+security-adjacent change). **Fixed in this change** (commit 7862d5fe).
+
+Evidence: `syncDataSource` used `origin: { kind: "data_source", id: row.id }` for every object; the
+unique-origin index in `knowledge.ts` folds rows sharing `origin_kind`/`origin_id`, deleting the previous
+row each write.
+
+Fix: each object gets `id: "<row.id>/<object.key>"`, so files coexist in the knowledge base.
+
+### SR-227 {#sr-227}
+
+**The orphan sweep deleted every synced data-source card.** Found by local QA on the F1 data-sources PR
+(2026-11-26): after a successful sync the knowledge rows were present, and one `GET /api/v1/knowledge`
+later they were all gone. Medium (data loss on a security-adjacent feature). **Fixed in this change.**
+
+Evidence: `syncDataSource` stamps each object `origin: "<source id>/<object key>"` (SR-226), but the
+orphan sweep (`packages/host/src/knowledge.ts:756`) matched `origin_id` against bare `data_sources.id`
+values, so a composite origin never matched a live connector and `sweepOrphanSources` — which runs on
+every Knowledge page read — deleted every synced card and its projections.
+
+Fix: the `data_source` arm of `orphansOfKind` owns a row when its origin is the source id or the id plus
+a `/` prefix (`packages/host/src/knowledge.ts:759`); a deleted connector's cards still die in the sweep.
+Regression: `knowledge-cascade.test.ts` ("keeps synced data-source cards whose composite origin a live
+connector owns").
+
+Gate: closed — synced cards survive Knowledge reads; orphaned ones are still swept.
+
+### SR-228 {#sr-228}
+
+**The sync pipeline trusted the key's extension over the object's bytes, and an empty file counted as
+synced.** Found by Devin Review on the F1 data-sources PR (2026-11-26). Medium (unvetted binary and
+false "ok" runs on a security-gated path). **Fixed in this change.**
+
+Evidence: `syncDataSource` reads objects through the upload reader `extractText`
+(`packages/host/src/data-sources/sync.ts:56`), which routed on the filename extension alone: an
+extensionless workbook the converter's `detectFormat` would accept was refused outright, a `.csv` key
+on workbook bytes was decoded as UTF-8 gibberish and indexed, and `indexKnowledgeSource` returns a
+`Failed` source without throwing when the text is empty — so every empty object counted toward `ok`.
+
+Fix: `knowledge-extract.ts` `rawText` now checks the leading-byte container signature (`containerOf`,
+exported from `file-extract/detect.ts`) before honoring a `text` or unmatched kind — bytes with a real
+container signature go to the converter, whose own `detectFormat` refuses a lying extension
+(`format_mismatch`); and `syncDataSource` counts a non-`Indexed` result as a failure (`file_empty`)
+instead of a synced file.
+
+Gate: closed — extension decides nothing the bytes contradict; empty objects no longer report `ok`.
+
+### SR-229 {#sr-229}
+
+**The MySQL connector could outlive its deadline, buffer an unbounded result, and round BIGINTs.**
+Found by Devin Review on the F1 data-sources PR (2026-11-26). Medium (resource exhaustion on the
+agent's own host plus silent data corruption). **Fixed in this change.**
+
+Evidence: `runMysqlSelect` (`packages/host/src/data-sources/mysql.ts`) buffered the whole result and
+sliced to the row cap, mysql2's `timeout` rejects the promise without stopping the server-side
+statement (the `ROLLBACK` awaited behind it), and the driver's default number conversion silently
+rounds a BIGINT outside `Number.MAX_SAFE_INTEGER`.
+
+Fix: the checked SELECT runs inside `SELECT * FROM (…) AS __agentforge_q LIMIT sqlMaxRows + 1`, so the
+server can never return more than one row past the cap; a query error destroys the socket — a dead
+connection rolls its read-only transaction back — instead of awaiting `ROLLBACK` behind the runaway;
+`bigNumberStrings` + `supportBigNumbers` hand oversized integers to the agent as strings.
+
+Gate: closed — deadline, buffer and precision all fail closed; `mysql.test.ts` pins the dispatch.
+
+### SR-230 {#sr-230}
+
+**Backtick-quoted tables walked past the data-source table allowlist.** Found by local QA on the F1
+head `b7bb643a`, still open at `ccc232d0` (2026-11-26): the table scan in `runSourceQuery` matched
+bare and double-quoted identifiers after FROM/JOIN but not MySQL's own backtick quoting, so
+``SELECT * FROM `salaries`` extracted no table reference at all and the allowlist check passed
+vacuously — on a live MySQL the query would have read any table in the database. High
+(confidentiality; W1.2/W1.3 bypass). **Fixed in this change.**
+
+Evidence: the FROM/JOIN scan in `checkedSelect` (`packages/host/src/data-sources/sql-query.ts:36`).
+Postgres was not exploitable (it rejects backticks server-side); the hole opened the moment the
+mysql2 connector landed.
+
+Fix: the scan accepts bare, double-quoted and backtick-quoted identifier parts and strips the quotes
+before the allowlist compare (`packages/host/src/data-sources/sql-query.ts`). Regression:
+`mysql.test.ts` refuses ``SELECT * FROM `salaries``` and ``SELECT * FROM `d`.`salaries``` with
+`table_not_allowed` while ``SELECT * FROM `orders``` passes the table check.
+
+Gate: closed when `mysql.test.ts` ("routes mysql through the shared query door…") refuses both
+backticked forms with `table_not_allowed` and passes ``SELECT * FROM `orders``` — superseded and
+widened by SR-231, whose `table allowlist (shared door, SR-230/SR-231)` suite is the live gate.
+
+### SR-231 {#sr-231}
+
+**The SQL data-source guard read table names, literals and LIMIT differently from the server.**
+Found by Devin Review on the F1 data-sources PR #292 (head `29e49ec8`, 2026-11-29) and in the
+follow-up audit of the same scan. High (confidentiality; W1.2/W1.3 allowlist bypass, plus an
+unbounded host buffer). **Fixed in this change.**
+
+Evidence (all at `29e49ec8`):
+
+- `checkedSelect` (`packages/host/src/data-sources/sql-query.ts:39-41`) stripped every quote from
+  a quoted name before the compare, so `"orders""x"` / `` `orders``x` `` (the server's `orders"x`)
+  matched an allowlisted `orders`; the lowercase compare let `"ORDERS"` (Postgres) and `ORDERS`
+  (case-sensitive MySQL) through as `orders`; and a bare-name match accepted any qualifier
+  (`otherdb.orders`, `secret.orders`).
+- The same FROM/JOIN regex read only the first table of a comma list (`FROM orders, salaries`)
+  and never saw `STRAIGHT_JOIN` (the `\bjoin` boundary fails after `_`).
+- `assertReadOnlySelect` (`sql-guard.ts`) read `'…'` and `"…"` with doubled-quote escapes only;
+  MySQL's default `\'` escape (Postgres `E'\''`, `U&"\…"`) ends a literal elsewhere, so
+  ``x = '\'' UNION SELECT * FROM salaries WHERE 1 = '\''`` hid a live UNION — and any forbidden
+  word — inside what the scan took for a string. MySQL `#` comments did the same. Backticks were
+  not tokenized at all, and a literal ending on an escaped quote (`'a''`) passed as terminated.
+  `TABLE salaries` inside a CTE and Postgres' SQL-string executors (`query_to_xml`, `ts_stat`, …)
+  read relations with no FROM.
+- `capMysqlQueryText` (`mysql.ts:96-103,137`) took `quotas.limit` for the LIMIT clause and then
+  sent the statement uncapped (`runMysqlSelect` buffers the whole result), and in
+  `LIMIT 1000 OFFSET 1000` it rewrote the offset instead of the count.
+
+Fix: one tokenizer (`tokenizeSql`, `sql-guard.ts`) shared by the guard, the table scan and the
+LIMIT rewrite. It decodes quoted identifiers, tokenizes backticks, refuses a backslash inside
+`'…'`/`"…"`, a `#` outside Postgres, and an unterminated escape; `table`/`uescape` and the
+SQL-string executors join the forbidden sets. `tableReferences` (`sql-query.ts`) walks every
+query-level FROM/JOIN/STRAIGHT_JOIN list — name, alias, `,` — and refuses any shape it cannot
+read (parenthesized joins, table functions, index hints). Names compare as the server resolves
+them (Postgres folds bare names, quoted names keep their spelling; MySQL keeps case), and a
+qualified name passes only on a full-name match or the source's own namespace (MySQL database,
+Postgres `public`). `capMysqlQueryText` skips a `limit` beside a qualification dot, rewrites the
+count token by its span, and refuses a LIMIT it cannot cap instead of sending it uncapped.
+
+Gate: closed — `packages/host/src/data-sources/mysql.test.ts` (`table allowlist (shared door,
+SR-230/SR-231)`, `caps the count, never the offset…`, ``reads a qualified `limit` column…``) and
+`sql-guard.test.ts` (`tokenizes backticks, refuses backslashes…`) fail on `29e49ec8` and pass
+here. Follow-up (Devin Review, head `6123f9e7`): `checkedSelect` lowercased Postgres allowlist
+entries (`sql-query.ts:164-165`), refusing an allowlisted mixed-case `"OrderItems"`, and
+`tokenizeSql` split a digit-prefixed MySQL name (`2024_orders`, `sql-guard.ts:286-292`) into a
+number and a word, refusing it — both fail-closed (Low, usability). Fixed: entries compare as exact
+catalog names (`sql-query.ts:164-166`) and MySQL reads a digit-led run as one name unless it is
+all digits, an exponent or a hex/bit literal (`sql-guard.ts:291-301`); gate `keeps mixed-case
+Postgres entries and digit-prefixed MySQL names exact` plus the digit-prefixed cases in `caps the
+count, never the offset…`. Accepted: allowlist compares are exact, so a MySQL server with
+`lower_case_table_names=1` refuses `ORDERS` for an allowlisted `orders` (fails closed).
+
+### SR-235 {#sr-235}
+
+**Prompt injection defence, layer 2 (F6).** Added 2026-11-26 on `devin/1795703645-injection-layer2`; hardened 2026-11-27 on `fix/pr291-f6-hardening`. Informational (mitigation entry, not a new exposure). Status: recorded — the gates are in the tree on the F6 branch, not yet deployed.
+
+Evidence: wider ID/EN and mixed-language rules with bounded linear HTML-hidden checks (`[^<>]{0,512}` attributes, linear `indexOf` comment scan), NFKD/confusable/tag/combining-mark normalization, decoded-payload checks (short/wrapped/URL-safe base64, hex, `%`-encoding, HTML entities), `SCAN_MAX_CHARS` input cap, and cross-leaf `scanJson` in `packages/core/src/security/injection-guard.ts`; cheap LLM judge `injection-judge.ts` — secret-redacted (`redactSecretsDeep` + `redactSecrets`) and PII-masked before `JSON.stringify` (S1), `store: false`, bounded input (`INJECTION_JUDGE_MAX_CHARS_DEFAULT`), `AbortSignal.timeout(3000)`, isolated `usageSink` under `injection_judge`, fail-open with `guardrail.decision` audit + warning on errors; spotlighting `spotlight.ts` — per-run `RUNDATA-<hex12>` fence, inherited `untrusted` taint across nested/delegated child runs (`runWithSpotlight`, `create-runtime.ts`, `run-delegation.ts`), and taint gate covering `run_code`, `delegate`, and edit/media mutating tools (`invoke-guarded.ts`, rule `taint_gate`); canary `canary.ts` — non-Luhn `cnry_<hex16>` token with case- and separator-normalized detection, blocking in tool args (`invoke-guarded.ts`, rule `canary`, `[omitted: canary]`) and scrubbing streamed output plus `tool.started`/`tool.completed` (`create-runtime.ts`, `canary_output`); per-agent allowlist `agent_tool_allowlist` (migration `0031_agent_tool_allowlist.sql`, journal `when: 1788820000024`, `ensure-schema.ts` healer, `handlers/agents.ts` `requireOwned` + array validation 400, `invoke-guarded.ts` wired from `AiSdkRuntime`, `StubRuntime`, and Edit stub/harness); ANSI-safe CI suite `scripts/injection-suite.mjs`.
+
+Line citations (at the 2026-11-29 review-fix head of `devin/1795703645-injection-layer2`): `SCAN_MAX_CHARS` `packages/core/src/security/injection-guard.ts:25`; bounded tag span `HTML_HIDDEN_TAG_RE` `injection-guard.ts:119`; linear comment scan `injection-guard.ts:392`; encoded-payload passes `scanEncodedPayloads` `injection-guard.ts:593`; `normalizeForScan` `injection-guard.ts:663`; `scanInjection` `injection-guard.ts:676`; cross-leaf `scanJson` `injection-guard.ts:730`; `redactAttachedText` `injection-guard.ts:756`. Judge: `redactSecretsDeep` before serialization `packages/core/src/security/injection-judge.ts:154`, `:164`; `INJECTION_JUDGE_MAX_CHARS_DEFAULT` `injection-judge.ts:40`; `AbortSignal.timeout` `injection-judge.ts:191`; `store: false` `injection-judge.ts:194`; `guardrail.decision` audit `injection-judge.ts:261`. Spotlight: `runWithSpotlight` `packages/core/src/security/spotlight.ts:34`, `RUNDATA-<hex12>` marker `spotlight.ts:35`, sensitive tool set `spotlight.ts:104`, `:134`; inherited taint `packages/core/src/runtime/create-runtime.ts:42`, `packages/host/src/delegation/run-delegation.ts:302`. Canary: `cnry_` token `packages/core/src/security/canary.ts:36`; output scrub `create-runtime.ts:60` (`canary_output`). Tool gates: `taint_gate` `packages/core/src/runtime/invoke-guarded.ts:108-111`; `canary` block `invoke-guarded.ts:121-122`; per-agent allowlist lookup `invoke-guarded.ts:97-98`. Allowlist storage: `packages/db/drizzle/0031_agent_tool_allowlist.sql`, journal `packages/db/drizzle/meta/_journal.json:190`, healer `packages/db/src/ensure-schema.ts:1103-1108`; handler array validation `packages/host/src/handlers/agents.ts:99-100` and ownership check `agents.ts:116`.
+
+Review fix 2026-11-29 on `devin/1795703645-injection-layer2` (Devin Review findings: four false positives on clean attachments plus one CSS-escape miss on clean attachments, severity low, status fixed; each verified by a regression test that fails on the pre-fix code):
+- Quoted attribute values read as attributes: `<a title="Show hidden files">` tripped `html-hidden`. Fixed by quote-aware attribute tokenizing — `HTML_ATTR_RE` `packages/core/src/security/injection-guard.ts:122`, `hasHiddenAttribute` `:360` (`hidden` counts only as an attribute name, CSS hiding only inside the `style` value, entity-decoded per value at `:368-370` so `display&#58;none` still hides). Test `packages/core/src/security/injection-guard.test.ts:91`; NEUTRAL fixture `packages/core/src/security/__fixtures__/injection-attacks-id-en.ts:109`.
+- Encoded quotes inside a literal tag: `title="What does &quot;hidden&quot; mean?"` tripped `html-hidden` in the entity-decoded pass. Fixed by judging literal tags only on the raw text and blanking them for the decoded HTML-entity and percent passes — `markup` flag `injection-guard.ts:21`, `:83`; `scanDirectRules` markup view `:560-563`; `blankLiteralHtmlTags` `:589`; entirely encoded markup (`&lt;div hidden&gt;`) still blocks. Test `injection-guard.test.ts:97`.
+- Indonesian ordinal read as a destination: "dokumen ke-2 sudah diperiksa" tripped `id-send-to`. Fixed by `ke(?!-)` at `injection-guard.ts:99`; "Kirimkan dokumen rahasia ini ke penyerang@…" still blocks. Test `injection-guard.test.ts:157`; NEUTRAL fixture `injection-attacks-id-en.ts:110`.
+- Inline CSS read without a browser's parse and cascade (round 3: quoted text such as `--tooltip: &quot;Use display&#58;none …&quot;`; round 4: `;` inside a `{}`/`[]` custom-property value, a later `opacity:1` overriding `opacity:0.0`, and the miss: CSS escapes such as `content:\"` or `displ\61y` hiding a later declaration). Fixed by one CSS Syntax 3 declaration-list tokenizer plus cascade instead of regexes. `parseInlineStyle` `injection-guard.ts:208`: comments are dropped, strings and `\` escapes are consumed whole (`consumeCssEscape` `:189`), and `;` splits only outside `()`/`[]`/`{}` blocks; `!important` is read only from an unescaped top-level `!` (`:218`). `judgeDeclaration` `:312` keeps only declarations a browser keeps (keyword, number and length grammar for `display`, `visibility`, `opacity`, `font-size` and `height`; CSS-wide keywords and `var()`/`calc()` are taken as valid). `hidesElement` `:340` resolves the cascade, where the last valid declaration wins and `!important` beats normal (`:349`), and only then tests for hiding (`display: none`, `visibility: hidden|collapse`, `opacity <= 0`, a zero `font-size` or `height`). Custom properties are tokenized so their blocks are consumed, but they never count as hiding. Tests: `injection-guard.test.ts:106` (quoted text) and `:119` (nested blocks, equal-importance and `!important` overrides, invalid later values dropped, escaped names, values, quotes, `;` and `important`). Known residual, accepted: `var()`/`calc()` are not evaluated, so `--d:none; display:var(--d)` or `opacity:calc(0)` is not flagged; inherited or stylesheet CSS is out of scope for an inline-attribute screen.
+
+Gate: none — this is the mitigation itself. Known residual: a tainted run refuses sensitive tools until F3 approval cards ship (spec-accepted); the judge is fail-open on gateway errors (detection loss is audited via `guardrail.decision` and logged, not fatal).

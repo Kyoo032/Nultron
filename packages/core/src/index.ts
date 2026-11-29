@@ -161,14 +161,27 @@ export {
   SAFE_FETCH_DEFAULT_MAX_BYTES,
   SAFE_FETCH_DEFAULT_TIMEOUT_MS,
   SAFE_FETCH_MAX_HOPS,
+  assertAllowedDestination,
   assertPublicHttpsUrl,
   assertResolvesPublic,
+  currentDestinationAllowlist,
   fetchPublicHttps,
+  installDestinationAllowlist,
   nextHopUrl,
   pinnedAgent,
+  pinnedLookup,
   resolvePublicAddresses,
 } from "./security/safe-fetch";
-export type { HostLookup, ResolvedAddress, SafeFetchOptions, SafeFetchResult } from "./security/safe-fetch";
+export type {
+  DestinationAllowlist,
+  DestinationRule,
+  HostLookup,
+  ResolvedAddress,
+  SafeFetchOptions,
+  SafeFetchResult,
+} from "./security/safe-fetch";
+export { resolvePinnedDestination } from "./security/tcp-pin";
+export type { PinnedDestination } from "./security/tcp-pin";
 export {
   OUTBOUND_REFUSALS_MAX,
   OutboundRefusedError,
@@ -220,6 +233,7 @@ export { ID_PROVINCE_CODES, isNikDigits, isNpwpDigits, scanIndonesianIds } from 
 export type { IdPiiKind, IdPiiMatch } from "./security/pii-id";
 export { thinToolOutput } from "./security/tool-thin";
 export {
+  SCAN_MAX_CHARS,
   scanInjection,
   scanJson,
   blockedInjectionOutput,
@@ -230,6 +244,28 @@ export {
   attachmentCountOf,
 } from "./security/injection-guard";
 export type { InjectionHit, InjectionSeverity } from "./security/injection-guard";
+export {
+  runWithSpotlight,
+  isRunUntrusted,
+  markRunUntrusted,
+  spotlightWrap,
+  spotlightWrapJson,
+  isSensitiveTool,
+  taintedRunRefusal,
+} from "./security/spotlight";
+export { runWithCanary, canaryToken, canaryLeak, canaryLeakJson, canaryBlockedOutput } from "./security/canary";
+export {
+  judgeUntrusted,
+  installJudgeUsageSink,
+  injectionJudgeMinChars,
+  injectionJudgeMaxChars,
+  injectionJudgeTimeoutMs,
+  INJECTION_JUDGE_MIN_CHARS_DEFAULT,
+  INJECTION_JUDGE_MAX_CHARS_DEFAULT,
+  INJECTION_JUDGE_TIMEOUT_MS_DEFAULT,
+  setJudgeCallForTests,
+} from "./security/injection-judge";
+export { installAgentAllowlistLookup, agentAllowedTools } from "./runtime/agent-allowlist";
 export { isOpenRouterBaseUrl, openRouterZdrBody } from "./privacy/openrouter";
 export { mergeOpenRouterZdr } from "./runtime/ai-sdk-runtime";
 export {
@@ -262,6 +298,15 @@ export type {
   InputModality,
   TenantContext,
 } from "./tenancy/types";
+export {
+  AUDIT_ACTOR_KINDS,
+  AUDIT_EVENTS,
+  AUDIT_OUTCOMES,
+  auditEventInput,
+} from "./audit/events";
+export type { AuditActorKind, AuditEventInput, AuditEventName, AuditOutcome } from "./audit/events";
+export { installAuditWriter, reportAuditEvent } from "./audit/sink";
+export type { AuditWriter } from "./audit/sink";
 export { TENANT_STATE_KEYS, isTenantStateKey } from "./tenancy/state-keys";
 export type { TenantStateKey } from "./tenancy/state-keys";
 export type {

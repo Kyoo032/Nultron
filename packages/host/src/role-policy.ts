@@ -65,6 +65,12 @@ export const ADMINISTER_ROUTES: ReadonlySet<string> = new Set([
   // because the route is a mutation — `agents`.
   // Billing and components.
   "POST /api/v1/billing/top-up",
+  // F5a desk API keys: mint/revoke/rotate is administer (Owner, or Admin when delegated).
+  // The list is administer too — it reveals another member's key metadata.
+  "GET /api/v1/api-keys",
+  "POST /api/v1/api-keys",
+  "POST /api/v1/api-keys/:id/revoke",
+  "POST /api/v1/api-keys/:id/rotate",
   "POST /api/v1/components/install/stream",
   // Desks and the agents on them. Selecting a desk is the person's own preference, not administer.
   "POST /api/v1/workspaces",
@@ -92,11 +98,22 @@ export const ADMINISTER_ROUTES: ReadonlySet<string> = new Set([
   "POST /api/v1/channels",
   "DELETE /api/v1/channels/:channelId",
   "POST /api/v1/channels/:channelId/send",
+  // The email channel (F5b): an allowlist entry names who mail acts as — members never write it.
+  "POST /api/v1/channels/email",
+  "DELETE /api/v1/channels/email/:channelId",
+  "POST /api/v1/channels/email/:channelId/allowlist",
+  "DELETE /api/v1/channels/email/:channelId/allowlist/:entryId",
   "POST /api/v1/customers/whatsapp",
   "DELETE /api/v1/customers/whatsapp",
   // Datasets (data sources).
   "POST /api/v1/datasets",
   "DELETE /api/v1/datasets/:datasetId",
+  // F1 connectors: owner/admin manage; GET /api/v1/data-sources stays `read` (member sees state).
+  "POST /api/v1/data-sources",
+  "POST /api/v1/data-sources/:id/test",
+  "POST /api/v1/data-sources/:id/sync",
+  "POST /api/v1/data-sources/:id/disable",
+  "DELETE /api/v1/data-sources/:id/credentials",
   // Knowledge: the backend/model configuration is administer. Content operations (sources,
   // memories, map, reindex) are `agents` — a member works its own desk's knowledge, and the
   // handler's privacy rules (a colleague's hidden card is answered as absent) stay intact.
@@ -108,8 +125,16 @@ export const ADMINISTER_ROUTES: ReadonlySet<string> = new Set([
   "POST /api/v1/models",
 ]);
 
-/** The audit-only surface. Empty until the Activity Log and audit export routes land (F2). */
-export const AUDIT_ROUTES: ReadonlySet<string> = new Set([]);
+/**
+ * The audit-only surface (F2): the Activity Log's read, integrity-check and export routes.
+ * `canAudit` — owner and auditor. An admin is refused here: the seat design keeps even
+ * administration off the evidence trail's read side until Rizky decides otherwise (section 6).
+ */
+export const AUDIT_ROUTES: ReadonlySet<string> = new Set([
+  "GET /api/v1/audit/events",
+  "POST /api/v1/audit/verify",
+  "GET /api/v1/audit/export",
+]);
 
 /**
  * The gate one registered route needs, keyed by the same `method`/`route.path` the route table

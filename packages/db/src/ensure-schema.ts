@@ -251,6 +251,11 @@ export function ensureSchema(sqlite: Database.Database): void {
   ensureDeskFileTables(sqlite);
   ensureCustomerInboxTables(sqlite);
   ensureWorkspaceColumns(sqlite);
+  ensureAuditTables(sqlite);
+  ensureDataSourceTables(sqlite);
+  ensureDestinationAllowlistTable(sqlite);
+  ensureEmailChannelTables(sqlite);
+  ensureAgentToolAllowlistTable(sqlite);
   assertKernelTables(sqlite);
 }
 
@@ -1016,9 +1021,9 @@ function ensureKnowledgeTables(sqlite: Database.Database): void {
  */
 function enableFtsSecureDelete(sqlite: Database.Database, table: string): void {
   try {
-    const existing = sqlite
-      .prepare(`SELECT v FROM ${table}_config WHERE k = 'secure-delete'`)
-      .get() as { v: number } | undefined;
+    const existing = sqlite.prepare(`SELECT v FROM ${table}_config WHERE k = 'secure-delete'`).get() as
+      | { v: number }
+      | undefined;
     if (existing?.v === 1) {
       return;
     }
@@ -1041,10 +1046,194 @@ export function listKernelTables(sqlite: Database.Database): string[] {
   return rows.map((row) => row.name);
 }
 
+/**
+ * The F2 audit trail. Mirrors drizzle/0026_audit_events.sql exactly; every statement is
+ * idempotent so the healer is safe on every boot for a DB baseline-stamped past 0026.
+ */
+/**
+ * The email channel (F5b), for a database stamped past 0030 without the tables.
+ * Mirrors drizzle/0030_email_channel.sql.
+ */
+function ensureEmailChannelTables(sqlite: Database.Database): void {
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS email_channels (
+      id text PRIMARY KEY NOT NULL,
+      workspace_id text NOT NULL,
+      agent_id text NOT NULL,
+      address text NOT NULL,
+      unknown_sender_policy text NOT NULL,
+      status text NOT NULL,
+      created_at integer NOT NULL,
+      CONSTRAINT email_channels_policy_check CHECK (unknown_sender_policy IN ('ignore', 'refuse')),
+      CONSTRAINT email_channels_status_check CHECK (status IN ('active', 'disabled'))
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS email_channels_address_unique ON email_channels (address);
+    CREATE INDEX IF NOT EXISTS email_channels_workspace_idx ON email_channels (workspace_id);
+    CREATE TABLE IF NOT EXISTS email_sender_allowlist (
+      id text PRIMARY KEY NOT NULL,
+      channel_id text NOT NULL REFERENCES email_channels(id) ON DELETE cascade,
+      pattern text NOT NULL,
+      user_id text
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS email_sender_allowlist_pattern_unique ON email_sender_allowlist (channel_id, pattern);
+    CREATE TABLE IF NOT EXISTS email_inbound_seen (
+      provider_message_id text PRIMARY KEY NOT NULL,
+      channel_id text NOT NULL REFERENCES email_channels(id) ON DELETE cascade,
+      received_at integer NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS email_inbound_seen_channel_idx ON email_inbound_seen (channel_id, received_at);
+    CREATE TABLE IF NOT EXISTS email_threads (
+      id text PRIMARY KEY NOT NULL,
+      channel_id text NOT NULL REFERENCES email_channels(id) ON DELETE cascade,
+      thread_id text NOT NULL,
+      root_message_id text NOT NULL,
+      sender_key text NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS email_threads_root_unique ON email_threads (channel_id, root_message_id, sender_key);
+  `);
+}
+
+function ensureAuditTables(sqlite: Database.Database): void {
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS audit_events (
+      seq integer PRIMARY KEY AUTOINCREMENT NOT NULL,
+      id text NOT NULL,
+      tenant_id text NOT NULL,
+      org_id text,
+      at integer NOT NULL,
+      actor_kind text NOT NULL,
+      actor_id text,
+      agent_id text,
+      event text NOT NULL,
+      target_kind text,
+      target_id text,
+      outcome text,
+      duration_ms integer,
+      item_count integer,
+      ref_hash text,
+      channel text,
+      rule text,
+      prev_hash text NOT NULL,
+      row_hash text NOT NULL,
+      CONSTRAINT audit_events_id_unique UNIQUE(id),
+      CONSTRAINT audit_events_actor_kind_check CHECK(actor_kind IN ('user','api_key','system','operator')),
+      CONSTRAINT audit_events_outcome_check CHECK(outcome IN ('ok','denied','failed'))
+    );
+  `);
+  // A table created by an earlier 0026 (before the company column) gains it here; ADD COLUMN is
+  // not an UPDATE, so the append-only trigger does not fire. Its old rows keep `org_id` NULL and
+  // so stay out of every company's Activity Log.
+  const columns = sqlite.prepare("PRAGMA table_info(audit_events)").all() as Array<{ name: string }>;
+  if (!columns.some((column) => column.name === "org_id")) {
+    sqlite.exec("ALTER TABLE audit_events ADD COLUMN org_id text");
+  }
+  sqlite.exec(`
+    CREATE INDEX IF NOT EXISTS audit_events_tenant_at_idx ON audit_events (tenant_id, at);
+    CREATE INDEX IF NOT EXISTS audit_events_tenant_event_at_idx ON audit_events (tenant_id, event, at);
+    CREATE INDEX IF NOT EXISTS audit_events_tenant_org_at_idx ON audit_events (tenant_id, org_id, at);
+    CREATE TABLE IF NOT EXISTS audit_checkpoints (
+      seq integer PRIMARY KEY NOT NULL,
+      row_hash text NOT NULL,
+      at integer NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS audit_purge_window (
+      id integer PRIMARY KEY NOT NULL,
+      max_seq integer,
+      CONSTRAINT audit_purge_window_id_check CHECK(id = 1)
+    );
+    INSERT OR IGNORE INTO audit_purge_window (id, max_seq) VALUES (1, 0);
+    CREATE TRIGGER IF NOT EXISTS audit_events_no_update
+    BEFORE UPDATE ON audit_events
+    BEGIN
+      SELECT RAISE(ABORT, 'audit_events is append-only');
+    END;
+    CREATE TRIGGER IF NOT EXISTS audit_events_no_delete
+    BEFORE DELETE ON audit_events
+    WHEN OLD.seq > COALESCE((SELECT max_seq FROM audit_purge_window WHERE id = 1), 0)
+    BEGIN
+      SELECT RAISE(ABORT, 'audit_events rows may only be purged below the retention window');
+    END;
+  `);
+}
+
+/**
+ * The F1 data-source tables (drizzle/0027_data_sources.sql), re-created for a database that was
+ * baseline-stamped past the migration without them — the same heal path as `ensureAuditTables`.
+ */
+function ensureDataSourceTables(sqlite: Database.Database): void {
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS data_sources (
+      id text PRIMARY KEY NOT NULL,
+      tenant_id text NOT NULL,
+      kind text NOT NULL,
+      name text NOT NULL,
+      config_sealed text NOT NULL,
+      secret_sealed text NOT NULL,
+      secret_last4 text,
+      status text NOT NULL,
+      table_allowlist_sealed text,
+      last_sync_at integer,
+      last_sync_result text,
+      created_by text,
+      created_at integer NOT NULL,
+      updated_at integer NOT NULL,
+      CONSTRAINT data_sources_kind_check CHECK(kind IN ('s3','azure_blob','postgres','mysql')),
+      CONSTRAINT data_sources_status_check CHECK(status IN ('active','disabled'))
+    );
+    CREATE INDEX IF NOT EXISTS data_sources_tenant_idx ON data_sources (tenant_id);
+    CREATE TABLE IF NOT EXISTS data_source_sync_runs (
+      id text PRIMARY KEY NOT NULL,
+      tenant_id text NOT NULL,
+      data_source_id text NOT NULL,
+      started_at integer,
+      finished_at integer,
+      files_ok integer,
+      files_failed integer,
+      error_code text
+    );
+    CREATE INDEX IF NOT EXISTS data_source_sync_runs_source_idx ON data_source_sync_runs (data_source_id, started_at);
+  `);
+}
+
+/**
+ * The F1 operator allowlist (drizzle/0028_destination_allowlist.sql). `mac` is verified row by row
+ * at read time, so a heal here changes nothing about tamper evidence.
+ */
+function ensureDestinationAllowlistTable(sqlite: Database.Database): void {
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS destination_allowlist (
+      id text PRIMARY KEY NOT NULL,
+      tenant_id text NOT NULL,
+      host text NOT NULL,
+      port integer NOT NULL,
+      allow_private integer NOT NULL DEFAULT 0,
+      mac text NOT NULL,
+      created_at integer NOT NULL,
+      CONSTRAINT destination_allowlist_port_check CHECK(port BETWEEN 1 AND 65535),
+      CONSTRAINT destination_allowlist_allow_private_check CHECK(allow_private IN (0,1))
+    );
+    CREATE INDEX IF NOT EXISTS destination_allowlist_tenant_host_port_idx ON destination_allowlist (tenant_id, host, port);
+  `);
+}
+
 export function assertKernelTables(sqlite: Database.Database): void {
   const have = new Set(listKernelTables(sqlite));
   const missing = REQUIRED_TABLES.filter((name) => !have.has(name));
   if (missing.length > 0) {
     throw new Error(`SQLite kernel tables missing: ${missing.join(", ")}`);
   }
+}
+
+/**
+ * F6 per-agent allowlist (drizzle/0031_agent_tool_allowlist.sql), healed for
+ * baseline-stamped databases whose journal claims it is already applied.
+ */
+function ensureAgentToolAllowlistTable(sqlite: Database.Database): void {
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS agent_tool_allowlist (
+      agent_id text NOT NULL,
+      tool_key text NOT NULL,
+      PRIMARY KEY (agent_id, tool_key)
+    )
+  `);
 }

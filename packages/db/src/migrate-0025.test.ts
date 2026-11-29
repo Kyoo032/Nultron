@@ -27,9 +27,9 @@ function insertSession(sqlite: Database.Database, id: string) {
 
 describe("0025_auth_session_endpoint_mac", () => {
   it("follows every existing migration in the forward-only journal", () => {
-    const entry = journal.entries.at(-1)!;
-    expect(entry.tag).toBe("0025_auth_session_endpoint_mac");
-    for (const previous of journal.entries.slice(0, -1)) expect(entry.when).toBeGreaterThan(previous.when);
+    const index = journal.entries.findIndex((row) => row.tag === "0025_auth_session_endpoint_mac");
+    const entry = journal.entries[index]!;
+    for (const previous of journal.entries.slice(0, index)) expect(entry.when).toBeGreaterThan(previous.when);
   });
 
   it("adds both columns without touching existing session rows", () => {

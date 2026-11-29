@@ -83,6 +83,12 @@ export const CASCADED_TABLES = [
   // the desk's endpoints; each conversation and message follows through its foreign key).
   "customer_conversations",
   "customer_messages",
+  // The email channel's children: reached through `email_channels` (the workspace-scoped pass below
+  // deletes the desk's channels; each allowlist entry, seen-id and thread key follows its foreign
+  // key).
+  "email_sender_allowlist",
+  "email_inbound_seen",
+  "email_threads",
 ] as const;
 
 /**
@@ -116,6 +122,9 @@ export const WORKSPACE_SCOPED_TABLES = [
   // Customer inbox: the connected numbers. Their conversations and messages go with them through
   // the foreign keys, so a purge by desk leaves no customer text behind.
   "channel_endpoints",
+  // Email channels (F5b): keyed by `workspace_id`. Their allowlists, dedupe rows and thread keys go
+  // with them through the foreign keys, so a reset leaves no mail state behind.
+  "email_channels",
 ] as const;
 
 /** Tables keyed directly by `tenant_id` that a reset clears. */
@@ -126,6 +135,10 @@ export const TENANT_SCOPED_TABLES = [
   // The byte counter (Phase 6). It has to reach zero in the same transaction the rows do, or the
   // tenant is billed storage for objects that no longer exist until somebody runs a recompute.
   "tenant_storage",
+  // F5a desk API keys and their async jobs (migration 0029): a purged tenant's credentials and
+  // sealed job results go with it — leaving `key_hash` rows behind would keep dead keys verifiable.
+  "agent_api_keys",
+  "api_jobs",
   // Every browser session of the tenant, and with each row the portal refresh token sealed on it
   // (`refresh_sealed`, migration 0021). Owner decision 2026-10-01, SR-65: when the company account is
   // erased every person in it is deleted, so nobody stays signed in. It goes in the same transaction
@@ -133,6 +146,12 @@ export const TENANT_SCOPED_TABLES = [
   // next request from any of those browsers finds no row and is a 401. Rows, not revocations: a
   // revoked row would keep a user id and a tenant id for an account that no longer exists.
   "auth_sessions",
+  // F1: the connectors and their sealed credentials go with the tenant's other secrets
+  // (migration 0027), and so does the operator allowlist (0028) — an erased tenant's
+  // destinations stay reachable to nobody.
+  "data_sources",
+  "data_source_sync_runs",
+  "destination_allowlist",
 ] as const;
 
 /**
@@ -148,17 +167,26 @@ export const KEPT_TENANT_TABLES: Readonly<Record<string, string>> = Object.freez
   tenant_usage: "the spend ledger the invoice is built from",
   billing_events: "the provider's own record, idempotency keys included",
   tenant_reset_audit: "the record of this act; a reset that erased it would explain nothing",
+  // F2: the Activity Log's trail is the evidence that survives an erase, like `tenant_reset_audit`
+  // beside it — the DELETE trigger would refuse the delete anyway, so kept is also enforced.
+  audit_events: "the desk's metadata-only audit trail; a reset must not be able to hide the trail",
 });
 
 /**
  * Tables that belong to no tenant. Not kept *for* the tenant — there is nothing of theirs in them.
  */
 export const SHARED_TABLES: Readonly<Record<string, string>> = Object.freeze({
+  // F2 audit internals: no tenant_id of their own; they describe the retention mechanism itself.
+  audit_checkpoints: "hash anchor of the last row each retention purge removed",
+  audit_purge_window: "the one row naming how far the purge has gone",
   user: "portal identities, shared across orgs and tenants; an erase deletes only those left in no org and with no session (`deleteOrphanedUsers`)",
   tools: "the tool catalogue; the per-tenant bindings go with the cascade",
   market_cache: "a read-through cache of public market data, keyed by ticker",
   market_news_fts: "the FTS index over that same public cache",
+  agent_tool_allowlist:
+    "F6: per-agent tool allowlist — keyed by agent_id, not tenant_id; agent ids already resolve inside their org",
   __drizzle_migrations: "the migration journal",
+  sqlite_sequence: "SQLite's own AUTOINCREMENT counter (F2 audit_events); not a data table",
 });
 
 /** The root delete. Everything in `CASCADED_TABLES` goes with it. */

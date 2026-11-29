@@ -122,9 +122,11 @@ type Seeds = {
   sourceId: string;
   agentId: string;
   channelId: string;
+  emailChannelId: string;
   conversationId: string;
   meetingId: string;
   proposalId: string;
+  dataSourceId: string;
 };
 
 /**
@@ -153,6 +155,12 @@ const MCP_CONNECTOR_WHY =
       "connector; the survivor check below proves B's disconnect of `notion` leaves A's in place.";
 
 const BY_ID_ROUTES: readonly ByIdRoute[] = [
+  // --- api keys (F5a) --------------------------------------------------------------------
+  // `id` is `unseeded`: a foreign call and a ghost call must answer identically either way, and
+  // seeding a real key here would leak nothing extra — the handler scopes `WHERE tenant_id` to B,
+  // so both ids are 404 `not_found` to B.
+  { method: "POST", path: "/api/v1/api-keys/:id/revoke", params: { id: "unseeded" }, body: {} },
+  { method: "POST", path: "/api/v1/api-keys/:id/rotate", params: { id: "unseeded" }, body: {} },
   // --- edit ---------------------------------------------------------------------------------
   { method: "GET", path: "/api/v1/edit/projects/:projectId", params: { projectId: "projectId" } },
   {
@@ -241,6 +249,7 @@ const BY_ID_ROUTES: readonly ByIdRoute[] = [
 
   // --- threads and runs ---------------------------------------------------------------------
   { method: "GET", path: "/api/v1/threads/:threadId", params: { threadId: "threadId" } },
+  { method: "GET", path: "/api/v1/threads/:threadId/subagents", params: { threadId: "threadId" } },
   { method: "DELETE", path: "/api/v1/threads/:threadId", params: { threadId: "threadId" } },
   // `handleGetThreadSubagents` looks the thread up with `getThread(tenant, threadId)` before it lists
   // any delegated session, so a foreign thread id is the same 404 as one nobody owns.
@@ -482,6 +491,23 @@ const BY_ID_ROUTES: readonly ByIdRoute[] = [
     body: { text: "tenant B was here" },
   },
 
+  // --- channels (email, F5b) -------------------------------------------------------------------
+  // `channelId` here is the email channel's id: every lookup is `WHERE id = ? AND workspace_id = ?`,
+  // so tenant B's call takes the same 404 path as an id nobody owns.
+  { method: "DELETE", path: "/api/v1/channels/email/:channelId", params: { channelId: "emailChannelId" } },
+  { method: "GET", path: "/api/v1/channels/email/:channelId/allowlist", params: { channelId: "emailChannelId" } },
+  {
+    method: "POST",
+    path: "/api/v1/channels/email/:channelId/allowlist",
+    params: { channelId: "emailChannelId" },
+    body: { pattern: "@tenant-b.example", userId: null },
+  },
+  {
+    method: "DELETE",
+    path: "/api/v1/channels/email/:channelId/allowlist/:entryId",
+    params: { channelId: "emailChannelId", entryId: "unseeded" },
+  },
+
   // --- customer inbox (WhatsApp, Phase 1) --------------------------------------------------------
   // A conversation hangs off the desk's connected number; every store statement filters on the desk.
   // (The webhook that writes into the inbox is not a by-id route: it names no id, and it takes the
@@ -623,6 +649,74 @@ const BY_ID_ROUTES: readonly ByIdRoute[] = [
     refusal: "indistinguishable",
     why: FOLDER_PROPOSAL_WHY,
   },
+
+  // --- data sources (F1) --------------------------------------------------------------------
+  // Every by-id route opens with `getDataSource(tenant, id)` (handlers/data-sources.ts), which
+  // scopes on `tenant_id` — A's row is indistinguishable from one nobody wrote to tenant B, and
+  // the network/test/sync work only ever happens after that lookup.
+  {
+    method: "POST",
+    path: "/api/v1/data-sources/:id/test",
+    params: { id: "dataSourceId" },
+    body: {},
+  },
+  {
+    method: "POST",
+    path: "/api/v1/data-sources/:id/sync",
+    params: { id: "dataSourceId" },
+    body: {},
+  },
+  {
+    method: "POST",
+    path: "/api/v1/data-sources/:id/disable",
+    params: { id: "dataSourceId" },
+    body: {},
+  },
+  {
+    method: "DELETE",
+    path: "/api/v1/data-sources/:id/credentials",
+    params: { id: "dataSourceId" },
+  },
+
+  // --- mcp connectors ---------------------------------------------------------------------------
+  // `:connectorId` is not a row id — it is one of a fixed catalogue of connector names
+  // (`MCP_CONNECTOR_IDS` in packages/core/src/mcp/index.ts, checked by `parseConnectorId` in
+  // handlers/mcp.ts). The tenant-scoped *connection* row lives in the desk's settings under that
+  // key, so a foreign call names B's own connector slot, never A's. Every request below is
+  // refused on the param or the body before the store is touched, identically for A's id and a
+  // ghost: the prover is that an unseeded name gets the same 400 either way.
+  {
+    method: "POST",
+    path: "/api/v1/mcp/connectors/:connectorId",
+    params: { connectorId: "unseeded" },
+    body: {},
+    refusal: "indistinguishable",
+    why:
+      "The param is a catalogue key, not a row id: `parseConnectorId` (handlers/mcp.ts) rejects " +
+      "an unknown name with a 400 before `mcpStore()` is asked anything, and a known name that " +
+      "is not B's own connector gets the identical refusal — the connection itself is scoped " +
+      "inside the tenant's settings.",
+  },
+  {
+    method: "DELETE",
+    path: "/api/v1/mcp/connectors/:connectorId",
+    params: { connectorId: "unseeded" },
+    refusal: "indistinguishable",
+    why:
+      "Same catalogue-key param, and `mcpStore().disconnect` (mcp/store.ts) only ever deletes the " +
+      "row inside the caller's own tenant settings — there is no A-side row to reach.",
+  },
+  {
+    method: "POST",
+    path: "/api/v1/mcp/connectors/:connectorId/test",
+    params: { connectorId: "unseeded" },
+    body: {},
+    refusal: "indistinguishable",
+    why:
+      "Same catalogue-key param; `handlePostMcpConnectorTest` (handlers/mcp.ts) answers 400 " +
+      "`not_connected` for a connector the caller's own tenant never saved, which is every " +
+      "connector name B can send — before any network call.",
+  },
 ];
 
 let store: ReturnType<typeof createMemorySessionStore>;
@@ -680,6 +774,7 @@ async function seedTenantA(): Promise<Seeds> {
   const { legalStore } = await import("./legal/store");
   const { addMemory, addPastedSource } = await import("./knowledge");
   const { channelStore } = await import("./channels/store");
+  const { createEmailStore } = await import("./channels/email/store");
   const { inboxStore } = await import("./inbox/db");
   const { meetingStore } = await import("./meeting/store");
   const { saveMedia } = await import("./media");
@@ -847,6 +942,16 @@ async function seedTenantA(): Promise<Seeds> {
       chatType: "channel",
     }),
   );
+  // An email channel of tenant A's first desk (F5b): the routes scope it by `workspace_id`.
+  const { sql: emailDb } = await import("@agentforge/db");
+  const emailChannel = await step("email channel", () =>
+    createEmailStore(emailDb).createChannel({
+      workspaceId: tenantA.workspaceId,
+      agentId: agent.agent.id,
+      address: "tenant-a-harness@example.invalid",
+      unknownSenderPolicy: "ignore",
+    }),
+  );
   const meeting = await step("meeting", () => meetingStore().create(tenantA, { title: LEAK_MARKER, locale: "en" }));
 
   // A customer writing to tenant A's connected number: the endpoint is tenant A's desk's, and the
@@ -893,6 +998,21 @@ async function seedTenantA(): Promise<Seeds> {
     saveMedia(tenantA, new File([png], `${LEAK_MARKER}.png`, { type: "image/png" })),
   );
 
+  // F1: a sealed data-source row of A's, so the by-id connector routes have something to refuse.
+  const dataSource = await step("data source", async () => {
+    const { insertDataSource } = await import("./data-sources/store");
+    return insertDataSource({
+      tenantId: tenantA.tenantId,
+      kind: "postgres",
+      name: LEAK_MARKER,
+      config: { kind: "postgres", host: "db.example.com", port: 5432, database: "app", user: "reader" },
+      secret: { kind: "postgres", secret: LEAK_MARKER },
+      secretLast4: null,
+      tableAllowlist: ["orders"],
+      createdBy: tenantA.userId,
+    });
+  });
+
   return {
     projectId: project.id,
     cardId: card.id,
@@ -916,9 +1036,11 @@ async function seedTenantA(): Promise<Seeds> {
     sourceId: source.id,
     agentId: agent.agent.id,
     channelId: channel.id,
+    emailChannelId: emailChannel.id,
     conversationId,
     meetingId: meeting.id,
     proposalId,
+    dataSourceId: dataSource.id,
   };
 }
 
@@ -1099,6 +1221,27 @@ describe("every by-id route refuses another tenant's id", () => {
     );
     expect(result.status, `${method} ${path} did not answer tenant A`).toBe(200);
     expect(JSON.stringify((result as HostJsonResult).body)).toContain(LEAK_MARKER);
+  });
+
+  it("leaves tenant A's tool allowlist unwritten after tenant B posts an allowlist-only soul", async () => {
+    // F6 (B6) regression, Devin Review SEC on PR #291: the allowlist-only path of
+    // `POST /agents/:id/soul` used to replace the rows before the agent's tenancy was
+    // checked, so the 404 still rewrote another organization's list. The body must
+    // carry a registered tool key or the handler 404s on the key before this path runs.
+    const result = await dispatch(
+      {
+        method: "POST",
+        path: `/api/v1/agents/${seeds.agentId}/soul`,
+        query: {},
+        params: {},
+        headers: { cookie: `agentforge_session=${sessionB.id}` },
+        body: { allowedTools: ["calculator"] },
+      },
+      { serverMode: true, sessionStore: store, now: () => T0 },
+    );
+    expect(result.status).toBe(404);
+    const { agentToolAllowlistGet } = await import("./agent-tool-allowlist");
+    expect(agentToolAllowlistGet(seeds.agentId)).toBeNull();
   });
 
   it("leaves tenant A's extraction, edit, comment and question as they were after tenant B called every doc-flow route", async () => {

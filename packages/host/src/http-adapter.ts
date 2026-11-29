@@ -7,6 +7,7 @@ import {
   WHATSAPP_WEBHOOK_MAX_BODY_BYTES,
   WHATSAPP_WEBHOOK_PATH,
 } from "./inbox/webhook-path";
+import { EMAIL_SIGNATURE_HEADER, EMAIL_WEBHOOK_MAX_BODY_BYTES, EMAIL_WEBHOOK_PATH } from "./channels/email/path";
 import { contentDispositionAttachment } from "./content-disposition";
 import {
   checkCsrfToken,
@@ -32,6 +33,7 @@ import {
 import { RATE_LIMITED_CODE, RATE_LIMITED_MESSAGE, checkRequestRate, clientIp, sessionRateKey } from "./rate-limit";
 import { applySecurityHeaders } from "./security-headers";
 import type { HostCookie, HostFile, HostRequest, HostResult } from "./types";
+import { isPublicApiPath } from "./public-api/auth";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 /** Only paths under this prefix are answered here; everything else falls through to the web server. */
@@ -245,8 +247,15 @@ async function readBody(
   // The WhatsApp webhook authenticates by a signature over the exact bytes, and it is open to the
   // internet before it has authenticated anyone. So its body is read under a small cap, handed over
   // raw, and not parsed here: the handler parses only what has passed the signature.
-  const isWebhook = path === WHATSAPP_WEBHOOK_PATH;
-  const cap = isWebhook ? WHATSAPP_WEBHOOK_MAX_BODY_BYTES : MAX_BODY_BYTES;
+  // The email webhook is the same shape: signed over the exact bytes, open to the internet first,
+  // so it is also read raw under its own small cap.
+  const isWebhook = path === WHATSAPP_WEBHOOK_PATH || path === EMAIL_WEBHOOK_PATH;
+  const cap =
+    path === WHATSAPP_WEBHOOK_PATH
+      ? WHATSAPP_WEBHOOK_MAX_BODY_BYTES
+      : path === EMAIL_WEBHOOK_PATH
+        ? EMAIL_WEBHOOK_MAX_BODY_BYTES
+        : MAX_BODY_BYTES;
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of req) {
@@ -254,9 +263,7 @@ async function readBody(
     total += piece.byteLength;
     if (total > cap) {
       req.destroy();
-      throw new BodyTooLarge(
-        isWebhook ? "Request body exceeds the 1 MB cap" : "Request body exceeds the 26 MB cap",
-      );
+      throw new BodyTooLarge(isWebhook ? "Request body exceeds the 1 MB cap" : "Request body exceeds the 26 MB cap");
     }
     chunks.push(piece);
   }
@@ -353,6 +360,9 @@ export async function writeHostResult(
     res.statusCode = result.status;
     res.setHeader("Content-Type", "application/json; charset=utf-8");
     res.setHeader("X-Content-Type-Options", "nosniff");
+    for (const [name, value] of Object.entries(result.headers ?? {})) {
+      res.setHeader(name, value);
+    }
     res.end(JSON.stringify(result.body));
     return;
   }
@@ -550,7 +560,14 @@ export async function handleNodeRequest(req: IncomingMessage, res: ServerRespons
   // The "is this ours to answer" test stays on the raw path: normalising only removes slashes, so it
   // can never turn a non-/api path into an /api one, and the set of requests this adapter DISPATCHES
   // is unchanged. The transport rules below are deliberately not gated on it.
-  const isApiPath = rawPath?.startsWith(API_PREFIX) ?? false;
+  // The public API table (`/api/public/v1/*`, already inside API_PREFIX, and the bare
+  // `/v1/chat/completions` facade) is dispatched by this adapter too: its callers are
+  // bearer-key integrations, never the page server.
+  // The public test runs on the NORMALISED path: `/v1/chat/completions/` and a doubled slash
+  // inside `/api/public/v1/*` spell the same public route and must get the same bearer-key rules
+  // as their canonical form, not the browser checks below.
+  const isPublic = rawPath !== null && isPublicApiPath(normaliseApiPath(rawPath));
+  const isApiPath = (rawPath?.startsWith(API_PREFIX) ?? false) || isPublic;
   // One switch decides which rule this process runs: the hosted web rule or the local loopback rule.
   const serverMode = isServerMode();
   /*
@@ -658,13 +675,15 @@ export async function handleNodeRequest(req: IncomingMessage, res: ServerRespons
     const { handleBootEditJobs } = await import("./handlers/edit");
     void handleBootEditJobs();
   }
-  if (!CSRF_EXEMPT_PATHS.has(path)) {
+  // The Origin and CSRF rules are about a call the renderer makes; a bearer-key public
+  // request answers `invalid_api_key` or its route, never a session check, so it skips both.
+  if (!isPublic && !CSRF_EXEMPT_PATHS.has(path)) {
     const rejection = hostRejection(header(req, "host"), serverMode);
     if (rejection) {
       return respondRejection(res, { status: 403, ...rejection }, context);
     }
   }
-  if (!SAFE_METHODS.has(method) && !CSRF_EXEMPT_PATHS.has(path)) {
+  if (!SAFE_METHODS.has(method) && !isPublic && !CSRF_EXEMPT_PATHS.has(path)) {
     const rejection = mutatingRejection(req, path, cookies, csrfMode, presentedSessionId);
     if (rejection) {
       return respondRejection(res, { status: 403, ...rejection }, context);
@@ -708,6 +727,9 @@ export async function handleNodeRequest(req: IncomingMessage, res: ServerRespons
     query,
     params: {},
     headers: {
+      // Forwarded only on the public API paths, where `authenticatePublic` reads it;
+      // session routes never see an Authorization header from this adapter.
+      ...(isPublic ? { authorization: header(req, "authorization"), accept: header(req, "accept") } : {}),
       origin: header(req, "origin"),
       referer: header(req, "referer"),
       cookie: header(req, "cookie"),
@@ -723,6 +745,7 @@ export async function handleNodeRequest(req: IncomingMessage, res: ServerRespons
       ...(path === WHATSAPP_WEBHOOK_PATH
         ? { [WHATSAPP_SIGNATURE_HEADER]: header(req, WHATSAPP_SIGNATURE_HEADER) }
         : {}),
+      ...(path === EMAIL_WEBHOOK_PATH ? { [EMAIL_SIGNATURE_HEADER]: header(req, EMAIL_SIGNATURE_HEADER) } : {}),
       // Hosted only: the browser's language, for a person who never chose one (`./locale-boot.ts`).
       // Off server mode the request carries exactly the headers it always did, so the desk's boot
       // locale is the only locale there is.
@@ -801,7 +824,11 @@ type Rejection = { readonly code: string; readonly message: string };
  * accepting anything. One literal path, never a prefix: `/api/v1/billing/top-up` is a browser
  * call and keeps every rule.
  */
-const CSRF_EXEMPT_PATHS: ReadonlySet<string> = new Set(["/api/v1/billing/webhook", WHATSAPP_WEBHOOK_PATH]);
+const CSRF_EXEMPT_PATHS: ReadonlySet<string> = new Set([
+  "/api/v1/billing/webhook",
+  WHATSAPP_WEBHOOK_PATH,
+  EMAIL_WEBHOOK_PATH,
+]);
 
 export function hostRejection(host: string | undefined, serverMode: boolean): Rejection | null {
   if (serverMode) {

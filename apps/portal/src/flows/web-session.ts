@@ -96,6 +96,41 @@ export async function mustChangePasswordFirst(
 }
 
 /**
+ * `orgs.sso_required` and not an owner: this person has no password door on which a pending
+ * forced change could be satisfied, so the provider's verified sign-in stands in for it.
+ *
+ * Read from the user row and org row of the caller's own transaction -- the one that mints the
+ * code or cookie -- never carried in from an earlier one: an Owner who turns `sso_required` off,
+ * or a promotion to owner, between the OIDC match and the mint reopens the password door, and
+ * the forced change must hold again.
+ */
+export async function ssoStandsInForChange(ops: PortalOps, user: User): Promise<boolean> {
+  if (user.role === "owner") {
+    return false;
+  }
+  return (await ops.orgs.findById(user.orgId))?.ssoRequired === true;
+}
+
+/**
+ * Mandatory SSO names its provider through `tenant_config.feature_flags.sso_provider`: for a
+ * person `ssoStandsInForChange` covers, a sign-in through another enabled provider is not the SSO
+ * the org required. Like that helper, it is read on the caller's transaction -- the OIDC match
+ * and again the one that mints -- so a demotion from owner in between cannot skip it.
+ */
+export async function ssoProviderRefused(
+  ops: PortalOps,
+  tenantId: string,
+  user: User,
+  providerId: string,
+): Promise<boolean> {
+  if (!(await ssoStandsInForChange(ops, user))) {
+    return false;
+  }
+  const named = (await ops.tenantConfig.get(tenantId))?.featureFlags.sso_provider;
+  return Boolean(named && named !== providerId);
+}
+
+/**
  * The member a cookie speaks for, when the cookie is still good: its version is current (SR-21)
  * AND that member still exists and is `active` (and, in the password mode, is not still owed a new
  * password: `mustChangePasswordFirst`).
@@ -122,7 +157,13 @@ export async function liveWebSessionUser(
       if (user?.status !== "active") {
         return null;
       }
-      return (await mustChangePasswordFirst(runtime, ops, user.id)) ? null : user;
+      // The OIDC callback mints a cookie past a pending forced change only under
+      // `ssoStandsInForChange`; the same read stands in at use, or that cookie would be dead on
+      // arrival. An owner, or anyone whose org still allows passwords, is held to the change.
+      if ((await mustChangePasswordFirst(runtime, ops, user.id)) && !(await ssoStandsInForChange(ops, user))) {
+        return null;
+      }
+      return user;
     });
   } catch {
     return null;
