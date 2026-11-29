@@ -7613,7 +7613,7 @@ extract and render; a playlist, a concat script and a metadata file are refused;
   at the probe, so this stays closed unless detection differs between the probe and the run. Do not remove the gate
   as redundant.
 
-### SR-215 {#sr-215}
+### SR-221 {#sr-221}
 
 **Untrusted file parsing moved into a killable child process, and runs gained duration and output caps (F7a, DFIND-177).** Both products.
 Raised 2026-11-26 by the Dev Findings review; fixed in tree, tested at unit level; not driven against a live container.
