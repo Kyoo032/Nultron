@@ -18,6 +18,7 @@ import {
   readOptionalModel,
   readReasoningEffortChoice,
   readOptionalChatWire,
+  getChatModel,
   resolveChatModel,
   hasModelVisibleContent,
   modelHistoryParts,
@@ -61,8 +62,8 @@ import { ensureToolsRegistered } from "./register-tools";
 import { formatTeamSessionsPrompt } from "./delegation/session-store";
 import { recordChatRunUsage } from "./usage-record";
 import { loadSettings, loadUserLocale } from "./settings-store";
-import { defaultSelectableModel, toolMediaModels } from "./selectable-models";
-import { allowanceFor, catalogFor } from "./model-allowance";
+import { defaultSelectableModel, listSelectableModels, toolMediaModels } from "./selectable-models";
+import { tenantAllowedModelIds } from "./model-allowance";
 import { nextTierModel, resolveTierRun } from "./tier-resolve";
 import { markJobModelDown, maySwapModel, pickNext, startModel } from "./job-model-fallback";
 import { readModelPinned } from "./job-regen";
@@ -222,9 +223,9 @@ export async function prepareChatRun(options: {
     throw new ApiError("not_found", "Thread not found", 404);
   }
   const published = await agentService.getPublishedForRun(options.tenant, thread.agentId);
-  // F8d: the tenant's model allowlist bounds both the host's pick and a `model` the body names —
-  // a pick outside it answers `unknown_model`, the same refusal as any model not on the catalog.
-  const catalog = catalogFor(options.tenant, allowanceFor(options.tenant));
+  // F8d: listSelectableModels enforces the tenant's model allowlist on both the host's pick and a
+  // `model` the body names — a pick outside it answers `unknown_model`.
+  const catalog = listSelectableModels(options.tenant);
   const defaultChat = isDefaultChatAgent(published.agent);
   // Tester code: a mode agent's conversation. Its prompt, tools and budget come from the registry in
   // code, never from the agent row (`./virtual-agents.ts`). Null for Chat and for an agent a person built.
@@ -233,6 +234,9 @@ export async function prepareChatRun(options: {
   const hostPicksModel = defaultChat || agentPolicy != null;
   const fallback = hostPicksModel ? defaultSelectableModel(catalog, options.tenant) : published.version.model;
   const requestedModel = readOptionalModel(options.body);
+  if (!tierRun && !requestedModel && tenantAllowedModelIds(options.tenant) && !getChatModel(fallback, catalog)) {
+    throw new ApiError("unknown_model", `Model '${fallback}' is not available`, 400);
+  }
   const model = tierRun?.model ?? resolveChatModel(requestedModel, fallback, catalog);
   // Only the default Chat agent on the host's own default model may be moved to a stand-in when the
   // gateway cannot reach it. The composer sends `model` on every turn, so a pick is any model other than

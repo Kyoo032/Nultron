@@ -1,7 +1,8 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { stubEnhancePrompt } from "@agentforge/core";
 import { ROUTER_IMPORT_BUDGET_MS } from "../__fixtures__/test-budgets";
-import { getBootLocale } from "../locale-boot";
+import { getBootLocale, resetBootLocaleForTests } from "../locale-boot";
+import { withRequestLocale } from "../run-context";
 import { handlePostEnhancePrompt } from "./enhance-prompt";
 import type { HostRequest } from "../types";
 
@@ -50,6 +51,27 @@ describe("handlePostEnhancePrompt", () => {
     expect(text.length).toBeGreaterThan("Summarize this memo".length);
     expect(text).not.toMatch(/Enhanced prompt/i);
     expect(text.startsWith("Summarize this memo")).toBe(true);
+  });
+
+  it("uses the hosted request's Indonesian locale while the boot locale is English", async () => {
+    process.env.AGENTFORGE_RUNTIME = "stub";
+    resetBootLocaleForTests();
+    expect(getBootLocale()).toBe("en");
+
+    const result = await withRequestLocale(() => "id", () =>
+      handlePostEnhancePrompt(request({ text: "Summarize this memo.", surface: "documents" })),
+    );
+
+    expect(result.type).toBe("json");
+    if (result.type !== "json") {
+      return;
+    }
+    expect(result.status).toBe(200);
+    expect(result.body).toEqual({
+      text: stubEnhancePrompt("Summarize this memo.", "documents", "id"),
+      source: "stub",
+    });
+    expect((result.body as { text?: string }).text).toMatch(/audiens/);
   });
 });
 

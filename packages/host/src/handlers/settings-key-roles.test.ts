@@ -302,6 +302,29 @@ describe("what a member can still change", () => {
   });
 });
 
+describe("the desk modelAllowlist setting", () => {
+  it("persists off-portal and refuses a member's hosted write", async () => {
+    const member = people.get("member") as TenantContext;
+    const owner = people.get("owner") as TenantContext;
+    const { clearTenantModelAllowlist, tenantModelAllowlist } = await import("../model-allowance");
+    clearTenantModelAllowlist(member.tenantId, { persisted: true });
+    store.saveSettings({ modelAllowlist: [] }, owner);
+
+    const desk = await save("member", { modelAllowlist: ["gpt-6-luna"] }, DESK);
+    expect(desk.status).toBe(200);
+    expect(desk.body.ignoredFields).toBeUndefined();
+    expect(store.loadSettings(owner).modelAllowlist).toEqual(["gpt-6-luna"]);
+    expect(tenantModelAllowlist(owner)).toEqual(["gpt-6-luna"]);
+
+    store.saveSettings({ modelAllowlist: [] }, owner);
+    clearTenantModelAllowlist(member.tenantId, { persisted: true });
+    const hosted = await save("member", { modelAllowlist: ["gpt-6-luna"] }, HOSTED);
+    expect(hosted.status).toBe(403);
+    expect(errorOf(hosted).code).toBe(FORBIDDEN_CODE);
+    expect(store.loadSettings(owner).modelAllowlist).toEqual([]);
+  });
+});
+
 describe("forgetting the key, hosted", () => {
   it("refuses a member and leaves the key where it was", async () => {
     await ownerHasSaved();

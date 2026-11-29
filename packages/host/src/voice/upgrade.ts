@@ -7,7 +7,7 @@
  */
 import { STATUS_CODES, type IncomingMessage, type Server } from "node:http";
 import type { Duplex } from "node:stream";
-import { ApiError, isServerMode, trustedOrigins } from "@agentforge/core";
+import { ApiError, canUseAgents, isServerMode, trustedOrigins } from "@agentforge/core";
 import { VOICE_MAX_AUDIO_FRAME_BYTES, VOICE_STREAM_PATH_PATTERN } from "@agentforge/core/voice";
 import { WebSocketServer } from "ws";
 import { hostPortalCheck, hostSessionStore, requireSessionFor, type PortalSessionCheck, type SessionStore } from "../auth";
@@ -209,6 +209,10 @@ async function accept(
       // A desk the person does not own, or an account that is switched off: what the router answers.
       const status = error instanceof ApiError && (error.status === 403 || error.status === 404) ? error.status : 401;
       refuse(socket, { status, code: error instanceof ApiError ? error.code : "tenant_unavailable" }, context);
+      return;
+    }
+    if (!canUseAgents(tenant.role)) {
+      refuse(socket, { status: 403, code: "forbidden" }, context);
       return;
     }
     const voice = voiceSessions().get(sessionId);

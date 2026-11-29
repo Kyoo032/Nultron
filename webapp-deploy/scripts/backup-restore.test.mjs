@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,7 +46,8 @@ const SHELL_OPTS = { shellSkip: !HAS_SH || !HAS_TAR, opensslSkip: !HAS_OPENSSL }
  */
 function posixPath(input) {
   if (process.platform !== "win32") return input;
-  const out = spawnSync("cygpath", ["-u", input], { encoding: "utf8" });
+  if (input.startsWith("-")) return input;
+  const out = spawnSync("cygpath", ["-u", "--", input], { encoding: "utf8" });
   return out.status === 0 ? out.stdout.trim() : input.replace(/\\/g, "/");
 }
 
@@ -539,6 +541,406 @@ describe("backup/restore shell wiring", () => {
     const run = runBackupScript("webapp-deploy/scripts/restore.sh", [bad, "--yes"], { dir });
     assert.notEqual(run.status, 0, "a tampered backup must not restore");
     assert.doesNotMatch(run.logText, /^stop |^start |--volumes-from/m, "nothing destructive may run after a failed authentication");
+  });
+
+  it("restore.sh ignores a nested tenant backup-meta.json and reads only the exact top-level member (F12-1)", { skip: SHELL_OPTS.shellSkip }, () => {
+    const dir = tempDir("restore-nested-meta-");
+    const data = join(dir, "data");
+    mkdirSync(join(data, "files", "uploads"), { recursive: true });
+    writeFileSync(join(data, "files", "uploads", "backup-meta.json"), '{"desk":"pusat02","createdAt":"fake"}\n');
+    writeFileSync(join(data, "backup-meta.json"), '{"desk":"pusat01","createdAt":"real"}\n');
+    const tarPath = join(dir, "nested-first.tar.gz");
+    // Put the nested tenant file before the real top-level backup-meta.json.
+    const pack = runCapture("tar", [
+      "-czf",
+      posixPath(tarPath),
+      "-C",
+      posixPath(data),
+      "./files/uploads/backup-meta.json",
+      "./backup-meta.json",
+    ]);
+    assert.equal(pack.status, 0, pack.output);
+    const backup = encryptGcm(tarPath, join(dir, "nultron-data-pusat01-20261126T120000Z.tar.gz.enc"));
+    const ownDesk = runBackupScript("webapp-deploy/scripts/restore.sh", [backup, "--yes", "--desk", "pusat01"], { dir });
+    assert.equal(ownDesk.status, 0, ownDesk.output);
+    assert.match(ownDesk.output, /restored desk 'pusat01'/);
+
+    const wrongDesk = runBackupScript("webapp-deploy/scripts/restore.sh", [backup, "--yes", "--desk", "pusat02"], { dir });
+    assert.notEqual(wrongDesk.status, 0, "nested tenant meta must not authorize restoring pusat01 over pusat02");
+    assert.match(wrongDesk.output, /belongs to desk 'pusat01', not 'pusat02'/);
+  });
+
+  it("backup.sh verify rejects an archive carrying only a nested backup-meta.json (F12-1)", { skip: SHELL_OPTS.shellSkip }, () => {
+    const dir = tempDir("backup-nested-meta-only-");
+    const data = join(dir, "data");
+    mkdirSync(join(data, "files", "uploads"), { recursive: true });
+    writeFileSync(join(data, "files", "uploads", "backup-meta.json"), '{"desk":"pusat02","createdAt":"fake"}\n');
+    const tarPath = join(dir, "nested-only.tar.gz");
+    assert.equal(
+      runCapture("tar", ["-czf", posixPath(tarPath), "-C", posixPath(data), "./files/uploads/backup-meta.json"]).status,
+      0,
+    );
+    const outDir = join(dir, "backups");
+    const run = runBackupScript("webapp-deploy/scripts/backup.sh", [outDir], {
+      desks: ["pusat01"],
+      tarPath,
+      dir,
+      env: { BACKUP_REQUIRE_OFFSITE: "0" },
+    });
+    assert.notEqual(run.status, 0, "a nested tenant backup-meta.json must not pass backup verification");
+    assert.match(run.output, /backup FAILED for:.*pusat01/);
+  });
+
+  it("backup.sh fails the desk when write_desk_meta fails (F12-1)", { skip: SHELL_OPTS.shellSkip }, () => {
+    const dir = tempDir("backup-meta-write-fail-");
+    const tarPath = makeTarFixture(dir, { meta: { desk: "pusat01" } });
+    const outDir = join(dir, "backups");
+    const stub = installBackupDockerStub(dir, { desks: ["pusat01"], tarPath });
+    // Replace stub docker so the backup-meta.json write exits 1.
+    const dockerPath = join(stub.bin, "docker");
+    const orig = readFileSync(dockerPath, "utf8");
+    writeFileSync(
+      dockerPath,
+      orig.replace(
+        '*"test -f"*) exit 1 ;;',
+        '*"test -f"*) exit 1 ;;\n    *"backup-meta.json"*) exit 1 ;;',
+      ),
+    );
+    chmodSync(dockerPath, 0o755);
+    const tmp = join(dir, "tmp");
+    mkdirSync(tmp, { recursive: true });
+    const run = runCapture("sh", ["webapp-deploy/scripts/backup.sh", posixPath(outDir)], {
+      env: {
+        ...process.env,
+        PATH: `${posixPath(stub.bin)}:${process.env.PATH}`,
+        DOCKER_STUB_LOG: posixPath(stub.log),
+        STUB_DESKS_FILE: posixPath(stub.desksFile),
+        STUB_TAR: posixPath(tarPath),
+        TMPDIR: posixPath(tmp),
+        BACKUP_KEY: KEY,
+        BACKUP_REQUIRE_OFFSITE: "0",
+      },
+    });
+    assert.notEqual(run.status, 0, "write_desk_meta failure must fail the desk backup");
+    assert.match(run.output, /could not write backup-meta\.json/);
+  });
+
+  it("restore.sh promotes only the snapshot recorded in backup-meta.json snapDir and refuses ambiguous multi-stage archives without snapDir (F12-2)", { skip: SHELL_OPTS.shellSkip }, () => {
+    const dir = tempDir("restore-snapdir-");
+    const data = join(dir, "data");
+    const ownStage = ".backup-staging-20260101T000000Z-1";
+    const otherStage = ".backup-staging-20260101T000500Z-2";
+    mkdirSync(join(data, ownStage), { recursive: true });
+    mkdirSync(join(data, otherStage), { recursive: true });
+    writeFileSync(join(data, ownStage, "agentforge.sqlite"), "OWN-SNAPSHOT");
+    writeFileSync(join(data, otherStage, "agentforge.sqlite"), "OTHER-RUN-SNAPSHOT");
+    writeFileSync(
+      join(data, "backup-meta.json"),
+      `${JSON.stringify({ desk: "pusat01", createdAt: "20260101T000000Z", snapDir: ownStage })}\n`,
+    );
+
+    const tarWithSnapDir = join(dir, "with-snapdir.tar.gz");
+    assert.equal(runCapture("tar", ["-czf", posixPath(tarWithSnapDir), "-C", posixPath(data), "."]).status, 0);
+
+    // Run restore.sh with a stub docker that actually unpacks stdin into a local target dir.
+    const unpackDir = join(dir, "unpacked");
+    mkdirSync(unpackDir, { recursive: true });
+    const bin = join(dir, "bin");
+    mkdirSync(bin, { recursive: true });
+    const dockerStub = join(bin, "docker");
+    writeFileSync(
+      dockerStub,
+      [
+        "#!/bin/sh",
+        'if [ "$1" = "compose" ] && [ "$2" = "version" ]; then echo "Docker Compose version v2.99.0-stub"; exit 0; fi',
+        'if [ "$1" = "ps" ]; then case "$*" in *-a*|*service*) echo 0123456789ab ;; esac; exit 0; fi',
+        'if [ "$1" = "inspect" ]; then echo "nultron-web:stub"; exit 0; fi',
+        'if [ "$1" = "run" ]; then',
+        '  _snap_env=""',
+        '  while [ $# -gt 0 ]; do',
+        '    case "$1" in',
+        '      -e) shift; _snap_env="$1" ;;',
+        '      -c) shift; _script="$1"; break ;;',
+        '    esac',
+        '    shift',
+        '  done',
+        `  _rewritten="$(printf '%s' "$_script" | sed 's|/data|${posixPath(unpackDir)}|g; s|chown -R node:node.*|true|g')"`,
+        '  env "$_snap_env" sh -c "$_rewritten"',
+        '  exit $?',
+        'fi',
+        "exit 0",
+        "",
+      ].join("\n"),
+    );
+    chmodSync(dockerStub, 0o755);
+
+    const backupGood = encryptGcm(tarWithSnapDir, join(dir, "nultron-data-pusat01-20260101T000000Z.tar.gz.enc"));
+    const tmp = join(dir, "tmp");
+    mkdirSync(tmp, { recursive: true });
+    const env = {
+      ...process.env,
+      PATH: `${posixPath(bin)}:${process.env.PATH}`,
+      TMPDIR: posixPath(tmp),
+      BACKUP_KEY: KEY,
+    };
+    const goodRun = runCapture("sh", ["webapp-deploy/scripts/restore.sh", posixPath(backupGood), "--yes", "--desk", "pusat01"], { env });
+    assert.equal(goodRun.status, 0, goodRun.output);
+    assert.equal(readFileSync(join(unpackDir, "agentforge.sqlite"), "utf8"), "OWN-SNAPSHOT");
+    assert.deepEqual(
+      readdirSync(unpackDir).filter((name) => name.startsWith(".backup-staging")),
+      [],
+      "all staging dirs must be cleaned after restore",
+    );
+
+    // Without snapDir in backup-meta.json, two staging dirs must refuse rather than guessing.
+    writeFileSync(join(data, "backup-meta.json"), '{"desk":"pusat01","createdAt":"20260101T000000Z"}\n');
+    const tarAmbiguous = join(dir, "ambiguous.tar.gz");
+    assert.equal(runCapture("tar", ["-czf", posixPath(tarAmbiguous), "-C", posixPath(data), "."]).status, 0);
+    const backupAmbiguous = encryptGcm(tarAmbiguous, join(dir, "nultron-data-pusat01-20260101T000001Z.tar.gz.enc"));
+    const badRun = runCapture("sh", ["webapp-deploy/scripts/restore.sh", posixPath(backupAmbiguous), "--yes", "--desk", "pusat01"], { env });
+    assert.notEqual(badRun.status, 0, "ambiguous multi-stage archive without snapDir must fail closed");
+    assert.match(badRun.output, /multiple \.backup-staging snapshots/);
+  });
+
+  it("backup.sh excludes overlapping .backup-staging-* dirs and records its own snapDir in backup-meta.json (F12-2)", { skip: SHELL_OPTS.shellSkip }, () => {
+    const dir = tempDir("backup-overlap-stage-");
+    const data = join(dir, "data");
+    const otherStage = ".backup-staging-20250101T000000Z-99999";
+    mkdirSync(join(data, otherStage), { recursive: true });
+    writeFileSync(join(data, otherStage, "agentforge.sqlite"), "OTHER-RUN-SNAPSHOT");
+    writeFileSync(join(data, "hello.txt"), "desk content\n");
+    const bin = join(dir, "bin");
+    mkdirSync(bin, { recursive: true });
+    const dockerStub = join(bin, "docker");
+    writeFileSync(
+      dockerStub,
+      [
+        "#!/bin/sh",
+        'if [ "$1" = "compose" ] && [ "$2" = "version" ]; then echo "Docker Compose version v2.99.0-stub"; exit 0; fi',
+        'if [ "$1" = "ps" ]; then',
+        '  case "$*" in *--format*) echo "pusat01" ;; *-a*|*service*) echo "cid_pusat01" ;; esac',
+        "  exit 0",
+        "fi",
+        'if [ "$1" = "exec" ]; then',
+        "  shift",
+        '  _env_snap=""',
+        '  while [ $# -gt 0 ]; do',
+        '    case "$1" in',
+        '      -i|-T) shift ;;',
+        '      -e) shift; case "$1" in SNAP_DIR=*) _env_snap="${1#SNAP_DIR=}" ;; esac; shift ;;',
+        '      *) break ;;',
+        "    esac",
+        "  done",
+        "  shift",
+        '  if [ "$1" = "sh" ] && [ "$2" = "-s" ]; then',
+        `    mkdir -p "${posixPath(data)}/$_env_snap" && printf 'OWN-SNAPSHOT' > "${posixPath(data)}/$_env_snap/agentforge.sqlite"`,
+        "    cat >/dev/null 2>&1 || true",
+        "    exit 0",
+        "  fi",
+        `  AGENTFORGE_DATA_DIR="${posixPath(data)}" SNAP_DIR="$_env_snap" "$@"`,
+        "  exit $?",
+        "fi",
+        "exit 0",
+        "",
+      ].join("\n"),
+    );
+    chmodSync(dockerStub, 0o755);
+    const outDir = join(dir, "backups");
+    const tmp = join(dir, "tmp");
+    mkdirSync(tmp, { recursive: true });
+    const run = runCapture("sh", ["webapp-deploy/scripts/backup.sh", posixPath(outDir)], {
+      env: {
+        ...process.env,
+        PATH: `${posixPath(bin)}:${process.env.PATH}`,
+        TMPDIR: posixPath(tmp),
+        BACKUP_KEY: KEY,
+        BACKUP_REQUIRE_OFFSITE: "0",
+      },
+    });
+    assert.equal(run.status, 0, run.output);
+    const archives = readdirSync(outDir).filter((n) => n.startsWith("nultron-data-pusat01-") && n.endsWith(".tar.gz.enc"));
+    assert.equal(archives.length, 1);
+    const archivePath = join(outDir, archives[0]);
+    const listed = runCapture(
+      "sh",
+      ["-c", 'node webapp-deploy/scripts/aead-crypt.mjs decrypt --in "$1" | tar -tzf -', "driver", archivePath],
+      { env: { ...process.env, BACKUP_KEY: KEY } },
+    );
+    assert.equal(listed.status, 0, listed.output);
+    assert.doesNotMatch(listed.stdout, new RegExp(otherStage), "overlapping backup staging dir must be excluded");
+    assert.match(listed.stdout, /\.backup-staging-\d{8}T\d{6}Z-\d+\/agentforge\.sqlite/);
+    const metaOut = runCapture(
+      "sh",
+      ["-c", 'node webapp-deploy/scripts/aead-crypt.mjs decrypt --in "$1" | tar -xzf - -O ./backup-meta.json', "driver", archivePath],
+      { env: { ...process.env, BACKUP_KEY: KEY } },
+    );
+    assert.equal(metaOut.status, 0, metaOut.output);
+    const meta = JSON.parse(metaOut.stdout.trim());
+    assert.equal(meta.desk, "pusat01");
+    assert.match(meta.snapDir, /^\.backup-staging-\d{8}T\d{6}Z-\d+$/);
+  });
+
+  it("backup.sh self-check fails when a byte in the last AEAD chunk is flipped even though backup-meta.json sits in chunk 0 (DFIND-204)", { skip: SHELL_OPTS.shellSkip }, () => {
+    const dir = tempDir("backup-corrupt-tail-");
+    const data = join(dir, "data");
+    mkdirSync(data, { recursive: true });
+    // Put backup-meta.json first, then >128 KiB of incompressible random bytes so the gzipped tar
+    // spans multiple 64 KiB AEAD chunks with backup-meta.json completely inside chunk 0.
+    writeFileSync(join(data, "backup-meta.json"), '{"desk":"pusat01","createdAt":"stub"}\n');
+    writeFileSync(join(data, "payload.bin"), randomBytes(140 * 1024));
+    const tarPath = join(dir, "multichunk.tar.gz");
+    const pack = runCapture("tar", [
+      "-czf",
+      posixPath(tarPath),
+      "-C",
+      posixPath(data),
+      "./backup-meta.json",
+      "./payload.bin",
+    ]);
+    assert.equal(pack.status, 0, pack.output);
+
+    const outDir = join(dir, "backups");
+    mkdirSync(outDir, { recursive: true });
+    const stub = installBackupDockerStub(dir, { desks: ["pusat01"], tarPath });
+    // Corrupt the last byte of the newly encrypted archive during _clean_stage (right between
+    // encryption and backup.sh's verify step).
+    const dockerPath = join(stub.bin, "docker");
+    const orig = readFileSync(dockerPath, "utf8");
+    const tamperSnippet = [
+      '    *"rm -rf"*)',
+      `      node -e 'const fs=require("node:fs"),p=require("node:path");const d=${JSON.stringify(nativePath(outDir))};for(const f of fs.readdirSync(d)){if(f.endsWith(".tar.gz.enc")){const fp=p.join(d,f);const b=fs.readFileSync(fp);b[b.length-1]^=0xff;fs.writeFileSync(fp,b);}}'`,
+      "      ;;",
+    ].join("\n");
+    writeFileSync(dockerPath, orig.replace('    *"test -f"*) exit 1 ;;', `    *"test -f"*) exit 1 ;;\n${tamperSnippet}`));
+    chmodSync(dockerPath, 0o755);
+
+    const tmp = join(dir, "tmp");
+    mkdirSync(tmp, { recursive: true });
+    const run = runCapture("sh", ["webapp-deploy/scripts/backup.sh", posixPath(outDir)], {
+      env: {
+        ...process.env,
+        PATH: `${posixPath(stub.bin)}:${process.env.PATH}`,
+        DOCKER_STUB_LOG: posixPath(stub.log),
+        STUB_DESKS_FILE: posixPath(stub.desksFile),
+        STUB_TAR: posixPath(tarPath),
+        TMPDIR: posixPath(tmp),
+        BACKUP_KEY: KEY,
+        BACKUP_REQUIRE_OFFSITE: "0",
+      },
+    });
+    assert.notEqual(run.status, 0, "a corrupted final AEAD chunk must fail backup.sh self-check");
+    assert.match(run.output, /did not decrypt and untar cleanly/);
+    assert.match(run.output, /backup FAILED for:.*pusat01/);
+    assert.deepEqual(
+      readdirSync(outDir).filter((n) => n.endsWith(".tar.gz.enc")),
+      [],
+      "failed verification must not leave a corrupted archive behind",
+    );
+  });
+
+  it("backup.sh fails and removes the dump when pg_dump exits non-zero after emitting partial data (DFIND-204)", { skip: SHELL_OPTS.shellSkip }, () => {
+    const dir = tempDir("backup-pgdump-fail-");
+    const tarPath = makeTarFixture(dir, { meta: { desk: "pusat01" } });
+    const outDir = join(dir, "backups");
+    mkdirSync(outDir, { recursive: true });
+    const stub = installBackupDockerStub(dir, { desks: ["pusat01"], tarPath });
+    const dockerPath = join(stub.bin, "docker");
+    const orig = readFileSync(dockerPath, "utf8");
+    const portalStub = [
+      'if [ "$1" = "compose" ]; then',
+      '  case "$*" in',
+      '    *"ps -q portal-db"*) echo "cid_portal_db"; exit 0 ;;',
+      '    *"pg_dump"*) printf "PGDMP partial truncated dump\\n"; exit 2 ;;',
+      "  esac",
+      "  exit 0",
+      "fi",
+    ].join("\n");
+    writeFileSync(dockerPath, orig.replace('if [ "$1" = "compose" ]; then exit 0; fi', portalStub));
+    chmodSync(dockerPath, 0o755);
+
+    const tmp = join(dir, "tmp");
+    mkdirSync(tmp, { recursive: true });
+    const run = runCapture("sh", ["webapp-deploy/scripts/backup.sh", posixPath(outDir)], {
+      env: {
+        ...process.env,
+        PATH: `${posixPath(stub.bin)}:${process.env.PATH}`,
+        DOCKER_STUB_LOG: posixPath(stub.log),
+        STUB_DESKS_FILE: posixPath(stub.desksFile),
+        STUB_TAR: posixPath(tarPath),
+        TMPDIR: posixPath(tmp),
+        BACKUP_KEY: KEY,
+        BACKUP_PORTAL: "1",
+        BACKUP_REQUIRE_OFFSITE: "0",
+      },
+    });
+    assert.notEqual(run.status, 0, "pg_dump exiting 2 mid-stream must fail backup.sh");
+    assert.match(run.output, /pg_dump exit=2/);
+    assert.deepEqual(
+      readdirSync(outDir).filter((n) => n.endsWith(".dump.enc")),
+      [],
+      "a truncated portal dump must be removed on pg_dump failure",
+    );
+  });
+
+  it("k8s encrypt.sh exits non-zero and removes $OUT when tar exits 2 after emitting data (DFIND-203)", { skip: SHELL_OPTS.shellSkip }, () => {
+    const dir = tempDir("k8s-encrypt-tar-fail-");
+    const tarPath = makeTarFixture(dir, { meta: { desk: "k8s" } });
+    const outDir = join(dir, "backups");
+    mkdirSync(outDir, { recursive: true });
+    const bin = join(dir, "bin");
+    mkdirSync(bin, { recursive: true });
+    const realTar = runCapture("sh", ["-c", "command -v tar"]).stdout.trim();
+    assert.ok(realTar, "system tar path must resolve");
+
+    const fakeTar = join(bin, "tar");
+    const fakeTarLog = join(dir, "fake-tar.log");
+    writeFileSync(
+      fakeTar,
+      [
+        "#!/bin/sh",
+        'if [ "$1" = "-czf" ]; then',
+        '  printf "czf exit=%s\\n" "$FAKE_TAR_EXIT" >> "$FAKE_TAR_LOG"',
+        '  cat "$STUB_TAR"',
+        '  exit "$FAKE_TAR_EXIT"',
+        "fi",
+        `exec "${realTar}" "$@"`,
+        "",
+      ].join("\n"),
+    );
+    chmodSync(fakeTar, 0o755);
+
+    const baseEnv = {
+      ...process.env,
+      FAKE_BIN: posixPath(bin),
+      STUB_TAR: posixPath(tarPath),
+      FAKE_TAR_LOG: posixPath(fakeTarLog),
+      BACKUP_OUT_DIR: posixPath(outDir),
+      BACKUP_KEY: KEY,
+      AEAD_CRYPT_SCRIPT: posixPath(join(SCRIPTS_DIR, "aead-crypt.mjs")),
+    };
+
+    // Prepend FAKE_BIN inside sh so Git\bin\sh.exe (which prepends /usr/bin on startup on Windows)
+    // cannot shadow our stub tar with /usr/bin/tar.
+    const runEncrypt = (fakeTarExit) =>
+      runCapture(
+        "sh",
+        ["-c", 'PATH="$FAKE_BIN:$PATH"; export PATH; exec "$(command -v sh)" webapp-deploy/k8s/base/scripts/encrypt.sh'],
+        { env: { ...baseEnv, FAKE_TAR_EXIT: String(fakeTarExit) } },
+      );
+
+    const failRun = runEncrypt(2);
+    assert.notEqual(failRun.status, 0, "encrypt.sh must fail when tar exits 2 after writing bytes");
+    assert.match(failRun.output, /tar exit=2/);
+    assert.match(readFileSync(fakeTarLog, "utf8"), /czf exit=2/, "fake tar must actually run and emit data before exiting 2");
+    assert.deepEqual(readdirSync(outDir), [], "encrypt.sh must remove $OUT and leave no scratch files on tar failure");
+
+    // Control: when tar exits 0, encrypt.sh succeeds, verifies via temp file, and leaves only the archive.
+    const okRun = runEncrypt(0);
+    assert.equal(okRun.status, 0, okRun.output);
+    assert.match(readFileSync(fakeTarLog, "utf8"), /czf exit=0/);
+    const created = readdirSync(outDir);
+    assert.equal(created.length, 1, `expected only the encrypted archive, saw ${created}`);
+    assert.match(created[0], /^nultron-data-.*\.tar\.gz\.enc$/);
   });
 });
 

@@ -106,10 +106,16 @@ desk_projects() {
 write_desk_meta() {
 	_cid="$1"
 	_desk="$2"
+	_snap="${3:-}"
 	docker exec "$_cid" sh -c '
-		printf "{\"desk\":\"%s\",\"createdAt\":\"%s\"}\n" "$1" "$2" \
-			> "${AGENTFORGE_DATA_DIR:-/data}/backup-meta.json"
-	' sh "$_desk" "$STAMP"
+		if [ -n "$3" ]; then
+			printf "{\"desk\":\"%s\",\"createdAt\":\"%s\",\"snapDir\":\"%s\"}\n" "$1" "$2" "$3" \
+				> "${AGENTFORGE_DATA_DIR:-/data}/backup-meta.json"
+		else
+			printf "{\"desk\":\"%s\",\"createdAt\":\"%s\"}\n" "$1" "$2" \
+				> "${AGENTFORGE_DATA_DIR:-/data}/backup-meta.json"
+		fi
+	' sh "$_desk" "$STAMP" "$_snap"
 }
 
 desk_container() {
@@ -198,8 +204,11 @@ INNER
 		_has_snap=""
 	fi
 
-	# Embed the desk's identity in the archive before tarring it up.
-	write_desk_meta "$_cid" "$_desk" 2>/dev/null || true
+	# Embed the desk's identity (and this run's snapshot dir when staged) before tarring it up.
+	# Failing to write backup-meta.json fails this desk so an unlabelled archive is never emitted.
+	if ! write_desk_meta "$_cid" "$_desk" "${_has_snap:+$SNAP_DIR}"; then
+		fail_desk "$_desk" "$_cid" "could not write backup-meta.json"; _clean_stage "$_cid"; return 1
+	fi
 
 	echo "==> [$_desk] archiving /data (minus components/ and logs/) and encrypting -> $_out"
 	umask 077
@@ -210,15 +219,25 @@ INNER
 	# The live agentforge.sqlite and its -wal/-shm are excluded, the same way the k8s
 	# archiver does it: the consistent copy in .backup-staging/ replaces them on restore,
 	# and a half-read WAL beside a snapshot is exactly what restore discards anyway.
-	# With them excluded, every remaining tar exit 1 means a non-database file changed
-	# mid-read (a truncated deck, a rewritten settings file) - damaged input, not WAL
-	# churn - so the strict check below accepts only exit 0.
-	if ! docker exec "$_cid" sh -c '
-		tar -czf - -C "${AGENTFORGE_DATA_DIR:-/data}" \
+	# Enumerate top-level entries explicitly so any overlapping backup run's .backup-staging-*
+	# dir is excluded while this run's own ./$SNAP_DIR is included cleanly.
+	if ! docker exec -e SNAP_DIR="$SNAP_DIR" "$_cid" sh -c '
+		root="${AGENTFORGE_DATA_DIR:-/data}"
+		set --
+		for _entry in "$root"/* "$root"/.[!.]* "$root"/..?*; do
+			[ -e "$_entry" ] || continue
+			_base="${_entry##*/}"
+			case "$_base" in
+			components | logs | .master-key | agentforge.sqlite | agentforge.sqlite-wal | agentforge.sqlite-shm) continue ;;
+			.backup-staging*) [ "$_base" = "$SNAP_DIR" ] || continue ;;
+			esac
+			set -- "$@" "./$_base"
+		done
+		tar -czf - -C "$root" \
 			--exclude=./components --exclude=./logs \
 			--exclude=./.master-key \
 			--exclude=./agentforge.sqlite --exclude=./agentforge.sqlite-wal \
-			--exclude=./agentforge.sqlite-shm .
+			--exclude=./agentforge.sqlite-shm "$@"
 		echo "tar_exit=$?" >&2
 	' 2>"$_tarlog" | node "$AEAD_CRYPT" encrypt --out "$_out" ||
 		! grep -q 'tar_exit=0' "$_tarlog"; then
@@ -235,20 +254,34 @@ INNER
 	# Remove only this run's staging dir; an overlapping run's stage belongs to its archive.
 	_clean_stage "$_cid"
 
-	# A backup nobody can open is not a backup, and one without the embedded desk meta is not
-	# restorable under its name either: an archive truncated at the front would still decrypt
-	# and list a few entries. When the desk staged a snapshot the archive must carry it too -
-	# a restored desk without it would replay a stale WAL over nothing.
+	# A backup nobody can open is not a backup, and one without the exact top-level desk meta is
+	# not restorable under its name either: a nested tenant file named backup-meta.json must never
+	# satisfy verification. Decrypt to a temp file first so AEAD verification runs to the final
+	# chunk before tar reads it (DFIND-204: a pipe with `|| true` would hide a corrupt tail once
+	# early entries listed). When the desk staged a snapshot the archive must carry THIS run's exact
+	# snapshot member too.
 	if [ "$(setting BACKUP_VERIFY 1)" = "1" ]; then
 		echo "==> [$_desk] verifying (decrypt + list)"
-		_listing="$(node "$AEAD_CRYPT" decrypt --in "$_out" | tar -tzf - || true)"
+		_verify_tmp="$(mktemp "${TMPDIR:-/tmp}/nultron-backup-verify.XXXXXX")"
 		_ok=1
-		case "$_listing" in *backup-meta.json*) : ;; *) _ok="" ;; esac
-		if [ -n "$_has_snap" ]; then
-			case "$_listing" in *backup-staging*/agentforge.sqlite*) : ;; *) _ok="" ;; esac
+		_listing=""
+		if ! node "$AEAD_CRYPT" decrypt --in "$_out" --out "$_verify_tmp"; then
+			_ok=""
+		elif ! _listing="$(tar -tzf "$_verify_tmp")"; then
+			_ok=""
+		fi
+		rm -f "$_verify_tmp"
+		if [ -n "$_ok" ] && ! printf '%s\n' "$_listing" | grep -qxF -e './backup-meta.json' -e 'backup-meta.json'; then
+			_ok=""
+		fi
+		if [ -n "$_ok" ] && [ -n "$_has_snap" ]; then
+			if ! printf '%s\n' "$_listing" | grep -qxF -e "./${SNAP_DIR}/agentforge.sqlite" -e "${SNAP_DIR}/agentforge.sqlite"; then
+				_ok=""
+			fi
 		fi
 		if [ -z "$_ok" ]; then
-			fail_desk "$_desk" "$_cid" "the encrypted archive did not decrypt and untar cleanly with its meta and snapshot"; return
+			rm -f "$_out"
+			fail_desk "$_desk" "$_cid" "the encrypted archive did not decrypt and untar cleanly with its meta and snapshot"; return 1
 		fi
 	fi
 
@@ -302,8 +335,23 @@ PORTAL_OUT=""
 if [ "$(setting BACKUP_PORTAL 1)" = "1" ] && [ -n "$(dc ps -q portal-db 2>/dev/null || true)" ]; then
 	PORTAL_OUT="$OUT_DIR/nultron-portal-$STAMP.dump.enc"
 	echo "==> portal database (pg_dump -Fc) and encrypting -> $PORTAL_OUT"
-	dc exec -T portal-db pg_dump -U portal -d tokotoken_portal -Fc |
-		node "$AEAD_CRYPT" encrypt --out "$PORTAL_OUT"
+	umask 077
+	# sh has no pipefail: record pg_dump's exit code beside the stream so a failing dump never
+	# produces a silently truncated encrypted file (DFIND-204).
+	_pg_rc="$(mktemp "${TMPDIR:-/tmp}/nultron-backup-pgdump.XXXXXX")"
+	_pg_enc_ok=1
+	{
+		_rc=0
+		dc exec -T portal-db pg_dump -U portal -d tokotoken_portal -Fc || _rc=$?
+		printf '%s\n' "$_rc" > "$_pg_rc"
+	} | node "$AEAD_CRYPT" encrypt --out "$PORTAL_OUT" || _pg_enc_ok=""
+	_pg_status="$(cat "$_pg_rc" 2>/dev/null || true)"
+	rm -f "$_pg_rc"
+	if [ -z "$_pg_enc_ok" ] || [ "$_pg_status" != "0" ]; then
+		echo "error: portal pg_dump or encryption step failed (pg_dump exit=${_pg_status:-unknown})" >&2
+		rm -f "$PORTAL_OUT"
+		exit 1
+	fi
 	[ -s "$PORTAL_OUT" ] || {
 		echo "error: the encrypted portal dump is empty" >&2
 		rm -f "$PORTAL_OUT"
@@ -311,11 +359,19 @@ if [ "$(setting BACKUP_PORTAL 1)" = "1" ] && [ -n "$(dc ps -q portal-db 2>/dev/n
 	}
 	if [ "$(setting BACKUP_VERIFY 1)" = "1" ]; then
 		echo "==> verifying the portal dump (decrypt + pg_restore --list)"
-		node "$AEAD_CRYPT" decrypt --in "$PORTAL_OUT" |
-			dc exec -T portal-db pg_restore --list >/dev/null || {
+		_portal_tmp="$(mktemp "${TMPDIR:-/tmp}/nultron-portal-verify.XXXXXX")"
+		_portal_ok=1
+		if ! node "$AEAD_CRYPT" decrypt --in "$PORTAL_OUT" --out "$_portal_tmp"; then
+			_portal_ok=""
+		elif ! dc exec -T portal-db pg_restore --list < "$_portal_tmp" >/dev/null; then
+			_portal_ok=""
+		fi
+		rm -f "$_portal_tmp"
+		if [ -z "$_portal_ok" ]; then
 			echo "error: the encrypted portal dump did not decrypt and list cleanly" >&2
+			rm -f "$PORTAL_OUT"
 			exit 1
-		}
+		fi
 	fi
 	cos_upload "$PORTAL_OUT" || {
 		[ "$REQUIRE_OFFSITE" = "1" ] && FAILED="$FAILED portal" || true

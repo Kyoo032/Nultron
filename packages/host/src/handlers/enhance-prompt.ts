@@ -15,7 +15,7 @@ import { jsonError, jsonOk } from "../errors";
 import { getTenant } from "../tenant";
 import { loadSettings } from "../settings-store";
 import { requireGatewayAllowed } from "../gateway-gate";
-import { getBootLocale } from "../locale-boot";
+import { localeForRun } from "../run-context";
 import { collectJobAssistantText } from "../job-regen";
 import { listSelectableModels, modeDefaultsFor } from "../selectable-models";
 
@@ -38,7 +38,7 @@ export async function handlePostEnhancePrompt(request: HostRequest): Promise<Hos
     const surface = isEnhanceSurface(rawSurface) ? rawSurface : "chat";
     const tenant = await getTenant(request);
     const settings = loadSettings(tenant);
-    const locale = getBootLocale();
+    const locale = localeForRun();
     const mode = resolveRuntimeMode({
       settingsHasKey: hasLiveProvider(settings),
       envRuntime: process.env.AGENTFORGE_RUNTIME,

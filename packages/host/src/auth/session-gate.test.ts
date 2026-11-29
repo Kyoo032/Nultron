@@ -7,7 +7,18 @@
  * Off server mode the gate is not evaluated at all, which is what keeps the desktop (IPC) and
  * webdev behaving exactly as they did before Phase 2.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+
+const dataDir = mkdtempSync(join(tmpdir(), "agentforge-session-gate-"));
+process.env.AGENTFORGE_DATA_DIR = dataDir;
+process.env.AGENTFORGE_SECRETS_KEY = "a".repeat(64);
+delete process.env.AGENTFORGE_SETTINGS_PATH;
+delete process.env.DATABASE_URL;
+delete process.env.AGENTFORGE_SERVER;
+
 import { dispatch } from "../router";
 import type { HostJsonResult, HostRequest } from "../types";
 import { resetHostAuthForTests } from "./index";
@@ -50,6 +61,18 @@ async function live() {
   await store.create(session);
   return { store, session, now: () => T0 };
 }
+
+beforeAll(async () => {
+  const { db, ensurePortalOwner } = await import("@agentforge/db");
+  await ensurePortalOwner(db, { tenantId: "tnt", orgId: "org", userId: "usr", role: "owner" });
+  await ensurePortalOwner(db, { tenantId: "t", orgId: "o", userId: "u", role: "owner" });
+}, 60_000);
+
+afterAll(async () => {
+  const { sql } = await import("@agentforge/db");
+  sql.close();
+  rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
 
 afterEach(() => {
   dispatched.length = 0;
@@ -320,6 +343,18 @@ describe("the verified session reaches the handler", () => {
     await dispatch(original, { serverMode: true, sessionStore: store, now });
     expect(original.session).toBeUndefined();
     expect(seen()).not.toBe(original);
+  });
+
+  it("fails closed with 403 when a session exists but tenant/membership cannot resolve", async () => {
+    const store = createMemorySessionStore();
+    const orphan = createSession({ tenantId: "unprovisioned-tnt", userId: "ghost-usr", orgId: "ghost-org", now: T0 });
+    await store.create(orphan);
+    const result = (await dispatch(
+      request({ method: "GET", path: "/api/v1/tools", headers: { cookie: `${SESSION_COOKIE}=${orphan.id}` } }),
+      { serverMode: true, sessionStore: store, now: () => T0 },
+    )) as HostJsonResult;
+    expect(result.status).toBe(403);
+    expect(dispatched).toHaveLength(0);
   });
 });
 

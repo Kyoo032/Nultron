@@ -1,6 +1,8 @@
 import {
   ApiError,
+  canAdminister,
   isProductMode,
+  isServerMode,
   MAX_TEAM_BOTS,
   requireProductModes,
   resolveWorkspaceModes,
@@ -61,10 +63,15 @@ export async function handlePostTeamHire(request: HostRequest): Promise<HostResu
     const body = (request.body ?? {}) as { modes?: unknown; bots?: unknown };
 
     if (body.modes !== undefined) {
-      const wanted = requireProductModes(body.modes);
+      // The team page always sends the array, even when the hire is bots-only. An empty array is a
+      // no-op mode selection, not the invalid empty workspace edit `requireProductModes` rejects.
+      const wanted = Array.isArray(body.modes) && body.modes.length === 0 ? [] : requireProductModes(body.modes);
       const current = await deskModes(tenant);
       const union = requireProductModes([...current, ...wanted]);
       if (union.join(",") !== current.join(",")) {
+        if (isServerMode() && !canAdminister(tenant.role)) {
+          throw new ApiError("forbidden", "Only an owner or an admin can change this.", 403);
+        }
         await updateLocalWorkspace(db, tenant.organizationId, tenant.workspaceId, { productModes: union });
       }
     }
@@ -106,6 +113,9 @@ export async function handlePostTeamRelease(request: HostRequest): Promise<HostR
     const bot = typeof body.bot === "string" ? body.bot.trim() : "";
 
     if (mode) {
+      if (isServerMode() && !canAdminister(tenant.role)) {
+        throw new ApiError("forbidden", "Only an owner or an admin can change this.", 403);
+      }
       if (!isProductMode(mode)) {
         throw new ApiError("invalid_request", "Unknown mode", 400);
       }
