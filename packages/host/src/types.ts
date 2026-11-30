@@ -61,6 +61,12 @@ export type HostRequest = {
    * read it; until then no handler scopes anything by it and the hosted server is single-tenant.
    */
   session?: HostSession;
+  /**
+   * When PreviewGate is active (non-server preview desks), timestamp (ms) of the last successful
+   * `POST /login/reauth` on the caller's preview session, or `null` if not yet re-authenticated.
+   * Left `undefined` when PreviewGate is not mounted.
+   */
+  previewReauthAt?: number | null;
   /** Packaged IPC / client disconnect. Closes a wedged run stream. */
   abortSignal?: AbortSignal;
 };

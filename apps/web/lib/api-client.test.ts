@@ -1,24 +1,57 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { apiFetch, readCsrfCookie, subscribeToWrites } from "./api-client";
+import {
+  apiFetch,
+  fetchActionNonce,
+  getCsrfToken,
+  isSensitiveActionRequest,
+  resetCsrfTokenForTests,
+  subscribeToWrites,
+  withActionNonce,
+} from "./api-client";
 
 const CSRF_HEADER = "x-agentforge-csrf";
+const CSRF_RESPONSE_HEADER = "X-CSRF-Token";
+const ACTION_NONCE_HEADER = "x-agentforge-action-nonce";
 const TRANSPORT_HEADER = "x-agentforge-transport";
-/** The GET the client makes to have the host mint a token when the jar is empty. */
+/** The GET the client makes to have the host deliver a fresh X-CSRF-Token header when memory is empty. */
 const PING_PATH = "/api/v1/ping";
+const NONCE_PATH = "/api/v1/csrf/nonce";
 
 type FetchCall = { input: string; init: RequestInit };
 
-function stubDocument(cookie: string): void {
+function stubDocument(cookie = ""): void {
   (globalThis as { document?: { cookie: string } }).document = { cookie };
 }
 
-function stubFetch(): FetchCall[] {
+function stubFetch(options?: { csrfToken?: string; nonce?: string }): FetchCall[] {
   const calls: FetchCall[] = [];
   vi.stubGlobal("fetch", async (input: string, init: RequestInit = {}) => {
     calls.push({ input, init });
-    return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+    if (input === NONCE_PATH && options?.nonce) {
+      return new Response(JSON.stringify({ nonce: options.nonce, expiresAt: Date.now() + 120_000 }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (options?.csrfToken && (init.method ?? "GET").toUpperCase() === "GET") {
+      headers[CSRF_RESPONSE_HEADER] = options.csrfToken;
+    }
+    return new Response("{}", { status: 200, headers });
   });
   return calls;
+}
+
+/** Seeds the in-memory CSRF token via a GET response header, exactly as the browser receives it. */
+async function seedCsrfToken(token: string): Promise<void> {
+  stubDocument("");
+  vi.stubGlobal("fetch", async () => {
+    return new Response("{}", {
+      status: 200,
+      headers: { "Content-Type": "application/json", [CSRF_RESPONSE_HEADER]: token },
+    });
+  });
+  await apiFetch("/api/v1/ping");
 }
 
 function headerOf(call: FetchCall, name: string): string | null {
@@ -27,104 +60,85 @@ function headerOf(call: FetchCall, name: string): string | null {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  resetCsrfTokenForTests();
   (globalThis as { document?: unknown; window?: unknown }).document = undefined;
   (globalThis as { document?: unknown; window?: unknown }).window = undefined;
 });
 
-describe("readCsrfCookie", () => {
-  it("reads the token out of a cookie jar that holds other cookies too", () => {
-    stubDocument("agentforge_workspace=desk-1; agentforge_csrf=tok-123; theme=dark");
-    expect(readCsrfCookie()).toBe("tok-123");
+describe("Synchronizer CSRF token memory (no document.cookie)", () => {
+  it("captures X-CSRF-Token from GET responses and ignores document.cookie completely", async () => {
+    stubDocument("agentforge_csrf=stale-cookie-value; __Host-agentforge_csrf=also-ignored");
+    expect(getCsrfToken()).toBeNull();
+
+    stubFetch({ csrfToken: "sync-tok-123" });
+    await apiFetch("/api/v1/workspaces");
+    expect(getCsrfToken()).toBe("sync-tok-123");
   });
 
-  it("percent-decodes the value", () => {
-    stubDocument("agentforge_csrf=a%2Fb%2Bc");
-    expect(readCsrfCookie()).toBe("a/b+c");
+  it("refreshes the in-memory token when a later response sends a newer X-CSRF-Token", async () => {
+    await seedCsrfToken("tok-1");
+    expect(getCsrfToken()).toBe("tok-1");
+    stubFetch({ csrfToken: "tok-2" });
+    await apiFetch("/api/v1/auth/session");
+    expect(getCsrfToken()).toBe("tok-2");
   });
 
-  it("returns null when there is no cookie, no value, or no document at all", () => {
-    stubDocument("agentforge_workspace=desk-1");
-    expect(readCsrfCookie()).toBeNull();
-    stubDocument("agentforge_csrf=");
-    expect(readCsrfCookie()).toBeNull();
-    stubDocument("");
-    expect(readCsrfCookie()).toBeNull();
-    (globalThis as { document?: unknown }).document = undefined;
-    expect(readCsrfCookie()).toBeNull();
-  });
-
-  it("does not match a cookie whose name merely ends with the token name", () => {
-    stubDocument("not_agentforge_csrf=other");
-    expect(readCsrfCookie()).toBeNull();
+  it("clears the cached token on a 401 without a replacement header", async () => {
+    await seedCsrfToken("tok-1");
+    vi.stubGlobal("fetch", async () => new Response("{}", { status: 401 }));
+    await apiFetch("/api/v1/settings");
+    expect(getCsrfToken()).toBeNull();
   });
 });
 
 describe("apiFetch CSRF header", () => {
-  it("sends the token on a mutating fetch, next to the transport header", async () => {
-    stubDocument("agentforge_csrf=tok-123");
+  it("sends the in-memory token on a mutating fetch, next to the transport header", async () => {
+    await seedCsrfToken("tok-123");
     const calls = stubFetch();
     await apiFetch("/api/v1/settings/gateway/check", { method: "POST" });
     expect(calls).toHaveLength(1);
     expect(headerOf(calls[0], CSRF_HEADER)).toBe("tok-123");
     expect(headerOf(calls[0], TRANSPORT_HEADER)).toBe("web");
+    expect(headerOf(calls[0], ACTION_NONCE_HEADER)).toBeNull();
   });
 
-  it("keeps the caller's own headers", async () => {
-    stubDocument("agentforge_csrf=tok-123");
-    const calls = stubFetch();
+  it("keeps the caller's own headers on a sensitive write and attaches the single-use action nonce", async () => {
+    await seedCsrfToken("tok-123");
+    const calls = stubFetch({ nonce: "nonce-abc" });
     await apiFetch("/api/v1/settings/reset", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: "{}",
     });
-    expect(headerOf(calls[0], "content-type")).toBe("application/json");
+    expect(calls.map((c) => c.input)).toEqual([NONCE_PATH, "/api/v1/settings/reset"]);
     expect(headerOf(calls[0], CSRF_HEADER)).toBe("tok-123");
+    expect(headerOf(calls[1], "content-type")).toBe("application/json");
+    expect(headerOf(calls[1], CSRF_HEADER)).toBe("tok-123");
+    expect(headerOf(calls[1], ACTION_NONCE_HEADER)).toBe("nonce-abc");
   });
 
   it("sends no CSRF header on a safe method", async () => {
-    stubDocument("agentforge_csrf=tok-123");
+    await seedCsrfToken("tok-123");
     const calls = stubFetch();
     await apiFetch("/api/v1/workspaces");
     expect(headerOf(calls[0], CSRF_HEADER)).toBeNull();
     expect(headerOf(calls[0], TRANSPORT_HEADER)).toBeNull();
   });
 
-  it("still sends the mutating call when no cookie has been minted yet", async () => {
+  it("still sends the mutating call when priming yields no X-CSRF-Token header", async () => {
     stubDocument("");
     const calls = stubFetch();
     await apiFetch("/api/v1/settings/gateway/check", { method: "DELETE" });
-    // One priming GET, then the call itself - with no CSRF header, because nothing was minted.
     expect(calls).toHaveLength(2);
     expect(headerOf(calls[1], CSRF_HEADER)).toBeNull();
     expect(headerOf(calls[1], TRANSPORT_HEADER)).toBe("web");
   });
 });
 
-describe("readCsrfCookie cookie names", () => {
-  it("prefers the __Host- prefixed cookie the hosted server mints", () => {
-    stubDocument("__Host-agentforge_csrf=hosted-token; agentforge_csrf=local-token");
-    expect(readCsrfCookie()).toBe("hosted-token");
-  });
-
-  it("falls back to the plain name webdev and the desktop mint over http", () => {
-    stubDocument("agentforge_csrf=local-token");
-    expect(readCsrfCookie()).toBe("local-token");
-  });
-});
-
 describe("apiFetch CSRF priming", () => {
-  // The host mints the token on an /api GET only, so the first action after a cold navigation
-  // (a deep link straight into a form) would otherwise have no token to echo.
-  it("fetches the ping route to obtain a token, then sends the mutating call with it", async () => {
+  it("fetches the ping route to obtain X-CSRF-Token, then sends the mutating call with it", async () => {
     stubDocument("");
-    const calls: FetchCall[] = [];
-    vi.stubGlobal("fetch", async (input: string, init: RequestInit = {}) => {
-      calls.push({ input, init });
-      if (input === PING_PATH) {
-        stubDocument("__Host-agentforge_csrf=fresh-token");
-      }
-      return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
-    });
+    const calls = stubFetch({ csrfToken: "fresh-token" });
 
     await apiFetch("/api/v1/settings/gateway/check", { method: "POST" });
 
@@ -134,16 +148,20 @@ describe("apiFetch CSRF priming", () => {
     expect(headerOf(calls[1], TRANSPORT_HEADER)).toBe("web");
   });
 
-  it("primes with the caller's credentials, so the Set-Cookie is kept", async () => {
+  it("primes with the caller's credentials, so the HttpOnly session-ID cookie is kept", async () => {
     stubDocument("");
-    const calls = stubFetch();
+    const calls = stubFetch({ csrfToken: "fresh-token", nonce: "nonce-1" });
     await apiFetch("/api/v1/settings/reset", { method: "DELETE", credentials: "include" });
     expect(calls[0].input).toBe(PING_PATH);
     expect(calls[0].init.credentials).toBe("include");
+    expect(calls[1].input).toBe(NONCE_PATH);
+    expect(calls[1].init.credentials).toBe("include");
+    expect(calls[2].input).toBe("/api/v1/settings/reset");
+    expect(headerOf(calls[2], ACTION_NONCE_HEADER)).toBe("nonce-1");
   });
 
-  it("does not prime when a token is already in the jar", async () => {
-    stubDocument("agentforge_csrf=tok-123");
+  it("does not prime when a token is already in memory", async () => {
+    await seedCsrfToken("tok-123");
     const calls = stubFetch();
     await apiFetch("/api/v1/settings/gateway/check", { method: "POST" });
     expect(calls).toHaveLength(1);
@@ -156,15 +174,6 @@ describe("apiFetch CSRF priming", () => {
     await apiFetch("/api/v1/workspaces");
     expect(calls).toHaveLength(1);
     expect(calls[0].input).toBe("/api/v1/workspaces");
-  });
-
-  it("primes once per call, and still sends when the ping mints nothing", async () => {
-    stubDocument("");
-    const calls = stubFetch();
-    const response = await apiFetch("/api/v1/settings/gateway/check", { method: "POST" });
-    expect(calls.map((call) => call.input)).toEqual([PING_PATH, "/api/v1/settings/gateway/check"]);
-    expect(headerOf(calls[1], CSRF_HEADER)).toBeNull();
-    expect(response.status).toBe(200);
   });
 
   it("still sends the mutating call when the priming fetch fails", async () => {
@@ -182,12 +191,66 @@ describe("apiFetch CSRF priming", () => {
     expect(response.status).toBe(200);
   });
 
-  it("does not prime without a document (no browser cookie jar to fill)", async () => {
+  it("does not prime without a document (non-browser test environment)", async () => {
     (globalThis as { document?: unknown }).document = undefined;
     const calls = stubFetch();
     await apiFetch("/api/v1/settings/gateway/check", { method: "POST" });
     expect(calls).toHaveLength(1);
     expect(calls[0].input).toBe("/api/v1/settings/gateway/check");
+  });
+});
+
+describe("sensitive action nonces (SEC-04/SEC-11)", () => {
+  it("classifies sensitive routes accurately and leaves non-key settings writes unblocked", () => {
+    expect(isSensitiveActionRequest("/api/v1/settings/reset", "POST")).toBe(true);
+    expect(isSensitiveActionRequest("/api/v1/settings/reset/", "DELETE")).toBe(true);
+    expect(isSensitiveActionRequest("/api/v1/settings/gateway/rollback", "POST")).toBe(true);
+    expect(isSensitiveActionRequest("/api/v1/settings/policy", "PUT")).toBe(true);
+    expect(isSensitiveActionRequest("/api/v1/api-keys", "POST")).toBe(true);
+    expect(isSensitiveActionRequest("/api/v1/api-keys/key-123", "DELETE")).toBe(true);
+    expect(
+      isSensitiveActionRequest("/api/v1/settings", "POST", JSON.stringify({ openaiApiKey: "sk-test-123" })),
+    ).toBe(true);
+
+    // Non-key settings updates and other routes must NOT require an action nonce.
+    expect(isSensitiveActionRequest("/api/v1/settings", "POST", JSON.stringify({ locale: "id" }))).toBe(false);
+    expect(isSensitiveActionRequest("/api/v1/settings", "POST", JSON.stringify({ openaiApiKey: "   " }))).toBe(false);
+    expect(isSensitiveActionRequest("/api/v1/settings", "POST", "{}")).toBe(false);
+    expect(isSensitiveActionRequest("/api/v1/settings/gateway/check", "POST")).toBe(false);
+    expect(isSensitiveActionRequest("/api/v1/threads", "POST", "{}")).toBe(false);
+  });
+
+  it("automatically fetches and attaches x-agentforge-action-nonce for key-bearing POST /api/v1/settings", async () => {
+    await seedCsrfToken("tok-123");
+    const calls = stubFetch({ nonce: "one-time-nonce" });
+    await apiFetch("/api/v1/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ openaiApiKey: "sk-new-key" }),
+    });
+    expect(calls.map((c) => c.input)).toEqual([NONCE_PATH, "/api/v1/settings"]);
+    expect(headerOf(calls[1], ACTION_NONCE_HEADER)).toBe("one-time-nonce");
+  });
+
+  it("does NOT fetch an action nonce for locale-only POST /api/v1/settings", async () => {
+    await seedCsrfToken("tok-123");
+    const calls = stubFetch({ nonce: "unused" });
+    await apiFetch("/api/v1/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ locale: "id" }),
+    });
+    expect(calls.map((c) => c.input)).toEqual(["/api/v1/settings"]);
+    expect(headerOf(calls[0], ACTION_NONCE_HEADER)).toBeNull();
+  });
+
+  it("exports fetchActionNonce and withActionNonce helpers", async () => {
+    await seedCsrfToken("tok-123");
+    const calls = stubFetch({ nonce: "helper-nonce" });
+    expect(await fetchActionNonce()).toBe("helper-nonce");
+    const prepared = await withActionNonce({ method: "POST" });
+    expect(new Headers(prepared.headers).get(ACTION_NONCE_HEADER)).toBe("helper-nonce");
+    expect(calls).toHaveLength(2);
   });
 });
 
@@ -238,7 +301,7 @@ const json = (body: unknown, status = 200) =>
 
 describe("apiFetch shares one in-flight GET", () => {
   it("makes one fetch for two concurrent identical GETs, and each caller can read the body", async () => {
-    stubDocument("agentforge_csrf=tok-123");
+    await seedCsrfToken("tok-123");
     const { calls, held } = heldFetch();
     const first = apiFetch("/api/v1/settings");
     const second = apiFetch("/api/v1/settings");
@@ -278,7 +341,7 @@ describe("apiFetch shares one in-flight GET", () => {
   });
 
   it("never shares a write, and never lets a write ride on a read", async () => {
-    stubDocument("agentforge_csrf=tok-123");
+    await seedCsrfToken("tok-123");
     const { calls, held } = heldFetch();
     void apiFetch("/api/v1/settings", { method: "POST", body: "{}" });
     void apiFetch("/api/v1/settings", { method: "POST", body: "{}" });
@@ -333,19 +396,16 @@ describe("apiFetch shares one in-flight GET", () => {
   });
 
   it("does not let a read that started before a write answer a read that starts after it", async () => {
-    stubDocument("agentforge_csrf=tok-123");
+    await seedCsrfToken("tok-123");
     const { calls, held } = heldFetch();
     const before = apiFetch("/api/v1/settings");
     const write = apiFetch("/api/v1/settings", { method: "POST", body: "{}" });
     const during = apiFetch("/api/v1/settings");
     await tick();
-    // The write reset sharing, so the read that started after it is its own request. (The fetches
-    // leave in a different order than the calls were made: a write awaits its CSRF step first.)
     expect(calls.map((call) => call.init.method ?? "GET").sort()).toEqual(["GET", "GET", "POST"]);
     const writeAt = calls.findIndex((call) => call.init.method === "POST");
     held[writeAt].resolve(json({ saved: true }));
     await write;
-    // ... and one that starts once the write settled must not join `during` either.
     const after = apiFetch("/api/v1/settings");
     await tick();
     expect(calls).toHaveLength(4);
@@ -366,7 +426,6 @@ describe("apiFetch shares one in-flight GET", () => {
     held[0].resolve(new Response("data: 1\n\n", { headers: { "Content-Type": "text/event-stream" } }));
     const a = await first;
     expect(await a.text()).toBe("data: 1\n\n");
-    // A stream has one reader; the second caller must not be handed a buffered copy of it.
     await tick();
     expect(calls).toHaveLength(2);
     held[1].resolve(new Response("data: 1\n\n", { headers: { "Content-Type": "text/event-stream" } }));
@@ -396,7 +455,6 @@ describe("apiFetch shares one in-flight GET", () => {
       void apiFetch("/api/v1/settings");
       await tick();
       expect(calls).toHaveLength(1);
-      // A hung request must not hold up every later identical read.
       clock.mockReturnValue(1_002_000);
       const late = apiFetch("/api/v1/settings");
       await tick();
@@ -409,9 +467,8 @@ describe("apiFetch shares one in-flight GET", () => {
   });
 
   it("does not let a read that straddles the end of a streamed write answer one that starts after it", async () => {
-    stubDocument("agentforge_csrf=tok-123");
+    await seedCsrfToken("tok-123");
     const { calls, held } = heldFetch();
-    // A read starts while the run is streaming and is still in flight when the stream ends.
     const run = apiFetch("/api/v1/threads/t1/runs/text", { method: "POST", body: "{}" });
     await tick();
     held[0].resolve(new Response("data: hi\n\n", { headers: { "Content-Type": "text/event-stream" } }));
@@ -419,12 +476,10 @@ describe("apiFetch shares one in-flight GET", () => {
     void apiFetch("/api/v1/threads/t1");
     await tick();
     expect(calls).toHaveLength(2);
-    // The headers arrived and the stream is still open: this read is joining the one above.
     void apiFetch("/api/v1/threads/t1");
     await tick();
     expect(calls).toHaveLength(2);
     expect(await stream.text()).toBe("data: hi\n\n");
-    // The stream is over, so what the host saved at its end must be read again, not from the old request.
     const after = apiFetch("/api/v1/threads/t1");
     await tick();
     expect(calls).toHaveLength(3);
@@ -434,12 +489,10 @@ describe("apiFetch shares one in-flight GET", () => {
   });
 
   it("also ends the streamed write when the caller stops reading at its last event", async () => {
-    stubDocument("agentforge_csrf=tok-123");
+    await seedCsrfToken("tok-123");
     const { calls, held } = heldFetch();
     const run = apiFetch("/api/v1/jobs/run", { method: "POST", body: "{}" });
     await tick();
-    // An open body that never closes on its own: only a cancel can end it, which is what
-    // `runJobStream` does at `job.done` (`reader.cancel()` in its `finally`), so `flush` never runs.
     const open = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new TextEncoder().encode("data: done\n\n"));
@@ -447,14 +500,12 @@ describe("apiFetch shares one in-flight GET", () => {
     });
     held[0].resolve(new Response(open, { headers: { "Content-Type": "text/event-stream" } }));
     const stream = await run;
-    // A read that began during the run, and is still in flight when the caller stops reading.
     void apiFetch("/api/v1/artifacts");
     await tick();
     expect(calls).toHaveLength(2);
     const reader = (stream.body as ReadableStream<Uint8Array>).getReader();
     await reader.read();
     await reader.cancel();
-    // What the host saved at the end of the run must be read again, not taken from that old request.
     const after = apiFetch("/api/v1/artifacts");
     await tick();
     expect(calls).toHaveLength(3);
@@ -464,7 +515,7 @@ describe("apiFetch shares one in-flight GET", () => {
   });
 
   it("leaves a streamed write's status and headers as the caller would have got them", async () => {
-    stubDocument("agentforge_csrf=tok-123");
+    await seedCsrfToken("tok-123");
     const { held } = heldFetch();
     const run = apiFetch("/api/v1/threads/t1/runs/text", { method: "POST", body: "{}" });
     await tick();
@@ -494,7 +545,7 @@ describe("apiFetch shares one in-flight GET", () => {
 
 describe("subscribeToWrites", () => {
   it("tells a listener when a write starts and again when it is over, and never for a read", async () => {
-    stubDocument("agentforge_csrf=tok-123");
+    await seedCsrfToken("tok-123");
     stubFetch();
     const seen: string[] = [];
     const stop = subscribeToWrites(() => seen.push("dropped"));
@@ -509,7 +560,7 @@ describe("subscribeToWrites", () => {
   });
 
   it("says the write is over when it fails, so a kept answer cannot outlive it", async () => {
-    stubDocument("agentforge_csrf=tok-123");
+    await seedCsrfToken("tok-123");
     vi.stubGlobal("fetch", async () => {
       throw new TypeError("network down");
     });
@@ -524,7 +575,7 @@ describe("subscribeToWrites", () => {
   });
 
   it("tells a listener again when a streamed write body ends", async () => {
-    stubDocument("agentforge_csrf=tok-123");
+    await seedCsrfToken("tok-123");
     vi.stubGlobal(
       "fetch",
       async () => new Response("data: hi\n\n", { headers: { "Content-Type": "text/event-stream" } }),
@@ -533,10 +584,8 @@ describe("subscribeToWrites", () => {
     const stop = subscribeToWrites(() => seen.push("dropped"));
     try {
       const response = await apiFetch("/api/v1/threads/t1/runs/text", { method: "POST", body: "{}" });
-      // Once when the write started and once when its headers arrived...
       expect(seen).toEqual(["dropped", "dropped"]);
       await response.text();
-      // ...and once more when the stream ends, because the host saves the result there.
       expect(seen).toEqual(["dropped", "dropped", "dropped"]);
     } finally {
       stop();
@@ -544,7 +593,7 @@ describe("subscribeToWrites", () => {
   });
 
   it("stops telling a listener that unsubscribed", async () => {
-    stubDocument("agentforge_csrf=tok-123");
+    await seedCsrfToken("tok-123");
     stubFetch();
     const seen: string[] = [];
     const stop = subscribeToWrites(() => seen.push("dropped"));

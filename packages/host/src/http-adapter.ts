@@ -11,11 +11,16 @@ import { EMAIL_SIGNATURE_HEADER, EMAIL_WEBHOOK_MAX_BODY_BYTES, EMAIL_WEBHOOK_PAT
 import { contentDispositionAttachment } from "./content-disposition";
 import {
   checkCsrfToken,
+  consumeActionNonce,
+  CSRF_ACTION_NONCE_HEADER,
   CSRF_HEADER,
-  csrfSetCookie,
-  csrfTokenMatchesSession,
+  CSRF_NONCE_PATH,
+  CSRF_RESPONSE_HEADER,
+  csrfSidSetCookie,
+  mintActionNonce,
+  mintCsrfSessionId,
   mintCsrfTokenFor,
-  readCsrfCookie,
+  readCsrfSidCookie,
   type CsrfMode,
 } from "./csrf";
 import { dispatch } from "./router";
@@ -36,8 +41,12 @@ import type { HostCookie, HostFile, HostRequest, HostResult } from "./types";
 import { isPublicApiPath } from "./public-api/auth";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
-/** Only paths under this prefix are answered here; everything else falls through to the web server. */
-const API_PREFIX = "/api/";
+/** Only paths matching `/api` or `/api/*` (case-insensitive) plus public API paths are answered here. */
+const API_PATH_PATTERN = /^\/api(?:\/|$)/i;
+/** Default no-store Cache-Control applied to API JSON, rejections, and sensitive exports (SEC-06). */
+export const API_NO_STORE = "no-store, no-cache, must-revalidate, private";
+/** SSE keepalive comment interval to keep reverse proxies and load balancers from idling out streams (D3). */
+export const SSE_KEEPALIVE_INTERVAL_MS = 15_000;
 /** Header the renderer stamps on every mutating call; a plain HTML form cannot set one. */
 const TRANSPORT_HEADER = "x-agentforge-transport";
 /** Routes that destroy local data, so they ask for the custom header on top of the Origin/Host checks. */
@@ -347,10 +356,26 @@ function setCookieValues(result: HostResult, extra: readonly string[]): string[]
   return [...fromResult, ...extra];
 }
 
+export type PreviewSessionContext = {
+  readonly id: string;
+  readonly reauthAt: number | null;
+};
+
+export type HandleNodeRequestOptions = {
+  readonly previewSession?: PreviewSessionContext | null;
+};
+
+export type StreamWriteOptions = {
+  readonly keepaliveIntervalMs?: number;
+  readonly req?: IncomingMessage;
+  readonly abortSignal?: AbortSignal;
+};
+
 export async function writeHostResult(
   res: ServerResponse,
   result: HostResult,
   extraCookies: readonly string[] = [],
+  streamOptions?: StreamWriteOptions,
 ): Promise<void> {
   const cookies = setCookieValues(result, extraCookies);
   if (cookies.length > 0) {
@@ -359,6 +384,8 @@ export async function writeHostResult(
   if (result.type === "json") {
     res.statusCode = result.status;
     res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Cache-Control", API_NO_STORE);
+    res.setHeader("Pragma", "no-cache");
     res.setHeader("X-Content-Type-Options", "nosniff");
     for (const [name, value] of Object.entries(result.headers ?? {})) {
       res.setHeader(name, value);
@@ -382,15 +409,51 @@ export async function writeHostResult(
     res.end(Buffer.from(result.bytes));
     return;
   }
+  streamOptions?.req?.setTimeout?.(0);
+  res.setTimeout?.(0);
   res.statusCode = result.status;
   res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
-  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Cache-Control", "no-store, no-cache, no-transform");
+  res.setHeader("Pragma", "no-cache");
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Connection", "keep-alive");
   res.setHeader("X-Accel-Buffering", "no");
   res.flushHeaders?.();
-  for await (const chunk of result.events) {
-    res.write(chunk);
+  const intervalMs = streamOptions?.keepaliveIntervalMs ?? SSE_KEEPALIVE_INTERVAL_MS;
+  let keepaliveTimer: ReturnType<typeof setInterval> | null = null;
+  const stopKeepalive = (): void => {
+    if (keepaliveTimer !== null) {
+      clearInterval(keepaliveTimer);
+      keepaliveTimer = null;
+    }
+  };
+  if (intervalMs > 0) {
+    keepaliveTimer = setInterval(() => {
+      if (res.writableEnded || res.destroyed) {
+        stopKeepalive();
+        return;
+      }
+      try {
+        res.write(": ping\n\n");
+      } catch {
+        stopKeepalive();
+      }
+    }, intervalMs);
+    keepaliveTimer.unref?.();
+  }
+  const onStop = (): void => stopKeepalive();
+  res.once?.("close", onStop);
+  res.once?.("error", onStop);
+  streamOptions?.abortSignal?.addEventListener("abort", onStop, { once: true });
+  try {
+    for await (const chunk of result.events) {
+      res.write(chunk);
+    }
+  } finally {
+    stopKeepalive();
+    res.off?.("close", onStop);
+    res.off?.("error", onStop);
+    streamOptions?.abortSignal?.removeEventListener("abort", onStop);
   }
   res.end();
 }
@@ -435,6 +498,7 @@ function respondLiveness(res: ServerResponse, method: string): true {
   res.setHeader("Content-Type", "application/json; charset=utf-8");
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Pragma", "no-cache");
   res.setHeader("Content-Length", String(Buffer.byteLength(body)));
   if (method === "HEAD") {
     res.end();
@@ -457,6 +521,8 @@ function respondRejection(res: ServerResponse, rejection: HttpRejection, context
   }
   res.statusCode = rejection.status;
   res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("Cache-Control", API_NO_STORE);
+  res.setHeader("Pragma", "no-cache");
   res.setHeader("X-Content-Type-Options", "nosniff");
   if (rejection.retryAfterSeconds !== undefined) {
     res.setHeader("Retry-After", String(rejection.retryAfterSeconds));
@@ -551,25 +617,28 @@ export function requestWorkspaceId(cookies: Readonly<Record<string, string>>): s
 
 let editBooted = false;
 
-export async function handleNodeRequest(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+export async function handleNodeRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  options?: HandleNodeRequestOptions,
+): Promise<boolean> {
   // Null when the target will not parse. Nothing below may throw on a request's own bytes: the
   // answer to a malformed request is a 400 from here, not an exception for the web server to catch.
   const target = requestTargetOf(req);
   const rawPath = target?.path ?? null;
   const query = target?.query ?? {};
-  // The "is this ours to answer" test stays on the raw path: normalising only removes slashes, so it
-  // can never turn a non-/api path into an /api one, and the set of requests this adapter DISPATCHES
-  // is unchanged. The transport rules below are deliberately not gated on it.
-  // The public API table (`/api/public/v1/*`, already inside API_PREFIX, and the bare
-  // `/v1/chat/completions` facade) is dispatched by this adapter too: its callers are
-  // bearer-key integrations, never the page server.
-  // The public test runs on the NORMALISED path: `/v1/chat/completions/` and a doubled slash
-  // inside `/api/public/v1/*` spell the same public route and must get the same bearer-key rules
-  // as their canonical form, not the browser checks below.
-  const isPublic = rawPath !== null && isPublicApiPath(normaliseApiPath(rawPath));
-  const isApiPath = (rawPath?.startsWith(API_PREFIX) ?? false) || isPublic;
+  // Match `/api`, `/api/`, `/api/...` (case-insensitive) on the normalised path so `/api` and
+  // `/api/` never fall through to the SPA shell (SEC-08), while preserving public API routes
+  // (`/api/public/v1/*` and the bare `/v1/chat/completions` facade).
+  const normalisedPath = rawPath === null ? null : normaliseApiPath(rawPath);
+  const isPublic = normalisedPath !== null && isPublicApiPath(normalisedPath);
+  const isApiPath = (normalisedPath !== null && API_PATH_PATTERN.test(normalisedPath)) || isPublic;
   // One switch decides which rule this process runs: the hosted web rule or the local loopback rule.
   const serverMode = isServerMode();
+  const isProd = process.env.NODE_ENV === "production";
+  const cookieSecure = serverMode || isProd;
+  const previewSession = options?.previewSession ?? null;
+  const enforceCsrf = serverMode || isProd || Boolean(previewSession);
   /*
    * Phase 8 — the liveness probe, and the one path outside `/api` this adapter answers.
    *
@@ -617,9 +686,9 @@ export async function handleNodeRequest(req: IncomingMessage, res: ServerRespons
   // these (see `writeHostResult`). Off server mode this is a no-op. See ./security-headers.
   applySecurityHeaders(res, serverMode);
   // An unparseable target has no path; the empty one keeps it out of every path-keyed rule below.
-  const path = rawPath === null ? "" : normaliseApiPath(rawPath);
+  const path = normalisedPath ?? "";
   const cookies = parseCookies(req);
-  const csrfMode = { secure: serverMode };
+  const csrfMode: CsrfMode = { secure: cookieSecure };
   const ip = clientIp({
     forwardedFor: header(req, FORWARDED_FOR_HEADER),
     remoteAddress: req.socket?.remoteAddress,
@@ -675,6 +744,26 @@ export async function handleNodeRequest(req: IncomingMessage, res: ServerRespons
     const { handleBootEditJobs } = await import("./handlers/edit");
     void handleBootEditJobs();
   }
+  // Resolve the HttpOnly cookie session ID that binds Synchronizer CSRF tokens (SEC-04/SEC-11):
+  //   1. In server mode: Portal session cookie ID when present.
+  //   2. Under PreviewGate: verified preview session ID.
+  //   3. Otherwise (Caddy Basic Auth preview desks, local dev, or pre-login server mode):
+  //      opaque `HttpOnly` CSRF session-ID cookie (`__Host-nultron_csrf_sid` / `nultron_csrf_sid`),
+  //      minted on safe GETs when absent or malformed.
+  const existingCsrfSid = readCsrfSidCookie(cookies, csrfMode) ?? null;
+  let bindingSessionId: string | null = null;
+  let mintedCookies: string[] = [];
+  if (serverMode && presentedSessionId) {
+    bindingSessionId = presentedSessionId;
+  } else if (previewSession?.id) {
+    bindingSessionId = previewSession.id;
+  } else if (existingCsrfSid) {
+    bindingSessionId = existingCsrfSid;
+  } else if (method === "GET" && !isPublic && !CSRF_EXEMPT_PATHS.has(path)) {
+    const mintedSid = mintCsrfSessionId();
+    bindingSessionId = mintedSid;
+    mintedCookies = [csrfSidSetCookie(mintedSid, csrfMode)];
+  }
   // The Origin and CSRF rules are about a call the renderer makes; a bearer-key public
   // request answers `invalid_api_key` or its route, never a session check, so it skips both.
   if (!isPublic && !CSRF_EXEMPT_PATHS.has(path)) {
@@ -684,21 +773,18 @@ export async function handleNodeRequest(req: IncomingMessage, res: ServerRespons
     }
   }
   if (!SAFE_METHODS.has(method) && !isPublic && !CSRF_EXEMPT_PATHS.has(path)) {
-    const rejection = mutatingRejection(req, path, cookies, csrfMode, presentedSessionId);
+    const rejection = mutatingRejection(req, path, serverMode, enforceCsrf, bindingSessionId);
     if (rejection) {
       return respondRejection(res, { status: 403, ...rejection }, context);
     }
   }
-  // Minted in every mode so the renderer's echo path is exercised on webdev too; only the hosted
-  // server enforces it, so webdev and the desktop keep behaving exactly as before.
-  //
-  // Re-minted, not only minted: a token is bound to a session id (`./csrf.ts`), so the cookie a
-  // browser carries from before it signed in — or from before this process restarted — no longer
-  // verifies, and without a re-mint every mutating call would 403 with nothing able to fix it.
-  const csrfCookie = readCsrfCookie(cookies, csrfMode);
-  const csrfNeedsMint = !csrfCookie || !csrfTokenMatchesSession(csrfCookie, presentedSessionId);
-  const mintedCookies =
-    method === "GET" && csrfNeedsMint ? [csrfSetCookie(mintCsrfTokenFor(presentedSessionId), csrfMode)] : ([] as const);
+  // Single-use action nonce minting endpoint (SEC-04/SEC-11). Handled here after Origin + session
+  // CSRF checks so callers obtain a 2-minute nonce bound to `bindingSessionId` without touching router.
+  if (method === "POST" && path === CSRF_NONCE_PATH) {
+    const { nonce, expiresAt } = mintActionNonce(bindingSessionId);
+    await writeHostResult(res, { type: "json", status: 200, body: { nonce, expiresAt } });
+    return true;
+  }
   let parsed: { body?: unknown; files?: HostFile[]; rawBody?: Uint8Array };
   try {
     parsed = await readBody(req, method, path);
@@ -713,6 +799,17 @@ export async function handleNodeRequest(req: IncomingMessage, res: ServerRespons
     throw error;
   }
   const { body, files, rawBody } = parsed;
+  if (enforceCsrf && !isPublic && !CSRF_EXEMPT_PATHS.has(path) && requiresActionNonce(method, path, body)) {
+    const nonceCheck = consumeActionNonce(header(req, CSRF_ACTION_NONCE_HEADER), bindingSessionId);
+    if (!nonceCheck.ok) {
+      return respondRejection(res, { status: 403, code: nonceCheck.code, message: nonceCheck.message }, context);
+    }
+  }
+  // Deliver a fresh synchronizer CSRF token in `X-CSRF-Token` on safe `/api` GETs — never in a
+  // JS-readable cookie.
+  if (method === "GET" && !isPublic && !CSRF_EXEMPT_PATHS.has(path) && bindingSessionId) {
+    res.setHeader(CSRF_RESPONSE_HEADER, mintCsrfTokenFor(bindingSessionId));
+  }
   // A client that goes away mid-stream aborts the run (same as the desktop IPC path), so a live model
   // call is not left running for nobody and `res.write` never hits a destroyed socket.
   const abort = new AbortController();
@@ -756,26 +853,37 @@ export async function handleNodeRequest(req: IncomingMessage, res: ServerRespons
     rawBody,
     files,
     workspaceId: requestWorkspaceId(cookies),
+    ...(previewSession ? { previewReauthAt: previewSession.reauthAt ?? null } : {}),
     abortSignal: abort.signal,
   };
   const result = await dispatchMasked(request, context);
-  await writeHostResult(res, result, mintedCookies);
+  if (result.type === "json" && result.cookies) {
+    const sessionKey = sessionCookieName({ secure: serverMode });
+    const issued = result.cookies.find(
+      (cookie) => cookie.name === sessionKey && cookie.value.length > 0 && cookie.maxAge !== 0,
+    );
+    if (issued) {
+      res.setHeader(CSRF_RESPONSE_HEADER, mintCsrfTokenFor(issued.value));
+    }
+  }
+  await writeHostResult(res, result, mintedCookies, { req, abortSignal: abort.signal });
   return true;
 }
 
 /**
  * `dispatch` already turns every handler failure into an envelope (router.ts), so the catch here is
  * the belt to that brace: an exception thrown on the way in or out would otherwise reach Express and
- * be answered with its default HTML error page, stack trace and all. In server mode it becomes the
- * same masked 500 as any other; off server mode it is rethrown, so webdev's error path is untouched.
+ * be answered with its default HTML error page, stack trace and all. In server mode and production
+ * preview desks it becomes the same masked 500 as any other; in local dev it is rethrown.
  */
 async function dispatchMasked(request: HostRequest, context: RequestContext): Promise<HostResult> {
+  const maskErrors = context.serverMode || process.env.NODE_ENV === "production";
   try {
-    const result = maskServerError(await dispatch(request), context.serverMode);
+    const result = maskServerError(await dispatch(request), maskErrors);
     logAuthFailure(result, context);
     return result;
   } catch (error) {
-    if (!context.serverMode) {
+    if (!maskErrors) {
       throw error;
     }
     log.error(FAILED_EVENT, {
@@ -817,7 +925,7 @@ type Rejection = { readonly code: string; readonly message: string };
  * Phase 5 lane B: paths a mutating request may reach without an Origin on the allowlist and
  * without a CSRF token (decision doc §3(c), the first of the webhook's three exemptions).
  *
- * The double-submit CSRF rule and the Origin allowlist both assume a BROWSER made the request.
+ * The Synchronizer CSRF rule and the Origin allowlist both assume a BROWSER made the request.
  * A payment provider's server sends neither header and has no cookie jar, so the rule it is held
  * to instead is a shared secret compared in constant time, checked inside the handler
  * (`billing/authenticate.ts`) — which also means an unconfigured deployment refuses rather than
@@ -829,6 +937,35 @@ const CSRF_EXEMPT_PATHS: ReadonlySet<string> = new Set([
   WHATSAPP_WEBHOOK_PATH,
   EMAIL_WEBHOOK_PATH,
 ]);
+
+/**
+ * True when a mutation modifies high-impact credentials, policy, or destructive desk state and
+ * therefore requires a single-use `x-agentforge-action-nonce` in addition to session CSRF.
+ */
+export function requiresActionNonce(method: string, path: string, body: unknown): boolean {
+  if ((method === "POST" || method === "DELETE") && path === "/api/v1/settings/reset") {
+    return true;
+  }
+  if (method === "POST" && path === "/api/v1/settings/gateway/rollback") {
+    return true;
+  }
+  if (method === "PUT" && path === "/api/v1/settings/policy") {
+    return true;
+  }
+  if (method === "POST" && path === "/api/v1/api-keys") {
+    return true;
+  }
+  if (method === "DELETE" && path.startsWith("/api/v1/api-keys/")) {
+    return true;
+  }
+  if (method === "POST" && path === "/api/v1/settings") {
+    if (body && typeof body === "object" && !Array.isArray(body)) {
+      const key = (body as { openaiApiKey?: unknown }).openaiApiKey;
+      return typeof key === "string" && key.trim().length > 0;
+    }
+  }
+  return false;
+}
 
 export function hostRejection(host: string | undefined, serverMode: boolean): Rejection | null {
   if (serverMode) {
@@ -842,24 +979,24 @@ export function hostRejection(host: string | undefined, serverMode: boolean): Re
 function mutatingRejection(
   req: IncomingMessage,
   path: string,
-  cookies: Record<string, string>,
-  csrfMode: CsrfMode,
-  sessionId: string | null,
+  serverMode: boolean,
+  enforceCsrf: boolean,
+  bindingSessionId: string | null,
 ): Rejection | null {
   const origin = header(req, "origin");
-  // The hosted deployment is the HTTPS one, so one flag carries both meanings: it selects the web
-  // rules here and the `Secure` / `__Host-` cookie those rules check.
-  const serverMode = csrfMode.secure;
   if (serverMode) {
     if (!isAllowedWebOrigin(origin, trustedOrigins())) {
       return { code: "origin_forbidden", message: ORIGIN_FORBIDDEN_MESSAGE };
     }
-    const csrf = checkCsrfToken(cookies, header(req, CSRF_HEADER), csrfMode, sessionId);
+  } else if (!isAllowedMutatingApiRequest(origin, header(req, "referer"))) {
+    return { code: "forbidden", message: LOCAL_ONLY_MESSAGE };
+  }
+  const csrfHeader = header(req, CSRF_HEADER);
+  if (enforceCsrf || (csrfHeader !== undefined && csrfHeader.trim().length > 0)) {
+    const csrf = checkCsrfToken(csrfHeader, bindingSessionId);
     if (!csrf.ok) {
       return { code: csrf.code, message: csrf.message };
     }
-  } else if (!isAllowedMutatingApiRequest(origin, header(req, "referer"))) {
-    return { code: "forbidden", message: LOCAL_ONLY_MESSAGE };
   }
   // The reset routes wipe local data, so they also demand a header no cross-site HTML form can send.
   if (TRANSPORT_REQUIRED_PATHS.has(path) && !header(req, TRANSPORT_HEADER)?.trim()) {

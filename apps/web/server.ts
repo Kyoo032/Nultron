@@ -14,11 +14,13 @@ import { attachVoiceUpgrade } from "@agentforge/host";
 import { handleNodeRequest } from "@agentforge/host/http";
 import { resolveBindHost } from "./lib/bind-host";
 import { assertHostedEnvComplete, assertHostedModeCoherent, warnWeakDeskVaultKey } from "./server/hosted-mode-guard";
-import { PreviewGate } from "./server/preview-gate";
+import { getPreviewSession, PreviewGate } from "./server/preview-gate";
 import { injectHostedMarker, rootRelativeAssets } from "./lib/hosted-build";
+import { isAllowedSpaPath } from "./lib/spa-routes";
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const isProd = process.env.NODE_ENV === "production";
+const DOTFILE_SEGMENT = /(^|\/)\./;
 
 /**
  * The renderer cannot read `process.env`, so the hosted server tells the page what it is by
@@ -28,13 +30,20 @@ const isProd = process.env.NODE_ENV === "production";
  */
 const hosted = isServerMode(process.env);
 
-/** True for the requests that should get the app shell rather than a file or the API. */
+/** True ONLY for allowlisted SPA routes that should receive the app shell (SEC-08). */
 function wantsAppShell(req: express.Request): boolean {
-  return (req.method === "GET" || req.method === "HEAD") && !req.path.startsWith("/api/");
+  return (req.method === "GET" || req.method === "HEAD") && isAllowedSpaPath(req.path);
 }
 
 function sendAppShell(res: express.Response, html: string): void {
   res.status(200).type("html").send(html);
+}
+
+function sendNotFound(res: express.Response): void {
+  res.status(404);
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.type("text/plain").send("Not Found\n");
 }
 
 /**
@@ -82,7 +91,8 @@ async function main() {
   }
 
   app.use((req, res, next) => {
-    void handleNodeRequest(req, res).then((handled) => {
+    const previewSession = previewGate ? getPreviewSession(req) : undefined;
+    void handleNodeRequest(req, res, previewSession ? { previewSession } : undefined).then((handled) => {
       if (!handled) {
         next();
       }
@@ -95,18 +105,34 @@ async function main() {
     // Read and marked once at boot: the built shell never changes under a running server, and a
     // per-request read would put the disk in front of every navigation.
     const marked = hosted ? hostedShell(readFileSync(indexFile, "utf8")) : null;
+    // Dotfile pre-guard ahead of `express.static` so probes like `/.env` or `/.git/config`
+    // always return a plain 404 with `no-store` and `nosniff`, never `200 text/html` (SEC-08).
+    app.use((req, res, next) => {
+      let decoded = req.path;
+      try {
+        decoded = decodeURIComponent(req.path);
+      } catch {
+        sendNotFound(res);
+        return;
+      }
+      if (DOTFILE_SEGMENT.test(req.path) || DOTFILE_SEGMENT.test(decoded)) {
+        sendNotFound(res);
+        return;
+      }
+      next();
+    });
     if (marked) {
       // Ahead of `express.static`, which would otherwise answer `/` and `/index.html` from disk and
       // hand out the one copy of the shell without the marker.
       app.use((req, res, next) => {
-        if (wantsAppShell(req) && (req.path === "/" || req.path === "/index.html")) {
+        if ((req.method === "GET" || req.method === "HEAD") && (req.path === "/" || req.path === "/index.html")) {
           sendAppShell(res, marked);
           return;
         }
         next();
       });
     }
-    app.use(express.static(dist, marked ? { index: false } : {}));
+    app.use(express.static(dist, marked ? { index: false, dotfiles: "deny" } : { dotfiles: "deny" }));
     app.use((req, res, next) => {
       if (!wantsAppShell(req)) {
         next();
@@ -117,6 +143,10 @@ async function main() {
         return;
       }
       res.sendFile(indexFile);
+    });
+    // Terminal 404 for every path outside static assets and the SPA route allowlist (SEC-08).
+    app.use((_req, res) => {
+      sendNotFound(res);
     });
   } else {
     // Loaded here and not at the top: `vite` is a devDependency and the hosted image installs

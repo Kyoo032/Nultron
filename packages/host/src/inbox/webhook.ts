@@ -50,6 +50,10 @@ export function handleWhatsAppWebhookGet(request: HostRequest, deps: WebhookDeps
     status: 200,
     bytes: new TextEncoder().encode(verdict.challenge),
     contentType: "text/plain; charset=utf-8",
+    headers: {
+      "Cache-Control": "no-store, no-cache, must-revalidate, private",
+      Pragma: "no-cache",
+    },
   };
 }
 

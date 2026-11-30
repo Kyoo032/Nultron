@@ -109,6 +109,10 @@ export async function handlePostFinanceDocx(request: HostRequest): Promise<HostR
       bytes: new Uint8Array(buffer),
       contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
       filename,
+      headers: {
+        "Cache-Control": "no-store, no-cache, must-revalidate, private",
+        Pragma: "no-cache",
+      },
     };
   } catch (error) {
     return jsonError(error);

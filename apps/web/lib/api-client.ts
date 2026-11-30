@@ -23,66 +23,153 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
  */
 const TRANSPORT_HEADER = "x-agentforge-transport";
 
-const CSRF_COOKIE_SECURE = "__Host-agentforge_csrf";
-const CSRF_COOKIE = "agentforge_csrf";
 const CSRF_HEADER = "x-agentforge-csrf";
+const CSRF_RESPONSE_HEADER = "X-CSRF-Token";
+const CSRF_ACTION_NONCE_HEADER = "x-agentforge-action-nonce";
+const CSRF_NONCE_PATH = "/api/v1/csrf/nonce";
 
-/** The cheapest GET on the API. The host mints the cookie on any `/api` GET that arrives without one. */
+/** The cheapest GET on the API. The host delivers a fresh `X-CSRF-Token` header on `/api` GETs. */
 const CSRF_PRIME_PATH = "/api/v1/ping";
 
-/** One cookie by exact name, or null when it is absent, empty or badly encoded. */
-function cookieValue(jar: string, name: string): string | null {
-  for (const part of jar.split(";")) {
-    const separator = part.indexOf("=");
-    if (separator === -1 || part.slice(0, separator).trim() !== name) {
-      continue;
-    }
-    try {
-      return decodeURIComponent(part.slice(separator + 1).trim()) || null;
-    } catch {
-      return null;
-    }
-  }
-  return null;
+/** Synchronizer CSRF token kept in module memory only (never in `document.cookie`). */
+let cachedCsrfToken: string | null = null;
+
+/** Current in-memory synchronizer CSRF token, or null before any `/api` response has supplied one. */
+export function getCsrfToken(): string | null {
+  return cachedCsrfToken;
 }
 
-/** The CSRF token the host minted for this browser, or null before an `/api` GET has answered. */
-export function readCsrfCookie(): string | null {
-  if (typeof document === "undefined") {
-    return null;
+/** Tests only: clear the in-memory CSRF token cache. */
+export function resetCsrfTokenForTests(): void {
+  cachedCsrfToken = null;
+}
+
+function captureCsrfToken(response: Response): void {
+  const token = response.headers.get(CSRF_RESPONSE_HEADER)?.trim();
+  if (token) {
+    cachedCsrfToken = token;
+  } else if (response.status === 401) {
+    cachedCsrfToken = null;
   }
-  const jar = document.cookie;
-  return cookieValue(jar, CSRF_COOKIE_SECURE) ?? cookieValue(jar, CSRF_COOKIE);
+}
+
+function normaliseClientPath(input: string): string {
+  const withoutQuery = input.split("?")[0] ?? input;
+  return withoutQuery.replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/";
+}
+
+function bodyHasOpenaiApiKey(body: RequestInit["body"]): boolean {
+  if (typeof body !== "string" || body.trim().length === 0) {
+    return false;
+  }
+  try {
+    const parsed = JSON.parse(body) as { openaiApiKey?: unknown } | null;
+    return Boolean(
+      parsed &&
+        typeof parsed === "object" &&
+        !Array.isArray(parsed) &&
+        typeof parsed.openaiApiKey === "string" &&
+        parsed.openaiApiKey.trim().length > 0,
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** True when the host requires a single-use `x-agentforge-action-nonce` header for this mutation. */
+export function isSensitiveActionRequest(input: string, method: string, body?: RequestInit["body"]): boolean {
+  const path = normaliseClientPath(input);
+  if ((method === "POST" || method === "DELETE") && path === "/api/v1/settings/reset") {
+    return true;
+  }
+  if (method === "POST" && path === "/api/v1/settings/gateway/rollback") {
+    return true;
+  }
+  if (method === "PUT" && path === "/api/v1/settings/policy") {
+    return true;
+  }
+  if (method === "POST" && path === "/api/v1/api-keys") {
+    return true;
+  }
+  if (method === "DELETE" && path.startsWith("/api/v1/api-keys/")) {
+    return true;
+  }
+  if (method === "POST" && path === "/api/v1/settings") {
+    return bodyHasOpenaiApiKey(body);
+  }
+  return false;
 }
 
 /**
- * The token to echo on a mutating call, minting one first when the jar is empty.
- *
- * The cookie only exists once an `/api` GET has answered, so the first action after a cold
- * navigation - a deep link that opens straight onto a form - would otherwise have nothing to send and
- * would be refused by the hosted server. One `GET /api/v1/ping`, with the caller's own credentials so
- * the browser keeps the `Set-Cookie`, fills the jar before the real call goes out. If that GET fails,
- * the call is sent anyway and the host answers `csrf_missing`, rather than this layer inventing an
- * error of its own.
+ * The synchronizer token to send on a mutating call, priming via `GET /api/v1/ping` when memory
+ * is empty. If priming fails or yields no header, the call is still sent so the host returns its
+ * own `csrf_missing` envelope rather than this layer inventing an error.
  */
-async function csrfTokenForMutation(init: RequestInit): Promise<string | null> {
+async function csrfTokenForMutation(init: Pick<RequestInit, "credentials" | "signal">): Promise<string | null> {
+  if (cachedCsrfToken) {
+    return cachedCsrfToken;
+  }
   if (typeof document === "undefined") {
     return null;
   }
-  const existing = readCsrfCookie();
-  if (existing) {
-    return existing;
-  }
   try {
-    await fetch(CSRF_PRIME_PATH, { method: "GET", credentials: init.credentials, signal: init.signal });
+    const response = await fetch(CSRF_PRIME_PATH, {
+      method: "GET",
+      credentials: init.credentials,
+      signal: init.signal,
+    });
+    captureCsrfToken(response);
   } catch {
     return null;
   }
-  return readCsrfCookie();
+  return cachedCsrfToken;
 }
 
-/** Returns a copy of `init` carrying the transport and CSRF headers; safe methods are untouched. */
-async function withMutatingHeaders(init: RequestInit, method: string): Promise<RequestInit> {
+/**
+ * Requests a single-use 2-minute action nonce from `POST /api/v1/csrf/nonce` for sensitive
+ * mutations (key writes/resets/rollbacks, policy updates, API key creation/deletion).
+ */
+export async function fetchActionNonce(
+  init: Pick<RequestInit, "credentials" | "signal"> = {},
+): Promise<string | null> {
+  const headers = new Headers();
+  headers.set(TRANSPORT_HEADER, "web");
+  const csrf = await csrfTokenForMutation(init);
+  if (csrf) {
+    headers.set(CSRF_HEADER, csrf);
+  }
+  try {
+    const response = await fetch(CSRF_NONCE_PATH, {
+      method: "POST",
+      headers,
+      credentials: init.credentials,
+      signal: init.signal,
+    });
+    captureCsrfToken(response);
+    if (!response.ok) {
+      return null;
+    }
+    const payload = (await response.json().catch(() => null)) as { nonce?: unknown } | null;
+    return typeof payload?.nonce === "string" && payload.nonce.trim().length > 0 ? payload.nonce.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Returns a copy of `init` carrying a freshly minted single-use `x-agentforge-action-nonce`. */
+export async function withActionNonce(init: RequestInit = {}): Promise<RequestInit> {
+  const headers = new Headers(init.headers);
+  if (!headers.has(CSRF_ACTION_NONCE_HEADER)) {
+    const nonce = await fetchActionNonce(init);
+    if (nonce) {
+      headers.set(CSRF_ACTION_NONCE_HEADER, nonce);
+    }
+  }
+  return { ...init, headers };
+}
+
+/** Returns a copy of `init` carrying transport, CSRF, and (for sensitive paths) action-nonce headers. */
+async function withMutatingHeaders(input: string, init: RequestInit, method: string): Promise<RequestInit> {
   if (SAFE_METHODS.has(method)) {
     return init;
   }
@@ -92,11 +179,22 @@ async function withMutatingHeaders(init: RequestInit, method: string): Promise<R
   if (csrf) {
     headers.set(CSRF_HEADER, csrf);
   }
+  if (
+    typeof document !== "undefined" &&
+    !headers.has(CSRF_ACTION_NONCE_HEADER) &&
+    isSensitiveActionRequest(input, method, init.body)
+  ) {
+    const nonce = await fetchActionNonce(init);
+    if (nonce) {
+      headers.set(CSRF_ACTION_NONCE_HEADER, nonce);
+    }
+  }
   return { ...init, headers };
 }
 
 async function transportFetch(input: string, init: RequestInit, method: string): Promise<Response> {
-  const response = await fetch(input, await withMutatingHeaders(init, method));
+  const response = await fetch(input, await withMutatingHeaders(input, init, method));
+  captureCsrfToken(response);
   noteApiResponse(response);
   notePlanResponse(response);
   noteGatewayResponse(response);

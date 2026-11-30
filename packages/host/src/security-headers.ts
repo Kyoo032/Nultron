@@ -24,10 +24,9 @@
 /**
  * Content-Security-Policy, kept identical to the Caddyfile's.
  *
- * `script-src 'self'` with no hash and no `'unsafe-inline'`: the built `apps/web/dist/index.html`
- * loads one external module bundle and one external stylesheet. `style-src` keeps `'unsafe-inline'`
- * because component libraries inject `<style>` elements at runtime — scripts are the half this rule
- * exists for. `img-src data:` is for the inline `data:image/(png|jpeg|webp|gif)` that
+ * `script-src 'self'` and `style-src 'self'` with zero `'unsafe-inline'` (SEC-09): the built
+ * `apps/web/dist/index.html` loads one external module bundle and one external stylesheet.
+ * `img-src data:` is for the inline `data:image/(png|jpeg|webp|gif)` that
  * `apps/web/lib/renderable-media.ts` allows (`svg+xml` is rejected there and stays blocked).
  */
 export const CONTENT_SECURITY_POLICY = [
@@ -37,7 +36,7 @@ export const CONTENT_SECURITY_POLICY = [
   "frame-ancestors 'none'",
   "form-action 'self'",
   "script-src 'self'",
-  "style-src 'self' 'unsafe-inline'",
+  "style-src 'self'",
   "img-src 'self' data: blob:",
   "media-src 'self' blob:",
   "font-src 'self'",
