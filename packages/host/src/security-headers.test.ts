@@ -59,9 +59,10 @@ describe("applySecurityHeaders", () => {
 });
 
 describe("the policy forbids the things it exists to forbid", () => {
-  it("allows no inline or remote script", () => {
+  it("allows no inline or remote script and no inline style (SEC-09)", () => {
     expect(CONTENT_SECURITY_POLICY).toContain("script-src 'self'");
-    expect(CONTENT_SECURITY_POLICY).not.toContain("script-src 'self' 'unsafe-inline'");
+    expect(CONTENT_SECURITY_POLICY).toContain("style-src 'self'");
+    expect(CONTENT_SECURITY_POLICY).not.toContain("unsafe-inline");
     expect(CONTENT_SECURITY_POLICY).not.toContain("unsafe-eval");
   });
 
@@ -216,5 +217,22 @@ describe("the app's headers and webapp-deploy/Caddyfile do not drift apart", () 
     expect(securityCaddy).toMatch(/^\s*\?Content-Security-Policy\s+"/m);
     expect(caddyfile).not.toMatch(/^\s*Content-Security-Policy\s+"/m);
     expect(securityCaddy).not.toMatch(/^\s*Content-Security-Policy\s+"/m);
+  });
+
+  it("keeps k8s security.caddy CSP identical to the app policy with zero unsafe-inline (SEC-09)", () => {
+    const k8sMatch = securityCaddy.match(/^\s*\?Content-Security-Policy\s+"([^"]*)"\s*$/m);
+    expect(k8sMatch?.[1]).toBe(CONTENT_SECURITY_POLICY);
+    expect(k8sMatch?.[1]).not.toContain("unsafe-inline");
+  });
+
+  it("pins TLS 1.2/1.3 only and permanent HTTP->HTTPS redirect in webapp-deploy/Caddyfile (§4 regression)", () => {
+    const tlsMatches = [...caddyfile.matchAll(/^\s*protocols\s+tls1\.2\s+tls1\.3\s*$/gm)];
+    expect(tlsMatches.length).toBeGreaterThanOrEqual(2);
+    expect(caddyfile).toMatch(/^\s*redir\s+https:\/\/\{host\}\{uri\}\s+permanent\s*$/m);
+  });
+
+  it("keeps SSE unbuffered with infinite upstream read timeout in webapp-deploy/Caddyfile (D3)", () => {
+    expect(caddyfile).toMatch(/^\s*flush_interval\s+-1\s*$/m);
+    expect(caddyfile).toMatch(/^\s*read_timeout\s+0\s*$/m);
   });
 });

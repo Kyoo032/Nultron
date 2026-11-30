@@ -9,6 +9,12 @@
   "settingsLink": "Settings",
   "loadError": "Could not load videos dashboard",
   "generateError": "Video generation failed",
+  "costConfirm": {
+    "title": "Confirm estimated cost",
+    "body": "This video run is estimated at {cost}. Confirm to continue.",
+    "confirm": "Confirm & generate",
+    "cancel": "Cancel"
+  },
   "clipRejected": "The render did not return a video file.",
   "modelNotOnKey": "{model} is not available on this key. Try {suggestion}.",
   "modelNotOnKeyNoAlt": "{model} is not available on this key. Refresh models in Settings and pick one this key lists.",

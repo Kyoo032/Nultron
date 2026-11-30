@@ -44,7 +44,7 @@ install keep its files", and three inputs decide it, in strict precedence:
    is the data dir (`:9-11`); otherwise the value itself is (`:12`). A settings *file* path and a
    settings *directory* path are both accepted, which is why the extension test exists.
 2. `AGENTFORGE_DATA_DIR` (`:14-17`). What the packaged Electron shell sets, to Electron's
-   `userData` (`apps/desktop/main.cjs:643-645`).
+   `userData` (`apps/desktop/main.cjs`).
 3. `resolve(process.cwd(), "../../data")` (`:18`) — the repo's `data/` folder, resolved **relative to
    the current working directory**, not to the module. Running a script from the repo root instead of
    from a package directory therefore resolves a different data dir.
@@ -112,7 +112,7 @@ In order:
 
 The two processes allowed to set `AGENTFORGE_APPLY_PENDING_RESET=1` are the webdev server
 (`apps/web/server-env.ts:54`, imported first precisely because ESM hoists imports — `:5-8`) and the
-packaged shell's `bootstrapPackaged()` (`apps/desktop/main.cjs:652`).
+packaged shell's `bootstrapPackaged()` (`apps/desktop/main.cjs`).
 
 ### The schema
 
@@ -148,7 +148,7 @@ Two tables exist only in SQL and have no Drizzle declaration, because they are F
 `migrationsFolder()` (`:64-79`) resolves the committed folder: `AGENTFORGE_MIGRATIONS_DIR` when set
 *and existing* (`:66-72`), else `../../packages/db/drizzle` relative to `process.cwd()` (`:73-77`),
 else a throw that lists what it tried (`:87`). The packaged shell sets the env var to
-`process.resourcesPath/drizzle` (`apps/desktop/main.cjs:261-266`, assigned at `:647`).
+`process.resourcesPath/drizzle` (`apps/desktop/main.cjs`, assigned at `:647`).
 
 What `ensureSchema` then does:
 

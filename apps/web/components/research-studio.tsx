@@ -70,9 +70,7 @@ export function ResearchStudio() {
   const locale = useLocale();
   const starters = useMemo(() => localizedLibrary("research", locale), [locale]);
 
-  async function onGenerate(event: FormEvent) {
-    event.preventDefault();
-    const topic = prompt.trim();
+  async function runResearch(topic: string) {
     if (!topic || job.busy || needsKey) {
       return;
     }
@@ -92,6 +90,11 @@ export function ResearchStudio() {
       setLanded((count) => count + 1);
       setTab("notes");
     }
+  }
+
+  async function onGenerate(event: FormEvent) {
+    event.preventDefault();
+    await runResearch(prompt.trim());
   }
 
   const title = shown?.kind === "run" ? shown.notes.title : (shown?.title ?? "");
@@ -130,18 +133,31 @@ export function ResearchStudio() {
 
       {error && !isGatewayBlockedText(error) ? (
         <div
-          className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-sm text-[var(--danger)]"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-sm text-[var(--danger)]"
           role="alert"
           data-testid="research-error"
         >
-          {error}
-          {needsSettingsHint(error) && !/settings/i.test(error) ? (
-            <>
-              {" "}
-              <Link href="/settings" className="underline">
-                {t("research.openSettings")}
-              </Link>
-            </>
+          <div className="min-w-0 flex-1">
+            {error}
+            {needsSettingsHint(error) && !/settings/i.test(error) ? (
+              <>
+                {" "}
+                <Link href="/settings" className="underline">
+                  {t("research.openSettings")}
+                </Link>
+              </>
+            ) : null}
+          </div>
+          {!needsKey && prompt.trim() ? (
+            <button
+              type="button"
+              className="studio-pill-toggle shrink-0"
+              disabled={job.busy}
+              onClick={() => void runResearch(prompt.trim())}
+              data-testid="research-retry"
+            >
+              {t("research.retry")}
+            </button>
           ) : null}
         </div>
       ) : null}

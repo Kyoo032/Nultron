@@ -141,14 +141,15 @@ describe("GET /api/v1/chat on the hosted server", () => {
 });
 
 describe("GET /api/v1/settings on the hosted server", () => {
-  it("shows each tenant its own probe summary, errors included", async () => {
+  it("narrows probe to detectedDialect only and omits raw provider counts and errors (SEC-07)", async () => {
     const a = await get("/api/v1/settings", sessionA.id);
     const b = await get("/api/v1/settings", sessionB.id);
     expect(a.status).toBe(200);
     expect(b.status).toBe(200);
-    expect(a.body.probe).toMatchObject({ openaiCount: 2, anthropicCount: 1, totalCount: 3 });
-    expect((a.body.probe as { openaiError?: string }).openaiError).toBeUndefined();
-    expect(b.body.probe).toMatchObject({ openaiCount: 1, anthropicCount: 0, totalCount: 1, openaiError: "beta probe failed" });
+    expect(a.body.probe).toEqual({});
+    expect(b.body.probe).toEqual({});
+    expect((a.body.probe as { openaiCount?: number }).openaiCount).toBeUndefined();
+    expect((b.body.probe as { openaiError?: string }).openaiError).toBeUndefined();
   });
 
   it("never carries one tenant's catalogue ids or probe error into the other's answer", async () => {
@@ -159,14 +160,23 @@ describe("GET /api/v1/settings on the hosted server", () => {
     expect(b).not.toContain("alpha-only-chat");
   });
 
-  it("answers the same shape it always did, with a stored provider URL no longer echoed", async () => {
+  it("trims internal workspace/tool inventory and stored provider URLs (SEC-07)", async () => {
     const { body } = await get("/api/v1/settings", sessionA.id);
-    for (const field of ["probe", "defaults", "gateway", "runtime", "workspaceId", "hasOpenai", "toolCatalog"]) {
+    for (const field of ["probe", "defaults", "gateway", "runtime", "hasOpenai"]) {
       expect(body, field).toHaveProperty(field);
     }
-    expect(body.googleBaseUrl).toBeUndefined();
-    expect(body.anthropicBaseUrl).toBeUndefined();
-    expect(body.volcengineBaseUrl).toBeUndefined();
+    for (const omitted of [
+      "workspaceId",
+      "toolCatalog",
+      "toolRoutes",
+      "hasToolKeys",
+      "toolBackends",
+      "googleBaseUrl",
+      "anthropicBaseUrl",
+      "volcengineBaseUrl",
+    ]) {
+      expect(body[omitted], omitted).toBeUndefined();
+    }
   });
 });
 
@@ -250,7 +260,7 @@ describe("a hosted tenant that upgraded with a key and no cache row", () => {
     const second = await get("/api/v1/models", sessionC.id);
     expect(idsOf(second.body.models)).toContain("upgrade-live-chat");
     // Images, Meeting and Edit read the same cache, so they stop seeing "none" too.
-    expect((await get("/api/v1/settings", sessionC.id)).body.probe).toMatchObject({ openaiCount: 1 });
+    expect((await get("/api/v1/settings", sessionC.id)).body.probe).toEqual({ detectedDialect: "openai" });
     expect(probeCount).toBe(1);
   });
 

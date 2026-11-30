@@ -123,11 +123,9 @@ http://{$NULTRON_DOMAIN}, http://{$PORTAL_DOMAIN} {
 	}
 
 	header {
-		# A3. The built renderer has no inline script and no inline style block:
+		# A3 / SEC-09. The built renderer has no inline script and no inline style block:
 		# apps/web/dist/index.html loads one module bundle and one stylesheet, both
-		# external, so script-src needs no hash and no 'unsafe-inline'.
-		#   style-src keeps 'unsafe-inline' because component libraries inject <style>
-		#   elements at runtime; scripts are the half this rule exists for.
+		# external, so script-src and style-src stay strictly 'self' with zero 'unsafe-inline'.
 		#   img-src data: - apps/web/lib/renderable-media.ts renders inline
 		#   data:image/(png|jpeg|webp|gif); svg+xml is rejected there and stays blocked.
 		#   blob: - object URLs are created for downloads today, kept for media preview.
@@ -136,7 +134,7 @@ http://{$NULTRON_DOMAIN}, http://{$PORTAL_DOMAIN} {
 		#   process makes the gateway call). Drop it once that is certain to stay true.
 		#   SR-132: `?` sets this policy only when the upstream response did not already
 		#   set Content-Security-Policy, so /api/v1/artifacts/:id/file keeps `sandbox`.
-		?Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self' https://api.tokotokenai.com; worker-src 'self' blob:; manifest-src 'self'"
+		?Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self' https://api.tokotokenai.com; worker-src 'self' blob:; manifest-src 'self'"
 		# One year, every subdomain. No `preload`: that token is a submission to a list
 		# baked into browser binaries, and getting off it takes months of release trains
 		# during which every subdomain must keep working over HTTPS - a one-way door to
@@ -249,9 +247,14 @@ http://{$NULTRON_DOMAIN}, http://{$PORTAL_DOMAIN} {
 		health_timeout 5s
 		health_status 200
 
-		# The host streams job progress as SSE (packages/host streamJob). Buffering would
-		# hold every job.step until the run ended.
+		# The host streams job progress as SSE (packages/host streamJob) with 15s keepalive
+		# comments (D3). Buffering would hold every job.step until the run ended, and a short
+		# upstream read timeout would sever long-running research/generation streams.
 		flush_interval -1
+		transport http {
+			read_timeout 0
+			write_timeout 0
+		}
 	}
 
 	# A4, rate limits: done in the APP, not here. caddy-ratelimit is a third-party

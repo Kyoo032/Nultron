@@ -88,19 +88,20 @@ export type HostCapabilities = {
  */
 export function hostCapabilities(env: EnvLike = process.env): HostCapabilities {
   const hosted = isServerMode(env);
+  const production = env.NODE_ENV?.trim().toLowerCase() === "production";
   return {
     sessions: hosted,
     singleOwner: !hosted,
     storageQuota: hosted,
     objectStorage: hosted,
     plans: hosted,
-    // The host cannot see whether a shell is attached — only the renderer knows that, from its own
-    // preload. What the host can say is whether a shell is *possible* here, which is what a hosted
-    // deployment answers no to. The renderer ANDs this with its own bridge check.
-    relaunch: !hosted,
-    updater: !hosted,
-    nativeFilePicker: !hosted,
-    localPaths: !hosted,
+    // Electron desktop was retired in DFIND-139: no shell relaunch, desktop auto-updater, or
+    // native OS file picker exists on any deployment anymore.
+    relaunch: false,
+    updater: false,
+    nativeFilePicker: false,
+    // Local filesystem paths are only meaningful during local non-production development.
+    localPaths: !hosted && !production,
     startOver: !hosted,
     tenantReset: hosted,
     componentInstall: !hosted,

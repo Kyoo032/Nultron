@@ -82,9 +82,9 @@ afterAll(() => {
   rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
-describe("the injection-guard bypass on a desk", () => {
+describe("the injection-guard bypass on a desk (SEC-03)", () => {
   it(
-    "holds for the running process after a POST, and is gone after a restart",
+    "refuses injectionGuardBypass over HTTP in all modes (both true and false)",
     async () => {
       const first = await boot();
       const { handlePostSettings } = await import("./handlers/settings");
@@ -107,42 +107,62 @@ describe("the injection-guard bypass on a desk", () => {
 
       expect(() => first.readMeetingRequest({ prompt: HOSTILE }, tenant)).toThrow(/injection guard/);
 
-      const saved = await post({ injectionGuardBypass: true });
-      expect(saved.type === "json" && saved.status).toBe(200);
-      expect(saved.type === "json" && (saved.body as { injectionGuardBypass: boolean }).injectionGuardBypass).toBe(
-        true,
-      );
-      expect(first.readMeetingRequest({ prompt: HOSTILE }, tenant)).toBe(HOSTILE);
-      expect(sealedFileHoldsTheFlag()).toBe(false);
+      for (const value of [true, false]) {
+        const refused = await post({ injectionGuardBypass: value });
+        expect(refused.type === "json" && refused.status, String(value)).toBe(403);
+        expect(
+          refused.type === "json" && (refused.body as { error?: { code?: string } }).error?.code,
+          String(value),
+        ).toBe("settings_operator_only");
+      }
 
-      const restarted = await boot();
-      expect(restarted.store.loadSettings(tenant).injectionGuardBypass).not.toBe(true);
-      expect(() => restarted.readMeetingRequest({ prompt: HOSTILE }, tenant)).toThrow(/injection guard/);
-      expect(sealedFileHoldsTheFlag()).toBe(false);
+      expect(() => first.readMeetingRequest({ prompt: HOSTILE }, tenant)).toThrow(/injection guard/);
+      expect(first.store.loadSettings(tenant).injectionGuardBypass).not.toBe(true);
     },
     ROUTER_IMPORT_BUDGET_MS,
   );
 
-  it("is switched off again by an explicit false, and an ordinary save leaves it alone", async () => {
+  it("ignores injectionGuardBypass in saveSettings and never stores it on disk", async () => {
     const { store, readMeetingRequest } = await boot();
 
-    store.saveSettings({ injectionGuardBypass: true }, DESK_A);
-    store.saveSettings({ editTurnCapUsd: 4 }, DESK_A);
-    expect(readMeetingRequest({ prompt: HOSTILE }, DESK_A)).toBe(HOSTILE);
-
-    store.saveSettings({ injectionGuardBypass: false }, DESK_A);
+    store.saveSettings({ injectionGuardBypass: true, editTurnCapUsd: 4 }, DESK_A);
     expect(() => readMeetingRequest({ prompt: HOSTILE }, DESK_A)).toThrow(/injection guard/);
+    expect(buildToolSecretScope(store.loadSettings(DESK_A)).injectionGuardBypass).toBe(false);
     expect(sealedFileHoldsTheFlag()).toBe(false);
   });
 
-  it("covers the desk it was set on and no other, in the settings and in the tool scope", async () => {
-    const { store, readMeetingRequest } = await boot();
+  it("allows AGENTFORGE_INJECTION_GUARD_BYPASS=1 only in local non-production dev", async () => {
+    const prevBypass = process.env.AGENTFORGE_INJECTION_GUARD_BYPASS;
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevServer = process.env.AGENTFORGE_SERVER;
+    try {
+      process.env.AGENTFORGE_INJECTION_GUARD_BYPASS = "1";
+      process.env.NODE_ENV = "development";
+      delete process.env.AGENTFORGE_SERVER;
 
-    store.saveSettings({ injectionGuardBypass: true }, DESK_A);
+      const { store, readMeetingRequest } = await boot();
+      expect(buildToolSecretScope(store.loadSettings(DESK_A)).injectionGuardBypass).toBe(true);
+      expect(readMeetingRequest({ prompt: HOSTILE }, DESK_A)).toBe(HOSTILE);
 
-    expect(buildToolSecretScope(store.loadSettings(DESK_A)).injectionGuardBypass).toBe(true);
-    expect(buildToolSecretScope(store.loadSettings(DESK_B)).injectionGuardBypass).toBe(false);
-    expect(() => readMeetingRequest({ prompt: HOSTILE }, DESK_B)).toThrow(/injection guard/);
+      // Refused when NODE_ENV=production.
+      process.env.NODE_ENV = "production";
+      expect(buildToolSecretScope(store.loadSettings(DESK_A)).injectionGuardBypass).toBe(false);
+      expect(() => readMeetingRequest({ prompt: HOSTILE }, DESK_A)).toThrow(/injection guard/);
+
+      // Refused when AGENTFORGE_SERVER=1 even in development.
+      process.env.NODE_ENV = "development";
+      process.env.AGENTFORGE_SERVER = "1";
+      const { isInjectionGuardBypassEnabled, withInjectionGuardBypass } = await import("./injection-guard-bypass");
+      expect(isInjectionGuardBypassEnabled(process.env)).toBe(false);
+      expect(buildToolSecretScope(withInjectionGuardBypass({}, undefined, undefined, process.env)).injectionGuardBypass).toBe(false);
+    } finally {
+      if (prevBypass === undefined) delete process.env.AGENTFORGE_INJECTION_GUARD_BYPASS;
+      else process.env.AGENTFORGE_INJECTION_GUARD_BYPASS = prevBypass;
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+      if (prevServer === undefined) delete process.env.AGENTFORGE_SERVER;
+      else process.env.AGENTFORGE_SERVER = prevServer;
+    }
   });
 
   it("drops a true that an older build stored, and takes it out of the file at load", async () => {

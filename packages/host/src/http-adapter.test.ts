@@ -7,7 +7,18 @@ import { WORKSPACE_COOKIE } from "@agentforge/core";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SESSION_COOKIE, SESSION_COOKIE_SECURE } from "./auth/session";
 import { BILLING_TOKEN_HEADER } from "./billing/authenticate";
-import { CSRF_COOKIE, CSRF_COOKIE_SECURE, CSRF_HEADER, csrfSetCookie, mintCsrfToken, mintCsrfTokenFor } from "./csrf";
+import {
+  CSRF_ACTION_NONCE_HEADER,
+  CSRF_HEADER,
+  CSRF_NONCE_PATH,
+  CSRF_RESPONSE_HEADER,
+  CSRF_SID_COOKIE,
+  CSRF_SID_COOKIE_SECURE,
+  csrfSidSetCookie,
+  mintCsrfSessionId,
+  mintCsrfTokenFor,
+  resetActionNoncesForTests,
+} from "./csrf";
 import { WHATSAPP_SIGNATURE_HEADER, WHATSAPP_WEBHOOK_MAX_BODY_BYTES, WHATSAPP_WEBHOOK_PATH } from "./inbox/webhook-path";
 import { DEFAULT_AUTH_BURST, DEFAULT_IP_BURST, DEFAULT_SESSION_BURST, resetRateLimiters } from "./rate-limit";
 import type { HostRequest } from "./types";
@@ -69,6 +80,24 @@ vi.mock("./router", () => ({
         body: { error: { code: UNAUTHORIZED_CODE, message: "Sign in to continue" } },
       };
     }
+    if (request.method === "POST" && request.path === "/api/v1/auth/logout") {
+      return {
+        type: "json" as const,
+        status: 200,
+        body: { ok: true },
+        cookies: [
+          {
+            name: SESSION_COOKIE_SECURE,
+            value: "",
+            maxAge: 0,
+            httpOnly: true,
+            sameSite: "Lax" as const,
+            path: "/",
+            secure: true,
+          },
+        ],
+      };
+    }
     if (request.path.endsWith("/stream")) {
       return {
         type: "stream" as const,
@@ -86,7 +115,9 @@ vi.mock("./workspace", () => ({ readSelectedWorkspaceId: () => undefined }));
 
 vi.mock("./handlers/edit", () => ({ handleBootEditJobs: async () => {} }));
 
-const { INTERNAL_ERROR_MESSAGE, handleNodeRequest, maskServerError, writeHostResult } = await import("./http-adapter");
+const { API_NO_STORE, INTERNAL_ERROR_MESSAGE, handleNodeRequest, maskServerError, writeHostResult } = await import(
+  "./http-adapter"
+);
 
 type RequestInput = {
   method: string;
@@ -182,8 +213,9 @@ const TRANSPORT = { "x-agentforge-transport": "web" };
 
 const WEB_ORIGIN = "https://app.nultron.com";
 const WEB_HOST = "app.nultron.com";
+const WEB_SESSION_ID = "portal-session-id-0001";
 const GATEWAY_CHECK_PATH = "/api/v1/settings/gateway/check";
-const SERVER_MODE_KEYS = ["AGENTFORGE_SERVER", "AGENTFORGE_TRUSTED_ORIGINS"] as const;
+const SERVER_MODE_KEYS = ["AGENTFORGE_SERVER", "AGENTFORGE_TRUSTED_ORIGINS", "NODE_ENV"] as const;
 const savedEnv = new Map<string, string | undefined>();
 
 /**
@@ -214,8 +246,9 @@ function useLocalMode(): void {
 beforeEach(() => {
   dispatched.length = 0;
   logged.length = 0;
-  // The limiters are process-wide; every case starts from full buckets so no test can spend another's.
+  // The limiters and action nonces are process-wide; every case starts clean.
   resetRateLimiters();
+  resetActionNoncesForTests();
   for (const key of SERVER_MODE_KEYS) {
     savedEnv.set(key, process.env[key]);
   }
@@ -516,11 +549,11 @@ describe("writeHostResult content-type sniffing guard", () => {
 });
 
 describe("handleNodeRequest web origin rule (server mode)", () => {
-  const token = mintCsrfToken();
+  const token = mintCsrfTokenFor(WEB_SESSION_ID);
   const webHeaders = {
     host: WEB_HOST,
     origin: WEB_ORIGIN,
-    cookie: `${CSRF_COOKIE_SECURE}=${token}`,
+    cookie: `${SESSION_COOKIE_SECURE}=${WEB_SESSION_ID}`,
     [CSRF_HEADER]: token,
     ...TRANSPORT,
   };
@@ -559,7 +592,7 @@ describe("handleNodeRequest web origin rule (server mode)", () => {
       fakeRequest({
         method: "POST",
         url: GATEWAY_CHECK_PATH,
-        headers: { host: WEB_HOST, cookie: `${CSRF_COOKIE_SECURE}=${token}`, [CSRF_HEADER]: token, ...TRANSPORT },
+        headers: { host: WEB_HOST, cookie: `${SESSION_COOKIE_SECURE}=${WEB_SESSION_ID}`, [CSRF_HEADER]: token, ...TRANSPORT },
       }),
       captured.res,
     );
@@ -605,8 +638,8 @@ describe("handleNodeRequest web origin rule (server mode)", () => {
   });
 });
 
-describe("handleNodeRequest CSRF double submit (server mode)", () => {
-  const token = mintCsrfToken();
+describe("handleNodeRequest Synchronizer CSRF (server mode, prod preview, PreviewGate)", () => {
+  const token = mintCsrfTokenFor(WEB_SESSION_ID);
 
   it("rejects a mutating call with no token at all as csrf_missing", async () => {
     useServerMode();
@@ -615,7 +648,7 @@ describe("handleNodeRequest CSRF double submit (server mode)", () => {
       fakeRequest({
         method: "POST",
         url: GATEWAY_CHECK_PATH,
-        headers: { host: WEB_HOST, origin: WEB_ORIGIN, ...TRANSPORT },
+        headers: { host: WEB_HOST, origin: WEB_ORIGIN, cookie: `${SESSION_COOKIE_SECURE}=${WEB_SESSION_ID}`, ...TRANSPORT },
       }),
       captured.res,
     );
@@ -624,7 +657,7 @@ describe("handleNodeRequest CSRF double submit (server mode)", () => {
     expect(dispatched).toHaveLength(0);
   });
 
-  it("rejects a header sent without the cookie as csrf_missing", async () => {
+  it("rejects a header sent without any HttpOnly binding session cookie as csrf_missing", async () => {
     useServerMode();
     const captured = fakeResponse();
     await handleNodeRequest(
@@ -649,8 +682,8 @@ describe("handleNodeRequest CSRF double submit (server mode)", () => {
         headers: {
           host: WEB_HOST,
           origin: WEB_ORIGIN,
-          cookie: `${CSRF_COOKIE_SECURE}=${token}`,
-          [CSRF_HEADER]: mintCsrfToken(),
+          cookie: `${SESSION_COOKIE_SECURE}=${WEB_SESSION_ID}`,
+          [CSRF_HEADER]: mintCsrfTokenFor("other-session-id"),
           ...TRANSPORT,
         },
       }),
@@ -661,132 +694,201 @@ describe("handleNodeRequest CSRF double submit (server mode)", () => {
     expect(dispatched).toHaveLength(0);
   });
 
-  it("leaves mutating calls alone off server mode, with no token anywhere", async () => {
+  it("leaves mutating calls alone in local dev HTTP when no CSRF header is sent, but rejects a forged header", async () => {
     useLocalMode();
-    const captured = fakeResponse();
+    const raw = fakeResponse();
     await handleNodeRequest(
       fakeRequest({ method: "POST", url: GATEWAY_CHECK_PATH, headers: { host: LOOPBACK_HOST } }),
-      captured.res,
+      raw.res,
     );
-    expect(captured.status()).toBe(200);
+    expect(raw.status()).toBe(200);
     expect(dispatched).toHaveLength(1);
+
+    const forged = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({
+        method: "POST",
+        url: GATEWAY_CHECK_PATH,
+        headers: { host: LOOPBACK_HOST, [CSRF_HEADER]: "forged-token" },
+      }),
+      forged.res,
+    );
+    expect(forged.status()).toBe(403);
+    expect(forged.json().error?.code).toBe("csrf_missing");
+  });
+
+  it("enforces Synchronizer CSRF bound to previewSession.id when PreviewGate is active and passes previewReauthAt", async () => {
+    useLocalMode();
+    const previewSession = { id: "preview-sid-1234567890", reauthAt: 1_700_000_000_000 };
+
+    const getRes = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({ method: "GET", url: "/api/v1/ping", headers: { host: LOOPBACK_HOST } }),
+      getRes.res,
+      { previewSession },
+    );
+    expect(getRes.status()).toBe(200);
+    const csrfToken = getRes.header(CSRF_RESPONSE_HEADER);
+    expect(csrfToken).toBeTruthy();
+    // PreviewGate already holds an HttpOnly session cookie — no extra csrf_sid or JS-readable cookie minted.
+    expect(getRes.headerValues("set-cookie")).toHaveLength(0);
+
+    // Missing header -> 403 csrf_missing.
+    const missing = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({ method: "POST", url: GATEWAY_CHECK_PATH, headers: { host: LOOPBACK_HOST } }),
+      missing.res,
+      { previewSession },
+    );
+    expect(missing.status()).toBe(403);
+    expect(missing.json().error?.code).toBe("csrf_missing");
+
+    // Valid header -> 200 and previewReauthAt is propagated to HostRequest.
+    const ok = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({
+        method: "POST",
+        url: GATEWAY_CHECK_PATH,
+        headers: { host: LOOPBACK_HOST, [CSRF_HEADER]: csrfToken ?? "" },
+      }),
+      ok.res,
+      { previewSession },
+    );
+    expect(ok.status()).toBe(200);
+    expect(dispatched.at(-1)?.previewReauthAt).toBe(1_700_000_000_000);
+  });
+
+  it("enforces Synchronizer CSRF bound to __Host-nultron_csrf_sid in NODE_ENV=production without PreviewGate", async () => {
+    useLocalMode();
+    process.env.NODE_ENV = "production";
+
+    const getRes = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({ method: "GET", url: "/api/v1/ping", headers: { host: LOOPBACK_HOST } }),
+      getRes.res,
+    );
+    expect(getRes.status()).toBe(200);
+    const sidCookie = getRes.headerValues("set-cookie").find((v) => v.startsWith(`${CSRF_SID_COOKIE_SECURE}=`));
+    expect(sidCookie).toBeDefined();
+    expect(sidCookie).toContain("HttpOnly");
+    expect(sidCookie).toContain("SameSite=Lax");
+    expect(sidCookie).toContain("; Secure");
+    expect(sidCookie?.toLowerCase()).not.toContain("domain=");
+    const csrfToken = getRes.header(CSRF_RESPONSE_HEADER);
+    expect(csrfToken).toBeTruthy();
+    const sidPair = sidCookie?.split(";")[0] ?? "";
+
+    // Missing CSRF header in prod -> 403 csrf_missing.
+    const missing = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({ method: "POST", url: GATEWAY_CHECK_PATH, headers: { host: LOOPBACK_HOST, cookie: sidPair } }),
+      missing.res,
+    );
+    expect(missing.status()).toBe(403);
+    expect(missing.json().error?.code).toBe("csrf_missing");
+
+    // Valid token + HttpOnly cookie -> 200, and previewReauthAt stays undefined when PreviewGate is not mounted.
+    const ok = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({
+        method: "POST",
+        url: GATEWAY_CHECK_PATH,
+        headers: { host: LOOPBACK_HOST, cookie: sidPair, [CSRF_HEADER]: csrfToken ?? "" },
+      }),
+      ok.res,
+    );
+    expect(ok.status()).toBe(200);
+    expect(dispatched.at(-1)?.previewReauthAt).toBeUndefined();
   });
 });
 
-describe("handleNodeRequest CSRF cookie minting", () => {
-  it("mints the cookie on a GET that carries none, readable by the renderer", async () => {
+describe("handleNodeRequest Synchronizer CSRF delivery and HttpOnly session-ID minting", () => {
+  it("delivers X-CSRF-Token on GET and mints an HttpOnly nultron_csrf_sid in local dev (never agentforge_csrf)", async () => {
     useLocalMode();
     const captured = fakeResponse();
     await handleNodeRequest(
       fakeRequest({ method: "GET", url: "/api/v1/ping", headers: { host: LOOPBACK_HOST } }),
       captured.res,
     );
-    const cookie = captured.headerValues("set-cookie").find((value) => value.startsWith(`${CSRF_COOKIE}=`));
-    expect(cookie).toBeDefined();
-    expect(cookie).toContain("Path=/");
-    expect(cookie).toContain("SameSite=Lax");
-    expect(cookie).not.toContain("HttpOnly");
-    expect(cookie).not.toContain("Secure");
     expect(captured.status()).toBe(200);
+    expect(captured.header(CSRF_RESPONSE_HEADER)).toBeTruthy();
+    const cookies = captured.headerValues("set-cookie");
+    expect(cookies.some((value) => value.includes("agentforge_csrf"))).toBe(false);
+    const sid = cookies.find((value) => value.startsWith(`${CSRF_SID_COOKIE}=`));
+    expect(sid).toBeDefined();
+    expect(sid).toContain("Path=/");
+    expect(sid).toContain("SameSite=Lax");
+    expect(sid).toContain("HttpOnly");
+    expect(sid).not.toContain("Secure");
   });
 
-  it("mints the __Host- prefixed, Secure cookie in server mode", async () => {
+  it("mints __Host-nultron_csrf_sid (HttpOnly + Secure) on anonymous server-mode GET and delivers X-CSRF-Token", async () => {
     useServerMode();
     const captured = fakeResponse();
     await handleNodeRequest(
       fakeRequest({ method: "GET", url: "/api/v1/ping", headers: { host: WEB_HOST } }),
       captured.res,
     );
-    const cookie = captured.headerValues("set-cookie").find((value) => value.startsWith(`${CSRF_COOKIE_SECURE}=`));
-    expect(cookie).toContain("; Secure");
-    expect(cookie).toContain("Path=/");
-    expect(cookie?.toLowerCase()).not.toContain("domain=");
+    expect(captured.status()).toBe(200);
+    expect(captured.header(CSRF_RESPONSE_HEADER)).toBeTruthy();
+    const cookies = captured.headerValues("set-cookie");
+    expect(cookies.some((value) => value.includes("agentforge_csrf"))).toBe(false);
+    const sid = cookies.find((value) => value.startsWith(`${CSRF_SID_COOKIE_SECURE}=`));
+    expect(sid).toBeDefined();
+    expect(sid).toContain("HttpOnly");
+    expect(sid).toContain("; Secure");
+    expect(sid).toContain("Path=/");
+    expect(sid?.toLowerCase()).not.toContain("domain=");
   });
 
-  it("re-mints in server mode when only the unprefixed cookie is present", async () => {
+  it("binds X-CSRF-Token directly to the Portal session cookie in server mode without minting extra cookies", async () => {
     useServerMode();
     const captured = fakeResponse();
     await handleNodeRequest(
       fakeRequest({
         method: "GET",
-        url: "/api/v1/ping",
-        headers: { host: WEB_HOST, cookie: `${CSRF_COOKIE}=${mintCsrfToken()}` },
+        url: "/api/v1/auth/session",
+        headers: { host: WEB_HOST, cookie: `${SESSION_COOKIE_SECURE}=${WEB_SESSION_ID}` },
       }),
       captured.res,
     );
     expect(captured.status()).toBe(200);
-    expect(captured.headerValues("set-cookie").some((value) => value.startsWith(`${CSRF_COOKIE_SECURE}=`))).toBe(true);
-  });
-
-  // Phase 3 lane C: the token is bound to a session id, so a cookie that no longer verifies has to
-  // be replaced or every mutating call 403s with nothing able to fix it.
-  it("re-mints when the cookie was minted before this browser signed in", async () => {
-    useServerMode();
-    const captured = fakeResponse();
-    await handleNodeRequest(
-      fakeRequest({
-        method: "GET",
-        url: "/api/v1/ping",
-        headers: {
-          host: WEB_HOST,
-          cookie: `${CSRF_COOKIE_SECURE}=${mintCsrfTokenFor(null)}; ${SESSION_COOKIE_SECURE}=sid-1`,
-        },
-      }),
-      captured.res,
-    );
-    expect(captured.headerValues("set-cookie").some((value) => value.startsWith(`${CSRF_COOKIE_SECURE}=`))).toBe(true);
-  });
-
-  it("re-mints when the cookie belongs to a different session", async () => {
-    useServerMode();
-    const captured = fakeResponse();
-    await handleNodeRequest(
-      fakeRequest({
-        method: "GET",
-        url: "/api/v1/ping",
-        headers: {
-          host: WEB_HOST,
-          cookie: `${CSRF_COOKIE_SECURE}=${mintCsrfTokenFor("sid-other")}; ${SESSION_COOKIE_SECURE}=sid-1`,
-        },
-      }),
-      captured.res,
-    );
-    expect(captured.headerValues("set-cookie").some((value) => value.startsWith(`${CSRF_COOKIE_SECURE}=`))).toBe(true);
-  });
-
-  it("leaves a cookie that is already bound to this session alone", async () => {
-    useServerMode();
-    const captured = fakeResponse();
-    await handleNodeRequest(
-      fakeRequest({
-        method: "GET",
-        url: "/api/v1/ping",
-        headers: {
-          host: WEB_HOST,
-          cookie: `${CSRF_COOKIE_SECURE}=${mintCsrfTokenFor("sid-1")}; ${SESSION_COOKIE_SECURE}=sid-1`,
-        },
-      }),
-      captured.res,
-    );
-    expect(captured.status()).toBe(200);
-    expect(captured.headerValues("set-cookie").some((value) => value.startsWith(`${CSRF_COOKIE_SECURE}=`))).toBe(false);
-  });
-
-  it("does not re-mint when the request already carries a token", async () => {
-    const captured = fakeResponse();
-    await handleNodeRequest(
-      fakeRequest({
-        method: "GET",
-        url: "/api/v1/ping",
-        headers: { host: LOOPBACK_HOST, cookie: `${CSRF_COOKIE}=${mintCsrfToken()}` },
-      }),
-      captured.res,
-    );
-    expect(captured.status()).toBe(200);
+    expect(captured.header(CSRF_RESPONSE_HEADER)).toBeTruthy();
     expect(captured.headerValues("set-cookie")).toHaveLength(0);
   });
 
-  it("does not mint on a mutating call", async () => {
+  it("ignores the plain csrf_sid cookie in server mode and mints the __Host- one", async () => {
+    useServerMode();
+    const captured = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({
+        method: "GET",
+        url: "/api/v1/ping",
+        headers: { host: WEB_HOST, cookie: `${CSRF_SID_COOKIE}=${mintCsrfSessionId()}` },
+      }),
+      captured.res,
+    );
+    expect(captured.status()).toBe(200);
+    expect(captured.headerValues("set-cookie").some((v) => v.startsWith(`${CSRF_SID_COOKIE_SECURE}=`))).toBe(true);
+  });
+
+  it("does not re-mint csrf_sid when the request already carries a valid one", async () => {
+    useLocalMode();
+    const captured = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({
+        method: "GET",
+        url: "/api/v1/ping",
+        headers: { host: LOOPBACK_HOST, cookie: `${CSRF_SID_COOKIE}=${mintCsrfSessionId()}` },
+      }),
+      captured.res,
+    );
+    expect(captured.status()).toBe(200);
+    expect(captured.header(CSRF_RESPONSE_HEADER)).toBeTruthy();
+    expect(captured.headerValues("set-cookie")).toHaveLength(0);
+  });
+
+  it("does not mint cookies on a mutating call", async () => {
     useLocalMode();
     const captured = fakeResponse();
     await handleNodeRequest(
@@ -798,7 +900,7 @@ describe("handleNodeRequest CSRF cookie minting", () => {
 });
 
 describe("writeHostResult cookie attributes", () => {
-  it("keeps the workspace cookie strict and HttpOnly next to the readable CSRF cookie", async () => {
+  it("keeps the workspace cookie strict and HttpOnly next to an HttpOnly CSRF session-ID cookie", async () => {
     const captured = fakeResponse();
     await writeHostResult(
       captured.res,
@@ -808,17 +910,17 @@ describe("writeHostResult cookie attributes", () => {
         body: { ok: true },
         cookies: [{ name: WORKSPACE_COOKIE, value: "desk-1", path: "/" }],
       },
-      [csrfSetCookie("token-1", { secure: false })],
+      [csrfSidSetCookie("sid-token-1234567890", { secure: false })],
     );
     const values = captured.headerValues("set-cookie");
     expect(values).toHaveLength(2);
     const workspace = values.find((value) => value.startsWith(`${WORKSPACE_COOKIE}=`));
-    const csrf = values.find((value) => value.startsWith(`${CSRF_COOKIE}=`));
+    const csrfSid = values.find((value) => value.startsWith(`${CSRF_SID_COOKIE}=`));
     expect(workspace).toContain("SameSite=Strict");
     expect(workspace).toContain("HttpOnly");
-    expect(csrf).toContain("SameSite=Lax");
-    expect(csrf).not.toContain("HttpOnly");
-    expect(WORKSPACE_COOKIE).not.toBe(CSRF_COOKIE);
+    expect(csrfSid).toContain("SameSite=Lax");
+    expect(csrfSid).toContain("HttpOnly");
+    expect(WORKSPACE_COOKIE).not.toBe(CSRF_SID_COOKIE);
   });
 });
 
@@ -962,10 +1064,10 @@ describe("handleNodeRequest behind a TLS-terminating proxy (server mode)", () =>
   // Host. Rewriting it to 127.0.0.1 (what the old loopback rule needed) now fails the Host check.
   const PUBLIC_ORIGIN = "https://nultron.example.com";
   const PUBLIC_HOST = "nultron.example.com";
-  const token = mintCsrfToken();
+  const token = mintCsrfTokenFor(WEB_SESSION_ID);
   const proxied = {
     origin: PUBLIC_ORIGIN,
-    cookie: `${CSRF_COOKIE_SECURE}=${token}`,
+    cookie: `${SESSION_COOKIE_SECURE}=${WEB_SESSION_ID}`,
     [CSRF_HEADER]: token,
     ...TRANSPORT,
   };
@@ -1045,7 +1147,7 @@ describe("handleNodeRequest behind a TLS-terminating proxy (server mode)", () =>
 });
 
 describe("handleNodeRequest malformed Cookie header", () => {
-  const token = mintCsrfToken();
+  const token = mintCsrfTokenFor(WEB_SESSION_ID);
 
   it("treats a cookie with a broken percent escape as absent instead of throwing", async () => {
     useServerMode();
@@ -1057,7 +1159,7 @@ describe("handleNodeRequest malformed Cookie header", () => {
         headers: {
           host: WEB_HOST,
           origin: WEB_ORIGIN,
-          cookie: `broken=%; ${CSRF_COOKIE_SECURE}=${token}`,
+          cookie: `broken=%; ${SESSION_COOKIE_SECURE}=${WEB_SESSION_ID}`,
           [CSRF_HEADER]: token,
           ...TRANSPORT,
         },
@@ -1068,7 +1170,7 @@ describe("handleNodeRequest malformed Cookie header", () => {
     expect(dispatched).toHaveLength(1);
   });
 
-  it("answers 403 csrf_missing, not 500, when the CSRF cookie itself is malformed", async () => {
+  it("answers 403 csrf_missing, not 500, when the binding session cookie itself is malformed", async () => {
     useServerMode();
     const captured = fakeResponse();
     await handleNodeRequest(
@@ -1078,7 +1180,7 @@ describe("handleNodeRequest malformed Cookie header", () => {
         headers: {
           host: WEB_HOST,
           origin: WEB_ORIGIN,
-          cookie: `${CSRF_COOKIE_SECURE}=%E0%A4%A`,
+          cookie: `${SESSION_COOKIE_SECURE}=%E0%A4%A`,
           [CSRF_HEADER]: token,
           ...TRANSPORT,
         },
@@ -1089,7 +1191,7 @@ describe("handleNodeRequest malformed Cookie header", () => {
     expect(captured.json().error?.code).toBe("csrf_missing");
   });
 
-  it("still answers a GET that carries a malformed cookie, and mints a fresh token", async () => {
+  it("still answers a GET that carries a malformed cookie, and mints an HttpOnly csrf_sid + X-CSRF-Token", async () => {
     useLocalMode();
     const captured = fakeResponse();
     await handleNodeRequest(
@@ -1097,12 +1199,13 @@ describe("handleNodeRequest malformed Cookie header", () => {
       captured.res,
     );
     expect(captured.status()).toBe(200);
-    expect(captured.headerValues("set-cookie").some((value) => value.startsWith(`${CSRF_COOKIE}=`))).toBe(true);
+    expect(captured.header(CSRF_RESPONSE_HEADER)).toBeTruthy();
+    expect(captured.headerValues("set-cookie").some((value) => value.startsWith(`${CSRF_SID_COOKIE}=`))).toBe(true);
   });
 });
 
 describe("handleNodeRequest multipart uploads and SSE (server mode)", () => {
-  const token = mintCsrfToken();
+  const token = mintCsrfTokenFor(WEB_SESSION_ID);
   const BOUNDARY = "----agentforgeTestBoundary";
   const UPLOAD_PATH = "/api/v1/data/upload";
   const multipartBody = [
@@ -1128,7 +1231,7 @@ describe("handleNodeRequest multipart uploads and SSE (server mode)", () => {
       fakeRequest({
         method: "POST",
         url: UPLOAD_PATH,
-        headers: { ...multipartHeaders, cookie: `${CSRF_COOKIE_SECURE}=${token}`, [CSRF_HEADER]: token },
+        headers: { ...multipartHeaders, cookie: `${SESSION_COOKIE_SECURE}=${WEB_SESSION_ID}`, [CSRF_HEADER]: token },
         body: multipartBody,
       }),
       captured.res,
@@ -1165,13 +1268,21 @@ describe("handleNodeRequest multipart uploads and SSE (server mode)", () => {
     expect(captured.status()).toBe(200);
     expect(captured.header("content-type")).toBe("text/event-stream; charset=utf-8");
     expect(captured.header("access-control-allow-origin")).toBeUndefined();
-    expect(captured.headerValues("set-cookie").some((value) => value.startsWith(`${CSRF_COOKIE_SECURE}=`))).toBe(true);
+    expect(captured.header(CSRF_RESPONSE_HEADER)).toBeTruthy();
+    expect(captured.headerValues("set-cookie").some((value) => value.startsWith(`${CSRF_SID_COOKIE_SECURE}=`))).toBe(
+      true,
+    );
   });
 });
 
 describe("handleNodeRequest HTTPS only (server mode)", () => {
-  const token = mintCsrfToken();
-  const write = { origin: WEB_ORIGIN, host: WEB_HOST, cookie: `${CSRF_COOKIE_SECURE}=${token}`, [CSRF_HEADER]: token };
+  const token = mintCsrfTokenFor(WEB_SESSION_ID);
+  const write = {
+    origin: WEB_ORIGIN,
+    host: WEB_HOST,
+    cookie: `${SESSION_COOKIE_SECURE}=${WEB_SESSION_ID}`,
+    [CSRF_HEADER]: token,
+  };
 
   it("refuses a request the proxy did not mark as https", async () => {
     useServerMode();
@@ -1240,11 +1351,11 @@ describe("handleNodeRequest HTTPS only (server mode)", () => {
 });
 
 describe("handleNodeRequest HTTP filtering (server mode)", () => {
-  const token = mintCsrfToken();
+  const token = mintCsrfTokenFor(WEB_SESSION_ID);
   const write = {
     origin: WEB_ORIGIN,
     host: WEB_HOST,
-    cookie: `${CSRF_COOKIE_SECURE}=${token}`,
+    cookie: `${SESSION_COOKIE_SECURE}=${WEB_SESSION_ID}`,
     [CSRF_HEADER]: token,
     ...TRANSPORT,
   };
@@ -1483,8 +1594,6 @@ describe("handleNodeRequest transport guard on non-API paths (server mode)", () 
 });
 
 describe("handleNodeRequest rate limiting (server mode)", () => {
-  const token = mintCsrfToken();
-
   async function get(url: string, extra: Record<string, string> = {}, ip = TEST_CLIENT_IP) {
     const captured = fakeResponse();
     await handleNodeRequest(
@@ -1523,7 +1632,7 @@ describe("handleNodeRequest rate limiting (server mode)", () => {
     freezeClock();
     // The name matters: server mode mints `__Host-agentforge_session` (auth/session.ts), so keying
     // on the plain name would leave this bucket permanently empty on the one deployment that has it.
-    const cookie = { cookie: `${SESSION_COOKIE_SECURE}=one-session-value; ${CSRF_COOKIE_SECURE}=${token}` };
+    const cookie = { cookie: `${SESSION_COOKIE_SECURE}=one-session-value` };
     for (let i = 0; i < DEFAULT_SESSION_BURST; i += 1) {
       expect((await get(GATEWAY_CHECK_PATH, cookie, `198.51.100.${i}`)).status()).toBe(200);
     }
@@ -1534,7 +1643,7 @@ describe("handleNodeRequest rate limiting (server mode)", () => {
 
   it("ignores the plain cookie name in server mode: no browser there can set it", async () => {
     useServerMode();
-    const cookie = { cookie: `${SESSION_COOKIE}=one-session-value; ${CSRF_COOKIE_SECURE}=${token}` };
+    const cookie = { cookie: `${SESSION_COOKIE}=one-session-value` };
     for (let i = 0; i < DEFAULT_SESSION_BURST + 5; i += 1) {
       expect((await get(GATEWAY_CHECK_PATH, cookie, `198.51.100.${i}`)).status()).toBe(200);
     }
@@ -2145,11 +2254,11 @@ describe("handleNodeRequest chat document routes", () => {
   const READ_PATH = "/api/v1/chat/documents";
   const SAVE_PATH = "/api/v1/chat/documents/save";
   const BOUNDARY = "----agentforgeChatDocBoundary";
-  const token = mintCsrfToken();
+  const token = mintCsrfTokenFor(WEB_SESSION_ID);
   const web = {
     host: WEB_HOST,
     origin: WEB_ORIGIN,
-    cookie: `${CSRF_COOKIE_SECURE}=${token}`,
+    cookie: `${SESSION_COOKIE_SECURE}=${WEB_SESSION_ID}`,
     [CSRF_HEADER]: token,
     ...TRANSPORT,
   };
@@ -2244,8 +2353,8 @@ describe("handleNodeRequest chat document routes", () => {
         headers: {
           host: WEB_HOST,
           origin: WEB_ORIGIN,
-          cookie: `${CSRF_COOKIE_SECURE}=${token}`,
-          [CSRF_HEADER]: mintCsrfToken(),
+          cookie: `${SESSION_COOKIE_SECURE}=${WEB_SESSION_ID}`,
+          [CSRF_HEADER]: mintCsrfTokenFor("other-session"),
           ...TRANSPORT,
           ...type,
         },
@@ -2398,14 +2507,14 @@ describe("the WhatsApp webhook on the hosted server", () => {
 
   it("keeps the signature header off every other route", async () => {
     useServerMode();
-    const token = mintCsrfToken();
+    const token = mintCsrfTokenFor(WEB_SESSION_ID);
     await send({
       method: "POST",
       url: GATEWAY_CHECK_PATH,
       headers: {
         host: WEB_HOST,
         origin: WEB_ORIGIN,
-        cookie: `${CSRF_COOKIE_SECURE}=${token}`,
+        cookie: `${SESSION_COOKIE_SECURE}=${WEB_SESSION_ID}`,
         [CSRF_HEADER]: token,
         ...TRANSPORT,
         [WHATSAPP_SIGNATURE_HEADER]: SIGNATURE,
@@ -2413,5 +2522,521 @@ describe("the WhatsApp webhook on the hosted server", () => {
     });
     expect(dispatched).toHaveLength(1);
     expect(Object.keys(dispatched[0]?.headers ?? {})).not.toContain(WHATSAPP_SIGNATURE_HEADER);
+  });
+});
+
+describe("SEC-04/SEC-11: single-use action nonces (POST /api/v1/csrf/nonce + sensitive routes)", () => {
+  const csrf = mintCsrfTokenFor(WEB_SESSION_ID);
+  const baseHeaders = {
+    host: WEB_HOST,
+    origin: WEB_ORIGIN,
+    cookie: `${SESSION_COOKIE_SECURE}=${WEB_SESSION_ID}`,
+    [CSRF_HEADER]: csrf,
+    "content-type": "application/json",
+    ...TRANSPORT,
+  };
+
+  async function requestNonce(headers: Record<string, string> = baseHeaders): Promise<{
+    status: number;
+    nonce?: string;
+    expiresAt?: number;
+    cacheControl?: string;
+    pragma?: string;
+  }> {
+    const captured = fakeResponse();
+    const handled = await handleNodeRequest(
+      fakeRequest({ method: "POST", url: CSRF_NONCE_PATH, headers }),
+      captured.res,
+    );
+    expect(handled).toBe(true);
+    const body = captured.json() as { nonce?: string; expiresAt?: number };
+    return {
+      status: captured.status(),
+      nonce: body.nonce,
+      expiresAt: body.expiresAt,
+      cacheControl: captured.header("cache-control"),
+      pragma: captured.header("pragma"),
+    };
+  }
+
+  it("mints a no-store single-use nonce only after valid Origin + session CSRF check", async () => {
+    useServerMode();
+    const denied = await requestNonce({ host: WEB_HOST, origin: WEB_ORIGIN, ...TRANSPORT });
+    expect(denied.status).toBe(403);
+
+    const minted = await requestNonce();
+    expect(minted.status).toBe(200);
+    expect(minted.nonce).toBeTruthy();
+    expect(typeof minted.expiresAt).toBe("number");
+    expect(minted.cacheControl).toBe(API_NO_STORE);
+    expect(minted.pragma).toBe("no-cache");
+    expect(dispatched).toHaveLength(0);
+  });
+
+  it("refuses unauthenticated POST /api/v1/csrf/nonce in serverMode with 401 auth_required", async () => {
+    useServerMode();
+    // Unauthenticated caller primes via GET /api/v1/ping and receives __Host-nultron_csrf_sid + X-CSRF-Token.
+    const ping = fakeResponse();
+    await handleNodeRequest(fakeRequest({ method: "GET", url: "/api/v1/ping", headers: { host: WEB_HOST } }), ping.res);
+    const csrfSidCookie = ping.headerValues("set-cookie").find((c) => c.startsWith(`${CSRF_SID_COOKIE_SECURE}=`));
+    const sidPair = csrfSidCookie?.split(";")[0] ?? "";
+    const csrfToken = ping.header(CSRF_RESPONSE_HEADER) ?? "";
+    expect(sidPair).toContain(`${CSRF_SID_COOKIE_SECURE}=`);
+    expect(csrfToken).toBeTruthy();
+
+    // Even with a valid Origin + CSRF token for nultron_csrf_sid, no Portal session -> 401 auth_required.
+    const unauth = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({
+        method: "POST",
+        url: CSRF_NONCE_PATH,
+        headers: {
+          host: WEB_HOST,
+          origin: WEB_ORIGIN,
+          cookie: sidPair,
+          [CSRF_HEADER]: csrfToken,
+          ...TRANSPORT,
+        },
+      }),
+      unauth.res,
+    );
+    expect(unauth.status()).toBe(401);
+    expect(unauth.json().error?.code).toBe("auth_required");
+    expect(unauth.header("cache-control")).toBe(API_NO_STORE);
+    expect(unauth.header("pragma")).toBe("no-cache");
+  });
+
+  it.each([
+    ["POST", "/api/v1/settings/reset", JSON.stringify({ scope: "key" })],
+    ["DELETE", "/api/v1/settings/reset", undefined],
+    ["POST", "/api/v1/settings/gateway/rollback", JSON.stringify({})],
+    ["PUT", "/api/v1/settings/policy", JSON.stringify({ editTurnCapUsd: 5 })],
+    ["POST", "/api/v1/api-keys", JSON.stringify({ name: "ci" })],
+    ["POST", "/api/v1/api-keys/key-1/revoke", JSON.stringify({})],
+    ["POST", "/api/v1/api-keys/key-1/rotate", JSON.stringify({})],
+    ["DELETE", "/api/v1/api-keys/key-1", undefined],
+    ["POST", "/api/v1/settings", JSON.stringify({ openaiApiKey: "sk-sensitive-key" })],
+    ["POST", "/api/v1/settings", JSON.stringify({ googleApiKey: "AIza-sensitive-key" })],
+    ["POST", "/api/v1/settings", JSON.stringify({ anthropicApiKey: "sk-ant-sensitive-key" })],
+    ["POST", "/api/v1/settings", JSON.stringify({ volcengineApiKey: "volc-sensitive-key" })],
+  ])("requires a single-use action nonce on %s %s and rejects replay or cross-session use", async (method, url, body) => {
+    useServerMode();
+
+    // Missing nonce -> 403 csrf_nonce_missing.
+    const missing = fakeResponse();
+    await handleNodeRequest(fakeRequest({ method, url, headers: baseHeaders, body }), missing.res);
+    expect(missing.status()).toBe(403);
+    expect(missing.json().error?.code).toBe("csrf_nonce_missing");
+
+    // Nonce from a different session -> 403 csrf_nonce_invalid.
+    const otherSession = "other-portal-sid-999";
+    const otherNonce = await requestNonce({
+      ...baseHeaders,
+      cookie: `${SESSION_COOKIE_SECURE}=${otherSession}`,
+      [CSRF_HEADER]: mintCsrfTokenFor(otherSession),
+    });
+    const crossSession = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({
+        method,
+        url,
+        headers: { ...baseHeaders, [CSRF_ACTION_NONCE_HEADER]: otherNonce.nonce ?? "" },
+        body,
+      }),
+      crossSession.res,
+    );
+    expect(crossSession.status()).toBe(403);
+    expect(crossSession.json().error?.code).toBe("csrf_nonce_invalid");
+
+    // Valid nonce -> 200 on first use.
+    const minted = await requestNonce();
+    const ok = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({
+        method,
+        url,
+        headers: { ...baseHeaders, [CSRF_ACTION_NONCE_HEADER]: minted.nonce ?? "" },
+        body,
+      }),
+      ok.res,
+    );
+    expect(ok.status()).toBe(200);
+    expect(dispatched).toHaveLength(1);
+
+    // Replaying the same nonce -> 403 csrf_nonce_invalid.
+    const replay = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({
+        method,
+        url,
+        headers: { ...baseHeaders, [CSRF_ACTION_NONCE_HEADER]: minted.nonce ?? "" },
+        body,
+      }),
+      replay.res,
+    );
+    expect(replay.status()).toBe(403);
+    expect(replay.json().error?.code).toBe("csrf_nonce_invalid");
+  });
+
+  it("does NOT block non-key POST /api/v1/settings (e.g. locale or blank provider keys) without an action nonce", async () => {
+    useServerMode();
+    const bodies = [
+      JSON.stringify({ locale: "id" }),
+      JSON.stringify({ guide: { dismissed: true } }),
+      JSON.stringify({ openaiApiKey: "   ", googleApiKey: "", anthropicApiKey: "  ", volcengineApiKey: "" }),
+    ];
+    for (const body of bodies) {
+      const captured = fakeResponse();
+      await handleNodeRequest(
+        fakeRequest({ method: "POST", url: "/api/v1/settings", headers: baseHeaders, body }),
+        captured.res,
+      );
+      expect(captured.status(), body).toBe(200);
+    }
+    expect(dispatched).toHaveLength(bodies.length);
+  });
+
+  it("emits a fresh X-CSRF-Token bound to a fallback HttpOnly CSRF sid when POST /api/v1/auth/logout clears the session cookie", async () => {
+    useServerMode();
+    // Case A: no pre-existing nultron_csrf_sid -> mints a fresh __Host-nultron_csrf_sid + X-CSRF-Token.
+    const logoutFresh = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({ method: "POST", url: "/api/v1/auth/logout", headers: baseHeaders }),
+      logoutFresh.res,
+    );
+    expect(logoutFresh.status()).toBe(200);
+    const setCookies = logoutFresh.headerValues("set-cookie");
+    expect(setCookies.some((c) => c.startsWith(`${SESSION_COOKIE_SECURE}=;`) && c.includes("Max-Age=0"))).toBe(true);
+    const mintedSidHeader = setCookies.find((c) => c.startsWith(`${CSRF_SID_COOKIE_SECURE}=`));
+    expect(mintedSidHeader).toBeDefined();
+    expect(mintedSidHeader).toContain("HttpOnly");
+    expect(mintedSidHeader).toContain("Secure");
+    const nextToken = logoutFresh.header(CSRF_RESPONSE_HEADER) ?? "";
+    expect(nextToken).toBeTruthy();
+
+    // Immediate re-login using the minted nultron_csrf_sid + replacement X-CSRF-Token succeeds.
+    const relogin = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({
+        method: "POST",
+        url: "/api/v1/auth/login",
+        headers: {
+          host: WEB_HOST,
+          origin: WEB_ORIGIN,
+          cookie: mintedSidHeader?.split(";")[0] ?? "",
+          [CSRF_HEADER]: nextToken,
+          ...TRANSPORT,
+        },
+      }),
+      relogin.res,
+    );
+    expect(relogin.status()).toBe(200);
+
+    // Case B: pre-existing nultron_csrf_sid is reused without minting a duplicate cookie.
+    const existingSid = mintCsrfSessionId();
+    const logoutReuse = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({
+        method: "POST",
+        url: "/api/v1/auth/logout",
+        headers: {
+          ...baseHeaders,
+          cookie: `${SESSION_COOKIE_SECURE}=${WEB_SESSION_ID}; ${CSRF_SID_COOKIE_SECURE}=${existingSid}`,
+        },
+      }),
+      logoutReuse.res,
+    );
+    expect(logoutReuse.status()).toBe(200);
+    expect(logoutReuse.headerValues("set-cookie").some((c) => c.startsWith(`${CSRF_SID_COOKIE_SECURE}=`))).toBe(false);
+    const reusedToken = logoutReuse.header(CSRF_RESPONSE_HEADER) ?? "";
+    expect(reusedToken).toBeTruthy();
+
+    const reloginReuse = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({
+        method: "POST",
+        url: "/api/v1/auth/login",
+        headers: {
+          host: WEB_HOST,
+          origin: WEB_ORIGIN,
+          cookie: `${CSRF_SID_COOKIE_SECURE}=${existingSid}`,
+          [CSRF_HEADER]: reusedToken,
+          ...TRANSPORT,
+        },
+      }),
+      reloginReuse.res,
+    );
+    expect(reloginReuse.status()).toBe(200);
+  });
+});
+
+describe("SEC-06: Cache-Control no-store and Pragma headers", () => {
+  it("stamps Cache-Control: no-store + Pragma: no-cache on JSON, rejections, liveness, and SSE streams", async () => {
+    const asJson = fakeResponse();
+    await writeHostResult(asJson.res, { type: "json", status: 200, body: { ok: true } });
+    expect(asJson.header("cache-control")).toBe(API_NO_STORE);
+    expect(asJson.header("pragma")).toBe("no-cache");
+
+    // Explicit handler header still overrides default on JSON.
+    const overridden = fakeResponse();
+    await writeHostResult(overridden.res, {
+      type: "json",
+      status: 200,
+      body: { ok: true },
+      headers: { "Cache-Control": "private, max-age=60" },
+    });
+    expect(overridden.header("cache-control")).toBe("private, max-age=60");
+
+    // Rejection envelope gets API_NO_STORE + Pragma: no-cache.
+    useServerMode();
+    const rejected = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({ method: "GET", url: "/api/v1/ping", headers: { host: "evil.example" } }),
+      rejected.res,
+    );
+    expect(rejected.status()).toBe(403);
+    expect(rejected.header("cache-control")).toBe(API_NO_STORE);
+    expect(rejected.header("pragma")).toBe("no-cache");
+
+    // Liveness gets no-store + Pragma: no-cache.
+    const live = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({ method: "GET", url: "/healthz", headers: { host: WEB_HOST } }),
+      live.res,
+    );
+    expect(live.header("cache-control")).toBe("no-store");
+    expect(live.header("pragma")).toBe("no-cache");
+
+    // SSE stream gets no-store, no-cache, no-transform + Pragma: no-cache.
+    const asStream = fakeResponse();
+    await writeHostResult(asStream.res, {
+      type: "stream",
+      status: 200,
+      events: (async function* () {
+        yield "data: ok\n\n";
+      })(),
+    });
+    expect(asStream.header("cache-control")).toBe("no-store, no-cache, no-transform");
+    expect(asStream.header("pragma")).toBe("no-cache");
+  });
+});
+
+describe("SEC-08: /api path matching preserves public API and never leaks /api to SPA", () => {
+  it.each(["/api", "/api/", "/API/v1/ping", "/api/v1/ping", "/v1/chat/completions", "/api/public/v1/models"])(
+    "handles %s inside handleNodeRequest",
+    async (url) => {
+      useLocalMode();
+      const captured = fakeResponse();
+      const handled = await handleNodeRequest(
+        fakeRequest({ method: "GET", url, headers: { host: LOOPBACK_HOST } }),
+        captured.res,
+      );
+      expect(handled, url).toBe(true);
+    },
+  );
+
+  it("still leaves non-API paths like /apikey or /not-api for the web server", async () => {
+    useLocalMode();
+    for (const url of ["/apikey", "/not-api", "/chat"]) {
+      const captured = fakeResponse();
+      const handled = await handleNodeRequest(
+        fakeRequest({ method: "GET", url, headers: { host: LOOPBACK_HOST } }),
+        captured.res,
+      );
+      expect(handled, url).toBe(false);
+    }
+  });
+});
+
+describe("D3: SSE keepalive pings and zero socket timeout", () => {
+  it("disables request/response timeouts, emits : ping comments while open, and clears timer on finish", async () => {
+    const chunks: string[] = [];
+    const reqTimeouts: number[] = [];
+    const resTimeouts: number[] = [];
+    const req = {
+      setTimeout(ms: number) {
+        reqTimeouts.push(ms);
+      },
+    } as unknown as IncomingMessage;
+    const sink = {
+      statusCode: 200,
+      writableEnded: false,
+      destroyed: false,
+      setTimeout(ms: number) {
+        resTimeouts.push(ms);
+      },
+      setHeader() {},
+      flushHeaders() {},
+      once() {},
+      off() {},
+      write(chunk: unknown) {
+        chunks.push(String(chunk));
+        return true;
+      },
+      end() {
+        sink.writableEnded = true;
+      },
+    };
+    const res = sink as unknown as ServerResponse;
+
+    await writeHostResult(
+      res,
+      {
+        type: "stream",
+        status: 200,
+        events: (async function* () {
+          yield "data: start\n\n";
+          await new Promise((resolve) => setTimeout(resolve, 65));
+          yield "data: done\n\n";
+        })(),
+      },
+      [],
+      { req, keepaliveIntervalMs: 20 },
+    );
+
+    expect(reqTimeouts).toEqual([0]);
+    expect(resTimeouts).toEqual([0]);
+    expect(chunks[0]).toBe("data: start\n\n");
+    expect(chunks.filter((chunk) => chunk === ": ping\n\n").length).toBeGreaterThanOrEqual(2);
+    expect(chunks.at(-1)).toBe("data: done\n\n");
+
+    // Verify timer stopped after end (no further pings after another 50ms).
+    const countAtEnd = chunks.length;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(chunks.length).toBe(countAtEnd);
+  });
+
+  it("stops writing and skips res.end when the client socket closes mid-stream", async () => {
+    const chunks: string[] = [];
+    let endCalls = 0;
+    const sink = {
+      statusCode: 200,
+      writableEnded: false,
+      destroyed: false,
+      setTimeout() {},
+      setHeader() {},
+      flushHeaders() {},
+      once() {},
+      off() {},
+      write(chunk: unknown) {
+        chunks.push(String(chunk));
+        if (chunks.length === 1) {
+          sink.destroyed = true;
+        }
+        return true;
+      },
+      end() {
+        endCalls += 1;
+        sink.writableEnded = true;
+      },
+    };
+    const res = sink as unknown as ServerResponse;
+
+    await writeHostResult(
+      res,
+      {
+        type: "stream",
+        status: 200,
+        events: (async function* () {
+          yield "data: first\n\n";
+          yield "data: should-not-write\n\n";
+        })(),
+      },
+      [],
+      { keepaliveIntervalMs: 15 },
+    );
+
+    expect(chunks).toEqual(["data: first\n\n"]);
+    expect(endCalls).toBe(0);
+  });
+});
+
+describe("§4 regression controls: spoofed X-Forwarded-Host, Origin null, suffix-spoof, and prod preview 500 masking", () => {
+  const token = mintCsrfTokenFor(WEB_SESSION_ID);
+  const validHeaders = {
+    host: WEB_HOST,
+    origin: WEB_ORIGIN,
+    cookie: `${SESSION_COOKIE_SECURE}=${WEB_SESSION_ID}`,
+    [CSRF_HEADER]: token,
+    ...TRANSPORT,
+  };
+
+  it("ignores spoofed X-Forwarded-Host and rejects foreign Host even when X-Forwarded-Host names trusted host", async () => {
+    useServerMode();
+    const captured = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({
+        method: "POST",
+        url: GATEWAY_CHECK_PATH,
+        headers: { ...validHeaders, host: "evil.example", "x-forwarded-host": WEB_HOST },
+      }),
+      captured.res,
+    );
+    expect(captured.status()).toBe(403);
+    expect(captured.json().error?.code).toBe("origin_forbidden");
+    expect(dispatched).toHaveLength(0);
+  });
+
+  it("rejects Origin: null in server mode with 403 origin_forbidden", async () => {
+    useServerMode();
+    const captured = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({
+        method: "POST",
+        url: GATEWAY_CHECK_PATH,
+        headers: { ...validHeaders, origin: "null" },
+      }),
+      captured.res,
+    );
+    expect(captured.status()).toBe(403);
+    expect(captured.json().error?.code).toBe("origin_forbidden");
+    expect(dispatched).toHaveLength(0);
+  });
+
+  it("rejects suffix-spoofed and prefix-spoofed origins with 403 origin_forbidden", async () => {
+    useServerMode();
+    for (const spoof of [
+      "https://app.nultron.com.evil.test",
+      "https://evil-app.nultron.com",
+      "https://app.nultron.com@evil.test",
+    ]) {
+      const captured = fakeResponse();
+      await handleNodeRequest(
+        fakeRequest({
+          method: "POST",
+          url: GATEWAY_CHECK_PATH,
+          headers: { ...validHeaders, origin: spoof },
+        }),
+        captured.res,
+      );
+      expect(captured.status(), spoof).toBe(403);
+      expect(captured.json().error?.code, spoof).toBe("origin_forbidden");
+    }
+    expect(dispatched).toHaveLength(0);
+  });
+
+  it("masks both leaky 500 responses and unhandled thrown errors on production preview desks (!serverMode, NODE_ENV=production)", async () => {
+    useLocalMode();
+    process.env.NODE_ENV = "production";
+
+    const leaky = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({ method: "GET", url: LEAKY_500_PATH, headers: { host: LOOPBACK_HOST } }),
+      leaky.res,
+    );
+    expect(leaky.status()).toBe(500);
+    expect(leaky.json().error).toEqual({ code: "internal_error", message: INTERNAL_ERROR_MESSAGE });
+    expect(JSON.stringify(leaky.json())).not.toContain("SQLITE");
+    expect(JSON.stringify(leaky.json())).not.toContain("/data/");
+
+    const thrown = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({ method: "GET", url: THROWING_PATH, headers: { host: LOOPBACK_HOST } }),
+      thrown.res,
+    );
+    expect(thrown.status()).toBe(500);
+    expect(thrown.json().error).toEqual({ code: "internal_error", message: INTERNAL_ERROR_MESSAGE });
+    expect(JSON.stringify(thrown.json())).not.toContain("ENOENT");
+    expect(JSON.stringify(thrown.json())).not.toContain("/data/");
   });
 });

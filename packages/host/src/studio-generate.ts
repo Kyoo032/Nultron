@@ -51,7 +51,7 @@ import {
   type SpeechUnavailableReason,
   type TenantContext,
 } from "@agentforge/core";
-import { ImageModelRejectedError, runImageSkills } from "@agentforge/core/images";
+import { ImageModelRejectedError, ImageSupplyPoolError, runImageSkills } from "@agentforge/core/images";
 import { mediaReferenceId } from "@agentforge/core/tools/media-reference";
 import { loadSettings } from "./settings-store";
 import { loadModelCache, type ModelCacheScope } from "./model-cache";
@@ -110,6 +110,8 @@ export const imageGenerateBodySchema = z.object({
   /** The loose three-way shape. An exact `size` or `aspectRatio` wins over it. */
   aspect: z.enum(["square", "landscape", "portrait"]).optional(),
   model: z.string().trim().min(1).optional(),
+  modelPinned: z.boolean().optional(),
+  confirmCost: z.boolean().optional(),
   imageUrl: studioImageSourceSchema.optional(),
   /** An exact size such as `1536x1024`. */
   size: z.string().trim().regex(SIZE_RE).optional(),
@@ -431,7 +433,12 @@ export async function generateStudioImage(
   const settings = loadSettings(tenant);
   const locale = localeForRun();
   const scope = buildToolSecretScope(settings);
-  const model = body.model || settings.imageGenModel || defaultStudioImageModel(undefined, tenant);
+  const offeredModels = listStudioImageModels(undefined, tenant).map((item) => item.id);
+  const defaultModel = settings.imageGenModel || defaultStudioImageModel(undefined, tenant);
+  const model = body.model || defaultModel;
+  const modelExplicit =
+    body.modelPinned === true ||
+    (Boolean(body.model) && body.model !== defaultModel && body.modelPinned !== false);
   const sourceImage = await studioSourceImage(tenant, body.imageUrl);
   // Edit keeps the live tool. The Images page, including a stub desk, uses the harness.
   const standIn = process.env.AGENTFORGE_RUNTIME === "stub" && options.workType !== "Edit";
@@ -444,9 +451,11 @@ export async function generateStudioImage(
       prompt: maskPii(body.prompt),
       aspect: body.aspect,
       model,
+      modelExplicit,
+      fallbackModels: offeredModels,
       execute: async (attempt) => {
         if (standIn) {
-          return { url: STUB_IMAGE_DATA_URL, extra: model };
+          return { url: STUB_IMAGE_DATA_URL, extra: attempt.model };
         }
         const output = await runWithToolSecrets(scope, () =>
           imageGenerateTool.execute(
@@ -467,15 +476,25 @@ export async function generateStudioImage(
         );
         const url = toolSuccessUrl(output, "image");
         if (!url) {
-          return { url: null, error: toolFailureMessage(output, imageGenerateFailedMessage(locale)) };
+          const failureRecord = output && typeof output === "object" ? (output as Record<string, unknown>) : null;
+          return {
+            url: null,
+            error: toolFailureMessage(output, imageGenerateFailedMessage(locale)),
+            ...(typeof failureRecord?.status === "number" ? { status: failureRecord.status } : {}),
+            ...(typeof failureRecord?.code === "string" ? { code: failureRecord.code } : {}),
+            ...(typeof failureRecord?.refusalClass === "string" ? { refusalClass: failureRecord.refusalClass } : {}),
+          };
         }
         report = toolImageReport(output, url);
-        return { url, extra: toolModel(output, model) };
+        return { url, extra: toolModel(output, attempt.model) };
       },
     });
   } catch (error) {
     if (error instanceof ImageModelRejectedError) {
       throw new ApiError("invalid_request", imageModelRejectedMessage(locale), 400);
+    }
+    if (error instanceof ImageSupplyPoolError) {
+      throw new ApiError("supply_pool_unavailable", error.message, 503, error.suggestModel);
     }
     if (error instanceof ApiError) {
       throw error;
@@ -487,7 +506,7 @@ export async function generateStudioImage(
     );
   }
   const url = ran.url;
-  const usedModel = ran.extra ?? model;
+  const usedModel = ran.extra ?? ran.model ?? model;
   // Metered here, not after the file is stored: the gateway has already charged for this image, so
   // a failure to save it must not be a call that vanishes from the ledger (Phase 5 lane A). The
   // model recorded is the one that answered, which is not always the one that was asked for.

@@ -30,7 +30,7 @@ import {
   shapeOfValue,
   type ImagePick,
 } from "@/lib/media-options";
-import { keepModelChoice } from "@/lib/model-choice";
+import { keepModelChoice, modelPickBody, studioModelPick } from "@/lib/model-choice";
 import { useProductBrand } from "@/lib/product-brand";
 import { studioPickerEmpty } from "@/lib/studio-picker-empty";
 import { localizedLibrary } from "@/lib/ui-copy";
@@ -67,12 +67,31 @@ type GalleryResponse = {
   defaultModel: string;
 };
 
+type CostConfirmPrompt = {
+  message: string;
+  estimatedUsd?: number;
+  thresholdUsd?: number;
+  model?: string;
+  cheaperAlternative?: string | null;
+};
+
+type ImagesErrorPayload = {
+  message?: string;
+  code?: string;
+  suggestModel?: string;
+  estimatedUsd?: number;
+  thresholdUsd?: number;
+  model?: string;
+  cheaperAlternative?: string | null;
+};
+
 export function ImagesStudio() {
   const { gatewayName } = useProductBrand();
   const [items, setItems] = useState<GalleryItem[]>([]);
   const [models, setModels] = useState<StudioModel[]>([]);
   const [listed, setListed] = useState(false);
   const [model, setModel] = useState("");
+  const [modelPinned, setModelPinned] = useState(false);
   const [pick, setPick] = useState<ImagePick>({
     shape: "",
     shapeTouched: false,
@@ -91,13 +110,33 @@ export function ImagesStudio() {
   const [generating, setGenerating] = useState(false);
   const [landed, setLanded] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [suggestModel, setSuggestModel] = useState<string | null>(null);
+  const [costConfirm, setCostConfirm] = useState<CostConfirmPrompt | null>(null);
 
   const locale = useLocale();
   const starters = useMemo(() => localizedLibrary("images", locale), [locale]);
 
+  const refreshModels = useCallback(async () => {
+    try {
+      const response = await apiFetch("/api/v1/images");
+      if (!response.ok) {
+        return;
+      }
+      const data = (await response.json().catch(() => ({}))) as GalleryResponse;
+      setItems(data.items ?? []);
+      setModels(data.models ?? []);
+      setListed(true);
+      setModel((current) => keepModelChoice(current, data.models ?? [], data.defaultModel));
+    } catch {
+      // Quietly keep the existing error state when a background refresh fails.
+    }
+  }, []);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setSuggestModel(null);
+    setCostConfirm(null);
     try {
       const response = await apiFetch("/api/v1/images");
       const data = (await response.json().catch(() => ({}))) as GalleryResponse & {
@@ -154,13 +193,18 @@ export function ImagesStudio() {
     ? t("images.noModels.body", { gateway: gatewayName, settings: t("rail.settings") })
     : undefined;
 
-  async function onSubmit(event: FormEvent) {
-    event.preventDefault();
+  async function submitImage(options?: { modelOverride?: string; confirmCost?: boolean }) {
     if (!prompt.trim() || generating || needsKey || noModels) {
       return;
     }
+    const targetModel = options?.modelOverride ?? model;
+    const targetSpec = options?.modelOverride ? imageSpecOf(targetModel, models) : spec;
+    const targetPick = options?.modelOverride ? fitImagePick(targetSpec, pick, promptShape).pick : pick;
+    const pinned = options?.modelOverride ? true : modelPinned;
     setGenerating(true);
     setError(null);
+    setSuggestModel(null);
+    setCostConfirm(null);
     setMade(null);
     try {
       const response = await apiFetch("/api/v1/images", {
@@ -168,17 +212,40 @@ export function ImagesStudio() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           prompt: prompt.trim(),
-          model: model || undefined,
-          ...imageRequestFields(spec, pick, promptShape),
+          ...modelPickBody(studioModelPick(targetModel, pinned)),
+          ...imageRequestFields(targetSpec, targetPick, promptShape),
+          ...(options?.confirmCost ? { confirmCost: true } : {}),
         }),
       });
       const data = (await response.json().catch(() => ({}))) as GalleryItem & {
         sent?: ImageSent;
         adjusted?: MediaAdjustment[];
-        error?: { message?: string };
+        error?: ImagesErrorPayload;
       };
       if (!response.ok) {
+        if (response.status === 409 && data.error?.code === "cost_confirmation_required") {
+          const estimatedUsd = typeof data.error.estimatedUsd === "number" ? data.error.estimatedUsd : undefined;
+          const costLabel = estimatedUsd !== undefined ? `$${estimatedUsd.toFixed(2)}` : "";
+          setCostConfirm({
+            message:
+              data.error.message ??
+              (costLabel ? t("images.costConfirm.body", { cost: costLabel }) : t("images.costConfirm.title")),
+            estimatedUsd,
+            thresholdUsd: typeof data.error.thresholdUsd === "number" ? data.error.thresholdUsd : undefined,
+            model: typeof data.error.model === "string" ? data.error.model : targetModel,
+            cheaperAlternative: data.error.cheaperAlternative ?? null,
+          });
+          return;
+        }
+        const suggestion =
+          typeof data.error?.suggestModel === "string" && data.error.suggestModel.trim()
+            ? data.error.suggestModel.trim()
+            : null;
+        setSuggestModel(suggestion);
         setError(messageUnlessBlocked(data, () => data.error?.message ?? t("images.generateError")));
+        if (suggestion || data.error?.code === "supply_pool_unavailable" || response.status === 503) {
+          void refreshModels();
+        }
         return;
       }
       setLanded((count) => count + 1);
@@ -186,7 +253,7 @@ export function ImagesStudio() {
       setSelectedExampleId(null);
       setMade(
         data.sent
-          ? [imageSentNote(data.sent), adjustedNote("images", data.model ?? model, data.adjusted ?? [])]
+          ? [imageSentNote(data.sent), adjustedNote("images", data.model ?? targetModel, data.adjusted ?? [])]
               .filter(Boolean)
               .join(" ")
           : null,
@@ -197,6 +264,11 @@ export function ImagesStudio() {
     } finally {
       setGenerating(false);
     }
+  }
+
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    await submitImage();
   }
 
   const showStarters = !prompt.trim() || items.length === 0;
@@ -218,13 +290,63 @@ export function ImagesStudio() {
         </div>
       </header>
 
+      {costConfirm ? (
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-sm text-[var(--text)]"
+          role="alert"
+          data-testid="images-studio-cost-confirm"
+        >
+          <div className="min-w-0 flex-1">
+            <p className="font-medium text-[var(--text)]">{t("images.costConfirm.title")}</p>
+            <p className="mt-0.5 text-xs text-[var(--text-2)]">{costConfirm.message}</p>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="btn btn-primary h-8 rounded-pill px-3 text-xs"
+              disabled={generating}
+              onClick={() => void submitImage({ modelOverride: costConfirm.model || undefined, confirmCost: true })}
+              data-testid="images-studio-cost-confirm-submit"
+            >
+              {t("images.costConfirm.confirm")}
+            </button>
+            <button
+              type="button"
+              className="studio-pill-toggle"
+              disabled={generating}
+              onClick={() => setCostConfirm(null)}
+              data-testid="images-studio-cost-confirm-cancel"
+            >
+              {t("images.costConfirm.cancel")}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       {error && !isGatewayBlockedText(error) ? (
         <div
-          className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-sm text-[var(--danger)]"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-sm text-[var(--danger)]"
           role="alert"
           data-testid="images-studio-error"
         >
-          {error}
+          <div className="min-w-0 flex-1">{error}</div>
+          {!needsKey && suggestModel && prompt.trim() ? (
+            <button
+              type="button"
+              className="studio-pill-toggle shrink-0"
+              disabled={generating}
+              onClick={() => {
+                const next = suggestModel;
+                setModel(next);
+                setModelPinned(true);
+                setSuggestModel(null);
+                void submitImage({ modelOverride: next });
+              }}
+              data-testid="images-studio-switch-retry"
+            >
+              {t("images.switchAndRetry", { model: suggestModel })}
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -272,7 +394,12 @@ export function ImagesStudio() {
             <ModelSelect
               models={modelOptions}
               value={model}
-              onChange={setModel}
+              onChange={(next) => {
+                setModel(next);
+                setModelPinned(true);
+                setSuggestModel(null);
+                setCostConfirm(null);
+              }}
               disabled={generating || models.length === 0}
               testId="images-studio-model"
               variant="pill"

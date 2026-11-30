@@ -1,27 +1,59 @@
 import {
   ApiError,
+  assignedGatewayEndpoint,
+  assignedGatewayKey,
   canAdminister,
   type GatewayGatePayload,
+  gatewayUrlOverride,
+  getTool,
   guidePayload,
   hasLiveProvider,
+  hasValidPreviousOpenaiKey,
   HOME_WORKSPACE_NAME,
   isAppLocale,
   isServerMode,
-  listToolCapabilities,
-  listToolRoutes,
   maskSecrets,
+  pinnedGatewayBaseUrl,
   redactSecrets,
+  reportAuditEvent,
+  RESET_CONFIRM_WORD,
   resolvedGatewayName,
-  type TenantContext,
   resolvedProductName,
   resolveRuntimeMode,
-  RESET_CONFIRM_WORD,
   type SecretPatch,
-  reportAuditEvent,
+  TENANT_ERASE_CONFIRM_WORD,
+  type TenantContext,
 } from "@agentforge/core";
-import type { HostRequest, HostResult } from "../types";
+import { db, hasPendingDataReset, listLocalWorkspaces, pendingResetPath, requestDataReset } from "@agentforge/db";
+import { createHmac } from "node:crypto";
+import { rmSync } from "node:fs";
+import { clearThisKeyCache, loadAccountUsage } from "../account-usage";
+import { auditRefKey } from "../audit/ref-key";
+import { notifyWorkspaceOwner } from "../channels/email/notices";
+import { killTrackedChildren } from "../child-processes";
+import { RUN_CODE_TOOL_KEY } from "../code-runner/enabled";
 import { jsonError, jsonOk } from "../errors";
-import { getTenant } from "../tenant";
+import {
+  checkGatewayLive,
+  clearGateState,
+  GATEWAY_VERDICT_UNWRITABLE_MESSAGE,
+  type GatewayCheckResult,
+  gatewayEndpointFor,
+  maybeRefreshGateway,
+  refreshGatewayBounded,
+  reportGatewayGate,
+  runGatewayCheck,
+} from "../gateway-gate";
+import { resetModelReliabilityState } from "../job-model-fallback";
+import { keyLaterPayload } from "../key-later";
+import { revokeKnowledgeGatewayModel } from "../knowledge/backend-api";
+import { resetEmbedCircuit } from "../knowledge-embed";
+import { applySavedLocaleAsBoot, localePayload } from "../locale-boot";
+import { modelAvailabilityBody } from "../model-availability-payload";
+import { probeSummary } from "../model-cache";
+import { ensureToolsRegistered } from "../register-tools";
+import { isApiKeyActor } from "../role-policy";
+import { modeDefaultsFor, refreshModelCache } from "../selectable-models";
 import {
   clearGatewayKeyEverywhere,
   loadSettings,
@@ -30,36 +62,19 @@ import {
   loadUserLocaleChoice,
   localDataDir,
   saveKeysToDesks,
-  saveUserLocale,
   saveSettings,
+  saveUserLocale,
+  tenantFingerprintKey,
+  wireKeyFingerprint,
 } from "../settings-store";
-import {
-  clearGateState,
-  GATEWAY_VERDICT_UNWRITABLE_MESSAGE,
-  maybeRefreshGateway,
-  reportGatewayGate,
-  runGatewayCheck,
-} from "../gateway-gate";
-import { killTrackedChildren } from "../child-processes";
-import { keyLaterPayload } from "../key-later";
-import { voiceSettingsFor } from "../voice/flag";
-import { applySavedLocaleAsBoot, localePayload } from "../locale-boot";
-import { refreshModelCache, modeDefaultsFor } from "../selectable-models";
-import { modelAvailabilityBody } from "../model-availability-payload";
-import { clearThisKeyCache, loadAccountUsage } from "../account-usage";
-import { probeSummary } from "../model-cache";
-import { db, hasPendingDataReset, listLocalWorkspaces, pendingResetPath, requestDataReset } from "@agentforge/db";
-import { createHmac } from "node:crypto";
-import { auditRefKey } from "../audit/ref-key";
-import { rmSync } from "node:fs";
-import { resetEmbedCircuit } from "../knowledge-embed";
-import { resetModelReliabilityState } from "../job-model-fallback";
-import { revokeKnowledgeGatewayModel } from "../knowledge/backend-api";
+import { getTenant } from "../tenant";
 // Phase 8: the hosted "Start over". Everything policy-shaped is checked in there, not here.
 import { resetTenant } from "../tenant-reset";
+import type { HostRequest, HostResult } from "../types";
+import { voiceSettingsFor } from "../voice/flag";
 
 function readStringMap(value: unknown): Record<string, string> | undefined {
-  if (!value || typeof value !== "object") {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
     return undefined;
   }
   const next: Record<string, string> = {};
@@ -75,26 +90,38 @@ function readOptionalString(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-function readStringArray(value: unknown): string[] | undefined {
-  if (!Array.isArray(value)) {
-    return undefined;
-  }
-  return value.filter((item): item is string => typeof item === "string");
+function auditDigest(value: unknown): string {
+  // Keyed, not bare sha256: a digest over a small value space (locale has two valid values)
+  // is a lookup table for any reader of the log. `auditRefKey` is never a weak vault secret
+  // itself, so the digest is not an offline oracle for one either.
+  return createHmac("sha256", auditRefKey())
+    .update(JSON.stringify(value ?? null))
+    .digest("hex");
 }
 
-function readOptionalBoolean(value: unknown): boolean | undefined {
-  return typeof value === "boolean" ? value : undefined;
-}
-
-function readOptionalNumber(value: unknown): number | undefined {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return value;
+function emitSettingsFieldAudits(
+  tenant: TenantContext,
+  fields: readonly string[],
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+  locale?: { before: unknown; after: unknown },
+): void {
+  for (const field of fields) {
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "settings.change",
+      actorKind: "user",
+      actorId: tenant.userId ?? null,
+      targetKind: "settings",
+      targetId: field,
+      outcome: "ok",
+      refHash:
+        field === "locale" && locale
+          ? `${auditDigest(locale.before)}/${auditDigest(locale.after)}`
+          : `${auditDigest(before[field])}/${auditDigest(after[field])}`,
+    });
   }
-  if (typeof value === "string" && value.trim()) {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : undefined;
-  }
-  return undefined;
 }
 
 async function settingsPayload(
@@ -102,11 +129,37 @@ async function settingsPayload(
   tenant: Awaited<ReturnType<typeof getTenant>>,
   serverMode: boolean = isServerMode(),
   acceptLanguage?: string,
+  overrideGateway?: GatewayGatePayload,
 ) {
   const rows = await listLocalWorkspaces(db, tenant.organizationId);
   const current = rows.find((row) => row.id === tenant.workspaceId);
+  const mayViewKeyMeta = !serverMode || canAdminister(tenant.role);
+  const masked = maskSecrets(settings, process.env, {
+    fingerprintKey: tenantFingerprintKey(tenant.organizationId),
+  });
+  // SEC-07 & SEC-13: omit unused provider fingerprints; omit toolKeys/toolBackends in server mode;
+  // role-gate gateway key fingerprints to administrators in server mode.
+  const {
+    googleKeyFingerprint: _gFp,
+    anthropicKeyFingerprint: _aFp,
+    volcengineKeyFingerprint: _vFp,
+    telegramBotFingerprint: _tFp,
+    hasToolKeys,
+    toolBackends,
+    openaiKeyFingerprint,
+    previousOpenaiKeyFingerprint,
+    ...publicSecrets
+  } = masked;
+
+  const rawProbe = probeSummary(undefined, tenant);
+  const rawAvailability = modelAvailabilityBody(tenant);
+  const modelAvailability = mayViewKeyMeta ? rawAvailability : { ...rawAvailability, unavailable: [] };
+
   return {
-    ...maskSecrets(settings),
+    ...publicSecrets,
+    openaiKeyFingerprint: mayViewKeyMeta ? openaiKeyFingerprint : null,
+    previousOpenaiKeyFingerprint: mayViewKeyMeta ? previousOpenaiKeyFingerprint : null,
+    ...(serverMode ? {} : { hasToolKeys, toolBackends }),
     // Hosted only: a person who never chose a language is shown the one their browser asks for, so the
     // app and a model run agree (`./locale-boot.ts`). On a desk the header is never read.
     ...localePayload(tenant, { serverMode, ...(acceptLanguage === undefined ? {} : { acceptLanguage }) }),
@@ -117,7 +170,6 @@ async function settingsPayload(
     // screen; the gate below is the host's decision and never reads it. Absent off server mode, so
     // the Personal app's answer is the one it always was.
     ...(serverMode ? { keyLater: keyLaterPayload(loadUserKeyLater(tenant)) } : {}),
-    workspaceId: tenant.workspaceId,
     workspaceName: current?.name ?? HOME_WORKSPACE_NAME,
     productName: resolvedProductName(),
     gatewayName: resolvedGatewayName(),
@@ -126,28 +178,15 @@ async function settingsPayload(
       envRuntime: process.env.AGENTFORGE_RUNTIME,
     }),
     // The host decides; the renderer only displays `allowed`. See gateway-gate.ts.
-    gateway: reportGatewayGate(settings, { tenant }),
+    gateway: overrideGateway ?? reportGatewayGate(settings, { tenant }),
     // True while a queued wipe is waiting for the next boot, so Settings can offer to call it off.
     resetPending: hasPendingDataReset(localDataDir()),
-    probe: probeSummary(undefined, tenant),
+    // SEC-07: narrow probe payload to detectedDialect only.
+    probe: rawProbe.detectedDialect ? { detectedDialect: rawProbe.detectedDialect } : {},
     // The models this key cannot use and why, and what each kind has left to offer (Settings card).
-    modelAvailability: modelAvailabilityBody(tenant),
-    // Only the per-mode default ids. The model lists live on `GET /api/v1/models`, once: this answer
-    // used to carry them too, nine identical copies of the chat catalogue, which was 261 KB of a
-    // 274 KB read that the shell repeats on every cold load. No reader of this route used them.
+    modelAvailability,
+    // Only the per-mode default ids. The model lists live on `GET /api/v1/models`, once.
     defaults: modeDefaultsFor(tenant),
-    toolCatalog: listToolCapabilities().map((capability) => ({
-      id: capability.id,
-      label: capability.label,
-      description: capability.description,
-      backends: capability.backends.map((backend) => ({
-        id: backend.id,
-        label: backend.label,
-        envVars: backend.envVars,
-        urlVars: backend.urlVars ?? [],
-      })),
-    })),
-    toolRoutes: listToolRoutes(settings),
     usage: await loadAccountUsage(settings, tenant),
     // The mic shows only when `enabled`; H1 checks it again, so this is a hint and not the gate.
     voice: voiceSettingsFor(tenant, process.env, serverMode),
@@ -158,81 +197,67 @@ export async function handleGetSettings(request: HostRequest, deps: ServerModeDe
   try {
     const tenant = await getTenant(request);
     const settings = loadSettings(tenant);
-    // A desk that upgraded into the gate has a key but no verdict, and a verdict goes stale after a
-    // day. Both are opened on trust, so this is where the gateway actually gets asked. Fire-and-
-    // forget and throttled: the response never waits for it.
-    maybeRefreshGateway(settings, { tenant });
+    const serverMode = deps.isServerMode ? deps.isServerMode() : isServerMode();
+    const cachedGate = reportGatewayGate(settings, { tenant });
+    let refreshedGate: GatewayGatePayload | undefined;
+    // D2: when the cached verdict is closed and `unreachable`, await a coalesced bounded refresh
+    // (<= 3.5s) before replying so Settings/Onboarding never flash a stale unreachable error when
+    // the gateway is healthy.
+    if (!cachedGate.allowed && cachedGate.status === "unreachable" && process.env.AGENTFORGE_RUNTIME !== "stub") {
+      refreshedGate = await refreshGatewayBounded(settings, { tenant });
+    } else {
+      // A desk that upgraded into the gate has a key but no verdict, and a verdict goes stale after a
+      // day. Both are opened on trust, so this is where the gateway actually gets asked. Fire-and-
+      // forget and throttled: the response never waits for it.
+      maybeRefreshGateway(settings, { tenant });
+    }
     return jsonOk(
-      await settingsPayload(
-        settings,
-        tenant,
-        deps.isServerMode ? deps.isServerMode() : isServerMode(),
-        request.headers["accept-language"],
-      ),
+      await settingsPayload(settings, tenant, serverMode, request.headers["accept-language"], refreshedGate),
     );
   } catch (error) {
     return jsonError(error);
   }
 }
 
-/**
- * Fields of `POST /api/v1/settings` that belong to the OPERATOR, not to the caller
- * (docs/internal/security-owasp-2026-09.md, finding A01-3).
- *
- * `toolKeys` / `toolBackends` are the credentials and endpoints every tenant's tools run through.
- * The handler had no notion of
- * privilege, so one signed-in tenant could rewrite any of them for everybody. In server mode a
- * request that carries one is refused.
- *
- * THE PROVIDER KEYS ARE DELIBERATELY NOT IN THIS LIST. Onboarding and Settings are the only ways to
- * supply the gateway key and both post it here, so refusing key writes leaves a Phase 0 deploy on an
- * onboarding screen whose only button answers 403 — which is what the first version of the A01-3 fix
- * did, and why it was reverted.
- *
- * **Phase 4 is what makes that safe rather than merely necessary.** A01-3 left a residual: "on a
- * hosted box any tenant can still set the shared gateway key". There is no shared key to set any
- * more. Lane D put each tenant's `settings.enc` in its own place, Phase 4 put it in its own
- * `tenant_state` row, and `resolveProviderKeys` no longer falls back to the operator's
- * `OPENAI_API_KEY` in server mode. So a key write reaches the caller's tenant and nothing else, and
- * the operator's own key is not writable OR readable from a tenant session. The residual is closed;
- * see `docs/internal/web-phase4-tenant-secrets.md` §3.
- *
- * What still needs `keyFieldValue` below is narrower and has nothing to do with sharing: a key sent
- * as the EMPTY string is not a change anyone asked for — it is the renderer echoing an input nobody
- * typed in (`apps/web/components/settings-page.tsx` posts `openaiApiKey` from state on every save) —
- * and `mergeSecrets` DELETES the stored key on an empty string. Dropping the blank (on the desk too,
- * since 2026-10-06) is what stops a Settings save from wiping the key. Meaning "forget my key"
- * is `POST /api/v1/settings/reset` with `scope: "key"`, which Phase 4 opens on the server.
- *
- * Writing a key in server mode is itself gated by role (M4): see `requestsKeyWrite` and
- * `SETTINGS_KEY_FORBIDDEN_CODE` below. It is not an operator-only field, because the company's own
- * owner and admins must be able to supply it.
- */
 const OPERATOR_ONLY_CODE = "settings_operator_only";
 const OPERATOR_ONLY_MESSAGE =
-  "Those settings are managed by the operator on the hosted service: the tool credentials and " +
-  "backends, and the prompt-injection guard. They are shared by every tenant on this server, so " +
-  "they cannot be changed from here.";
+  "Those settings are managed by the operator and cannot be changed via HTTP: the prompt-injection " +
+  "guard bypass and hosted tool credentials/backends.";
 
-/** True when the body asks to change a field the operator owns. Keys are not among them — see above. */
+export const POLICY_ONLY_CODE = "settings_policy_only";
+const POLICY_ONLY_MESSAGE =
+  "Security and spend policy fields (disabledTools, editTurnCapUsd, modelAllowlist, toolKeys, toolBackends) " +
+  "must be updated via PUT /api/v1/settings/policy.";
+
+export const REAUTH_REQUIRED_CODE = "reauth_required";
+export const CONFIRMATION_REQUIRED_CODE = "confirmation_required";
+export const SERVER_REAUTH_WINDOW_MS = 15 * 60_000;
+export const PREVIEW_REAUTH_WINDOW_MS = 5 * 60_000;
+
+const POLICY_ONLY_FIELDS = ["disabledTools", "editTurnCapUsd", "modelAllowlist", "toolKeys", "toolBackends"] as const;
+const MAX_POLICY_LIST_LENGTH = 200;
+const MAX_MODEL_ID_LENGTH = 128;
+
+/** True when the body asks to change a field the operator owns. Keys are not among them. */
 export function requestsOperatorOnlySettings(body: Record<string, unknown>): boolean {
+  if (body.injectionGuardBypass !== undefined) {
+    return true;
+  }
   for (const field of ["toolKeys", "toolBackends"] as const) {
-    const value = body[field];
-    if (value !== null && typeof value === "object" && Object.keys(value as object).length > 0) {
+    if (body[field] !== undefined) {
       return true;
     }
   }
-  return body.injectionGuardBypass === true;
+  return false;
+}
+
+function requestsPolicyOnlySettings(body: Record<string, unknown>): boolean {
+  return POLICY_ONLY_FIELDS.some((field) => body[field] !== undefined);
 }
 
 /**
  * A provider key on its way into the patch.
- *
- * A blank (empty or whitespace) is dropped instead of forwarded, on the desk and on the server alike:
- * it is the key field nobody typed in, and `mergeSecrets` would read it as "forget my key". Until
- * 2026-10-06 only server mode dropped it, so on a desk saving Settings with the field empty (changing
- * only the Edit turn cap, say) signed the desk out of the gateway. Forgetting a key is
- * `POST /api/v1/settings/reset` with `scope: "key"`, and nothing else. A real value passes through.
+ * A blank (empty or whitespace) is dropped instead of forwarded, on the desk and on the server alike.
  */
 export function keyFieldValue(raw: unknown): string | undefined {
   if (typeof raw !== "string" || raw.trim().length === 0) {
@@ -241,22 +266,6 @@ export function keyFieldValue(raw: unknown): string | undefined {
   return raw;
 }
 
-/**
- * M4 (2026-10-01 abuse walk): on the hosted service the gateway key belongs to the COMPANY, not to
- * whoever is looking at Settings. Every person who signs in to it spends through that one key, so
- * writing it — saving, replacing or clearing — needs `canAdminister` (an owner or an admin). A member
- * could do both before this (`POST /api/v1/settings { openaiApiKey }` and `POST /api/v1/settings/reset
- * { scope: "key" }` each answered 200), which meant any colleague could swap the company onto their own
- * key or sign the whole company out of the gateway.
- *
- * Server mode only. On a desk the person holding the machine is the owner of everything on it and the
- * local tenant is always `owner`, so nothing here is evaluated and the Personal app answers exactly what
- * it did (`settings-key-roles.test.ts` pins that with a member session and the switch off).
- *
- * The bar is `canAdminister`, the same one the agent service uses, and not the owner-only bar of the
- * company erase (`tenant-reset.ts`): changing the key is routine administration and an admin is trusted
- * with it; deleting every person in the company is not routine.
- */
 export const SETTINGS_KEY_FORBIDDEN_CODE = "settings_key_forbidden";
 const SETTINGS_KEY_FORBIDDEN_MESSAGE =
   "Only an owner or admin can change the company's gateway key. Ask one of them to do it.";
@@ -264,50 +273,30 @@ const SETTINGS_KEY_FORBIDDEN_MESSAGE =
 /** The provider key fields `POST /api/v1/settings` accepts: each one is the company's credential. */
 const PROVIDER_KEY_FIELDS = ["openaiApiKey", "googleApiKey", "anthropicApiKey", "volcengineApiKey"] as const;
 
-/**
- * True when the body writes a provider key, in server mode. "Writes" is exactly what `keyFieldValue`
- * lets through to the patch: a non-blank string. A blank is dropped there, so the blank the Settings
- * page echoes from an untouched input on every save is not a key write and a member's ordinary save
- * is not refused for it; a non-string is ignored by the same function. Off server mode the answer is
- * `false`, because nothing consults it there and a blank means "forget my key" on a desk.
- */
 export function requestsKeyWrite(body: Record<string, unknown>, serverMode: boolean): boolean {
   return serverMode && PROVIDER_KEY_FIELDS.some((field) => keyFieldValue(body[field]) !== undefined);
 }
 
 /**
- * Every field `POST /api/v1/settings` reads from its body. Keep it in step with each `body.*` read in this
- * file: `handlePostSettings`, `requestsOperatorOnlySettings`, `requestsKeyWrite` and
- * `refreshGatewayGateAfterSave`. `scope` and `confirm` belong to `POST /api/v1/settings/reset`, another route,
- * so they are not listed. A name missing here is not refused, because an older renderer or the tester branch
- * may still send one: it is reported in `ignoredFields` instead, so a typo is visible (SH-002).
+ * Every field `POST /api/v1/settings` reads from its body.
+ * `injectionGuardBypass` is banned over HTTP (SEC-03); policy fields live on `PUT /api/v1/settings/policy`.
  */
 export const KNOWN_SETTINGS_FIELDS: ReadonlySet<string> = new Set<string>([
   "locale",
+  "confirmKeyReplace",
   ...PROVIDER_KEY_FIELDS,
-  "toolKeys",
-  "toolBackends",
   "imageGenModel",
   "videoGenModel",
   "musicGenModel",
   "documentGenModel",
   "researchGenModel",
   "presentationGenModel",
-  "disabledTools",
-  "injectionGuardBypass",
-  "editTurnCapUsd",
-  "modelAllowlist",
 ]);
 
-/** The most names one answer carries, and the longest each may be. A body is the caller's own, but a response is not the place to echo an unbounded one. */
+/** The most names one answer carries, and the longest each may be. */
 export const MAX_IGNORED_FIELDS = 20;
 export const MAX_IGNORED_FIELD_NAME_LENGTH = 64;
 
-/**
- * The names of the body's fields this handler does not read, in the order the body sent them. Names only:
- * a value is never returned, not even a key's. A body that is not a JSON object (plain text, an array, a
- * number) carries no field names, so it reports none.
- */
 export function unknownSettingsFields(body: unknown): string[] {
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     return [];
@@ -318,16 +307,9 @@ export function unknownSettingsFields(body: unknown): string[] {
     .map((name) => name.slice(0, MAX_IGNORED_FIELD_NAME_LENGTH));
 }
 
-/**
- * True when the body carries a field this route would write for the whole company, and the write
- * would take effect. `locale` is the one personal field — the member's own UI language
- * (`saveUserLocale`); a body holding only it (and unrecognised extras, which the answer reports as
- * ignored) is not a shared write. Provider-key fields only count when `keyFieldValue` keeps them —
- * a blank or non-string is dropped before the patch, so echoing an untouched input is not a write.
- */
 export function requestsSharedSettingsWrite(body: Record<string, unknown>): boolean {
   for (const field of Object.keys(body)) {
-    if (field === "locale" || !KNOWN_SETTINGS_FIELDS.has(field)) {
+    if (field === "locale" || field === "confirmKeyReplace" || !KNOWN_SETTINGS_FIELDS.has(field)) {
       continue;
     }
     if ((PROVIDER_KEY_FIELDS as readonly string[]).includes(field)) {
@@ -341,25 +323,119 @@ export function requestsSharedSettingsWrite(body: Record<string, unknown>): bool
   return false;
 }
 
-/** Throws the 403 for anyone who is not an owner or an admin. Called only in server mode. */
 function assertMayChangeCompanyKey(tenant: TenantContext): void {
   if (!canAdminister(tenant.role)) {
     throw new ApiError(SETTINGS_KEY_FORBIDDEN_CODE, SETTINGS_KEY_FORBIDDEN_MESSAGE, 403);
   }
 }
 
+function assertNotApiKey(request: HostRequest, tenant: TenantContext): void {
+  if (isApiKeyActor(tenant.userId) || isApiKeyActor(request.session?.userId)) {
+    throw new ApiError("forbidden", "API keys cannot modify gateway keys or security policy.", 403);
+  }
+}
+
 /**
- * Hosted only (SR-163, review round): write the provider keys of this save to the caller's company's
- * other desks. `tenant.tenantId` is the white-label partner, so the desks are listed by the caller's own
- * organisation, which is what keeps every other company's desks out of it. Only the key fields travel;
- * a desk's own choices (models, caps) stay its own. Callers pass a patch whose blank fields are already
- * dropped (`keyFieldValue`), so a field nobody typed is never written onto another desk.
+ * SEC-02 step-up / freshness verification for destructive key operations (replace, clear, reset):
+ * - Always refuses `apikey-*` service identities.
+ * - In `serverMode`: requires `session.createdAt` within 15 minutes (`reauth_required`).
+ * - Off `serverMode` when PreviewGate is mounted (`previewReauthAt !== undefined`): requires
+ *   `previewReauthAt` within 5 minutes (`reauth_required`).
  */
+function assertRecentAuth(request: HostRequest, tenant: TenantContext, serverMode: boolean): void {
+  assertNotApiKey(request, tenant);
+  if (serverMode) {
+    const sessionMeta = request.session as { createdAt?: number; verifiedAt?: number } | undefined;
+    const createdAt = sessionMeta?.createdAt;
+    const now = typeof sessionMeta?.verifiedAt === "number" ? sessionMeta.verifiedAt : Date.now();
+    if (typeof createdAt !== "number" || !Number.isFinite(createdAt) || Math.max(0, now - createdAt) > SERVER_REAUTH_WINDOW_MS) {
+      throw new ApiError(REAUTH_REQUIRED_CODE, "Please sign in again to confirm this gateway key change.", 403);
+    }
+    return;
+  }
+  const previewReauthAt = (request as { previewReauthAt?: number | null }).previewReauthAt;
+  if (previewReauthAt !== undefined) {
+    const now = Date.now();
+    if (
+      typeof previewReauthAt !== "number" ||
+      !Number.isFinite(previewReauthAt) ||
+      Math.max(0, now - previewReauthAt) > PREVIEW_REAUTH_WINDOW_MS
+    ) {
+      throw new ApiError(
+        REAUTH_REQUIRED_CODE,
+        "Please re-enter your preview password to confirm this gateway key change.",
+        403,
+      );
+    }
+  }
+}
+
+/**
+ * Endpoint to probe a candidate BYO gateway key against.
+ * Respects DFIND-155 (PR #287): when an operator-assigned endpoint is bound with a portal-issued
+ * key (or in server mode), a company BYO key must never be sent to that assigned endpoint.
+ */
+function resolveKeyProbeEndpoint(
+  settings: ReturnType<typeof loadSettings>,
+  tenant: TenantContext,
+  serverMode: boolean,
+): string {
+  const assigned = assignedGatewayEndpoint();
+  if (assigned) {
+    if (serverMode || Boolean(assignedGatewayKey())) {
+      return gatewayUrlOverride() ?? pinnedGatewayBaseUrl();
+    }
+    return gatewayEndpointFor(settings, tenant);
+  }
+  return gatewayEndpointFor(settings, tenant);
+}
+
+async function probeCandidateGatewayKey(
+  candidateKey: string,
+  settings: ReturnType<typeof loadSettings>,
+  tenant: TenantContext,
+  serverMode: boolean,
+): Promise<GatewayCheckResult | null> {
+  if (process.env.AGENTFORGE_RUNTIME === "stub") {
+    return null;
+  }
+  const baseUrl = resolveKeyProbeEndpoint(settings, tenant, serverMode);
+  try {
+    return await checkGatewayLive({ key: candidateKey, baseUrl });
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "Gateway unreachable";
+    return { status: "unreachable", checkedAt: new Date().toISOString(), message: redactSecrets(detail) };
+  }
+}
+
+function notifyGatewayKeyChange(input: {
+  tenant: TenantContext;
+  action: "replaced" | "cleared" | "rolled_back";
+  beforeFp: string | null;
+  afterFp: string | null;
+}): void {
+  const actor = input.tenant.userId || "owner";
+  const at = new Date().toISOString();
+  const handleChange = `${input.beforeFp ?? "none"} -> ${input.afterFp ?? "none"}`;
+  const rollbackNote =
+    input.action === "rolled_back"
+      ? "The previous key was restored."
+      : "If this was unexpected, restore the previous key from Settings within 7 days.";
+  const detail = `Gateway API key ${input.action} (${handleChange}) by ${actor} at ${at}. ${rollbackNote}`;
+  void notifyWorkspaceOwner({
+    workspaceId: input.tenant.workspaceId,
+    kind: "gateway_key_changed",
+    detail,
+  });
+}
+
 async function mirrorKeysToCompanyDesks(patch: SecretPatch, tenant: TenantContext): Promise<void> {
   const desks = await listLocalWorkspaces(db, tenant.organizationId);
   saveKeysToDesks(
     {
       openaiApiKey: patch.openaiApiKey,
+      previousOpenaiApiKey: patch.previousOpenaiApiKey,
+      previousOpenaiKeyReplacedAt: patch.previousOpenaiKeyReplacedAt,
       googleApiKey: patch.googleApiKey,
       anthropicApiKey: patch.anthropicApiKey,
       volcengineApiKey: patch.volcengineApiKey,
@@ -377,80 +453,56 @@ export async function handlePostSettings(request: HostRequest, deps: ServerModeD
     const tenant = await getTenant(request);
     const body = (request.body ?? {}) as Record<string, unknown>;
     const serverMode = deps.isServerMode ? deps.isServerMode() : isServerMode();
-    if (serverMode && requestsOperatorOnlySettings(body)) {
+
+    // SEC-03: `injectionGuardBypass` is banned over HTTP in ALL modes (both server and non-server).
+    if (body.injectionGuardBypass !== undefined) {
       throw new ApiError(OPERATOR_ONLY_CODE, OPERATOR_ONLY_MESSAGE, 403);
     }
-    // F8a: on the hosted server a member still saves what is theirs — `locale` is the only field
-    // this route treats as personal. Anything else it would write is shared with the whole
-    // company, and a non-admin asking for one is refused whole, before any write below. A blank
-    // or non-string provider-key field is not a write: `keyFieldValue` drops it either way, so the
-    // untouched key input the Settings page echoes on every save is not a shared write.
-    if (serverMode && !canAdminister(tenant.role) && requestsSharedSettingsWrite(body)) {
-      throw new ApiError(SETTINGS_KEY_FORBIDDEN_CODE, SETTINGS_KEY_FORBIDDEN_MESSAGE, 403);
+    if (serverMode && (body.toolKeys !== undefined || body.toolBackends !== undefined)) {
+      throw new ApiError(OPERATOR_ONLY_CODE, OPERATOR_ONLY_MESSAGE, 403);
     }
-    // Before any write below, so a request that mixes a key with a setting the caller may change
-    // (their language, say) is refused whole: nothing in it is applied.
     if (requestsKeyWrite(body, serverMode)) {
       assertMayChangeCompanyKey(tenant);
     }
-    // Read before `saveUserLocale` runs: the audit row's before-hash is this value, which the
-    // `loadSettings` snapshot below does not carry — `locale` lives on the user's record, so a
-    // settings-snapshot hash would be `hash(undefined)/hash(undefined)` on every locale change.
-    // `loadUserLocaleChoice` (not `loadUserLocale`): on a first save there is no choice yet, so
-    // the before-hash must read `hash(null)` rather than hashing the effective-locale fallback,
-    // which would lie about what the person previously picked.
-    const localeBefore = body.locale !== undefined ? loadUserLocaleChoice(tenant) : undefined;
-    if (body.locale !== undefined) {
-      if (!isAppLocale(body.locale)) {
-        throw new ApiError("invalid_request", "locale must be en or id", 400);
-      }
-      // Phase 4: the person's language, not the install's. On a desk `saveUserLocale` still
-      // writes the install locale too, so `getBootLocale()` and the Restart control are unchanged.
-      saveUserLocale(tenant, body.locale);
+    if (requestsPolicyOnlySettings(body)) {
+      throw new ApiError(POLICY_ONLY_CODE, POLICY_ONLY_MESSAGE, 403);
     }
-    // Keys pass through in both modes; only a blank is dropped in server mode, where it would
-    // DELETE the key every tenant shares. `toolKeys`, `toolBackends` and `injectionGuardBypass`
-    // never reach the patch in server mode — the check above proved none of them carries a value.
-    const patch: SecretPatch = {
-      openaiApiKey: keyFieldValue(body.openaiApiKey),
-      googleApiKey: keyFieldValue(body.googleApiKey),
-      anthropicApiKey: keyFieldValue(body.anthropicApiKey),
-      volcengineApiKey: keyFieldValue(body.volcengineApiKey),
-      toolKeys: serverMode ? undefined : readStringMap(body.toolKeys),
-      toolBackends: serverMode ? undefined : readStringMap(body.toolBackends),
-      imageGenModel: readOptionalString(body.imageGenModel),
-      videoGenModel: readOptionalString(body.videoGenModel),
-      musicGenModel: readOptionalString(body.musicGenModel),
-      documentGenModel: readOptionalString(body.documentGenModel),
-      researchGenModel: readOptionalString(body.researchGenModel),
-      presentationGenModel: readOptionalString(body.presentationGenModel),
-      disabledTools: readStringArray(body.disabledTools),
-      injectionGuardBypass: serverMode ? undefined : readOptionalBoolean(body.injectionGuardBypass),
-      editTurnCapUsd: readOptionalNumber(body.editTurnCapUsd),
-      modelAllowlist: readStringArray(body.modelAllowlist),
-    };
-    // F2: read the state the write is about to replace, so each audit row can carry the hashes of
-    // before and after — the field's name and proof a change happened, never a value (spec S2).
-    // `locale` is the one personal field (a member's own UI language) stored outside the desk
-    // settings snapshot: its before/after come from `localeBefore`/`body.locale`, not the record.
-    const auditedFields = [
-      ...(body.locale !== undefined ? ["locale"] : []),
-      ...Object.keys(patch).filter((field) => (patch as Record<string, unknown>)[field] !== undefined),
-    ];
-    const settingsBefore = auditedFields.length > 0 ? loadSettings(tenant) : null;
-    const saved = saveSettings(patch, tenant);
-    if (settingsBefore) {
-      const values = saved as unknown as Record<string, unknown>;
-      const before = settingsBefore as unknown as Record<string, unknown>;
-      for (const field of auditedFields) {
-        // Keyed, not bare sha256: a digest over a small value space (locale has two valid values)
-        // is a lookup table for any reader of the log. `auditRefKey` is never a weak vault secret
-        // itself, so the digest is not an offline oracle for one either.
-        const auditKey = auditRefKey();
-        const digest = (value: unknown) =>
-          createHmac("sha256", auditKey)
-            .update(JSON.stringify(value ?? null))
-            .digest("hex");
+
+    // F8a: on the hosted server a member still saves what is theirs — `locale` is the only field
+    // this route treats as personal.
+    if (serverMode && !canAdminister(tenant.role) && requestsSharedSettingsWrite(body)) {
+      throw new ApiError(SETTINGS_KEY_FORBIDDEN_CODE, SETTINGS_KEY_FORBIDDEN_MESSAGE, 403);
+    }
+    if (PROVIDER_KEY_FIELDS.some((field) => keyFieldValue(body[field]) !== undefined)) {
+      assertNotApiKey(request, tenant);
+    }
+    if (body.locale !== undefined && !isAppLocale(body.locale)) {
+      throw new ApiError("invalid_request", "locale must be en or id", 400);
+    }
+
+    const candidateOpenaiKey = keyFieldValue(body.openaiApiKey);
+    const settingsBefore = loadSettings(tenant);
+    const existingOpenaiKey = settingsBefore.openaiApiKey?.trim();
+    const isReplacingExistingKey = candidateOpenaiKey !== undefined && Boolean(existingOpenaiKey);
+
+    // SEC-02: replacing an existing key requires explicit confirmation + recent auth.
+    // First-time onboarding (`!existingOpenaiKey`) skips confirmation & re-auth.
+    if (isReplacingExistingKey) {
+      if (body.confirmKeyReplace !== true) {
+        throw new ApiError(
+          CONFIRMATION_REQUIRED_CODE,
+          "Replacing an existing gateway key requires explicit confirmation (confirmKeyReplace: true).",
+          400,
+        );
+      }
+      assertRecentAuth(request, tenant, serverMode);
+    }
+
+    // SEC-02: live-probe the candidate key BEFORE writing anything to disk/DB.
+    let probeResult: GatewayCheckResult | null = null;
+    if (candidateOpenaiKey !== undefined) {
+      probeResult = await probeCandidateGatewayKey(candidateOpenaiKey, settingsBefore, tenant, serverMode);
+      if (probeResult && probeResult.status !== "ok") {
         reportAuditEvent({
           tenantId: tenant.tenantId,
           orgId: tenant.organizationId,
@@ -458,28 +510,92 @@ export async function handlePostSettings(request: HostRequest, deps: ServerModeD
           actorKind: "user",
           actorId: tenant.userId ?? null,
           targetKind: "settings",
-          targetId: field,
-          outcome: "ok",
-          refHash:
-            field === "locale"
-              ? `${digest(localeBefore)}/${digest(body.locale)}`
-              : `${digest(before[field])}/${digest(values[field])}`,
+          targetId: "openaiApiKey",
+          outcome: "denied",
+          rule: "pre_save_probe_failed",
         });
+        const probeEndpoint =
+          resolveKeyProbeEndpoint(settingsBefore, tenant, serverMode) ?? gatewayEndpointFor(settingsBefore);
+        const failedGateway: GatewayGatePayload = {
+          status: probeResult.status,
+          allowed: false,
+          grace: false,
+          endpoint: probeEndpoint,
+          endpointLocked: true,
+          checkedAt: probeResult.checkedAt,
+          lastOkAt: null,
+          ...(probeResult.message ? { message: probeResult.message } : {}),
+        };
+        const code = probeResult.status === "invalid_key" ? "gateway_key_invalid" : "gateway_unreachable";
+        const message =
+          probeResult.status === "invalid_key"
+            ? "The gateway rejected that key. Your existing key was not changed."
+            : "Could not reach the gateway to verify that key. Your existing key was not changed.";
+        return jsonOk({ error: { code, message }, gateway: failedGateway }, 422);
       }
     }
+
+    const localeBefore = body.locale !== undefined ? loadUserLocaleChoice(tenant) : undefined;
+    if (body.locale !== undefined && isAppLocale(body.locale)) {
+      saveUserLocale(tenant, body.locale);
+    }
+
+    const patch: SecretPatch = {
+      openaiApiKey: keyFieldValue(body.openaiApiKey),
+      googleApiKey: keyFieldValue(body.googleApiKey),
+      anthropicApiKey: keyFieldValue(body.anthropicApiKey),
+      volcengineApiKey: keyFieldValue(body.volcengineApiKey),
+      imageGenModel: readOptionalString(body.imageGenModel),
+      videoGenModel: readOptionalString(body.videoGenModel),
+      musicGenModel: readOptionalString(body.musicGenModel),
+      documentGenModel: readOptionalString(body.documentGenModel),
+      researchGenModel: readOptionalString(body.researchGenModel),
+      presentationGenModel: readOptionalString(body.presentationGenModel),
+    };
+
+    const auditedFields = [
+      ...(body.locale !== undefined ? ["locale"] : []),
+      ...Object.keys(patch).filter((field) => (patch as Record<string, unknown>)[field] !== undefined),
+    ];
+    const saved = saveSettings(patch, tenant);
+    if (auditedFields.length > 0) {
+      emitSettingsFieldAudits(
+        tenant,
+        auditedFields,
+        settingsBefore as unknown as Record<string, unknown>,
+        saved as unknown as Record<string, unknown>,
+        body.locale !== undefined ? { before: localeBefore, after: body.locale } : undefined,
+      );
+    }
+
     // SR-163: on the server the key is the company's, so it reaches every desk of the company.
     if (requestsKeyWrite(body, serverMode)) {
-      await mirrorKeysToCompanyDesks(patch, tenant);
+      await mirrorKeysToCompanyDesks(
+        {
+          ...patch,
+          ...(candidateOpenaiKey !== undefined
+            ? {
+                previousOpenaiApiKey: saved.previousOpenaiApiKey,
+                previousOpenaiKeyReplacedAt: saved.previousOpenaiKeyReplacedAt,
+              }
+            : {}),
+        },
+        tenant,
+      );
     }
+
+    if (isReplacingExistingKey) {
+      notifyGatewayKeyChange({
+        tenant,
+        action: "replaced",
+        beforeFp: wireKeyFingerprint(existingOpenaiKey, tenant.organizationId),
+        afterFp: wireKeyFingerprint(saved.openaiApiKey, tenant.organizationId),
+      });
+    }
+
     clearThisKeyCache();
-    // A fixed key / URL must take effect now, not after the 5-minute embeddings breaker expires —
-    // and the job-side breaker skips a model for the same five minutes, so it is cleared with it, along
-    // with the Thinking levels the runtime learned a model refuses.
     resetEmbedCircuit();
     resetModelReliabilityState();
-    // The retrieval sidecar holds a *copy* of the gateway key, inside the model row it embeds with.
-    // A key that has been changed here but left in that database has not been rotated, so the row
-    // is revoked; the next knowledge call mints a fresh one against the new credentials.
     await revokeKnowledgeGatewayModel(tenant);
     try {
       await refreshModelCache(saved, { scope: tenant });
@@ -489,25 +605,311 @@ export async function handlePostSettings(request: HostRequest, deps: ServerModeD
     let gateRefreshFailed = false;
     let freshGate: GatewayGatePayload | null = null;
     try {
-      freshGate = await refreshGatewayGateAfterSave(body, saved, tenant);
+      const canReuseProbe = Boolean(probeResult && !assignedGatewayEndpoint());
+      freshGate = await refreshGatewayGateAfterSave(
+        body,
+        saved,
+        tenant,
+        canReuseProbe ? (probeResult ?? undefined) : undefined,
+      );
     } catch (error) {
-      // The key is already on disk by the time we get here. A verdict that could not be refreshed
-      // or written — an unwritable data dir, a full disk, a directory squatting on
-      // `gateway-gate.json` — is a stale verdict, not a lost key, so it must not come back as
-      // "saving your key failed" and send the owner off to paste it again. `allowed` is left
-      // exactly as derived: an unwritable state file is no reason to lock the desk out.
       gateRefreshFailed = true;
       const detail = error instanceof Error ? error.message : String(error);
       console.warn(`gateway verdict refresh failed after save: ${redactSecrets(detail)}`);
     }
     const payload = await settingsPayload(saved, tenant, serverMode, request.headers["accept-language"]);
-    // SH-002: a field this handler does not read was not applied, so the answer names it. Only when there is
-    // one: an answer with nothing to report keeps the shape it always had.
     const ignoredFields = unknownSettingsFields(body);
     return jsonOk({
       ...payload,
       gateway: gateVerdictFor(payload.gateway, freshGate, gateRefreshFailed),
       ...(ignoredFields.length > 0 ? { ignoredFields } : {}),
+    });
+  } catch (error) {
+    return jsonError(error);
+  }
+}
+
+const KNOWN_POLICY_FIELDS: ReadonlySet<string> = new Set([
+  "disabledTools",
+  "editTurnCapUsd",
+  "modelAllowlist",
+  "toolKeys",
+  "toolBackends",
+]);
+
+function parseStrictDisabledTools(raw: unknown, codeRunsLockedOff: boolean): string[] {
+  if (!Array.isArray(raw)) {
+    throw new ApiError("invalid_request", "disabledTools must be an array of registered tool IDs", 400);
+  }
+  if (raw.length > MAX_POLICY_LIST_LENGTH) {
+    throw new ApiError("invalid_request", `disabledTools may contain at most ${MAX_POLICY_LIST_LENGTH} entries`, 400);
+  }
+  ensureToolsRegistered();
+  const seen = new Set<string>();
+  const unknown: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string" || item.trim().length === 0) {
+      throw new ApiError("invalid_request", "Every entry in disabledTools must be a non-empty tool ID", 400);
+    }
+    const id = item.trim();
+    if (!getTool(id)) {
+      unknown.push(id);
+      continue;
+    }
+    seen.add(id);
+  }
+  if (unknown.length > 0) {
+    throw new ApiError("invalid_request", `Unknown tool ID(s) in disabledTools: ${unknown.slice(0, 5).join(", ")}`, 400);
+  }
+  if (codeRunsLockedOff && !seen.has(RUN_CODE_TOOL_KEY)) {
+    seen.add(RUN_CODE_TOOL_KEY);
+  }
+  return [...seen];
+}
+
+function parseStrictEditTurnCapUsd(raw: unknown): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0.5 || raw > 50) {
+    throw new ApiError("invalid_request", "editTurnCapUsd must be a finite number between 0.5 and 50", 400);
+  }
+  return raw;
+}
+
+function hasControlChars(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function parseStrictModelAllowlist(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    throw new ApiError("invalid_request", "modelAllowlist must be an array of model IDs", 400);
+  }
+  if (raw.length > MAX_POLICY_LIST_LENGTH) {
+    throw new ApiError("invalid_request", `modelAllowlist may contain at most ${MAX_POLICY_LIST_LENGTH} entries`, 400);
+  }
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== "string") {
+      throw new ApiError("invalid_request", "Every entry in modelAllowlist must be a string", 400);
+    }
+    const trimmed = item.trim();
+    if (trimmed.length === 0 || trimmed.length > MAX_MODEL_ID_LENGTH || hasControlChars(trimmed)) {
+      throw new ApiError("invalid_request", "modelAllowlist contains an invalid model ID", 400);
+    }
+    seen.add(trimmed);
+  }
+  return [...seen];
+}
+
+/**
+ * SEC-03 + D8: Dedicated owner-only workspace security & spend policy endpoint (`PUT /api/v1/settings/policy`).
+ * - Refuses `apikey-*` and non-owner roles in server mode.
+ * - Rejects `injectionGuardBypass` everywhere.
+ * - Validates `disabledTools` strictly against registered tools and never removes `run_code` when locked off.
+ * - Validates `editTurnCapUsd` strictly in `[0.5, 50]` without silent clamping (D8).
+ * - Validates `modelAllowlist` shape and length.
+ */
+export async function handlePutSettingsPolicy(request: HostRequest, deps: ServerModeDeps = {}): Promise<HostResult> {
+  try {
+    const tenant = await getTenant(request);
+    const serverMode = deps.isServerMode ? deps.isServerMode() : isServerMode();
+    assertNotApiKey(request, tenant);
+    if (serverMode && tenant.role !== "owner") {
+      throw new ApiError("forbidden", "Only an owner can change workspace policy.", 403);
+    }
+    if (request.body !== undefined && (typeof request.body !== "object" || request.body === null || Array.isArray(request.body))) {
+      throw new ApiError("invalid_request", "Policy body must be a JSON object", 400);
+    }
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    if (body.injectionGuardBypass !== undefined) {
+      throw new ApiError(OPERATOR_ONLY_CODE, OPERATOR_ONLY_MESSAGE, 403);
+    }
+    if (serverMode && (body.toolKeys !== undefined || body.toolBackends !== undefined)) {
+      throw new ApiError(OPERATOR_ONLY_CODE, OPERATOR_ONLY_MESSAGE, 403);
+    }
+    for (const key of Object.keys(body)) {
+      if (!KNOWN_POLICY_FIELDS.has(key)) {
+        throw new ApiError("invalid_request", `Unsupported policy field: ${key.slice(0, MAX_IGNORED_FIELD_NAME_LENGTH)}`, 400);
+      }
+    }
+
+    const codeRunsLockedOff =
+      (serverMode || process.env.NODE_ENV === "production") &&
+      process.env.AGENTFORGE_CODE_RUNS?.trim().toLowerCase() !== "on";
+
+    const patch: SecretPatch = {};
+    if (body.disabledTools !== undefined) {
+      patch.disabledTools = parseStrictDisabledTools(body.disabledTools, codeRunsLockedOff);
+    }
+    if (body.editTurnCapUsd !== undefined) {
+      patch.editTurnCapUsd = parseStrictEditTurnCapUsd(body.editTurnCapUsd);
+    }
+    if (body.modelAllowlist !== undefined) {
+      patch.modelAllowlist = parseStrictModelAllowlist(body.modelAllowlist);
+    }
+    if (!serverMode && body.toolKeys !== undefined) {
+      const toolKeys = readStringMap(body.toolKeys);
+      if (!toolKeys) {
+        throw new ApiError("invalid_request", "toolKeys must be a string map", 400);
+      }
+      patch.toolKeys = toolKeys;
+    }
+    if (!serverMode && body.toolBackends !== undefined) {
+      const toolBackends = readStringMap(body.toolBackends);
+      if (!toolBackends) {
+        throw new ApiError("invalid_request", "toolBackends must be a string map", 400);
+      }
+      patch.toolBackends = toolBackends;
+    }
+
+    const settingsBefore = loadSettings(tenant);
+    const auditedFields = Object.keys(patch).filter((field) => (patch as Record<string, unknown>)[field] !== undefined);
+    const saved = auditedFields.length > 0 ? saveSettings(patch, tenant) : settingsBefore;
+    if (auditedFields.length > 0) {
+      emitSettingsFieldAudits(
+        tenant,
+        auditedFields,
+        settingsBefore as unknown as Record<string, unknown>,
+        saved as unknown as Record<string, unknown>,
+      );
+    }
+    return jsonOk(await settingsPayload(saved, tenant, serverMode, request.headers["accept-language"]));
+  } catch (error) {
+    return jsonError(error);
+  }
+}
+
+/**
+ * SEC-02: Restore the retained previous gateway key (`POST /api/v1/settings/gateway/rollback`).
+ * Verifies the retained key is within 7 days, live-probes it (unless stub), swaps back, mirrors to
+ * company desks in server mode, refreshes gate & model cache, audits, and notifies the owner.
+ */
+export async function handleGatewayRollback(request: HostRequest, deps: ServerModeDeps = {}): Promise<HostResult> {
+  try {
+    const tenant = await getTenant(request);
+    const serverMode = deps.isServerMode ? deps.isServerMode() : isServerMode();
+    assertNotApiKey(request, tenant);
+    if (serverMode) {
+      assertMayChangeCompanyKey(tenant);
+    }
+
+    const settingsBefore = loadSettings(tenant);
+    if (!hasValidPreviousOpenaiKey(settingsBefore)) {
+      reportAuditEvent({
+        tenantId: tenant.tenantId,
+        orgId: tenant.organizationId,
+        event: "gateway.key_rollback",
+        actorKind: "user",
+        actorId: tenant.userId ?? null,
+        targetKind: "settings",
+        targetId: "openaiApiKey",
+        outcome: "denied",
+        rule: "no_previous_key",
+      });
+      throw new ApiError(
+        "no_previous_key",
+        "No previous gateway key is available to restore (keys are retained for 7 days).",
+        404,
+      );
+    }
+
+    const previousKey = settingsBefore.previousOpenaiApiKey!.trim();
+    const currentKey = settingsBefore.openaiApiKey?.trim();
+    const probeResult = await probeCandidateGatewayKey(previousKey, settingsBefore, tenant, serverMode);
+    if (probeResult && probeResult.status !== "ok") {
+      reportAuditEvent({
+        tenantId: tenant.tenantId,
+        orgId: tenant.organizationId,
+        event: "gateway.key_rollback",
+        actorKind: "user",
+        actorId: tenant.userId ?? null,
+        targetKind: "settings",
+        targetId: "openaiApiKey",
+        outcome: "denied",
+        rule: "pre_save_probe_failed",
+      });
+      const probeEndpoint =
+        resolveKeyProbeEndpoint(settingsBefore, tenant, serverMode) ?? gatewayEndpointFor(settingsBefore);
+      const failedGateway: GatewayGatePayload = {
+        status: probeResult.status,
+        allowed: false,
+        grace: false,
+        endpoint: probeEndpoint,
+        endpointLocked: true,
+        checkedAt: probeResult.checkedAt,
+        lastOkAt: null,
+        ...(probeResult.message ? { message: probeResult.message } : {}),
+      };
+      const code = probeResult.status === "invalid_key" ? "gateway_key_invalid" : "gateway_unreachable";
+      const message =
+        probeResult.status === "invalid_key"
+          ? "The gateway rejected the previous key. Your current key was not changed."
+          : "Could not reach the gateway to verify the previous key. Your current key was not changed.";
+      return jsonOk({ error: { code, message }, gateway: failedGateway }, 422);
+    }
+
+    const now = Date.now();
+    const swapPatch: SecretPatch = {
+      openaiApiKey: previousKey,
+      previousOpenaiApiKey: currentKey || "",
+      ...(currentKey ? { previousOpenaiKeyReplacedAt: now } : {}),
+    };
+    const saved = saveSettings(swapPatch, tenant);
+    if (serverMode) {
+      await mirrorKeysToCompanyDesks(swapPatch, tenant);
+    }
+
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "gateway.key_rollback",
+      actorKind: "user",
+      actorId: tenant.userId ?? null,
+      targetKind: "settings",
+      targetId: "openaiApiKey",
+      outcome: "ok",
+      refHash: `${auditDigest(currentKey ?? null)}/${auditDigest(previousKey)}`,
+    });
+
+    notifyGatewayKeyChange({
+      tenant,
+      action: "rolled_back",
+      beforeFp: wireKeyFingerprint(currentKey, tenant.organizationId),
+      afterFp: wireKeyFingerprint(previousKey, tenant.organizationId),
+    });
+
+    clearThisKeyCache();
+    resetEmbedCircuit();
+    resetModelReliabilityState();
+    await revokeKnowledgeGatewayModel(tenant);
+    try {
+      await refreshModelCache(saved, { scope: tenant });
+    } catch {
+      // Airplane mode: probe happens on generate.
+    }
+
+    let gateRefreshFailed = false;
+    let freshGate: GatewayGatePayload | null = null;
+    try {
+      const canReuseProbe = Boolean(probeResult && !assignedGatewayEndpoint());
+      freshGate = await runGatewayCheck(saved, {
+        tenant,
+        ...(canReuseProbe && probeResult ? { prechecked: probeResult } : {}),
+      });
+    } catch (error) {
+      gateRefreshFailed = true;
+      const detail = error instanceof Error ? error.message : String(error);
+      console.warn(`gateway verdict refresh failed after rollback: ${redactSecrets(detail)}`);
+    }
+
+    const payload = await settingsPayload(saved, tenant, serverMode, request.headers["accept-language"]);
+    return jsonOk({
+      ...payload,
+      gateway: gateVerdictFor(payload.gateway, freshGate, gateRefreshFailed),
     });
   } catch (error) {
     return jsonError(error);
@@ -526,20 +928,6 @@ export async function handleApplyLocale(request: HostRequest): Promise<HostResul
   }
 }
 
-/**
- * A key is only worth anything once the gateway has seen it, so saving one validates it now and the
- * response carries the fresh verdict. Clearing one throws the verdict away with it.
- *
- * `runGatewayCheck` turns a rejected or unreachable gateway into a persisted verdict rather than a
- * throw, so the usual failures never reach the caller. Disk failures still can, which is why the
- * one call site treats a throw here as a stale verdict and not as a failed save.
- */
-/**
- * Which verdict the save response carries. The one `runGatewayCheck` just returned wins, because it
- * is the only one that knows a verdict was reached but not stored. `failed` is the last-resort case
- * where the refresh threw outright: the key is saved, so the gate is reported as `error` without
- * touching `allowed` — an unwritable data dir must not close a desk.
- */
 function gateVerdictFor(
   derived: GatewayGatePayload,
   fresh: GatewayGatePayload | null,
@@ -555,17 +943,12 @@ async function refreshGatewayGateAfterSave(
   body: Record<string, unknown>,
   saved: ReturnType<typeof saveSettings>,
   tenant: TenantContext,
+  prechecked?: GatewayCheckResult,
 ): Promise<GatewayGatePayload | null> {
-  // No key typed, or a blank field: the key did not change (`keyFieldValue` drops the blank), so its
-  // verdict stands. Clearing it here used to leave a kept key "never checked". Forgetting a key, and
-  // its verdict, is `resetGatewayKey`.
   if (keyFieldValue(body.openaiApiKey) === undefined) {
     return null;
   }
-  // The verdict this returns is the one the response carries. Re-deriving it from disk instead
-  // would throw away the one case where the two differ: a verdict that was reached but could not
-  // be written, which disk reads back as "never checked".
-  return await runGatewayCheck(saved, { tenant });
+  return await runGatewayCheck(saved, { tenant, ...(prechecked ? { prechecked } : {}) });
 }
 
 export async function handleGatewayCheck(request: HostRequest): Promise<HostResult> {
@@ -578,12 +961,6 @@ export async function handleGatewayCheck(request: HostRequest): Promise<HostResu
   }
 }
 
-/**
- * Everything under the data dir that the host itself wrote. Deliberately a named list, never the
- * directory: in the packaged app this same folder is Electron's userData / Chromium profile, so
- * `host-status.json`, `Local Storage/`, caches and cookies are not ours to delete. The SQLite trio
- * is added by `applyPendingDataReset`, because `@agentforge/db` owns it.
- */
 export const HOST_RESET_ENTRIES = [
   "settings.enc",
   "settings.json",
@@ -593,62 +970,26 @@ export const HOST_RESET_ENTRIES = [
   "media",
   "workspace-id.txt",
   "desk-usage.json",
-  // Phase 3 lane D: every non-local tenant's settings, verdict, usage, datasets, matters and
-  // scratch live under here. "Start over" is refused in server mode, so on the desktop this is
-  // normally absent; a webdev instance that resolved a second tenant is the case it covers.
   "tenants",
   "datasets",
   "edit",
   "legal",
-  // Desk channels: the bot token lives in settings.enc, but the channel list and the stored
-  // conversation are files here, and they are the host's own writes like everything else on this list.
   "channels",
   "delegations",
   "mcp",
   "models-cache.json",
   "models-dev-cache.json",
-  // Its freshness sidecar (one timestamp), written beside it on every registry refresh.
   "models-dev-cache.meta.json",
-  // Downloaded native components (packages/host/src/components). Written by the host, inside the
-  // data dir, and re-downloadable — so a full "Start over" drops it like everything else the host
-  // wrote. The cost of being wrong here is one re-download, never data.
   "components",
-  // The component installer's own diagnostics. Same reasoning; nothing in it is the owner's work.
   "logs",
 ] as const;
 
-/** Reason code and message for a "Start over" that the hosted service does not offer. */
 const RESET_DISABLED_CODE = "reset_disabled";
 const RESET_DISABLED_MESSAGE =
   "Starting over is not available on the hosted service. Delete the desks, threads or files you no longer want instead.";
 
-/**
- * "Forget my key", and **Phase 4 turns it on for the hosted service**.
- *
- * It used to be refused there, and the reason was true when it was written: the key and the verdict
- * were machine-wide, so one tenant pressing this signed every other tenant out of the gateway. Lane
- * D scoped both calls to the caller's tenant and Phase 4 moved both payloads into that tenant's own
- * `tenant_state` rows, so what this clears now is the caller's key on the caller's desks and the
- * caller's verdict — nobody else's. Leaving it refused would mean a hosted tenant who pasted the
- * wrong key had no way to take it back, since `keyFieldValue` drops a blank by
- * design, and that is the whole of the route out.
- *
- * Who may press it is a separate question from whose key it clears. It is the COMPANY's key, so on the
- * hosted service `handleResetApp` admits an owner or an admin and answers a member
- * `403 settings_key_forbidden` (M4, `SETTINGS_KEY_FORBIDDEN_CODE`). The caller can still be any
- * person who holds that bar; what changed is that "any person" no longer means "any member".
- *
- * "Start over" stays refused: that one really does still wipe the shared data directory.
- */
 async function resetGatewayKey(tenant: TenantContext, serverMode: boolean): Promise<HostResult> {
-  // Every desk of this tenant: a key left on a second desk would keep the gate open after "forget
-  // my key". Phase 3 lane D narrowed both calls from the whole install to the caller's tenant.
-  //
-  // SR-163: on the hosted server the tenant is the white-label partner and a company is one
-  // organisation inside it, so "every desk of this tenant" would be every company's desks and this
-  // button would sign the whole deployment out of the gateway. There it is the caller's own
-  // organisation's desks, and the verdict `clearGateState` drops is that company's own. A desk has
-  // one person and one organisation, and keeps the call exactly as it was.
+  const beforeFp = wireKeyFingerprint(loadSettings(tenant).openaiApiKey, tenant.organizationId);
   if (serverMode) {
     const desks = await listLocalWorkspaces(db, tenant.organizationId);
     clearGatewayKeyEverywhere(tenant, { workspaceIds: desks.map((desk) => desk.id) });
@@ -659,6 +1000,24 @@ async function resetGatewayKey(tenant: TenantContext, serverMode: boolean): Prom
   clearThisKeyCache();
   resetEmbedCircuit();
   resetModelReliabilityState();
+  reportAuditEvent({
+    tenantId: tenant.tenantId,
+    orgId: tenant.organizationId,
+    event: "settings.reset",
+    actorKind: "user",
+    actorId: tenant.userId ?? null,
+    targetKind: "settings",
+    targetId: "key",
+    outcome: "ok",
+  });
+  if (beforeFp) {
+    notifyGatewayKeyChange({
+      tenant,
+      action: "cleared",
+      beforeFp,
+      afterFp: null,
+    });
+  }
   return jsonOk({
     ok: true,
     scope: "key",
@@ -668,22 +1027,31 @@ async function resetGatewayKey(tenant: TenantContext, serverMode: boolean): Prom
   });
 }
 
-/**
- * "Start over" wipes the whole data dir, which on the hosted service is every tenant's work, not the
- * caller's (docs/internal/web-security-spec.md, row T8). Until it is scoped per tenant it is simply
- * off there. The refusal comes first, before the confirmation word and before anything is queued:
- * the owner of one workspace must not be able to arm a wipe for everyone else's.
- */
-function resetEverything(tenant: TenantContext, confirm: string | undefined, serverMode: boolean): HostResult {
+function resetEverything(
+  request: HostRequest,
+  tenant: TenantContext,
+  confirm: string | undefined,
+  serverMode: boolean,
+): HostResult {
   if (serverMode) {
     throw new ApiError(RESET_DISABLED_CODE, RESET_DISABLED_MESSAGE, 403);
   }
   if (confirm !== RESET_CONFIRM_WORD) {
     throw new ApiError("invalid_request", `confirm must be "${RESET_CONFIRM_WORD}" to erase everything`, 400);
   }
-  // The database is open and ffmpeg may still be writing, so the wipe is queued for the next boot.
+  assertRecentAuth(request, tenant, serverMode);
   requestDataReset(localDataDir(), [...HOST_RESET_ENTRIES]);
   killTrackedChildren();
+  reportAuditEvent({
+    tenantId: tenant.tenantId,
+    orgId: tenant.organizationId,
+    event: "settings.reset",
+    actorKind: "user",
+    actorId: tenant.userId ?? null,
+    targetKind: "settings",
+    targetId: "all",
+    outcome: "ok",
+  });
   return jsonOk({
     ok: true,
     scope: "all",
@@ -693,30 +1061,24 @@ function resetEverything(tenant: TenantContext, confirm: string | undefined, ser
   });
 }
 
-/**
- * Phase 8 — "Erase account" for a hosted tenant, which is a different act with a different blast
- * radius, so it is a different scope rather than a hosted branch inside `scope: "all"`.
- *
- * Since 2026-10-01 (owner decision, SR-65) it deletes every person in the company and ends every
- * session, the caller's included, so the answer says `signedOut: true` and the renderer follows with
- * the ordinary sign-out (`POST /api/v1/auth/logout`, which is idempotent for a session that no longer
- * exists and still answers with the portal's own logout URL). Nothing here touches the cookie: it is
- * dead the moment the transaction commits, and the logout answer clears it.
- *
- * Writing it as a third scope is what makes the two mutually unreachable: `all` is refused in
- * server mode and `tenant` is refused off it, both before the confirmation word is read, so no
- * client of either target can reach the other's button by sending the wrong string. A hosted
- * branch inside `all` would have made an existing desk client's request mean something new the
- * day the flag flipped.
- *
- * The work itself is `../tenant-reset.ts`; everything policy-shaped (server mode, owner, the
- * confirmation, the local-tenant guard) is checked there, so this handler stays a router.
- *
- * `relaunch` is `false` and `resetPending` is `false` on purpose. Both belong to the desk's staged
- * wipe — a marker on disk applied by the next boot — and nothing about the hosted reset is staged:
- * by the time this answers, it has already happened.
- */
-async function resetThisTenant(tenant: TenantContext, confirm: string | undefined): Promise<HostResult> {
+async function resetThisTenant(
+  tenant: TenantContext,
+  confirm: string | undefined,
+  serverMode: boolean,
+): Promise<HostResult> {
+  // Emit audit row pre-erase once basic pre-checks pass so a record is written before purge.
+  if (serverMode && tenant.role === "owner" && confirm === TENANT_ERASE_CONFIRM_WORD) {
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "settings.reset",
+      actorKind: "user",
+      actorId: tenant.userId ?? null,
+      targetKind: "tenant",
+      targetId: tenant.organizationId,
+      outcome: "ok",
+    });
+  }
   const outcome = await resetTenant(tenant, confirm);
   return jsonOk({
     ok: true,
@@ -741,18 +1103,28 @@ export async function handleResetApp(request: HostRequest, deps: ResetDeps = {})
     const scope = readOptionalString(body.scope);
     const serverMode = deps.isServerMode ? deps.isServerMode() : isServerMode();
     if (scope === "key") {
-      // Hosted: forgetting the key signs the whole company out of the gateway, so it is the same
-      // owner-or-admin act as saving one. A desk has no roles to read.
       if (serverMode) {
         assertMayChangeCompanyKey(tenant);
       }
+      const confirmed =
+        body.confirmKeyReplace === true ||
+        body.confirm === true ||
+        (typeof body.confirm === "string" && body.confirm.trim().length > 0);
+      if (!confirmed) {
+        throw new ApiError(
+          CONFIRMATION_REQUIRED_CODE,
+          "Clearing the gateway key requires explicit confirmation (confirmKeyReplace: true).",
+          400,
+        );
+      }
+      assertRecentAuth(request, tenant, serverMode);
       return await resetGatewayKey(tenant, serverMode);
     }
     if (scope === "all") {
-      return resetEverything(tenant, readOptionalString(body.confirm), serverMode);
+      return resetEverything(request, tenant, readOptionalString(body.confirm), serverMode);
     }
     if (scope === "tenant") {
-      return await resetThisTenant(tenant, readOptionalString(body.confirm));
+      return await resetThisTenant(tenant, readOptionalString(body.confirm), serverMode);
     }
     throw new ApiError("invalid_request", 'scope must be "key", "all" or "tenant"', 400);
   } catch (error) {
@@ -760,26 +1132,23 @@ export async function handleResetApp(request: HostRequest, deps: ResetDeps = {})
   }
 }
 
-/**
- * Call off a queued wipe. The marker is the whole of the pending state, so unlinking it is the
- * cancel. Idempotent on purpose: the owner asked for nothing to be pending, and after this nothing
- * is, whether or not anything was.
- */
 export async function handleCancelReset(request: HostRequest, deps: ResetDeps = {}): Promise<HostResult> {
   try {
-    await getTenant(request);
-    // Symmetry with the two refusals above: the pending-reset marker is machine-wide, so one tenant
-    // must not be able to reach it either way. Arming a wipe is already refused in server mode, so
-    // this cannot fire on anything the hosted service itself queued — it closes the case where a
-    // marker arrives another way (a restored data dir, a desk volume mounted on the server) and one
-    // tenant quietly cancels a wipe the operator armed.
+    const tenant = await getTenant(request);
     if (deps.isServerMode ? deps.isServerMode() : isServerMode()) {
       throw new ApiError(RESET_DISABLED_CODE, RESET_DISABLED_MESSAGE, 403);
     }
-    // `recursive` so that a directory left at the marker path — a botched restore, a sync client —
-    // is cleared like anything else instead of throwing EISDIR and turning "cancel my wipe" into a
-    // 500 the owner cannot get past.
     rmSync(pendingResetPath(localDataDir()), { force: true, recursive: true });
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "settings.reset",
+      actorKind: "user",
+      actorId: tenant.userId ?? null,
+      targetKind: "settings",
+      targetId: "cancel",
+      outcome: "ok",
+    });
     return jsonOk({ ok: true, resetPending: false });
   } catch (error) {
     return jsonError(error);

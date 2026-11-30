@@ -1,12 +1,38 @@
 import path from "node:path";
 import { and, eq } from "drizzle-orm";
-import { ApiError, isServerMode, modeMessage, videoCapabilities, type TenantContext } from "@agentforge/core";
+import {
+  ApiError,
+  DEFAULT_GATEWAY_IMAGE_MODEL,
+  DEFAULT_GATEWAY_VIDEO_MODEL,
+  isServerMode,
+  modeMessage,
+  ratioOf,
+  resolvedGatewayBaseUrl,
+  routeEditModel,
+  shapeOfRatio,
+  snapVideoSeconds,
+  videoCapabilities,
+  type TenantContext,
+} from "@agentforge/core";
 import { db, editUnplaced, media } from "@agentforge/db";
+import { loadPricingCatalog } from "../account-usage";
 import { jsonError, jsonOk } from "../errors";
 import { requireGatewayAllowedFor } from "../gateway-gate";
 import type { Release } from "../concurrency";
 import { admitRun, guardRunStream } from "../run-limits";
 import { assertRequestWithin } from "../request-limits";
+import { listImageModels, listVideoModels } from "../selectable-models";
+import {
+  admitGenerativeSpend,
+  checkGenerativeRateLimit,
+  enforceGenerativeRouteGuard,
+  estimateStudioJobCostUsd,
+  findCheaperMediaAlternative,
+  requireHighCostConfirmation,
+  spendGuardErrorResult,
+  spendGuardResponse,
+  withGenerativeGuardScope,
+} from "../spend-guard";
 import { getTenant } from "../tenant";
 import { rangedFileResult } from "../file-bytes";
 import { mediaRelativePath } from "../media-root";
@@ -416,24 +442,40 @@ export async function handlePostEditAgent(request: HostRequest): Promise<HostRes
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
     // One slot for the agent's whole turn (SR-138), given back when its stream ends however it ends.
-    const release = admitRun(tenant);
+    let releaseRun: Release;
+    try {
+      releaseRun = admitRun(tenant);
+    } catch (error) {
+      guard.release();
+      throw error;
+    }
+    const releaseAll: Release = () => {
+      guard.release();
+      releaseRun();
+    };
     try {
       const body = asRecord(request.body);
       const text = typeof body.text === "string" ? body.text : "";
-      const events = await runEditAgent({
-        tenant,
-        projectId: request.params.projectId,
-        text,
-        abortSignal: request.abortSignal,
-      });
-      return { type: "stream", status: 200, events: guardRunStream(release, events) };
+      const events = await withGenerativeGuardScope(tenant, "text", () =>
+        runEditAgent({
+          tenant,
+          projectId: request.params.projectId,
+          text,
+          abortSignal: request.abortSignal,
+        }),
+      );
+      return { type: "stream", status: 200, events: guardRunStream(releaseAll, events) };
     } catch (error) {
-      release();
+      releaseAll();
       throw error;
     }
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
   }
 }
 
@@ -501,10 +543,22 @@ export async function handlePostEditJobs(request: HostRequest): Promise<HostResu
     }
     // `asr` is the one kind left that reaches the gateway (the transcription call), so it is gated
     // here exactly as `/agent`, which queues it for the transcribe tool, is.
+    let rateHeaders: Record<string, string> | undefined;
     if (kind === "asr") {
       requireGatewayAllowedFor(tenant);
+      const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+      if (!guard.ok) {
+        return guard.response;
+      }
+      rateHeaders = guard.headers;
+      held = guard.release;
       // The transcription outlives this request, so the slot is held until the job is over (SR-138).
-      held = admitRun(tenant);
+      const runSlot = admitRun(tenant);
+      const spendRelease = guard.release;
+      held = () => {
+        spendRelease();
+        runSlot();
+      };
     }
     const job = await enqueueEditJob(request.params.projectId, {
       kind,
@@ -515,9 +569,9 @@ export async function handlePostEditJobs(request: HostRequest): Promise<HostResu
       onSettled: held,
     });
     held = undefined;
-    return jsonOk(mapJob(job), 201);
+    return jsonOk(mapJob(job), 201, undefined, rateHeaders);
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
   } finally {
     held?.();
   }
@@ -680,14 +734,19 @@ export async function handleGetEditMetrics(request: HostRequest): Promise<HostRe
 }
 
 export async function handlePostEditGenerate(request: HostRequest): Promise<HostResult> {
-  // The slot this request holds until the job it queues owns it.
+  // The slot & spend reservation this request holds until the job it queues owns them.
   let held: Release | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
-    // The generation outlives this request, so the slot is held until the job is over (SR-138).
-    held = admitRun(tenant);
+    // Concurrency cap runs before body validation and rate/spend checks so capped tenants get 429 too_many_runs (SR-138).
+    const runSlot = admitRun(tenant);
+    held = runSlot;
+    const rate = checkGenerativeRateLimit(tenant, "media");
+    if (!rate.allowed) {
+      return spendGuardResponse(rate.error);
+    }
     const projectId = request.params.projectId;
     await foldProject(projectId, tenant.workspaceId);
     const body = asRecord(request.body);
@@ -704,6 +763,89 @@ export async function handlePostEditGenerate(request: HostRequest): Promise<Host
         400,
       );
     }
+
+    // SEC-05: estimate media job cost, enforce >$1 confirmation gate and daily/monthly spend quota.
+    const tier = body.tier === "draft" || body.tier === "standard" || body.tier === "cinematic" ? body.tier : "standard";
+    const offeredImages = listImageModels(tenant);
+    const offeredVideos = listVideoModels(tenant);
+    const liveIds = [...offeredImages, ...offeredVideos].map((item) => item.id);
+    if (model && !liveIds.includes(model)) {
+      liveIds.push(model);
+    }
+    const mediaKind = kind === "generate_image" ? "image" : "video";
+    const resolvedModel =
+      model ??
+      routeEditModel({
+        kind: mediaKind,
+        tier,
+        liveModelIds: liveIds,
+        requireImageToVideo: Boolean(imageUrl || typeof body.imageAssetId === "string"),
+      }) ??
+      (mediaKind === "image" ? DEFAULT_GATEWAY_IMAGE_MODEL : DEFAULT_GATEWAY_VIDEO_MODEL);
+    let estimatedUsd: number | null = null;
+    let cheaperAlternative: ReturnType<typeof findCheaperMediaAlternative> = null;
+    if (mediaKind === "image") {
+      const baseURL = resolvedGatewayBaseUrl();
+      const pricingCatalog = await loadPricingCatalog(baseURL);
+      const rawQuality = typeof body.quality === "string" ? body.quality.trim().toLowerCase() : undefined;
+      const quality: "low" | "medium" | "high" | undefined =
+        rawQuality === "low" || rawQuality === "medium" || rawQuality === "high" ? rawQuality : undefined;
+      const rawAspect = typeof body.aspect === "string" ? body.aspect : undefined;
+      const aspect = rawAspect ? shapeOfRatio(ratioOf(rawAspect) ?? 16 / 9) : undefined;
+      const estimateInput = {
+        kind: "image" as const,
+        model: resolvedModel,
+        count: typeof body.count === "number" && body.count >= 1 ? Math.floor(body.count) : 1,
+        aspect,
+        quality,
+        catalog: pricingCatalog,
+        baseURL,
+      };
+      estimatedUsd = estimateStudioJobCostUsd(estimateInput);
+      cheaperAlternative =
+        estimatedUsd !== null ? findCheaperMediaAlternative(estimateInput, estimatedUsd, offeredImages) : null;
+    } else {
+      const seconds = typeof body.seconds === "number" && body.seconds >= 1 ? body.seconds : snapVideoSeconds(resolvedModel, 5);
+      const rawRes = typeof body.resolution === "string" ? body.resolution.trim().toLowerCase() : undefined;
+      const resolution: "480p" | "720p" | "1080p" | "4k" | undefined =
+        rawRes === "480p" || rawRes === "720p" || rawRes === "1080p" || rawRes === "4k" ? rawRes : undefined;
+      const estimateInput = {
+        kind: "video" as const,
+        model: resolvedModel,
+        seconds,
+        resolution,
+      };
+      estimatedUsd = estimateStudioJobCostUsd(estimateInput);
+      cheaperAlternative =
+        estimatedUsd !== null ? findCheaperMediaAlternative(estimateInput, estimatedUsd, offeredVideos) : null;
+    }
+    const confirm = requireHighCostConfirmation({
+      tenant,
+      model: resolvedModel,
+      estimatedUsd,
+      body: request.body,
+      cheaperAlternative,
+      headers: rate.headers,
+    });
+    if (!confirm.confirmed) {
+      return spendGuardResponse(confirm.error);
+    }
+    const spend = admitGenerativeSpend(tenant, { estimatedUsd });
+    if (!spend.allowed) {
+      return {
+        type: "json",
+        status: spend.error.status,
+        body: spend.error.payload,
+        headers: { ...rate.headers, ...spend.headers },
+      };
+    }
+    // The generation outlives this request, so both reservations stay held until the job is over (SR-138, SEC-05).
+    const spendRelease = spend.release;
+    held = () => {
+      spendRelease();
+      runSlot();
+    };
+
     const placeAt =
       body.placeAt && typeof body.placeAt === "object"
         ? {
@@ -738,9 +880,9 @@ export async function handlePostEditGenerate(request: HostRequest): Promise<Host
       { runId: "owner", onSettled: held },
     );
     held = undefined;
-    return jsonOk(result, 201);
+    return jsonOk(result, 201, undefined, rate.headers);
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
   } finally {
     held?.();
   }

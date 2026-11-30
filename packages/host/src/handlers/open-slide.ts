@@ -61,6 +61,10 @@ export async function handlePostOpenSlidePptx(request: HostRequest): Promise<Hos
       bytes: new Uint8Array(buffer),
       contentType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
       filename,
+      headers: {
+        "Cache-Control": "no-store, no-cache, must-revalidate, private",
+        Pragma: "no-cache",
+      },
     };
   } catch (error) {
     return jsonError(error);

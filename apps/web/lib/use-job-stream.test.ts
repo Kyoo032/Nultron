@@ -104,16 +104,31 @@ describe("createJobRunner — one run", () => {
     ]);
   });
 
-  it("wraps a failure that is not a JobStreamError", async () => {
+  it("wraps a failure that is not a JobStreamError and dispatches a synthesized job.error event", async () => {
     const { calls, stream } = stubStream();
     const { sink, writes } = recordingSink();
     const runner = createJobRunner(sink, stream);
 
     const result = runner.run("/api/v1/jobs/a", {});
+    calls[0]?.input.onEvent?.(PHASE);
     calls[0]?.reject(new TypeError("Failed to fetch"));
 
     await expect(result).resolves.toBeNull();
+    expect(writes).toContainEqual({ kind: "event", phase: "job.error" });
     expect(writes).toContainEqual({ kind: "error", value: "request_failed" });
+  });
+
+  it("does not dispatch a duplicate job.error when the stream already emitted one", async () => {
+    const { calls, stream } = stubStream();
+    const { sink, writes } = recordingSink();
+    const runner = createJobRunner(sink, stream);
+
+    const result = runner.run("/api/v1/jobs/a", {});
+    calls[0]?.input.onEvent?.({ type: "job.error", code: "tool_failed", message: "boom", status: 503 });
+    calls[0]?.reject(new JobStreamError("tool_failed", "boom", 503));
+
+    await expect(result).resolves.toBeNull();
+    expect(writes.filter((write) => write.kind === "event" && write.phase === "job.error")).toHaveLength(1);
   });
 
   it("resets quietly when the owner cancels, and still frees the studio", async () => {

@@ -18,6 +18,7 @@ import {
 } from "@agentforge/core";
 import { cachedPricingCatalog } from "./account-usage";
 import { gatewayFlatPrice } from "./media-price";
+import { checkSpendSpike } from "./spend-guard";
 import { recordUsage, type TenantUsageRow } from "./tenant-usage";
 
 /**
@@ -68,13 +69,40 @@ export function priceTokenUsage(
   return priced(estimate.usd, "catalog_unavailable");
 }
 
-/** Price `count` images of `model` at the repo's transcribed vendor list price. */
-export function priceImageUsage(model: string, count: number, aspect?: MediaAspect): Priced {
-  const price = findMediaListPrice(model);
-  if (!price) {
-    return { costUsdMicros: null, unpricedReason: "no_list_price" };
+/**
+ * Price `count` images of `model`.
+ *
+ * Verified vendor / third-party list prices win first; for conservative fallback estimates or
+ * models missing from `media-pricing.ts`, falls back to the gateway's flat per-call price
+ * (`gatewayFlatPrice`, matching `priceJobUsage`) before using the estimate or reporting
+ * `no_list_price`.
+ */
+export function priceImageUsage(
+  model: string,
+  count: number,
+  aspect?: MediaAspect,
+  catalog?: PricingCatalog | null,
+): Priced {
+  const listed = findMediaListPrice(model);
+  if (listed && listed.source !== "estimate") {
+    return priced(estimateImageCost(listed, { count, ...(aspect ? { aspect } : {}) }).usd, "no_list_price");
   }
-  return priced(estimateImageCost(price, { count, ...(aspect ? { aspect } : {}) }).usd, "no_list_price");
+  const activeCatalog = catalog === undefined ? tokenCatalog() : catalog;
+  if (activeCatalog) {
+    let flat = null;
+    try {
+      flat = gatewayFlatPrice(activeCatalog, model, "image", resolvedGatewayBaseUrl());
+    } catch {
+      flat = null;
+    }
+    if (flat) {
+      return priced(estimateImageCost(flat, { count, ...(aspect ? { aspect } : {}) }).usd, "no_list_price");
+    }
+  }
+  if (listed) {
+    return priced(estimateImageCost(listed, { count, ...(aspect ? { aspect } : {}) }).usd, "no_list_price");
+  }
+  return { costUsdMicros: null, unpricedReason: "no_list_price" };
 }
 
 /** Price one clip of `seconds` at the repo's transcribed per-second list price. */
@@ -136,6 +164,17 @@ export function priceJobUsage(model: string, count: number, catalog: PricingCata
   return priced(estimateMusicCost(flat, { count }).usd, "no_list_price");
 }
 
+function recordAndCheckSpike(tenant: TenantContext, event: UsageEvent): TenantUsageRow | null {
+  const row = recordUsage(tenant, event);
+  if (row) {
+    // SEC-05: asynchronous spend-spike detection never blocks or fails metering.
+    queueMicrotask(() => {
+      void checkSpendSpike(tenant).catch(() => undefined);
+    });
+  }
+  return row;
+}
+
 export type MusicUsageContext = {
   model: string;
   /** Flat-rate jobs, not takes: one music call is one charge however many takes come back. */
@@ -163,7 +202,7 @@ export function recordMusicUsage(tenant: TenantContext, context: MusicUsageConte
     ...priceJobUsage(context.model, count, catalog),
     ...(context.runId ? { runId: context.runId } : {}),
   };
-  return recordUsage(tenant, event);
+  return recordAndCheckSpike(tenant, event);
 }
 
 export type TokenUsageContext = {
@@ -195,13 +234,15 @@ export function recordTokenUsage(
     ...priceTokenUsage(usage, catalog, context.groupRatio),
     ...(context.runId ? { runId: context.runId } : {}),
   };
-  return recordUsage(tenant, event);
+  return recordAndCheckSpike(tenant, event);
 }
 
 export type ImageUsageContext = {
   model: string;
   count?: number;
   aspect?: MediaAspect;
+  /** Catalog override, for tests. Defaults to whatever is cached for the pinned gateway. */
+  catalog?: PricingCatalog | null;
   runId?: string;
 };
 
@@ -215,10 +256,10 @@ export function recordImageUsage(tenant: TenantContext, context: ImageUsageConte
     quantity: count,
     inputTokens: 0,
     outputTokens: 0,
-    ...priceImageUsage(context.model, count, context.aspect),
+    ...priceImageUsage(context.model, count, context.aspect, context.catalog),
     ...(context.runId ? { runId: context.runId } : {}),
   };
-  return recordUsage(tenant, event);
+  return recordAndCheckSpike(tenant, event);
 }
 
 export type VideoUsageContext = {
@@ -242,7 +283,7 @@ export function recordVideoUsage(tenant: TenantContext, context: VideoUsageConte
     ...priceVideoUsage(context.model, seconds, context.resolution),
     ...(context.runId ? { runId: context.runId } : {}),
   };
-  return recordUsage(tenant, event);
+  return recordAndCheckSpike(tenant, event);
 }
 
 /**
@@ -306,5 +347,5 @@ export function recordTranscriptionUsage(
     ...priceSecondsUsage(context.model, seconds),
     ...(context.runId ? { runId: context.runId } : {}),
   };
-  return recordUsage(tenant, event);
+  return recordAndCheckSpike(tenant, event);
 }

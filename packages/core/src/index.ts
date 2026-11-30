@@ -216,7 +216,12 @@ export { hostCapabilities, parseCapabilities } from "./capabilities";
 export type { HostCapabilities } from "./capabilities";
 export { redactSecrets, redactCredentials } from "./security/redact";
 export { redactSecretsDeep } from "./security/redact-deep";
-export { keyFingerprint, keyFingerprintOrNull } from "./security/fingerprint";
+export {
+  keyFingerprint,
+  keyFingerprintOrNull,
+  saltedKeyFingerprint,
+  saltedKeyFingerprintOrNull,
+} from "./security/fingerprint";
 export {
   scanPii,
   maskPii,
@@ -1038,6 +1043,8 @@ export {
   pickWorkspaceId,
 } from "./local-owner";
 export {
+  PREVIOUS_OPENAI_KEY_TTL_MS,
+  hasValidPreviousOpenaiKey,
   mergeSecrets,
   maskSecrets,
   resolveRuntimeMode,

@@ -24,6 +24,7 @@ A folder outside this table (such as a Cloud VM clone) prints `other`. Work only
 Rules that always apply:
 
 - Read [`docs/internal/release-targets.md`](docs/internal/release-targets.md) first and name the target your task serves. The one active ship target is `nultron-enterprise` (hosted web app and OPC desk). Nultron Personal (Electron) was retired on 2026-10-14 (`Kyoo032/Nultron-Desktop` archived), and `apps/desktop/**`, desktop scripts, retired desktop skills, and the Electron web bridge were deleted on 2026-11-24 (DFIND-139).
+- Always run `git fetch origin` and branch from `origin/main` (never a stale local `main` or local integration branch such as `verify/*`) before cutting worktrees, allocating new `SR-###` IDs in `docs/internal/security-register.md`, or numbering DB migrations (`packages/db/drizzle/00XX_*.sql`).
 - Never release from `C:\Users\rizky\agentforge-chat` or from a Cloud VM.
 - Shared code and copy never hard-code `Toko Token`. Read `gatewayName` and `productName` instead. `Nultron` may appear in this repo because it is the Nultron core.
 - `Kyoo032/hyp-ai` is a standalone codebase. Nothing syncs between it and `Kyoo032/Nultron`.
@@ -52,13 +53,13 @@ apps/web/locales         en/ and id/ JSON catalogs across 33 namespaces
 apps/portal              Standalone portal control plane (Postgres via PORTAL_DATABASE_URL; HTTP only, never imported by product)
 apps/mobile              Planning rules only (apps/mobile/AGENTS.md); no shipped mobile app
 packages/core            AgentRuntime, tools, product-modes, harness/modes, providers, security (PII, redact, outbound guard), mcp, voice, inbox, channels, finance, market, locale, output-language
-packages/host            HTTP adapter, router, handlers, job harnesses, mcp, voice, delegation, channels (Telegram), inbox (WhatsApp), code-runner (WASM), file-extract, components, renderers, auth, eval
+packages/host            HTTP adapter, router, handlers, job harnesses, audit, data-sources, public-api, mcp, voice, delegation, channels (Telegram, email), inbox (WhatsApp), code-runner (WASM), file-extract, components, renderers, auth, eval
 packages/db              Drizzle SQLite schema, ensureSchema migrations, vault-key.ts, reset.ts
 packages/legal           Optional Legal pack templates
 packages/marketing       Optional Marketing pack templates
 packages/university      Optional University pack templates
 webapp-deploy            Dockerfile, Compose stack, K8s manifests (k8s/), AEAD backup and restore scripts
-docs/                    Public docs and docs/internal/ (release-targets, security-register, unreleased, 52 maps in docs/internal/maps/)
+docs/                    Public docs and docs/internal/ (release-targets, security-register, unreleased, subsystem maps in docs/internal/maps/)
 scripts/                 ci-local, lane-guard, where-am-i, release-web, formal checks, map-rot, sandbox build
 .cursor/skills/          change-agentforge, verify-agentforge, chat-run-settle, verify-paid-media-gate
 ```
@@ -76,6 +77,7 @@ Gitignored local directories:
 - **Pinned gateway endpoint.** The default endpoint is pinned to `https://api.tokotokenai.com/v1` and hidden from onboarding and Settings. `AGENTFORGE_GATEWAY_URL` is a dev/test hook ignored in production.
 - **Two gateway account groups (Rizky, 2026-11-26).** Toko Token AI (`https://api.tokotokenai.com/v1`) is always the main group and the default for the owner desk, the testers, and every new desk. Pusat Token AI (`https://www.pusattokenai.com/v1`) is a second group that is assigned one desk at a time. A desk joins it only when it sets both `PREVIEW_ASSIGNED_GATEWAY_ENDPOINT` and `AGENTFORGE_GATEWAY_NAME="Pusat Token"`; today that is `pusat01`–`pusat05` on `app.nultron-ai.xyz`, ports 3011–3015. Always use the `www` host, because bare `pusattokenai.com` has no DNS A record. Never make Pusat the default, never repoint the owner or tester desks to it, never hard-code either gateway in shared code, and never put a key from one group into a desk of the other.
 - **Portal login.** `apps/portal` is reached over HTTP via `AGENTFORGE_PORTAL_URL`. The Enterprise deploy bundle defaults `PORTAL_SIGNIN_MODE=password`; unset defaults to e-mailed one-time codes. Access tokens stay in host memory only; refresh tokens live in sealed `session.enc` (`HKDF(wrapKey, "session-v1")`). Tokens never reach the renderer. Never add a password or account stack inside `apps/web` or `packages/host`.
+- **Enterprise vs preview desks.** Enterprise runs `AGENTFORGE_SERVER=1` + `apps/portal` with CSP from `packages/host/src/security-headers.ts` and `webapp-deploy/Caddyfile`. Live preview desks (`app.nultron-ai.xyz`, runbook `nultron-files/deploy/tencent/README.md`) run with `AGENTFORGE_SERVER` unset (`!serverMode`) behind `PreviewGate` (`apps/web/server/preview-gate.ts`) or edge Caddy Basic Auth (`nultron-files/deploy/tencent/edge/sites/app.caddy`, which sets preview CSP and routes `tester01`–`tester10` / `pusat01`–`pusat05` by Basic Auth username — never remove Basic Auth while desk routing depends on it).
 - **Provider key resolution.** [`packages/core/src/secrets.ts`](packages/core/src/secrets.ts) (`resolveProviderKeys`) is the single bearer resolution path. BYO gateway keys remain the floor. Multi-provider BYOK (`packages/core/src/providers/registry.ts`) is server-mode only with pinned provider base URLs. OpenRouter's `provider.zdr: true` is sent only to OpenRouter, never to Toko Token.
 
 ### Secrets, at-rest encryption, and PII
@@ -109,9 +111,9 @@ Gitignored local directories:
 
 - **Change workflow.** Follow [`.cursor/skills/change-agentforge/SKILL.md`](.cursor/skills/change-agentforge/SKILL.md). Paste [`preamble.md`](.cursor/skills/change-agentforge/preamble.md) at the top of subagent prompts for shared code.
 - **Lane guard.** `pnpm lane-guard` (`scripts/lane-guard.mjs`) blocks on never-promote paths, protected files without a `Lanes:` line, and `Toko Token` literals in shared code. Unrefreshed map pages warn by default and fail under `--strict`.
-- **Subsystem maps.** [`docs/internal/maps/`](docs/internal/maps/README.md) holds 52 subsystem map pages (`ls docs/internal/maps/*.md` excluding `README.md`). Read the relevant map before editing, and refresh the map (`Last verified` line and citations) plus its matching `.cursor/skills/verify-agentforge/features/<feature>.md` recipe in the same PR.
-- **Paid media gate.** Run `pnpm verify:paid-gate` before merging changes to SR-167 run gates, run entrypoints, or `image_generate` / `video_generate`.
-- **Formal checks.** Run `pnpm formal:settle` (Java + TLC; [`.cursor/skills/chat-run-settle/SKILL.md`](.cursor/skills/chat-run-settle/SKILL.md)) before editing `startModalityRun`, `finishRun`, `recordChatRunUsage`, or the DB driver. Run `pnpm formal:sync-check` to verify formal scripts match source.
+- **Subsystem maps.** [`docs/internal/maps/`](docs/internal/maps/README.md) holds the subsystem map pages (`ls docs/internal/maps/*.md` excluding `README.md`). Read the relevant map before editing, and refresh the map (`Last verified` line and citations) plus its matching `.cursor/skills/verify-agentforge/features/<feature>.md` recipe in the same PR.
+- **Paid media gate.** Run `pnpm verify:paid-gate` before merging changes to SR-167 run gates, `image_generate` / `video_generate`, `media-permission.ts`, `invoke-guarded.ts`, `ai-sdk-runtime.ts`, `delegation.ts`, `paid-media-body.ts`, `runs.ts`, or any new `runtime.execute()` entrypoint.
+- **Formal checks.** Run `pnpm formal:settle` (plus `--hazard`; Java + TLC, [`.cursor/skills/chat-run-settle/SKILL.md`](.cursor/skills/chat-run-settle/SKILL.md)) and `pnpm formal:sync-check` before editing `runs.ts` (`startModalityRun`), `threads.ts` (`finishRun`), `usage-record.ts` (`recordChatRunUsage`), `packages/db/src/client.ts`, or `ai-sdk-runtime.ts`.
 - **Model routing.** Per-role pstack model choices live in [`.claude/rules/pstack-models.md`](.claude/rules/pstack-models.md) (and each harness's own global rule file). Do not duplicate model tables here.
 
 ## How to run and test
@@ -140,7 +142,7 @@ pnpm ci:local                       # Full local CI suite
 
 ## Known traps
 
-- **Stage explicitly by path.** Never run `git add -A` or `git add .`. Local checkouts may hold untracked directories (such as `evidence/` or leftover local folders).
+- **Stage explicitly by path.** Never run `git add -A` or `git add .`. Local checkouts may hold untracked directories (such as `evidence/`, leftover retired `apps/desktop/` artifacts, or other local folders).
 - **Never commit secrets.** `.env`, `data/settings.enc`, `data/session.enc`, `data/.master-key`, and `.webdev-data*/` must stay untracked.
 - **Start over is destructive.** `settings-reset-all-submit` wipes the desk and `settings-reset-key-submit` clears keys across desks. Drive them only on a throwaway `AGENTFORGE_DATA_DIR`.
 - **Isolate SQLite in host tests.** Give each test file its own `mkdtempSync` `AGENTFORGE_DATA_DIR` (sharing one temp dir causes parallel `ensureSchema` races) and close `sql` in `afterAll` before `rmSync(..., { maxRetries: 10, retryDelay: 100 })` so Windows does not throw `EPERM`.

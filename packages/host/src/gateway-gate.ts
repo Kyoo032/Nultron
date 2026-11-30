@@ -33,7 +33,7 @@ import {
   type TenantStateSlot,
 } from "./tenant-state-store";
 import { requireEntitlementAllowed } from "./entitlement-store";
-import { loadSettings, resolveSettingsScope, type SettingsScope } from "./settings-store";
+import { loadSettings, resolveSettingsScope, wireKeyFingerprint, type SettingsScope } from "./settings-store";
 
 /**
  * The desktop's filename for the verdict, and still exactly that on a desk. Phase 4 put the payload
@@ -101,10 +101,15 @@ export type GatewayCheckResult = {
   message?: string;
 };
 
+/** Bounded wait when GET /api/v1/settings refreshes a closed unreachable verdict synchronously (D2). */
+export const GATEWAY_SYNC_REFRESH_BUDGET_MS = 3_500;
+
 export type DeriveGatewayGateInput = {
   envRuntime: string | undefined;
   hasKey: boolean;
   fingerprint: string | null;
+  /** Legacy unsalted `sha256:` fingerprint accepted alongside salted `key:` during zero-downtime upgrade (SEC-13). */
+  legacyFingerprint?: string | null;
   endpoint: string;
   state: GateState | null;
   now: Date;
@@ -146,6 +151,8 @@ export type GatewayGateOptions = {
   env?: EnvLike;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  /** Optional already-executed live probe result (SEC-02 pre-save probe reuse). */
+  prechecked?: GatewayCheckResult;
 };
 
 export type MaybeRefreshGatewayOptions = GatewayGateOptions & {
@@ -322,16 +329,46 @@ export function loadGateState(
  * the same key and is adopted into the company's own slot, `lastOkAt` and all. A different key is never
  * adopted: it has no history to stand on. The partner's row is left where it is, for the other companies.
  */
-function loadVerdictFor(owner: GateOwner, fingerprint: string | null): GateState | null {
-  const own = loadGateState(owner.tenantId, owner.companyId, owner.assignedEndpoint, fingerprint);
-  if (own || owner.companyId === null || fingerprint === null || owner.assignedEndpoint) {
+/**
+ * Dual-match stored gate fingerprint against both salted `key:<8 hex>` (SEC-13) and legacy
+ * `sha256:<12 hex>` so existing 7-day `lastOkAt` offline grace survives upgrade zero-downtime.
+ */
+function fingerprintMatches(
+  stored: string | null,
+  current: string | null,
+  legacy?: string | null,
+): boolean {
+  if (!stored) {
+    return false;
+  }
+  if (current !== null && stored === current) {
+    return true;
+  }
+  if (legacy !== undefined && legacy !== null && stored === legacy) {
+    return true;
+  }
+  return false;
+}
+
+function saltedGateFingerprint(key: string | undefined, owner: GateOwner): string | null {
+  return wireKeyFingerprint(key, owner.companyId ?? owner.tenantId);
+}
+
+function loadVerdictFor(
+  owner: GateOwner,
+  fingerprint: string | null,
+  legacyFingerprint?: string | null,
+): GateState | null {
+  const slotKeyFp = legacyFingerprint ?? fingerprint;
+  const own = loadGateState(owner.tenantId, owner.companyId, owner.assignedEndpoint, slotKeyFp);
+  if (own || owner.companyId === null || (fingerprint === null && !legacyFingerprint) || owner.assignedEndpoint) {
     return own;
   }
   const partnerRow = loadGateState(owner.tenantId);
-  if (!partnerRow || partnerRow.fingerprint !== fingerprint) {
+  if (!partnerRow || !fingerprintMatches(partnerRow.fingerprint, fingerprint, legacyFingerprint)) {
     return null;
   }
-  saveGateState(owner.tenantId, partnerRow, owner.companyId);
+  saveGateState(owner.tenantId, partnerRow, owner.companyId, owner.assignedEndpoint, slotKeyFp);
   return partnerRow;
 }
 
@@ -349,12 +386,14 @@ export function saveGateState(
   state: GateState,
   companyId?: string | null,
   assignedEndpoint?: string | null,
+  slotKeyFingerprint?: string | null,
 ): SaveGateStateResult {
-  // A fingerprint is a SHA-256 prefix, never the key, so this payload is safe at rest beside the
-  // sealed settings. The atomic temp-file-and-rename this used to do itself now belongs to the file
-  // backend, and the row backend writes one statement, so neither can leave half a verdict.
+  // A fingerprint is a keyed HMAC or SHA-256 prefix, never the key, so this payload is safe at rest
+  // beside the sealed settings. The atomic temp-file-and-rename this used to do itself now belongs
+  // to the file backend, and the row backend writes one statement, so neither can leave half a verdict.
   try {
-    tenantStateBackend().write(tenantId, gateSlot(companyId, assignedEndpoint, state.fingerprint), `${JSON.stringify(state, null, 2)}\n`);
+    const slotKey = gateSlot(companyId, assignedEndpoint, slotKeyFingerprint ?? state.fingerprint);
+    tenantStateBackend().write(tenantId, slotKey, `${JSON.stringify(state, null, 2)}\n`);
     return { state, persisted: true };
   } catch (error) {
     // Swallow-and-warn, exactly like `clearGateState`. A read-only data dir, a full disk or a
@@ -472,7 +511,11 @@ export function deriveGatewayGate(input: DeriveGatewayGateInput): GatewayGatePay
   // every install that upgraded into the gate, so on a desk it must not lock anyone out: the key is
   // taken on trust and `maybeRefreshGateway` validates it in the background. A real rejection arrives
   // as invalid_key.
-  if (!state || state.fingerprint !== input.fingerprint || (state.endpoint && state.endpoint !== input.endpoint)) {
+  if (
+    !state ||
+    !fingerprintMatches(state.fingerprint, input.fingerprint, input.legacyFingerprint) ||
+    (state.endpoint && state.endpoint !== input.endpoint)
+  ) {
     return unverified;
   }
 
@@ -594,13 +637,15 @@ export function reportGatewayGate(settings: StoredSecrets, opts: GatewayGateOpti
   const envRuntime = opts.envRuntime ?? process.env.AGENTFORGE_RUNTIME;
   const owner = ownerOf(opts);
   const key = keyFor(settings, envRuntime, opts.env, owner.assignedEndpoint ?? null);
-  const fingerprint = keyFingerprintOrNull(key);
+  const legacyFingerprint = keyFingerprintOrNull(key);
+  const fingerprint = saltedGateFingerprint(key, owner);
   return deriveGatewayGate({
     envRuntime,
     hasKey: Boolean(key),
     fingerprint,
+    legacyFingerprint,
     endpoint: gatewayEndpointFor(settings, opts.tenant),
-    state: loadVerdictFor(owner, fingerprint),
+    state: loadVerdictFor(owner, fingerprint, legacyFingerprint),
     now: opts.now ?? new Date(),
     graceMs: opts.graceMs,
     okTtlMs: opts.okTtlMs,
@@ -702,25 +747,33 @@ export async function runGatewayCheck(
 
 
   const { tenantId, companyId, assignedEndpoint } = owner;
-  const fingerprint = keyFingerprintOrNull(key);
+  const legacyFingerprint = keyFingerprintOrNull(key);
+  const fingerprint = saltedGateFingerprint(key, owner);
   const endpoint = gatewayEndpointFor(settings, opts.tenant);
-  const previous = loadVerdictFor(owner, fingerprint);
+  const previous = loadVerdictFor(owner, fingerprint, legacyFingerprint);
   let result: GatewayCheckResult;
-  try {
-    result = await checkGatewayLive({
-      key,
-      baseUrl: endpoint,
-      fetchImpl: opts.fetchImpl,
-      timeoutMs: opts.timeoutMs,
-    });
-  } catch (error) {
-    // A rejected endpoint URL or a fetch implementation that blew up: same meaning as offline.
-    const detail = error instanceof Error ? error.message : "Gateway unreachable";
-    result = { status: "unreachable", checkedAt: new Date().toISOString(), message: redactSecrets(detail) };
+  if (opts.prechecked) {
+    result = opts.prechecked;
+  } else {
+    try {
+      result = await checkGatewayLive({
+        key,
+        baseUrl: endpoint,
+        fetchImpl: opts.fetchImpl,
+        timeoutMs: opts.timeoutMs,
+      });
+    } catch (error) {
+      // A rejected endpoint URL or a fetch implementation that blew up: same meaning as offline.
+      const detail = error instanceof Error ? error.message : "Gateway unreachable";
+      result = { status: "unreachable", checkedAt: new Date().toISOString(), message: redactSecrets(detail) };
+    }
   }
 
   const sameEndpoint = !previous?.endpoint || previous.endpoint === endpoint;
-  const carriedOkAt = previous?.fingerprint === fingerprint && sameEndpoint ? (previous?.lastOkAt ?? null) : null;
+  const carriedOkAt =
+    fingerprintMatches(previous?.fingerprint ?? null, fingerprint, legacyFingerprint) && sameEndpoint
+      ? (previous?.lastOkAt ?? null)
+      : null;
   const { persisted } = saveGateState(
     tenantId,
     {
@@ -734,6 +787,7 @@ export async function runGatewayCheck(
     },
     companyId,
     assignedEndpoint,
+    legacyFingerprint,
   );
   const gate = reportGatewayGate(settings, opts);
   if (persisted) {
@@ -748,10 +802,77 @@ export async function runGatewayCheck(
 
 /** Last background re-check per tenant and fingerprint, for this process only. Cleared by the tests. */
 const refreshedAt = new Map<string, number>();
+/** Coalesced in-flight live checks per slot so concurrent settings loads share one probe (D2). */
+const inflightChecks = new Map<string, Promise<GatewayGatePayload>>();
 
 /** Test seam: forget the throttle so the next `maybeRefreshGateway` may fire again. */
 export function resetGatewayRefreshThrottle(): void {
   refreshedAt.clear();
+  inflightChecks.clear();
+}
+
+function refreshSlotKey(
+  owner: GateOwner,
+  fingerprint: string | null,
+): string {
+  const { tenantId, companyId, assignedEndpoint } = owner;
+  return companyId
+    ? assignedEndpoint
+      ? JSON.stringify([tenantId, companyId, assignedEndpoint, fingerprint ?? ""])
+      : JSON.stringify([tenantId, companyId, fingerprint ?? ""])
+    : assignedEndpoint
+      ? `${tenantId}:${assignedEndpoint}:${fingerprint ?? ""}`
+      : `${tenantId}:${fingerprint ?? ""}`;
+}
+
+/**
+ * D2: Await a coalesced, bounded live refresh when a cached verdict is closed and `unreachable`.
+ * Concurrent callers share one in-flight probe and never wait past `GATEWAY_SYNC_REFRESH_BUDGET_MS`.
+ */
+export async function refreshGatewayBounded(
+  settings: StoredSecrets,
+  opts: GatewayGateOptions = {},
+): Promise<GatewayGatePayload> {
+  const envRuntime = opts.envRuntime ?? process.env.AGENTFORGE_RUNTIME;
+  if (envRuntime === "stub") {
+    return reportGatewayGate(settings, opts);
+  }
+  const owner = ownerOf(opts);
+  const key = keyFor(settings, envRuntime, opts.env, owner.assignedEndpoint ?? null);
+  if (!key) {
+    return reportGatewayGate(settings, opts);
+  }
+  const fingerprint = saltedGateFingerprint(key, owner);
+  const slot = refreshSlotKey(owner, fingerprint);
+  const budgetMs = Math.min(opts.timeoutMs ?? GATEWAY_SYNC_REFRESH_BUDGET_MS, GATEWAY_SYNC_REFRESH_BUDGET_MS);
+
+  let inflight = inflightChecks.get(slot);
+  if (!inflight) {
+    inflight = runGatewayCheck(settings, {
+      ...opts,
+      envRuntime,
+      timeoutMs: Math.min(opts.timeoutMs ?? GATEWAY_CHECK_TIMEOUT_MS, GATEWAY_CHECK_TIMEOUT_MS),
+    }).finally(() => {
+      if (inflightChecks.get(slot) === inflight) {
+        inflightChecks.delete(slot);
+      }
+    });
+    inflightChecks.set(slot, inflight);
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      inflight,
+      new Promise<GatewayGatePayload>((resolve) => {
+        timer = setTimeout(() => resolve(reportGatewayGate(settings, opts)), budgetMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
 }
 
 /**
@@ -764,11 +885,16 @@ export function resetGatewayRefreshThrottle(): void {
 function needsGatewayRefresh(
   state: GateState | null,
   fingerprint: string | null,
+  legacyFingerprint: string | null,
   endpoint: string,
   now: Date,
   okTtlMs: number,
 ): boolean {
-  if (!state || state.fingerprint !== fingerprint || (state.endpoint && state.endpoint !== endpoint)) {
+  if (
+    !state ||
+    !fingerprintMatches(state.fingerprint, fingerprint, legacyFingerprint) ||
+    (state.endpoint && state.endpoint !== endpoint)
+  ) {
     return true;
   }
   if (state.status === "ok") {
@@ -797,27 +923,25 @@ export function maybeRefreshGateway(settings: StoredSecrets, opts: MaybeRefreshG
   }
   const nowMs = opts.nowMs?.() ?? Date.now();
   const owner = ownerOf(opts);
-  const { tenantId, companyId, assignedEndpoint } = owner;
-  const fingerprint = keyFingerprintOrNull(key);
+  const legacyFingerprint = keyFingerprintOrNull(key);
+  const fingerprint = saltedGateFingerprint(key, owner);
   const endpoint = gatewayEndpointFor(settings, opts.tenant);
-  // Keyed by tenant as well as key: two tenants that happen to share a key must each get a check,
-  // because each writes its own verdict file. On the hosted server the company is part of the key
-  // too (SR-163): two companies of one partner that hold the same key each write their own verdict,
-  // so the first one's check must not stand in for the second's. When a user has a custom assigned
-  // endpoint, that endpoint joins the key so switching endpoints is never throttled by the old one.
-  const slot = companyId
-    ? assignedEndpoint
-      ? JSON.stringify([tenantId, companyId, assignedEndpoint, fingerprint ?? ""])
-      : JSON.stringify([tenantId, companyId, fingerprint ?? ""])
-    : assignedEndpoint
-      ? `${tenantId}:${assignedEndpoint}:${fingerprint ?? ""}`
-      : `${tenantId}:${fingerprint ?? ""}`;
+  const slot = refreshSlotKey(owner, fingerprint);
   const last = refreshedAt.get(slot);
   if (last !== undefined && nowMs - last < (opts.throttleMs ?? GATEWAY_REFRESH_THROTTLE_MS)) {
     return false;
   }
   const now = opts.now ?? new Date(nowMs);
-  if (!needsGatewayRefresh(loadVerdictFor(owner, fingerprint), fingerprint, endpoint, now, opts.okTtlMs ?? GATEWAY_OK_TTL_MS)) {
+  if (
+    !needsGatewayRefresh(
+      loadVerdictFor(owner, fingerprint, legacyFingerprint),
+      fingerprint,
+      legacyFingerprint,
+      endpoint,
+      now,
+      opts.okTtlMs ?? GATEWAY_OK_TTL_MS,
+    )
+  ) {
     return false;
   }
   refreshedAt.set(slot, nowMs);

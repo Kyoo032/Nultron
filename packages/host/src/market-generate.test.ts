@@ -563,6 +563,36 @@ describe("generateMarketBriefing", () => {
     expect(asked).toEqual([]);
   });
 
+  it("allows running a degraded briefing with disclaimer when allowDegraded is true and live feeds are down", async () => {
+    const empty = packetFixture({ tickers: [] });
+    const result = await generateMarketBriefing(
+      tenant,
+      { ...REQUEST, allowDegraded: true },
+      emit,
+      undefined,
+      deps({
+        packet: empty,
+        failures: ["mu: HTTP 429"],
+        ask: async (options) => {
+          asked.push(options);
+          return JSON.stringify({
+            title: "Degraded watchlist overview",
+            sections: [
+              {
+                heading: "TL;DR + confidence",
+                body: "Live quotes could not be fetched; reviewing qualitative catalysts only.",
+              },
+            ],
+          });
+        },
+      }),
+    );
+    expect(result.briefing.packet.tickers.map((t) => t.symbol.yahoo)).toEqual(["MU", "BBCA.JK"]);
+    expect(result.briefing.packet.tickers.every((t) => t.quote === null)).toBe(true);
+    expect(result.failures.some((note) => /Degraded mode/i.test(note))).toBe(true);
+    expect(result.briefing.disclaimer).toBe(MARKET_DISCLAIMER);
+  });
+
   it("fails closed on an empty or non-JSON draft", async () => {
     const empty = await generateMarketBriefing(tenant, REQUEST, emit, undefined, deps({ ask: async () => "  " })).catch(
       (e) => e,

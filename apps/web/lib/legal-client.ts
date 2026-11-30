@@ -13,11 +13,11 @@ import { z } from "zod";
 import { apiFetch } from "./api-client";
 import { saveBlob } from "./artifacts-client";
 
-/** Mirrors the host message for a non-docx upload (contract §3). */
-export const LEGAL_DOCX_ONLY_MESSAGE =
-  "Only .docx files are accepted in v1. Convert PDF or other formats to .docx first.";
+/** Mirrors the host message for an unsupported legal document upload (.docx and .pdf are supported). */
+export const LEGAL_DOCX_ONLY_MESSAGE = "Only .docx and .pdf files are accepted.";
 export const LEGAL_FILE_MAX_BYTES = 25 * 1024 * 1024;
-export const LEGAL_ACCEPT = ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+export const LEGAL_ACCEPT =
+  ".docx,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf";
 
 const BASE = "/api/v1/legal";
 
@@ -323,16 +323,21 @@ export async function deleteLegalMatter(matterId: string): Promise<void> {
   await readJson(res, "Could not delete that matter");
 }
 
-export function isDocxFile(file: { name: string; type?: string }): boolean {
-  return /\.docx$/i.test(file.name);
+export function isSupportedLegalFile(file: { name: string; type?: string }): boolean {
+  return /\.(docx|pdf)$/i.test(file.name);
 }
 
-/** One multipart request per file, field "file". Rejects non-docx and oversized files before the network. */
+/** Backwards-compatible alias used by studio validation; accepts both `.docx` and `.pdf`. */
+export function isDocxFile(file: { name: string; type?: string }): boolean {
+  return isSupportedLegalFile(file);
+}
+
+/** One multipart request per file, field "file". Rejects unsupported and oversized files before the network. */
 export async function uploadLegalFile(
   matterId: string,
   file: File,
 ): Promise<{ matter: LegalMatterRecord; card: MatterDocCard }> {
-  if (!isDocxFile(file)) {
+  if (!isSupportedLegalFile(file)) {
     throw new Error(LEGAL_DOCX_ONLY_MESSAGE);
   }
   if (file.size > LEGAL_FILE_MAX_BYTES) {

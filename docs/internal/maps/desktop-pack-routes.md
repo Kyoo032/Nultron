@@ -25,7 +25,7 @@ Everything here is harness, not product: the pack skill lives in `.cursor/skills
 
 ### Shared prep
 
-`.cursor/skills/pack-nultron/SKILL.md:142`, `:164-171`: run preflight, `git fetch origin` and rebase the bump onto `origin/main`, bump **only** `apps/desktop/package.json` version, write `docs/public/<version>-notes.md`, point the AGENTS.md ship list at that patch, commit. The commit matters because **Docker packs HEAD**.
+`.cursor/skills/pack-nultron/SKILL.md`, `:164-171`: run preflight, `git fetch origin` and rebase the bump onto `origin/main`, bump **only** `apps/desktop/package.json` version, write `docs/public/<version>-notes.md`, point the AGENTS.md ship list at that patch, commit. The commit matters because **Docker packs HEAD**.
 
 `.cursor/skills/pack-nultron/scripts/preflight.mjs` aborts on: not `win32` (`:34-36`), `CI` or `CURSOR_CLOUD` set (`:37-39`), `ELECTRON_RUN_AS_NODE` set (`:40-42`), missing or non-3.12 Python (`:44-52`), Docker not reporting `linux` (`:54-58`), a non-semver version, and fewer than 7 starter files / 6 example clips (`:67-75`). A **dirty tree is reported, not fatal** (`:64-65`) — with the note that mac Docker builds HEAD only.
 
@@ -40,19 +40,19 @@ npx pnpm@9.15.9 install --frozen-lockfile
 npx pnpm@9.15.9 desktop:build
 ```
 
-(`.cursor/skills/pack-nultron/SKILL.md:173-187`.) `desktop:build` chains (`apps/desktop/package.json:9`): `scripts/edit-starters.mjs --check` → `scripts/video-examples.mjs --check` → `pnpm --filter @agentforge/web build` → `apps/desktop/scripts/stage-renderer.mjs` → `apps/desktop/scripts/pack-brand.mjs`.
+(`.cursor/skills/pack-nultron/SKILL.md`.) `desktop:build` chains (`apps/desktop/package.json`): `scripts/edit-starters.mjs --check` → `scripts/video-examples.mjs --check` → `pnpm --filter @agentforge/web build` → `apps/desktop/scripts/stage-renderer.mjs` → `apps/desktop/scripts/pack-brand.mjs`.
 
-`stage-renderer.mjs` (`apps/desktop/scripts/stage-renderer.mjs:24-61`): esbuild-bundles `src/host-entry.ts` → `host.cjs` (cjs, minified, externals `better-sqlite3` / `electron` / `keytar`), copies `apps/web/dist` → `resources/renderer` minus source maps, **injects the CSP**, copies `packages/db/drizzle` → `resources/drizzle`, re-checks starter media, and fails if `resources/drizzle/meta/_journal.json` is missing.
+`stage-renderer.mjs` (`apps/desktop/scripts/stage-renderer.mjs`): esbuild-bundles `src/host-entry.ts` → `host.cjs` (cjs, minified, externals `better-sqlite3` / `electron` / `keytar`), copies `apps/web/dist` → `resources/renderer` minus source maps, **injects the CSP**, copies `packages/db/drizzle` → `resources/drizzle`, re-checks starter media, and fails if `resources/drizzle/meta/_journal.json` is missing.
 
 `stage-ffmpeg.mjs` (`apps/desktop/scripts/stage-ffmpeg.mjs`, 2026-10-06, in the tree, not yet run through a pack): fills `apps/desktop/resources/ffmpeg/` (shipped as `resources/ffmpeg` by `build.extraResources`) with a pinned ffmpeg, ffprobe and the GPL v3 text from `apps/desktop/scripts/ffmpeg.lock.json`, then re-hashes the folder against the lock and fails the pack if it does not match. `desktop-build`, `desktop-build-all`, `desktop-pack` and `desktop-build-dir` run it (`--target win32-x64`) after the sandbox runtime; `build-mac.sh` runs it per arch (`darwin-arm64`, `darwin-x64`) before electron-builder and verifies the bundle before and after rcodesign; the on-Mac and Linux scripts do not. The folder is gitignored apart from its README. Details: `apps/desktop/resources/ffmpeg/README.md`; licence duties: `docs/internal/ffmpeg-attribution.md`. The chain line above predates the sandbox and ffmpeg steps.
 
-`pack-brand.mjs` copies brand assets into place, resolves `electron-builder/cli.js` and spawns it with `--win nsis --publish never` plus `-c.artifactName` / `-c.productName` / `-c.appId` / `-c.win.icon` overrides, then **unconditionally restores the public `agentforge` brand** (`apps/desktop/scripts/pack-brand.mjs:226-230`) — even when the build failed — so splash and icon leftovers cannot leak into the next public build or a commit.
+`pack-brand.mjs` copies brand assets into place, resolves `electron-builder/cli.js` and spawns it with `--win nsis --publish never` plus `-c.artifactName` / `-c.productName` / `-c.appId` / `-c.win.icon` overrides, then **unconditionally restores the public `agentforge` brand** (`apps/desktop/scripts/pack-brand.mjs`) — even when the build failed — so splash and icon leftovers cannot leak into the next public build or a commit.
 
-electron-builder config (`apps/desktop/package.json:34-170`): `appId com.tokotoken.agentforge`, `productName Nultron`, `artifactName "Nultron Setup ${version}.${ext}"` (mac `"Nultron-${version}-mac-${arch}.${ext}"`), `compression maximum`, `win.target [{nsis, x64}]`, `nsis { oneClick:false, perMachine:false, allowToChangeInstallationDirectory:true, deleteAppDataOnUninstall:true }`. The asar carries `main.cjs`, `preload.cjs`, `brand-read.cjs`, `auto-update.cjs`, `edit-menu.cjs`, `lifecycle.cjs`, `navigation.cjs`, `renderer-csp.cjs`, `host.cjs` and `splash/**`. `asarUnpack` keeps `better-sqlite3` and `keytar` outside, because they are `.node` binaries.
+electron-builder config (`apps/desktop/package.json`): `appId com.tokotoken.agentforge`, `productName Nultron`, `artifactName "Nultron Setup ${version}.${ext}"` (mac `"Nultron-${version}-mac-${arch}.${ext}"`), `compression maximum`, `win.target [{nsis, x64}]`, `nsis { oneClick:false, perMachine:false, allowToChangeInstallationDirectory:true, deleteAppDataOnUninstall:true }`. The asar carries `main.cjs`, `preload.cjs`, `brand-read.cjs`, `auto-update.cjs`, `edit-menu.cjs`, `lifecycle.cjs`, `navigation.cjs`, `renderer-csp.cjs`, `host.cjs` and `splash/**`. `asarUnpack` keeps `better-sqlite3` and `keytar` outside, because they are `.node` binaries.
 
 ### The CSP injection
 
-Exact policy (`apps/desktop/renderer-csp.cjs:32-43`):
+Exact policy (`apps/desktop/renderer-csp.cjs`):
 
 ```
 default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
@@ -61,11 +61,11 @@ connect-src 'self' agentforge:; object-src 'none'; frame-src 'none';
 base-uri 'none'; form-action 'none'
 ```
 
-`injectCspMeta()` (`apps/desktop/renderer-csp.cjs:60-69`) puts it as the first child of `<head>` in `resources/renderer/index.html`, called at `apps/desktop/scripts/stage-renderer.mjs:46-47`. A `CSP_META` regex (`apps/desktop/renderer-csp.cjs:45-46`) strips any existing tag first, so a repack replaces rather than stacks.
+`injectCspMeta()` (`apps/desktop/renderer-csp.cjs`) puts it as the first child of `<head>` in `resources/renderer/index.html`, called at `apps/desktop/scripts/stage-renderer.mjs`. A `CSP_META` regex (`apps/desktop/renderer-csp.cjs`) strips any existing tag first, so a repack replaces rather than stacks.
 
-**Why at stage time and not in `apps/web/index.html`** — `apps/desktop/scripts/stage-renderer.mjs:41-45`: the renderer ships as a `file://` document, where a response header never reaches it (Electron's `webRequest` does not observe Chromium's file loader), so the policy has to live in the page. It is injected at stage time because that same `index.html` is what `pnpm dev` serves through Vite, "whose Fast Refresh preamble, eval'd HMR client and dev-server websocket all fall foul of `script-src 'self'` / `connect-src 'self'`".
+**Why at stage time and not in `apps/web/index.html`** — `apps/desktop/scripts/stage-renderer.mjs`: the renderer ships as a `file://` document, where a response header never reaches it (Electron's `webRequest` does not observe Chromium's file loader), so the policy has to live in the page. It is injected at stage time because that same `index.html` is what `pnpm dev` serves through Vite, "whose Fast Refresh preamble, eval'd HMR client and dev-server websocket all fall foul of `script-src 'self'` / `connect-src 'self'`".
 
-The policy is enforced **twice**: the meta tag governs the packaged `file://` window, and `installContentSecurityPolicy()` (`apps/desktop/main.cjs:387`, called at `:819`) adds a response header for anything else the packaged session serves, such as `agentforge://` responses.
+The policy is enforced **twice**: the meta tag governs the packaged `file://` window, and `installContentSecurityPolicy()` (`apps/desktop/main.cjs`, called at `:819`) adds a response header for anything else the packaged session serves, such as `agentforge://` responses.
 
 ### macOS — Docker Linux from the main checkout
 
@@ -109,11 +109,11 @@ Gates in `apps/desktop/scripts/release-desktop.mjs`, in order:
 
 ### Updater posture
 
-`publish` is GitHub, owner `Kyoo032`, repo `Nultron-Desktop` since 2026-10-14 (archived, so no release is found there; it was `Nultron` for 0.15.1 and earlier), `releaseType: "release"` (`apps/desktop/package.json:157-162`). There is **no channel concept**. A check or download that loses the connection is tried three times (`auto-update.cjs` `withUpdateRetry`). A 404 and a checksum failure are not retried.
+`publish` is GitHub, owner `Kyoo032`, repo `Nultron-Desktop` since 2026-10-14 (archived, so no release is found there; it was `Nultron` for 0.15.1 and earlier), `releaseType: "release"` (`apps/desktop/package.json`). There is **no channel concept**. A check or download that loses the connection is tried three times (`auto-update.cjs` `withUpdateRetry`). A 404 and a checksum failure are not retried.
 
-**Windows: on.** `updatesEnabled(productName, isPackaged, platform)` (`apps/desktop/auto-update.cjs:53-55`) requires packaged, the public product name, and a platform not in `UNSIGNED_PLATFORMS`. `autoDownload` and `autoInstallOnAppQuit` are both **false** (`:308-311`) — "This app exits via `app.exit()` … so Electron's 'quit' event never fires and install-on-quit would be dead code; installs go through `updates:install` -> `quitAndInstall` only." A startup check runs unless offline (`:419-426`), and `updates:check` never offers a downgrade.
+**Windows: on.** `updatesEnabled(productName, isPackaged, platform)` (`apps/desktop/auto-update.cjs`) requires packaged, the public product name, and a platform not in `UNSIGNED_PLATFORMS`. `autoDownload` and `autoInstallOnAppQuit` are both **false** (`:308-311`) — "This app exits via `app.exit()` … so Electron's 'quit' event never fires and install-on-quit would be dead code; installs go through `updates:install` -> `quitAndInstall` only." A startup check runs unless offline (`:419-426`), and `updates:check` never offers a downgrade.
 
-**macOS: off by construction.** `UNSIGNED_PLATFORMS = new Set(["darwin"])` (`apps/desktop/auto-update.cjs:39`), because "electron-updater refuses to install on macOS unless the app is code-signed, and the mac build ships with `identity: null`. Offering a download there would end in an install that cannot run" (`:35-38`). The user sees `MAC_MANUAL_MESSAGE` (`:40`). `latest-mac.yml` is therefore **never uploaded** — stated in three independent places (`apps/desktop/scripts/release-artifacts.mjs:7-8`, `release-desktop.mjs:10-11`, `apps/desktop/platform/macos/AGENTS.md:52`): "a feed it cannot consume must not exist on the release".
+**macOS: off by construction.** `UNSIGNED_PLATFORMS = new Set(["darwin"])` (`apps/desktop/auto-update.cjs`), because "electron-updater refuses to install on macOS unless the app is code-signed, and the mac build ships with `identity: null`. Offering a download there would end in an install that cannot run" (`:35-38`). The user sees `MAC_MANUAL_MESSAGE` (`:40`). `latest-mac.yml` is therefore **never uploaded** — stated in three independent places (`apps/desktop/scripts/release-artifacts.mjs`, `release-desktop.mjs:10-11`, `apps/desktop/platform/macos/AGENTS.md`): "a feed it cannot consume must not exist on the release".
 
 ### Traps
 
@@ -134,11 +134,11 @@ Gates in `apps/desktop/scripts/release-desktop.mjs`, in order:
 
 **Windows proof:** launch `apps/desktop/dist/win-unpacked/Nultron.exe` directly; `node .cursor/skills/verify-agentforge/scripts/doctor.mjs --desktop` from the **main** checkout, exiting 0 with `surface: "desktop"`, `transport: "ipc"`, `url: "ipc"`; the `latest.yml` sha512 check; a `host.cjs` grep; and, after any shell or menu change, the manual smoke (Ctrl+V **and** right-click Paste on the key field, composer Ctrl+A/C/V, and no `Nultron.exe` / `ffmpeg.exe` left in Task Manager after closing).
 
-`doctor --desktop` finds the app through `host-status.json`, picking the newest existing candidate among `%APPDATA%\Nultron`, `%APPDATA%\Kemenkeu AI`, `%APPDATA%\AIHub Metranet` and the legacy `%APPDATA%\@agentforge\desktop` (`.cursor/skills/verify-agentforge/scripts/desktop-app-url.mjs:47-56`), then validates `transport === "ipc"`, `ready === true`, a positive integer pid and a non-empty `dataDir` (`.cursor/skills/verify-agentforge/scripts/doctor.mjs:113-139`). The packaged app adds `editFfmpeg` to that file a moment after its window loads (boot no longer waits on the ffmpeg probe), so a doctor run right after launch waits up to 3 s for the key (`withEditFfmpeg`, `doctor.mjs:83`) and reports `edit.ffmpeg: null` with `edit.ffmpegPending: true` if it never appears.
+`doctor --desktop` finds the app through `host-status.json`, picking the newest existing candidate among `%APPDATA%\Nultron`, `%APPDATA%\Kemenkeu AI`, `%APPDATA%\AIHub Metranet` and the legacy `%APPDATA%\@agentforge\desktop` (`.cursor/skills/verify-agentforge/scripts/desktop-app-url.mjs`), then validates `transport === "ipc"`, `ready === true`, a positive integer pid and a non-empty `dataDir` (`.cursor/skills/verify-agentforge/scripts/doctor.mjs:113-139`). The packaged app adds `editFfmpeg` to that file a moment after its window loads (boot no longer waits on the ffmpeg probe), so a doctor run right after launch waits up to 3 s for the key (`withEditFfmpeg`, `doctor.mjs:83`) and reports `edit.ffmpeg: null` with `edit.ffmpegPending: true` if it never appears.
 
 **macOS proof:** per-arch `verify: all checks passed` from `verify-bundle.py` on the `.app` **and** on the dmg and zip, plus `mac-<v>.sha256`. That is **static proof only**.
 
-**Not proof:** Docker `verify-bundle.py` as Windows proof, or `doctor --desktop` on this PC as mac proof (`traps.md:63-69`); doctoring `:3000` as the installer (`traps.md:69`); `pnpm desktop:dev`, which is an Electron wrapper around webdev with no preload attached (`apps/desktop/platform/windows/AGENTS.md:27`); and above all "Docker exited 0" (`SKILL.md:219`).
+**Not proof:** Docker `verify-bundle.py` as Windows proof, or `doctor --desktop` on this PC as mac proof (`traps.md:63-69`); doctoring `:3000` as the installer (`traps.md:69`); `pnpm desktop:dev`, which is an Electron wrapper around webdev with no preload attached (`apps/desktop/platform/windows/AGENTS.md`); and above all "Docker exited 0" (`SKILL.md:219`).
 
 ## Where things live
 
@@ -165,7 +165,7 @@ Gates in `apps/desktop/scripts/release-desktop.mjs`, in order:
 - **Docker packs HEAD, but the dmg *scripts* come from the live mount.** `make-dmg.py` and `verify-bundle.py` are read from `/src`, so a script fix can be tested with `--allow-dirty` while the app inside the dmg is still HEAD. Easy to misread as "my product fix got in".
 - **`pack-brand.mjs` is Windows/NSIS-only.** The Docker route calls it just to restore the public brand; the mac artifacts come from a bare `electron-builder --mac --dir`.
 - **A failed Windows build still leaves a clean tree**, brand-wise, because the restore runs before the exit code is checked.
-- **This route still proves nothing about launching, but a Mac launch has now happened.** `verify-bundle.py` passing for 0.14.23, 0.14.25 and 0.14.26 is static proof only (`apps/desktop/platform/macos/AGENTS.md:35`). Blocker V2 was closed on 2026-09-15 by the owner installing and launching the dmg on his own Mac (`docs/internal/blockers-2026-09-15.md:220`) — the pack route did not prove that, an install on hardware did. `apps/desktop/platform/macos/AGENTS.md:35` and `BUILD-DMG-ON-WINDOWS.md:59-61` still read as if nobody ever had; they are stale on that point, not this page.
+- **This route still proves nothing about launching, but a Mac launch has now happened.** `verify-bundle.py` passing for 0.14.23, 0.14.25 and 0.14.26 is static proof only (`apps/desktop/platform/macos/AGENTS.md`). Blocker V2 was closed on 2026-09-15 by the owner installing and launching the dmg on his own Mac (`docs/internal/blockers-2026-09-15.md:220`) — the pack route did not prove that, an install on hardware did. `apps/desktop/platform/macos/AGENTS.md` and `BUILD-DMG-ON-WINDOWS.md:59-61` still read as if nobody ever had; they are stale on that point, not this page.
 - **Preflight's dirty-tree check does not abort** even though most of its siblings do. The hard refusal lives in `mac-build-docker.mjs`, not preflight.
 - **`latest-mac.yml` existing locally is normal**; uploading it is the error.
 - **After the rename `dist/` can hold both names.** `release-desktop.mjs` counts every `*Setup*.exe` (`SETUP_EXE`, `:46`; `checkDist`, `:141`), so an un-archived `DPSBuddy Setup 0.15.1.exe` next to a `Nultron Setup` exe fails the one-exe gate unless `--allow-stale`. `selectMacArtifacts` matches `Nultron-*` names only, so old `DPSBuddy-*-mac-*` files are ignored, not flagged. Archive the old files first.
@@ -173,14 +173,14 @@ Gates in `apps/desktop/scripts/release-desktop.mjs`, in order:
 
 ## Verify
 
-`.cursor/skills/verify-agentforge/features/desktop.md` (and `features/desktop-brands.md` for the branded variants). The proof contract is action + named result + capture + doctor JSON; the Windows smoke list is at `apps/desktop/platform/windows/AGENTS.md:29-40`, the 11-step mac list at `apps/desktop/platform/macos/AGENTS.md:54-66`.
+`.cursor/skills/verify-agentforge/features/desktop.md` (and `features/desktop-brands.md` for the branded variants). The proof contract is action + named result + capture + doctor JSON; the Windows smoke list is at `apps/desktop/platform/windows/AGENTS.md`, the 11-step mac list at `apps/desktop/platform/macos/AGENTS.md`.
 
 ## Why
 
 **Why the two routes are kept separate.**
 
-- `[Direct]` **Technical necessity.** `apps/desktop/scripts/mac-build-docker.mjs:4-7` and `BUILD-DMG-ON-WINDOWS.md:21`: electron-builder allows the mac target on Linux but not on Windows — "it only refuses the mac target when `process.platform === 'win32'`". So mac cannot be built on this host directly; a Linux container is the only route.
-- `[Direct]` **Contamination.** `.cursor/skills/pack-nultron/traps.md:56-57`: running `desktop:build` in the main checkout "pollutes main `node_modules` / `dist` (**the 0.14.23 reason for the worktree**)", and running Docker in the worktree "would mount the worktree as `/src` and write mac files next to `win-unpacked`".
+- `[Direct]` **Technical necessity.** `apps/desktop/scripts/mac-build-docker.mjs` and `BUILD-DMG-ON-WINDOWS.md:21`: electron-builder allows the mac target on Linux but not on Windows — "it only refuses the mac target when `process.platform === 'win32'`". So mac cannot be built on this host directly; a Linux container is the only route.
+- `[Direct]` **Contamination.** `.cursor/skills/pack-nultron/traps.md`: running `desktop:build` in the main checkout "pollutes main `node_modules` / `dist` (**the 0.14.23 reason for the worktree**)", and running Docker in the worktree "would mount the worktree as `/src` and write mac files next to `win-unpacked`".
 - `[Direct]` **The incident that started the isolation rule.** `docs/internal/0.14.1-changelog.md:39`: a temp worktree with symlinked `node_modules` was deleted with PowerShell `Remove-Item -Recurse`; it followed the links and wiped tracked files in `packages/core`, `packages/db`, `packages/university`. "Rule recorded: never symlink into a worktree, never recursive-delete on Windows without checking for links."
 - `[Direct]` **Proof hygiene.** `SKILL.md:27`: "Never run one command in the other cwd. Never reuse the other route's proof." The two routes produce different artifacts on different OS surfaces, and this PC cannot launch a `.app`.
 
@@ -188,6 +188,6 @@ Gates in `apps/desktop/scripts/release-desktop.mjs`, in order:
 
 **Why "Docker exit 0 is not mac proof".** `[Direct]` `AGENTS.md:48`: "macOS: `verify-bundle.py` on `.app` **and** dmg/zip per arch. Docker exit 0 is not mac proof; the hardware smoke (Gatekeeper, Keychain, Cmd+V, Cmd+Q, Dock reopen) is still owed, and mac stays labelled preview until it is driven." `[Direct]` `BUILD-DMG-ON-WINDOWS.md:59-61` on what the verifier does not prove: "That the app launches. Nobody has opened these files on a Mac. … Testers' reports are that proof." **Confidence: high.**
 
-**Why the CSP is injected at stage time.** `[Direct]` `apps/desktop/scripts/stage-renderer.mjs:41-45` and `apps/desktop/renderer-csp.cjs:27-30`: the packaged renderer is a `file://` document that a response header cannot reach, so the policy must be in the page; but baking it into `apps/web/index.html` would break `pnpm dev`, because Vite's Fast Refresh preamble, its eval'd HMR client and its dev-server websocket all violate `script-src 'self'` / `connect-src 'self'`. **Confidence: high.**
+**Why the CSP is injected at stage time.** `[Direct]` `apps/desktop/scripts/stage-renderer.mjs` and `apps/desktop/renderer-csp.cjs`: the packaged renderer is a `file://` document that a response header cannot reach, so the policy must be in the page; but baking it into `apps/web/index.html` would break `pnpm dev`, because Vite's Fast Refresh preamble, its eval'd HMR client and its dev-server websocket all violate `script-src 'self'` / `connect-src 'self'`. **Confidence: high.**
 
-**Why the macOS updater is off rather than configured.** `[Direct]` `apps/desktop/auto-update.cjs:35-38`: electron-updater refuses to install on macOS without code signing, the mac build ships `identity: null`, and "offering a download there would end in an install that cannot run". It is a consequence of shipping unsigned, not a product choice — signing would flip it. **Confidence: high.**
+**Why the macOS updater is off rather than configured.** `[Direct]` `apps/desktop/auto-update.cjs`: electron-updater refuses to install on macOS without code signing, the mac build ships `identity: null`, and "offering a download there would end in an install that cannot run". It is a consequence of shipping unsigned, not a product choice — signing would flip it. **Confidence: high.**

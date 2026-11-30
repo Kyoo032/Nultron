@@ -1,4 +1,5 @@
 import { and, eq } from "drizzle-orm";
+import { reportAuditEvent } from "@agentforge/core";
 import { db, media } from "@agentforge/db";
 import type { HostRequest, HostResult } from "../types";
 import { jsonError, jsonOk } from "../errors";
@@ -99,6 +100,16 @@ export async function handleDeleteMedia(request: HostRequest): Promise<HostResul
       tenantId: tenant.tenantId,
       mediaId,
       sizeBytes: item.sizeBytes,
+    });
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "resource.delete",
+      actorKind: "user",
+      actorId: request.session?.userId ?? tenant.userId ?? null,
+      targetKind: "media",
+      targetId: mediaId,
+      outcome: "ok",
     });
     return jsonOk({ ok: true, deleted: true, id: mediaId, bytesFreed: item.sizeBytes ?? 0 });
   } catch (error) {

@@ -117,9 +117,21 @@ describe("meetings CRUD", () => {
     expect(read.status).toBe(404);
   });
 
-  it("deletes a meeting once and then 404s", async () => {
+  it("deletes a meeting once, emits a resource.delete audit row, and then 404s", async () => {
     const id = await newMeeting("Temporary");
     expect(await json("DELETE", `/api/v1/meetings/${id}`)).toMatchObject({ status: 200 });
+    const { sql } = await import("@agentforge/db");
+    const row = sql
+      .prepare(
+        "SELECT event, target_kind, target_id, outcome FROM audit_events WHERE event = 'resource.delete' AND target_kind = 'meeting' AND target_id = ? ORDER BY seq DESC LIMIT 1",
+      )
+      .get(id) as { event: string; target_kind: string; target_id: string; outcome: string } | undefined;
+    expect(row).toEqual({
+      event: "resource.delete",
+      target_kind: "meeting",
+      target_id: id,
+      outcome: "ok",
+    });
     expect(await json("DELETE", `/api/v1/meetings/${id}`)).toMatchObject({ status: 404 });
   });
 

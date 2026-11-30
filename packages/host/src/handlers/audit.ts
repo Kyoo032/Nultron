@@ -26,12 +26,15 @@ function readInt(value: string | undefined, name: string): number | undefined {
   return parsed;
 }
 
-function auditActor(request: HostRequest, tenant: { tenantId: string; organizationId: string }) {
+function auditActor(
+  request: HostRequest,
+  tenant: { tenantId: string; organizationId: string; userId?: string | null },
+) {
   return {
     tenantId: tenant.tenantId,
     orgId: tenant.organizationId,
     actorKind: "user" as const,
-    actorId: request.session?.userId ?? null,
+    actorId: request.session?.userId ?? tenant.userId ?? null,
   };
 }
 

@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { maskSecrets, mergeSecrets, hasLiveProvider, resolveProviderKeys, resolveRuntimeMode } from "./secrets";
-import { keyFingerprint } from "./security/fingerprint";
+import {
+  PREVIOUS_OPENAI_KEY_TTL_MS,
+  hasValidPreviousOpenaiKey,
+  maskSecrets,
+  mergeSecrets,
+  hasLiveProvider,
+  resolveProviderKeys,
+  resolveRuntimeMode,
+} from "./secrets";
+import { keyFingerprint, saltedKeyFingerprint } from "./security/fingerprint";
 import { DEFAULT_OPENAI_BASE_URL } from "./models/probe";
 
 describe("mergeSecrets", () => {
@@ -106,6 +114,9 @@ describe("maskSecrets", () => {
       hasVolcengine: false,
       hasTelegramBot: false,
       openaiKeyFingerprint: keyFingerprint("sk-secret"),
+      hasPreviousOpenaiKey: false,
+      previousOpenaiKeyReplacedAt: null,
+      previousOpenaiKeyFingerprint: null,
       googleKeyFingerprint: null,
       anthropicKeyFingerprint: null,
       volcengineKeyFingerprint: null,
@@ -203,6 +214,40 @@ describe("maskSecrets", () => {
 
   it("exposes editTurnCapUsd when stored", () => {
     expect(maskSecrets({ editTurnCapUsd: 2 }).editTurnCapUsd).toBe(2);
+  });
+
+  it("retains previousOpenaiApiKey for 7 days on replace or clear, never returns it raw, and prunes past 7 days", () => {
+    const T0 = 1_700_000_000_000;
+    const replaced = mergeSecrets({ openaiApiKey: "sk-old" }, { openaiApiKey: "sk-new" }, { now: T0 });
+    expect(replaced.openaiApiKey).toBe("sk-new");
+    expect(replaced.previousOpenaiApiKey).toBe("sk-old");
+    expect(replaced.previousOpenaiKeyReplacedAt).toBe(T0);
+    expect(hasValidPreviousOpenaiKey(replaced, T0 + PREVIOUS_OPENAI_KEY_TTL_MS)).toBe(true);
+    expect(hasValidPreviousOpenaiKey(replaced, T0 + PREVIOUS_OPENAI_KEY_TTL_MS + 1)).toBe(false);
+
+    const fpKey = Buffer.from("1".repeat(64), "hex");
+    const masked = maskSecrets(replaced, {}, { now: T0 + 1000, fingerprintKey: fpKey });
+    expect(masked.hasPreviousOpenaiKey).toBe(true);
+    expect(masked.previousOpenaiKeyReplacedAt).toBe(T0);
+    expect(masked.previousOpenaiKeyFingerprint).toBe(saltedKeyFingerprint("sk-old", fpKey));
+    expect(masked.openaiKeyFingerprint).toBe(saltedKeyFingerprint("sk-new", fpKey));
+    expect(JSON.stringify(masked)).not.toContain("sk-old");
+    expect(JSON.stringify(masked)).not.toContain("sk-new");
+
+    const expiredMasked = maskSecrets(replaced, {}, { now: T0 + PREVIOUS_OPENAI_KEY_TTL_MS + 1, fingerprintKey: fpKey });
+    expect(expiredMasked.hasPreviousOpenaiKey).toBe(false);
+    expect(expiredMasked.previousOpenaiKeyReplacedAt).toBeNull();
+    expect(expiredMasked.previousOpenaiKeyFingerprint).toBeNull();
+
+    const cleared = mergeSecrets({ openaiApiKey: "sk-old" }, { openaiApiKey: "" }, { now: T0 });
+    expect(cleared.openaiApiKey).toBeUndefined();
+    expect(cleared.previousOpenaiApiKey).toBe("sk-old");
+    expect(cleared.previousOpenaiKeyReplacedAt).toBe(T0);
+    expect(hasLiveProvider(cleared)).toBe(false);
+
+    const pruned = mergeSecrets(replaced, { imageGenModel: "gpt-image-2" }, { now: T0 + PREVIOUS_OPENAI_KEY_TTL_MS + 1 });
+    expect(pruned.previousOpenaiApiKey).toBeUndefined();
+    expect(pruned.previousOpenaiKeyReplacedAt).toBeUndefined();
   });
 });
 

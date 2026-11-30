@@ -63,16 +63,12 @@ identical over both transports, and it carries nothing per-tenant — none of wh
 The renderer reads it once. `pingOnce()` (`apps/web/lib/host-ping.ts:20-25`) memoises the promise,
 so the brand provider and the capabilities provider share one request — two would race to mint the
 CSRF cookie on the first `/api` GET and one would lose its token.
-`HostCapabilitiesProvider` (`apps/web/lib/host-capabilities.tsx:61`) puts the parsed answer in
-context; `EVERYTHING_OFF` (`:29`) is what a consumer reads before ping answers and what it keeps if
-ping fails. `parseCapabilities` (`packages/core/src/capabilities.ts:117`) reads every unknown as
+`HostCapabilitiesProvider` (`apps/web/lib/host-capabilities.tsx:18`) puts the parsed answer in
+context; `EVERYTHING_OFF` (`:5`) is what a consumer reads before ping answers and what it keeps if
+ping fails. `parseCapabilities` (`packages/core/src/capabilities.ts`) reads every unknown as
 `false`, so a surface stays hidden until the host has said it exists.
 
-`relaunch`, `updater` and `nativeFilePicker` are ANDed with the bridge by their consumers —
-`hasDesktopShell` and `hasNativeFilePicker` (`apps/web/lib/host-capabilities.tsx:44`, `:50`) — because
-the host can only say a shell is *possible* here; only the renderer sees whether a preload attached.
-That is the distinction `isElectron()` alone could never draw: it is false on webdev and on the
-hosted server alike, and webdev has "Start over" while the hosted server must not.
+`relaunch`, `updater` and `nativeFilePicker` are unconditionally `false` (`packages/core/src/capabilities.ts`, PRD-2 / DFIND-139 after desktop retirement), and `localPaths` is `false` in server and production modes.
 
 **A hidden button is a courtesy; the refusal is the control.** Every flag has a route behind it:
 

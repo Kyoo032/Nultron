@@ -1,9 +1,329 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
+import type { IncomingMessage } from "node:http";
 import { fileURLToPath } from "node:url";
-import { isServerMode, localeFromAcceptLanguage, type AppLocale, type EnvLike } from "@agentforge/core";
+import {
+  isServerMode,
+  localeFromAcceptLanguage,
+  type AppLocale,
+  type AuditEventInput,
+  type EnvLike,
+} from "@agentforge/core";
 import type { Request, RequestHandler, Response } from "express";
 import { createRateLimiter, type RateLimiter } from "../../../packages/host/src/rate-limit";
+
+export type PreviewAuthOutcome =
+  | "success"
+  | "failed"
+  | "rate_limited"
+  | "locked"
+  | "logout"
+  | "reauth_ok"
+  | "reauth_failed";
+
+export type PreviewAuthEvent = {
+  readonly event: "preview_auth";
+  readonly ts: string;
+  readonly ip: string;
+  readonly ua: string;
+  readonly outcome: PreviewAuthOutcome;
+  /** Truncated per-process HMAC-SHA256 of the username, or null when no username was presented. */
+  readonly usernameHash: string | null;
+};
+
+export type PreviewSessionInfo = {
+  readonly id: string;
+  readonly reauthAt: number | null;
+};
+
+type StoredPreviewSession = {
+  readonly exp: number;
+  readonly reauthAt: number | null;
+};
+
+type IpFailureState = {
+  readonly count: number;
+  readonly backoffUntil: number;
+  readonly lastFailedAt: number;
+};
+
+const previewSessions = new WeakMap<IncomingMessage, PreviewSessionInfo>();
+
+/** Returns the verified preview session attached to this request by `PreviewGate`, or null. */
+export function getPreviewSession(req: IncomingMessage): PreviewSessionInfo | null {
+  return previewSessions.get(req) ?? null;
+}
+
+/**
+ * Maps a structured `PreviewAuthEvent` onto the strict F2 `AuditEventInput` schema (SEC-10).
+ * Uses `usernameHash` (truncated HMAC-SHA256) as `actorId` so no raw credential or PII enters the log.
+ */
+export function previewAuthAuditEvent(
+  event: PreviewAuthEvent,
+  scope: { readonly tenantId: string; readonly orgId?: string | null },
+): AuditEventInput {
+  const base = {
+    tenantId: scope.tenantId,
+    orgId: scope.orgId ?? null,
+    actorKind: "user" as const,
+    actorId: event.usernameHash,
+    channel: "preview_gate",
+  };
+  switch (event.outcome) {
+    case "success":
+      return { ...base, event: "auth.sign_in", outcome: "ok" };
+    case "reauth_ok":
+      return { ...base, event: "auth.sign_in", outcome: "ok", rule: "reauth" };
+    case "logout":
+      return { ...base, event: "auth.sign_out", outcome: "ok" };
+    case "failed":
+      return { ...base, event: "auth.sign_in", outcome: "failed" };
+    case "reauth_failed":
+      return { ...base, event: "auth.sign_in", outcome: "failed", rule: "reauth" };
+    case "rate_limited":
+      return { ...base, event: "auth.sign_in", outcome: "denied", rule: "rate_limited" };
+    case "locked":
+      return { ...base, event: "auth.sign_in", outcome: "denied", rule: "locked" };
+  }
+}
+
+const THEME_STORAGE_KEY = "agentforge-theme";
+
+function loadStaticDataUri(relative: string, mime: string): string {
+  try {
+    const bytes = readFileSync(fileURLToPath(new URL(relative, import.meta.url)));
+    return `data:${mime};base64,${bytes.toString("base64")}`;
+  } catch {
+    return "";
+  }
+}
+
+function cspSha256(content: string): string {
+  return `'sha256-${createHash("sha256").update(content, "utf8").digest("base64")}'`;
+}
+
+/** Static boot script for theme hydration on the login document; hashed into `PAGE_CSP`. */
+const THEME_SCRIPT = `(function(){try{var d=document.documentElement;var dark=localStorage.getItem(${JSON.stringify(THEME_STORAGE_KEY)})==="dark";d.classList.toggle("light",!dark);d.classList.toggle("dark",dark)}catch(e){}})();`;
+
+/**
+ * Static form interaction script (password toggle + submit busy state); reads localized labels
+ * from `data-label-*` attributes so the script text is byte-identical across locales and can be
+ * pinned by a static SHA-256 CSP hash with zero `'unsafe-inline'`.
+ */
+const FORM_SCRIPT = `(function () {
+  var input = document.getElementById("preview-password");
+  var toggle = document.querySelector("[data-testid='preview-password-toggle']");
+  var form = document.querySelector("[data-testid='preview-login-form']");
+  var button = document.querySelector("[data-testid='preview-submit']");
+  if (toggle && input) {
+    var showLabel = toggle.getAttribute("data-label-show") || "";
+    var hideLabel = toggle.getAttribute("data-label-hide") || "";
+    toggle.addEventListener("click", function () {
+      var show = input.type === "password";
+      input.type = show ? "text" : "password";
+      toggle.setAttribute("aria-pressed", show ? "true" : "false");
+      toggle.textContent = show ? hideLabel : showLabel;
+    });
+  }
+  if (form && button) {
+    var busyLabel = button.getAttribute("data-label-busy") || "";
+    form.addEventListener("submit", function () {
+      button.disabled = true;
+      button.textContent = busyLabel;
+    });
+  }
+})();`;
+
+const STATIC_FONT_DATA_URI = loadStaticDataUri("../app/fonts/dm-sans-400-latin.woff2", "font/woff2");
+const STATIC_FONT_FACE = STATIC_FONT_DATA_URI
+  ? `@font-face{font-family:"DM Sans";font-style:normal;font-weight:400;font-display:swap;src:url("${STATIC_FONT_DATA_URI}") format("woff2");}\n`
+  : "";
+
+const PAGE_STYLE = `${STATIC_FONT_FACE}:root {
+  color-scheme: light;
+  --surface: #ffffff;
+  --surface-2: #f3f5fa;
+  --line: #e4e7ef;
+  --text: #0b1020;
+  --text-2: #2c3244;
+  --text-3: #5a6072;
+  --accent: #0e58f0;
+  --accent-edge: color-mix(in srgb, var(--accent) 72%, #000000);
+  --danger: #b42318;
+  --nultron-blue: #1277c8;
+  --nultron-cyan: #19bddc;
+  --nultron-blue-text: #116eb8;
+  --nultron-cyan-text: #107589;
+  --font: "DM Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --r-nav: 10px;
+  --r-card: 18px;
+  --shadow-float: 0 10px 30px -12px color-mix(in srgb, var(--accent) 38%, transparent);
+  --motion: 120ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+.dark {
+  color-scheme: dark;
+  --surface: #1a1d26;
+  --surface-2: #232734;
+  --line: #313646;
+  --text: #f2f4fa;
+  --text-2: #c9cedc;
+  --text-3: #9aa1b4;
+  --accent: #6ea4ff;
+  --danger: #f87171;
+  --nultron-blue-text: #5fb0f1;
+  --nultron-cyan-text: #44e3eb;
+  --shadow-float: 0 10px 30px -12px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  color: var(--text);
+  font-family: var(--font);
+  background-color: var(--surface);
+  background-image:
+    radial-gradient(55% 38% at 92% -4%, color-mix(in srgb, var(--nultron-cyan) 12%, transparent), transparent 72%),
+    radial-gradient(60% 30% at 8% 104%, color-mix(in srgb, var(--nultron-blue) 8%, transparent), transparent 70%),
+    linear-gradient(180deg, color-mix(in srgb, var(--nultron-blue) 10%, var(--surface)) 0, color-mix(in srgb, var(--nultron-cyan) 5%, var(--surface)) 46%, var(--surface) 80%);
+}
+.card {
+  width: min(100%, 420px);
+  padding: 28px 24px 24px;
+  background: var(--surface);
+  border-radius: var(--r-card);
+  box-shadow: var(--shadow-float);
+}
+.brand { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
+.brand img { width: 40px; height: 40px; border-radius: 10px; display: block; }
+.wordmark {
+  width: fit-content;
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1;
+  color: var(--nultron-blue-text);
+  background: linear-gradient(100deg, var(--nultron-blue-text) 0%, var(--nultron-blue-text) 38%, var(--nultron-cyan-text) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+h1 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -0.035em; line-height: 1.15; }
+.lead { margin: 8px 0 0; color: var(--text-2); font-size: 15px; line-height: 1.6; }
+.alert {
+  margin: 18px 0 0;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--line));
+  border-radius: var(--r-nav);
+  background: color-mix(in srgb, var(--danger) 12%, var(--surface));
+  color: var(--danger);
+  font-size: 15px;
+  line-height: 1.5;
+}
+form { margin-top: 22px; display: grid; gap: 16px; }
+.field label {
+  display: block;
+  margin: 0 0 5px;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--text) 70%, transparent);
+}
+.input {
+  width: 100%;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.4;
+  padding: 8px 10px;
+  border-radius: var(--r-nav);
+}
+.input:focus { outline: none; border-color: var(--accent); }
+.input[aria-invalid="true"] { border-color: var(--danger); }
+.password { position: relative; }
+.password .input { padding-right: 96px; }
+.toggle {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  height: calc(100% - 8px);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  font-family: var(--font);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 0 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.toggle:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  margin-top: 4px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--surface);
+  font-family: var(--font);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 12px 14px;
+  border-radius: var(--r-nav);
+  box-shadow: 0 3px 0 var(--accent-edge);
+  cursor: pointer;
+  transition: translate var(--motion), box-shadow var(--motion), filter var(--motion);
+}
+.btn:hover { filter: brightness(1.08); }
+.btn:focus-visible, .toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.btn:active:not(:disabled) { translate: 0 2px; box-shadow: 0 1px 0 var(--accent-edge); }
+.btn:disabled {
+  background: var(--line);
+  border-color: var(--line);
+  color: var(--text-3);
+  box-shadow: none;
+  filter: none;
+  cursor: not-allowed;
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn { transition: none; }
+}
+@media (forced-colors: active) {
+  .wordmark { background: none; color: LinkText; -webkit-text-fill-color: currentColor; }
+}`;
+
+const THEME_SCRIPT_HASH = cspSha256(THEME_SCRIPT);
+const FORM_SCRIPT_HASH = cspSha256(FORM_SCRIPT);
+const PAGE_STYLE_HASH = cspSha256(PAGE_STYLE);
+
+function sanitizeUserAgent(value: string | undefined): string {
+  if (!value) {
+    return "";
+  }
+  let out = "";
+  const limit = Math.min(value.length, 256);
+  for (let i = 0; i < limit; i += 1) {
+    const code = value.charCodeAt(i);
+    out += code <= 31 || code === 127 ? " " : value[i];
+  }
+  return out.trim();
+}
+
+function defaultLogSink(line: string, outcome: PreviewAuthOutcome): void {
+  if (outcome === "success" || outcome === "logout" || outcome === "reauth_ok") {
+    console.info(line);
+  } else {
+    console.warn(line);
+  }
+}
 
 type PreviewCopy = {
   readonly title: string;
@@ -44,13 +364,28 @@ export class PreviewGate {
 
   static readonly LOGIN_PATH = "/login";
   static readonly LOGOUT_PATH = "/logout";
+  static readonly REAUTH_PATH = "/login/reauth";
 
   /** Twelve hours, the same order of magnitude as the hosted session's idle window. */
   static readonly MAX_AGE_SECONDS = 12 * 60 * 60;
 
+  /** Re-authentication window for sensitive actions on a preview desk (SEC-01/SEC-02). */
+  static readonly REAUTH_WINDOW_MS = 5 * 60 * 1000;
+
   /** Five immediate tries, then about one every six seconds. Keyed per client address. */
   static readonly ATTEMPT_BURST = 5;
   static readonly ATTEMPT_RPM = 10;
+
+  /** Desk-wide lockout after 5 consecutive failures (15 minutes, doubling up to 60 minutes). */
+  static readonly DESK_LOCKOUT_THRESHOLD = 5;
+  static readonly DESK_LOCKOUT_BASE_SECONDS = 15 * 60;
+  static readonly DESK_LOCKOUT_MAX_SECONDS = 60 * 60;
+
+  /** Per-IP progressive backoff starting after 3 consecutive failures (2s, 4s, ... capped at 60s). */
+  static readonly IP_BACKOFF_AFTER = 3;
+  static readonly IP_BACKOFF_BASE_SECONDS = 2;
+  static readonly IP_BACKOFF_MAX_SECONDS = 60;
+  static readonly MAX_IP_FAILURE_RECORDS = 1000;
 
   static readonly BODY_LIMIT = 4096;
   static readonly MAX_SESSIONS = 200;
@@ -58,12 +393,23 @@ export class PreviewGate {
   /** Icons the login document links. Every other file stays behind the cookie. */
   static readonly PUBLIC_ASSETS = new Set(["/brand/favicon.ico", "/brand/favicon-32.png", "/brand/favicon-180.png"]);
 
-  /** Inline document only: the script is ours, the mark and DM Sans are data URLs, and the bundle stays private. */
-  static readonly PAGE_CSP =
-    "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+  /**
+   * Inline document only: both scripts and the stylesheet are static strings pinned by SHA-256
+   * hashes (zero `'unsafe-inline'`), the mark and DM Sans are data URLs, and the bundle stays private.
+   */
+  static readonly PAGE_CSP = [
+    "default-src 'none'",
+    `style-src ${PAGE_STYLE_HASH}`,
+    `script-src ${THEME_SCRIPT_HASH} ${FORM_SCRIPT_HASH}`,
+    "img-src data:",
+    "font-src data:",
+    "form-action 'self'",
+    "base-uri 'none'",
+    "frame-ancestors 'none'",
+  ].join("; ");
 
   /** Same key the desk boot script reads (`apps/web/lib/theme.ts`). Light unless the person chose dark. */
-  static readonly THEME_STORAGE_KEY = "agentforge-theme";
+  static readonly THEME_STORAGE_KEY = THEME_STORAGE_KEY;
 
   static readonly #assets = new Map<string, string>();
 
@@ -76,7 +422,13 @@ export class PreviewGate {
   readonly #key: Buffer;
   readonly #attempts: RateLimiter;
   readonly #now: () => number;
-  readonly #sessions = new Map<string, number>();
+  readonly #onAuthEvent?: (event: PreviewAuthEvent) => void;
+  readonly #logSink: (line: string, outcome: PreviewAuthOutcome) => void;
+  readonly #sessions = new Map<string, StoredPreviewSession>();
+  readonly #ipFailures = new Map<string, IpFailureState>();
+  #consecutiveFailures = 0;
+  #lockoutStrikes = 0;
+  #lockedUntil = 0;
 
   constructor(options: {
     readonly user: string;
@@ -84,6 +436,8 @@ export class PreviewGate {
     readonly secure: boolean;
     readonly limiter?: RateLimiter;
     readonly now?: () => number;
+    readonly onAuthEvent?: (event: PreviewAuthEvent) => void;
+    readonly logSink?: (line: string, outcome: PreviewAuthOutcome) => void;
   }) {
     this.#user = options.user;
     this.#password = options.password;
@@ -92,6 +446,8 @@ export class PreviewGate {
     this.#attempts =
       options.limiter ?? createRateLimiter({ rpm: PreviewGate.ATTEMPT_RPM, burst: PreviewGate.ATTEMPT_BURST });
     this.#now = options.now ?? Date.now;
+    this.#onAuthEvent = options.onAuthEvent;
+    this.#logSink = options.logSink ?? defaultLogSink;
   }
 
   /** Both variables set to a non-empty value. The password is not trimmed: spaces can be part of it. */
@@ -107,7 +463,10 @@ export class PreviewGate {
    * Server mode keeps the portal session and never this form, even if the variables are set on a
    * hosted container by mistake. A desk that does not set them is unchanged.
    */
-  static fromEnv(env: EnvLike): PreviewGate | null {
+  static fromEnv(
+    env: EnvLike,
+    hooks?: { readonly onAuthEvent?: (event: PreviewAuthEvent) => void },
+  ): PreviewGate | null {
     const user = env[PreviewGate.USER_ENV]?.trim() ?? "";
     const password = env[PreviewGate.PASSWORD_ENV] ?? "";
     if (isServerMode(env) || user.length === 0 || password.length === 0) {
@@ -117,6 +476,7 @@ export class PreviewGate {
       user,
       password,
       secure: env.NODE_ENV?.trim() === "production",
+      onAuthEvent: hooks?.onAuthEvent,
     });
   }
 
@@ -399,7 +759,11 @@ export class PreviewGate {
       if (PreviewGate.offPath(out)) {
         return "/";
       }
-      if (url.pathname === PreviewGate.LOGIN_PATH || url.pathname === PreviewGate.LOGOUT_PATH) {
+      if (
+        url.pathname === PreviewGate.LOGIN_PATH ||
+        url.pathname === PreviewGate.LOGOUT_PATH ||
+        url.pathname === PreviewGate.REAUTH_PATH
+      ) {
         return "/";
       }
       return out;
@@ -506,7 +870,17 @@ export class PreviewGate {
       return true;
     }
 
-    if (this.session(req)) {
+    if (method === "POST" && path === PreviewGate.REAUTH_PATH) {
+      await this.reauth(req, res);
+      return true;
+    }
+
+    const current = this.session(req);
+    if (current) {
+      const now = this.#now();
+      const reauthAt =
+        current.reauthAt !== null && now - current.reauthAt <= PreviewGate.REAUTH_WINDOW_MS ? current.reauthAt : null;
+      previewSessions.set(req, { id: current.id, reauthAt });
       if ((method === "GET" || method === "HEAD") && path === PreviewGate.LOGIN_PATH) {
         this.redirect(res, PreviewGate.safeNext(PreviewGate.queryString(req.query.next)));
         return true;
@@ -541,12 +915,149 @@ export class PreviewGate {
     return true;
   }
 
-  private session(req: Request): { id: string; exp: number } | null {
+  private session(req: Request): { id: string; exp: number; reauthAt: number | null } | null {
     const raw = PreviewGate.readCookie(req.header("cookie"), PreviewGate.cookieName(this.#secure));
     if (!raw) {
       return null;
     }
     return this.open(raw);
+  }
+
+  private checkLockAndRate(
+    req: Request,
+  ):
+    | { readonly ok: true; readonly ip: string; readonly now: number }
+    | {
+        readonly ok: false;
+        readonly outcome: "locked" | "rate_limited";
+        readonly retryAfterSeconds: number;
+        readonly ip: string;
+        readonly now: number;
+      } {
+    const now = this.#now();
+    const ip = PreviewGate.clientKey(req);
+    if (now < this.#lockedUntil) {
+      return {
+        ok: false,
+        outcome: "locked",
+        retryAfterSeconds: Math.max(1, Math.ceil((this.#lockedUntil - now) / 1000)),
+        ip,
+        now,
+      };
+    }
+    const ipState = this.#ipFailures.get(ip);
+    if (ipState && now < ipState.backoffUntil) {
+      return {
+        ok: false,
+        outcome: "rate_limited",
+        retryAfterSeconds: Math.max(1, Math.ceil((ipState.backoffUntil - now) / 1000)),
+        ip,
+        now,
+      };
+    }
+    // The token is spent before the body is read, so a locked address cannot upload a large body.
+    const decision = this.#attempts.take(ip, now);
+    if (!decision.allowed) {
+      return {
+        ok: false,
+        outcome: "rate_limited",
+        retryAfterSeconds: decision.retryAfterSeconds,
+        ip,
+        now,
+      };
+    }
+    return { ok: true, ip, now };
+  }
+
+  private recordFailure(ip: string, now: number): { readonly locked: boolean; readonly retryAfterSeconds?: number } {
+    this.#consecutiveFailures += 1;
+    if (this.#ipFailures.size >= PreviewGate.MAX_IP_FAILURE_RECORDS && !this.#ipFailures.has(ip)) {
+      for (const [key, state] of this.#ipFailures) {
+        if (now >= state.backoffUntil && now - state.lastFailedAt > PreviewGate.DESK_LOCKOUT_BASE_SECONDS * 1000) {
+          this.#ipFailures.delete(key);
+        }
+      }
+      if (this.#ipFailures.size >= PreviewGate.MAX_IP_FAILURE_RECORDS) {
+        const oldest = this.#ipFailures.keys().next().value;
+        if (oldest) {
+          this.#ipFailures.delete(oldest);
+        }
+      }
+    }
+    const prev = this.#ipFailures.get(ip);
+    const count = (prev?.count ?? 0) + 1;
+    let backoffUntil = 0;
+    if (count >= PreviewGate.IP_BACKOFF_AFTER) {
+      const exponent = count - PreviewGate.IP_BACKOFF_AFTER;
+      const seconds = Math.min(
+        PreviewGate.IP_BACKOFF_MAX_SECONDS,
+        PreviewGate.IP_BACKOFF_BASE_SECONDS * 2 ** exponent,
+      );
+      backoffUntil = now + seconds * 1000;
+    }
+    this.#ipFailures.set(ip, { count, backoffUntil, lastFailedAt: now });
+
+    if (this.#consecutiveFailures >= PreviewGate.DESK_LOCKOUT_THRESHOLD) {
+      const lockSeconds = Math.min(
+        PreviewGate.DESK_LOCKOUT_MAX_SECONDS,
+        PreviewGate.DESK_LOCKOUT_BASE_SECONDS * 2 ** this.#lockoutStrikes,
+      );
+      this.#lockoutStrikes += 1;
+      this.#lockedUntil = now + lockSeconds * 1000;
+      return { locked: true, retryAfterSeconds: lockSeconds };
+    }
+    return { locked: false };
+  }
+
+  private recordSuccess(ip: string): void {
+    this.#consecutiveFailures = 0;
+    this.#lockoutStrikes = 0;
+    this.#lockedUntil = 0;
+    this.#ipFailures.delete(ip);
+  }
+
+  private hashUsername(username: string | null): string | null {
+    if (!username) {
+      return null;
+    }
+    return `sha256:${createHmac("sha256", this.#key).update(username, "utf8").digest("hex").slice(0, 16)}`;
+  }
+
+  private emitAuthEvent(
+    req: Request,
+    ip: string,
+    now: number,
+    outcome: PreviewAuthOutcome,
+    username: string | null,
+  ): void {
+    const event: PreviewAuthEvent = {
+      event: "preview_auth",
+      ts: new Date(now).toISOString(),
+      ip,
+      ua: sanitizeUserAgent(req.header("user-agent")),
+      outcome,
+      usernameHash: this.hashUsername(username),
+    };
+    this.#logSink(JSON.stringify(event), outcome);
+    if (this.#onAuthEvent) {
+      try {
+        this.#onAuthEvent(event);
+      } catch {
+        // Audit hook failure must not break auth responses.
+      }
+    }
+  }
+
+  private sendJson(res: Response, status: number, body: unknown, retryAfterSeconds?: number): void {
+    res.status(status);
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    if (retryAfterSeconds !== undefined) {
+      res.setHeader("Retry-After", String(retryAfterSeconds));
+    }
+    res.end(JSON.stringify(body));
   }
 
   private logout(req: Request, res: Response): void {
@@ -558,8 +1069,103 @@ export class PreviewGate {
     if (current) {
       this.#sessions.delete(current.id);
     }
+    this.emitAuthEvent(req, PreviewGate.clientKey(req), this.#now(), "logout", current ? this.#user : null);
     this.writeCookie(res, "", 0);
     this.redirect(res, PreviewGate.LOGIN_PATH, 303);
+  }
+
+  private async reauth(req: Request, res: Response): Promise<void> {
+    if (!PreviewGate.sameSitePost(req)) {
+      this.forbidden(res);
+      return;
+    }
+    const current = this.session(req);
+    if (!current) {
+      this.sendJson(res, 401, { error: { code: "preview_auth_required", message: "Sign in required." } });
+      return;
+    }
+    const gate = this.checkLockAndRate(req);
+    if (!gate.ok) {
+      this.emitAuthEvent(req, gate.ip, gate.now, gate.outcome, this.#user);
+      this.discard(req, res);
+      this.sendJson(
+        res,
+        429,
+        {
+          error: {
+            code: gate.outcome,
+            message: PreviewGate.text(PreviewGate.localeOf(req)).locked(gate.retryAfterSeconds),
+          },
+        },
+        gate.retryAfterSeconds,
+      );
+      return;
+    }
+    const type = (req.header("content-type") ?? "").toLowerCase();
+    const isJson = type.startsWith("application/json");
+    const isForm = type.startsWith("application/x-www-form-urlencoded");
+    if (!isJson && !isForm) {
+      this.discard(req, res);
+      this.sendJson(res, 400, { error: { code: "invalid_request", message: "Send JSON or form credentials." } });
+      return;
+    }
+    let answered = false;
+    const body = await PreviewGate.readBody(req, () => {
+      answered = true;
+      if (!res.headersSent) {
+        this.sendJson(res, 413, { error: { code: "payload_too_large", message: "Request body is too large." } });
+      }
+    });
+    if (!body.ok) {
+      if (!answered && !res.headersSent) {
+        this.sendJson(res, 413, { error: { code: "payload_too_large", message: "Request body is too large." } });
+      }
+      if (!req.destroyed) {
+        req.destroy();
+      }
+      return;
+    }
+    let givenPassword = "";
+    if (isJson) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(body.text);
+      } catch {
+        this.sendJson(res, 400, { error: { code: "invalid_json", message: "Request body is not valid JSON." } });
+        return;
+      }
+      if (parsed && typeof parsed === "object" && typeof (parsed as { password?: unknown }).password === "string") {
+        givenPassword = (parsed as { password: string }).password;
+      }
+    } else {
+      givenPassword = new URLSearchParams(body.text).get("password") ?? "";
+    }
+    const match = givenPassword.length > 0 && PreviewGate.fixedEqual(givenPassword, this.#password);
+    if (!match) {
+      const fail = this.recordFailure(gate.ip, gate.now);
+      if (fail.locked) {
+        this.emitAuthEvent(req, gate.ip, gate.now, "locked", this.#user);
+        this.sendJson(
+          res,
+          429,
+          {
+            error: {
+              code: "locked",
+              message: PreviewGate.text(PreviewGate.localeOf(req)).locked(fail.retryAfterSeconds ?? 1),
+            },
+          },
+          fail.retryAfterSeconds,
+        );
+        return;
+      }
+      this.emitAuthEvent(req, gate.ip, gate.now, "reauth_failed", this.#user);
+      this.sendJson(res, 401, { error: { code: "reauth_failed", message: "Incorrect password." } });
+      return;
+    }
+    this.recordSuccess(gate.ip);
+    this.#sessions.set(current.id, { exp: current.exp, reauthAt: gate.now });
+    this.emitAuthEvent(req, gate.ip, gate.now, "reauth_ok", this.#user);
+    this.sendJson(res, 200, { ok: true, reauthAt: gate.now });
   }
 
   private async login(req: Request, res: Response): Promise<void> {
@@ -568,15 +1174,15 @@ export class PreviewGate {
       this.forbidden(res);
       return;
     }
-    // The token is spent before the body is read, so a locked address cannot upload a large body.
-    const decision = this.#attempts.take(PreviewGate.clientKey(req), Date.now());
-    if (!decision.allowed) {
+    const gate = this.checkLockAndRate(req);
+    if (!gate.ok) {
+      this.emitAuthEvent(req, gate.ip, gate.now, gate.outcome, null);
       this.discard(req, res);
       this.sendPage(req, res, {
         status: 429,
         next,
         error: "locked",
-        retry: decision.retryAfterSeconds,
+        retry: gate.retryAfterSeconds,
       });
       return;
     }
@@ -608,20 +1214,35 @@ export class PreviewGate {
     const destination = PreviewGate.safeNext(params.get("next") ?? next);
     const match = PreviewGate.credentialsMatch(givenUser, givenPassword, this.#user, this.#password);
     if (!match) {
+      const fail = this.recordFailure(gate.ip, gate.now);
+      if (fail.locked) {
+        this.emitAuthEvent(req, gate.ip, gate.now, "locked", givenUser);
+        this.sendPage(req, res, {
+          status: 429,
+          next: destination,
+          username: givenUser,
+          error: "locked",
+          retry: fail.retryAfterSeconds,
+        });
+        return;
+      }
+      this.emitAuthEvent(req, gate.ip, gate.now, "failed", givenUser);
       this.sendPage(req, res, { status: 401, next: destination, username: givenUser, error: "wrong" });
       return;
     }
+    this.recordSuccess(gate.ip);
     const id = randomBytes(16).toString("base64url");
-    const exp = this.#now() + PreviewGate.MAX_AGE_SECONDS * 1000;
+    const exp = gate.now + PreviewGate.MAX_AGE_SECONDS * 1000;
     this.remember(id, exp);
     this.writeCookie(res, this.seal(id, exp), PreviewGate.MAX_AGE_SECONDS);
+    this.emitAuthEvent(req, gate.ip, gate.now, "success", givenUser);
     this.redirect(res, destination, 303);
   }
 
   private remember(id: string, exp: number): void {
     const now = this.#now();
-    for (const [key, until] of this.#sessions) {
-      if (until <= now) {
+    for (const [key, entry] of this.#sessions) {
+      if (entry.exp <= now) {
         this.#sessions.delete(key);
       }
     }
@@ -631,7 +1252,7 @@ export class PreviewGate {
         this.#sessions.delete(oldest);
       }
     }
-    this.#sessions.set(id, exp);
+    this.#sessions.set(id, { exp, reauthAt: null });
   }
 
   private seal(id: string, exp: number): string {
@@ -640,7 +1261,7 @@ export class PreviewGate {
     return `${payload}.${mac}`;
   }
 
-  private open(token: string): { id: string; exp: number } | null {
+  private open(token: string): { id: string; exp: number; reauthAt: number | null } | null {
     const dot = token.indexOf(".");
     if (dot <= 0 || token.includes(".", dot + 1)) {
       return null;
@@ -674,10 +1295,11 @@ export class PreviewGate {
       this.#sessions.delete(record.id);
       return null;
     }
-    if (this.#sessions.get(record.id) !== record.exp) {
+    const stored = this.#sessions.get(record.id);
+    if (!stored || stored.exp !== record.exp) {
       return null;
     }
-    return { id: record.id, exp: record.exp };
+    return { id: record.id, exp: record.exp, reauthAt: stored.reauthAt };
   }
 
   private writeCookie(res: Response, value: string, maxAge: number): void {
@@ -751,6 +1373,7 @@ export class PreviewGate {
     res.status(options.status);
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Pragma", "no-cache");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "DENY");
     res.setHeader("Referrer-Policy", "no-referrer");
@@ -837,10 +1460,6 @@ export class PreviewGate {
       : "";
     const invalid = options.error ? "true" : "false";
     const mark = PreviewGate.asset("../components/brand-art/mark-64.png", "image/png");
-    const font = PreviewGate.asset("../app/fonts/dm-sans-400-latin.woff2", "font/woff2");
-    const face = font
-      ? `@font-face{font-family:"DM Sans";font-style:normal;font-weight:400;font-display:swap;src:url("${font}") format("woff2");}`
-      : "";
     return `<!doctype html>
 <html lang="${options.locale}" class="light">
 <head>
@@ -850,170 +1469,8 @@ export class PreviewGate {
 <title>${PreviewGate.escape(text.title)} · Nultron</title>
 <link rel="icon" href="/brand/favicon.ico" sizes="16x16 32x32 48x48">
 <link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32.png">
-<script>(function(){try{var d=document.documentElement;var dark=localStorage.getItem(${JSON.stringify(PreviewGate.THEME_STORAGE_KEY)})==="dark";d.classList.toggle("light",!dark);d.classList.toggle("dark",dark)}catch(e){}})();</script>
-<style>
-${face}
-:root {
-  color-scheme: light;
-  --surface: #ffffff;
-  --surface-2: #f3f5fa;
-  --line: #e4e7ef;
-  --text: #0b1020;
-  --text-2: #2c3244;
-  --text-3: #5a6072;
-  --accent: #0e58f0;
-  --accent-edge: color-mix(in srgb, var(--accent) 72%, #000000);
-  --danger: #b42318;
-  --nultron-blue: #1277c8;
-  --nultron-cyan: #19bddc;
-  --nultron-blue-text: #116eb8;
-  --nultron-cyan-text: #107589;
-  --font: "DM Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --r-nav: 10px;
-  --r-card: 18px;
-  --shadow-float: 0 10px 30px -12px color-mix(in srgb, var(--accent) 38%, transparent);
-  --motion: 120ms cubic-bezier(0.22, 0.61, 0.36, 1);
-}
-.dark {
-  color-scheme: dark;
-  --surface: #1a1d26;
-  --surface-2: #232734;
-  --line: #313646;
-  --text: #f2f4fa;
-  --text-2: #c9cedc;
-  --text-3: #9aa1b4;
-  --accent: #6ea4ff;
-  --danger: #f87171;
-  --nultron-blue-text: #5fb0f1;
-  --nultron-cyan-text: #44e3eb;
-  --shadow-float: 0 10px 30px -12px color-mix(in srgb, var(--accent) 26%, transparent);
-}
-* { box-sizing: border-box; }
-body {
-  margin: 0;
-  min-height: 100vh;
-  display: grid;
-  place-items: center;
-  padding: 24px 16px;
-  color: var(--text);
-  font-family: var(--font);
-  background-color: var(--surface);
-  background-image:
-    radial-gradient(55% 38% at 92% -4%, color-mix(in srgb, var(--nultron-cyan) 12%, transparent), transparent 72%),
-    radial-gradient(60% 30% at 8% 104%, color-mix(in srgb, var(--nultron-blue) 8%, transparent), transparent 70%),
-    linear-gradient(180deg, color-mix(in srgb, var(--nultron-blue) 10%, var(--surface)) 0, color-mix(in srgb, var(--nultron-cyan) 5%, var(--surface)) 46%, var(--surface) 80%);
-}
-.card {
-  width: min(100%, 420px);
-  padding: 28px 24px 24px;
-  background: var(--surface);
-  border-radius: var(--r-card);
-  box-shadow: var(--shadow-float);
-}
-.brand { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
-.brand img { width: 40px; height: 40px; border-radius: 10px; display: block; }
-.wordmark {
-  width: fit-content;
-  margin: 0;
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: -0.035em;
-  line-height: 1;
-  color: var(--nultron-blue-text);
-  background: linear-gradient(100deg, var(--nultron-blue-text) 0%, var(--nultron-blue-text) 38%, var(--nultron-cyan-text) 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-}
-h1 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -0.035em; line-height: 1.15; }
-.lead { margin: 8px 0 0; color: var(--text-2); font-size: 15px; line-height: 1.6; }
-.alert {
-  margin: 18px 0 0;
-  padding: 10px 12px;
-  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--line));
-  border-radius: var(--r-nav);
-  background: color-mix(in srgb, var(--danger) 12%, var(--surface));
-  color: var(--danger);
-  font-size: 15px;
-  line-height: 1.5;
-}
-form { margin-top: 22px; display: grid; gap: 16px; }
-.field label {
-  display: block;
-  margin: 0 0 5px;
-  font-size: 13px;
-  font-weight: 400;
-  line-height: 1.4;
-  color: color-mix(in srgb, var(--text) 70%, transparent);
-}
-.input {
-  width: 100%;
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--text);
-  font-family: var(--font);
-  font-size: 16px;
-  line-height: 1.4;
-  padding: 8px 10px;
-  border-radius: var(--r-nav);
-}
-.input:focus { outline: none; border-color: var(--accent); }
-.input[aria-invalid="true"] { border-color: var(--danger); }
-.password { position: relative; }
-.password .input { padding-right: 96px; }
-.toggle {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  height: calc(100% - 8px);
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-2);
-  font-family: var(--font);
-  font-size: 13px;
-  font-weight: 600;
-  padding: 0 10px;
-  border-radius: 8px;
-  cursor: pointer;
-}
-.toggle:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  margin-top: 4px;
-  border: 1px solid var(--accent);
-  background: var(--accent);
-  color: var(--surface);
-  font-family: var(--font);
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1;
-  padding: 12px 14px;
-  border-radius: var(--r-nav);
-  box-shadow: 0 3px 0 var(--accent-edge);
-  cursor: pointer;
-  transition: translate var(--motion), box-shadow var(--motion), filter var(--motion);
-}
-.btn:hover { filter: brightness(1.08); }
-.btn:focus-visible, .toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.btn:active:not(:disabled) { translate: 0 2px; box-shadow: 0 1px 0 var(--accent-edge); }
-.btn:disabled {
-  background: var(--line);
-  border-color: var(--line);
-  color: var(--text-3);
-  box-shadow: none;
-  filter: none;
-  cursor: not-allowed;
-}
-@media (prefers-reduced-motion: reduce) {
-  .btn { transition: none; }
-}
-@media (forced-colors: active) {
-  .wordmark { background: none; color: LinkText; -webkit-text-fill-color: currentColor; }
-}
-</style>
+<script>${THEME_SCRIPT}</script>
+<style>${PAGE_STYLE}</style>
 </head>
 <body>
 <main class="card" data-testid="preview-login">
@@ -1034,37 +1491,13 @@ form { margin-top: 22px; display: grid; gap: 16px; }
       <label for="preview-password">${PreviewGate.escape(text.password)}</label>
       <div class="password">
         <input class="input" id="preview-password" type="password" name="password" autocomplete="current-password" required aria-invalid="${invalid}" data-testid="preview-password">
-        <button class="toggle" type="button" data-testid="preview-password-toggle" aria-controls="preview-password" aria-pressed="false">${PreviewGate.escape(text.show)}</button>
+        <button class="toggle" type="button" data-testid="preview-password-toggle" aria-controls="preview-password" aria-pressed="false" data-label-show="${PreviewGate.escape(text.show)}" data-label-hide="${PreviewGate.escape(text.hide)}">${PreviewGate.escape(text.show)}</button>
       </div>
     </div>
-    <button class="btn" type="submit" data-testid="preview-submit">${PreviewGate.escape(text.submit)}</button>
+    <button class="btn" type="submit" data-testid="preview-submit" data-label-busy="${PreviewGate.escape(text.busy)}">${PreviewGate.escape(text.submit)}</button>
   </form>
 </main>
-<script>
-(function () {
-  var showLabel = ${JSON.stringify(text.show)};
-  var hideLabel = ${JSON.stringify(text.hide)};
-  var busyLabel = ${JSON.stringify(text.busy)};
-  var input = document.getElementById("preview-password");
-  var toggle = document.querySelector("[data-testid='preview-password-toggle']");
-  var form = document.querySelector("[data-testid='preview-login-form']");
-  var button = document.querySelector("[data-testid='preview-submit']");
-  if (toggle && input) {
-    toggle.addEventListener("click", function () {
-      var show = input.type === "password";
-      input.type = show ? "text" : "password";
-      toggle.setAttribute("aria-pressed", show ? "true" : "false");
-      toggle.textContent = show ? hideLabel : showLabel;
-    });
-  }
-  if (form && button) {
-    form.addEventListener("submit", function () {
-      button.disabled = true;
-      button.textContent = busyLabel;
-    });
-  }
-})();
-</script>
+<script>${FORM_SCRIPT}</script>
 </body>
 </html>`;
   }

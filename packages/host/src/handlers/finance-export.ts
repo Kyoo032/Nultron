@@ -129,6 +129,10 @@ export async function handlePostFinanceExport(request: HostRequest): Promise<Hos
       bytes: file.bytes,
       contentType: file.mime,
       filename: file.filename,
+      headers: {
+        "Cache-Control": "no-store, no-cache, must-revalidate, private",
+        Pragma: "no-cache",
+      },
     };
   } catch (error) {
     return jsonError(error);

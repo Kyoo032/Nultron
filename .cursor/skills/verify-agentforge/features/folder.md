@@ -26,11 +26,11 @@ Product: retired-desktop · Instance: none (Personal desktop retired 2026-10-14)
 
 Preconditions:
 
-- **A packed app is required.** `pnpm desktop:dev` is `electron .` with no preload (`webPreferences.preload` is set only when `app.isPackaged`, `apps/desktop/main.cjs:410`), so there is no `window.agentforge`, no folder picker and no IPC transport in it ([desktop.md](./desktop.md), `desktop-dev`). The pack route (`.cursor/skills/pack-nultron`) is a record of how the desktop was packed, not a step to run; a packed app would have to launch `win-unpacked\Nultron.exe` and pass `node .cursor/skills/verify-agentforge/scripts/doctor.mjs --desktop` with exit 0. **As of 2026-10-03 no packed app has run this code, so part B below is owed.**
+- **A packed app is required.** `pnpm desktop:dev` is `electron .` with no preload (`webPreferences.preload` is set only when `app.isPackaged`, `apps/desktop/main.cjs`), so there is no `window.agentforge`, no folder picker and no IPC transport in it ([desktop.md](./desktop.md), `desktop-dev`). The pack route (`.cursor/skills/pack-nultron`) is a record of how the desktop was packed, not a step to run; a packed app would have to launch `win-unpacked\Nultron.exe` and pass `node .cursor/skills/verify-agentforge/scripts/doctor.mjs --desktop` with exit 0. **As of 2026-10-03 no packed app has run this code, so part B below is owed.**
 - A live key and the owner's go-ahead for a few billed exchanges (doctor reports `runtime: "ai"`). The agent has to call the tools; stub Chat never does.
 - A **throwaway folder** that is not the home directory, not inside or above the app's data dir (`%APPDATA%\Nultron`) and not a system folder. A new folder under `%TEMP%` works (for example `%TEMP%\verify-folder-<run-id>`). Create inside it `notes.md` containing `Teh plan is ready.`, `.env` containing `SECRET=1`, and `sub\readme.md`.
 - The pick is a native dialog, which the page cannot press. A person presses `folder-open` and chooses the folder. A driver that launches Electron itself could replace `dialog.showOpenDialog` in the main process first; that has not been tried.
-- Stop and report when `folder-open` has count 0 on a packed app: the preload line (`apps/desktop/preload.cjs:59`) or the capability flag is missing.
+- Stop and report when `folder-open` has count 0 on a packed app: the preload line (`apps/desktop/preload.cjs`) or the capability flag is missing.
 
 ### A. Webdev: the refusals and the hidden control
 

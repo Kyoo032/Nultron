@@ -20,6 +20,7 @@ import { ModelSelect } from "@/components/model-select";
 import { SettingsLinkHint } from "@/components/settings-link-hint";
 import { apiFetch } from "@/lib/api-client";
 import { EDIT_GENERATE_NEEDS_KEY_NOTE_ID, editKeyGuard, editKeyHint } from "@/lib/edit-key-guard";
+import { t } from "@/lib/i18n";
 import { hostedKeyBlock } from "@/lib/use-desk-needs-key";
 import type { StillClip } from "@/lib/edit-preview-media";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -47,6 +48,13 @@ const STUB_IMAGE: StudioModel[] = [
 ];
 
 const TIERS = ["draft", "standard", "cinematic"] as const;
+
+type CostConfirmPrompt = {
+  message: string;
+  estimatedUsd?: number;
+  thresholdUsd?: number;
+  model?: string;
+};
 
 type Props = {
   project: { id: string; fps?: number } | null;
@@ -140,6 +148,7 @@ export function EditGenerateTab({
   const [templateId, setTemplateId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [costConfirm, setCostConfirm] = useState<CostConfirmPrompt | null>(null);
 
   useEffect(() => {
     if (tierProp === "draft" || tierProp === "standard" || tierProp === "cinematic") {
@@ -225,15 +234,16 @@ export function EditGenerateTab({
     setTier(next);
     onTierChange?.(next);
     setModel("");
+    setCostConfirm(null);
   }
 
-  async function onSubmit(event: FormEvent) {
-    event.preventDefault();
+  async function submitGenerate(options?: { confirmCost?: boolean }) {
     if (!projectId || !prompt.trim() || submitting || noModel) {
       return;
     }
     setSubmitting(true);
     setError(null);
+    setCostConfirm(null);
     try {
       const response = await apiFetch(`/api/v1/edit/projects/${projectId}/generate`, {
         method: "POST",
@@ -250,10 +260,32 @@ export function EditGenerateTab({
           imageAssetId: sub === "video" && imageToVideo && clipStill ? clipStill.assetId : undefined,
           imageUrl: sub === "video" && imageToVideo && !clipStill ? stillUrl.trim() || undefined : undefined,
           placeAt: { trackId: "v1", timelineStartFrame: playhead },
+          ...(options?.confirmCost ? { confirmCost: true } : {}),
         }),
       });
-      const data = (await response.json().catch(() => ({}))) as { error?: { message?: string; code?: string } };
+      const data = (await response.json().catch(() => ({}))) as {
+        error?: {
+          message?: string;
+          code?: string;
+          estimatedUsd?: number;
+          thresholdUsd?: number;
+          model?: string;
+        };
+      };
       if (!response.ok) {
+        if (response.status === 409 && data.error?.code === "cost_confirmation_required") {
+          const estimatedUsd = typeof data.error.estimatedUsd === "number" ? data.error.estimatedUsd : undefined;
+          const costLabel = estimatedUsd !== undefined ? `$${estimatedUsd.toFixed(2)}` : "";
+          setCostConfirm({
+            message:
+              data.error.message ??
+              (costLabel ? t("edit.generate.costConfirm.body", { cost: costLabel }) : t("edit.generate.costConfirm.title")),
+            estimatedUsd,
+            thresholdUsd: typeof data.error.thresholdUsd === "number" ? data.error.thresholdUsd : undefined,
+            model: typeof data.error.model === "string" ? data.error.model : activeModel || undefined,
+          });
+          return;
+        }
         setError(data.error?.message ?? data.error?.code ?? "Generation failed");
         return;
       }
@@ -266,6 +298,11 @@ export function EditGenerateTab({
     } finally {
       setSubmitting(false);
     }
+  }
+
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    await submitGenerate();
   }
 
   return (
@@ -335,7 +372,10 @@ export function EditGenerateTab({
           <ModelSelect
             models={sub === "image" ? imageCatalog : videoCatalog}
             value={activeModel}
-            onChange={setModel}
+            onChange={(next) => {
+              setModel(next);
+              setCostConfirm(null);
+            }}
             testId="edit-generate-model"
             className="min-w-0 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-2 py-1 text-xs"
           />
@@ -388,6 +428,36 @@ export function EditGenerateTab({
             data-testid="edit-generate-prompt"
             {...editKeyHint(hostedKeyMissing, EDIT_GENERATE_NEEDS_KEY_NOTE_ID)}
           />
+          {costConfirm ? (
+            <div
+              className="space-y-2 rounded-md border border-[var(--line)] bg-[var(--surface)] p-2 text-xs text-[var(--text)]"
+              role="alert"
+              data-testid="edit-generate-cost-confirm"
+            >
+              <p className="font-medium text-[var(--text)]">{t("edit.generate.costConfirm.title")}</p>
+              <p className="text-[var(--text-2)]">{costConfirm.message}</p>
+              <div className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  className="btn btn-primary px-2 py-1 text-xs"
+                  disabled={submitting}
+                  onClick={() => void submitGenerate({ confirmCost: true })}
+                  data-testid="edit-generate-cost-confirm-submit"
+                >
+                  {t("edit.generate.costConfirm.confirm")}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary px-2 py-1 text-xs"
+                  disabled={submitting}
+                  onClick={() => setCostConfirm(null)}
+                  data-testid="edit-generate-cost-confirm-cancel"
+                >
+                  {t("edit.generate.costConfirm.cancel")}
+                </button>
+              </div>
+            </div>
+          ) : null}
           {error ? (
             <p className="text-xs text-red-700" role="alert">
               {error}

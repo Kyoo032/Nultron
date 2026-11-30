@@ -1,4 +1,10 @@
-import { resolveStudioGenerateDefault, resolvedGatewayBaseUrl } from "@agentforge/core";
+import {
+  resolveStudioGenerateDefault,
+  resolvedGatewayBaseUrl,
+  snapVideoSeconds,
+  type MediaAspect,
+  type TenantContext,
+} from "@agentforge/core";
 import type { HostRequest, HostResult } from "../types";
 import { jsonError, jsonOk } from "../errors";
 import { requireGatewayAllowedFor } from "../gateway-gate";
@@ -26,7 +32,7 @@ import {
 } from "../studio-generate";
 import { attachMediaPrices } from "../media-price";
 import { attachMediaSpecs } from "../media-spec";
-import { cachedPricingCatalog } from "../account-usage";
+import { loadPricingCatalog } from "../account-usage";
 import { generateDocumentDraft, regenerateDocumentSection } from "../document-generate";
 import { parseDocumentDraftBody } from "../document-outline";
 import { buildDocumentDocx } from "../document-docx";
@@ -39,24 +45,107 @@ import { streamJob } from "../job-stream";
 import { assertRequestWithin } from "../request-limits";
 import { withRunSlot } from "../run-limits";
 import { analyzeDataset } from "../data-generate";
+import {
+  admitGenerativeSpend,
+  checkGenerativeRateLimit,
+  enforceGenerativeRouteGuard,
+  estimateStudioJobCostUsd,
+  findCheaperMediaAlternative,
+  requireHighCostConfirmation,
+  spendGuardErrorResult,
+  spendGuardResponse,
+  withGenerativeGuardScope,
+} from "../spend-guard";
+
+/** SEC-06: prevent shared proxies and browser disk caches from storing private document exports. */
+const NO_STORE_EXPORT_HEADERS: Readonly<Record<string, string>> = {
+  "Cache-Control": "no-store, no-cache, must-revalidate, private",
+  Pragma: "no-cache",
+};
+
+function parseImageQuality(raw: string | undefined): "low" | "medium" | "high" | undefined {
+  const normalized = raw?.trim().toLowerCase();
+  return normalized === "low" || normalized === "medium" || normalized === "high" ? normalized : undefined;
+}
+
+function parseVideoResolution(raw: string | undefined): "480p" | "720p" | "1080p" | "4k" | undefined {
+  const normalized = raw?.trim().toLowerCase();
+  return normalized === "480p" || normalized === "720p" || normalized === "1080p" || normalized === "4k"
+    ? normalized
+    : undefined;
+}
+
+async function resolveDefaultImageModelForCost(tenant: TenantContext): Promise<{
+  model: string;
+  offered: ReturnType<typeof listStudioImageModels>;
+}> {
+  const offered = listStudioImageModels(undefined, tenant);
+  const settings = loadSettings(tenant);
+  const sources = await agentService.listGenerateDefaultSources(tenant);
+  const preferred = defaultStudioImageModel(offered, tenant);
+  const pinned = resolveStudioGenerateDefault({
+    kind: "image",
+    sources,
+    settingsModel: settings.imageGenModel,
+    catalogPreferred: preferred,
+  });
+  const model =
+    offered.length === 0
+      ? preferred
+      : (offered.find((item) => item.id.toLowerCase() === pinned.trim().toLowerCase())?.id ?? preferred);
+  return { model, offered };
+}
+
+async function resolveDefaultVideoModelForCost(tenant: TenantContext): Promise<{
+  model: string;
+  offered: ReturnType<typeof listStudioVideoModels>;
+}> {
+  const offered = listStudioVideoModels(undefined, tenant);
+  const settings = loadSettings(tenant);
+  const sources = await agentService.listGenerateDefaultSources(tenant);
+  const preferred = defaultStudioVideoModel(offered, tenant);
+  const pinned = resolveStudioGenerateDefault({
+    kind: "video",
+    sources,
+    settingsModel: settings.videoGenModel,
+    catalogPreferred: preferred,
+  });
+  const model = offered.find((item) => item.id.toLowerCase() === pinned.trim().toLowerCase())?.id ?? preferred;
+  return { model, offered };
+}
+
+async function resolveDefaultMusicModelForCost(tenant: TenantContext): Promise<{
+  model: string;
+  offered: ReturnType<typeof listStudioMusicModels>;
+}> {
+  const catalog = listStudioMusicModels(undefined, tenant);
+  const settings = loadSettings(tenant);
+  const sources = await agentService.listGenerateDefaultSources(tenant);
+  const pinned = resolveStudioGenerateDefault({
+    kind: "music",
+    sources,
+    settingsModel: settings.musicGenModel,
+    catalogPreferred: defaultStudioMusicModel(catalog, tenant),
+  });
+  const picker = studioMusicPicker(catalog, pinned, tenant);
+  return { model: picker.defaultModel || defaultStudioMusicModel(catalog, tenant), offered: picker.models };
+}
+
+function guardErrorOrJson(error: unknown): HostResult {
+  return spendGuardErrorResult(error) ?? jsonError(error);
+}
 
 export async function handleGetImages(request: HostRequest): Promise<HostResult> {
   try {
     const tenant = await getTenant(request);
     const items = await listStudioGallery(tenant, "image");
     const settings = loadSettings(tenant);
-    // Price rows come from the curated list table, with the already-cached gateway catalog as a fallback.
-    // Nothing here reaches the network: an uncached desk just shows "no list price on file".
-    // Prices are always looked up against the pinned gateway, never an owner-supplied endpoint: a
-    // custom base URL must not be able to decide what a model is quoted at.
-    // `media` is each model's parameter spec: the page shows only the controls the model has.
+    const baseURL = resolvedGatewayBaseUrl();
+    // PRD-3: refresh the gateway pricing catalog on cold cache (coalesced, fail-soft) so studio
+    // prices populate immediately instead of returning null until Settings is visited.
+    const pricingCatalog = await loadPricingCatalog(baseURL);
     const models = attachMediaSpecs(
-      attachMediaPrices(
-        listStudioImageModels(undefined, tenant),
-        "image",
-        cachedPricingCatalog(resolvedGatewayBaseUrl()),
-        resolvedGatewayBaseUrl(),
-      ),
+      attachMediaPrices(listStudioImageModels(undefined, tenant), "image", pricingCatalog, baseURL),
       "image",
       tenant,
     );
@@ -85,12 +174,59 @@ export async function handlePostImages(request: HostRequest): Promise<HostResult
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
-    const result = await withRunSlot(tenant, () =>
-      generateStudioImage(tenant, parseImageGenerateBody(request.body ?? {})),
-    );
-    return jsonOk(result, 201);
+    return await withRunSlot(tenant, async () => {
+      let releaseSpend: (() => void) | undefined;
+      try {
+        const rate = checkGenerativeRateLimit(tenant, "media");
+        if (!rate.allowed) {
+          return spendGuardResponse(rate.error);
+        }
+        const parsed = parseImageGenerateBody(request.body ?? {});
+        const { model: defaultModel, offered } = await resolveDefaultImageModelForCost(tenant);
+        const model = parsed.model ?? defaultModel;
+        const baseURL = resolvedGatewayBaseUrl();
+        const pricingCatalog = await loadPricingCatalog(baseURL);
+        const estimateInput = {
+          kind: "image" as const,
+          model,
+          count: parsed.count ?? 1,
+          aspect: parsed.aspect as MediaAspect | undefined,
+          quality: parseImageQuality(parsed.quality),
+          catalog: pricingCatalog,
+          baseURL,
+        };
+        const estimatedUsd = estimateStudioJobCostUsd(estimateInput);
+        const cheaperAlternative =
+          estimatedUsd !== null ? findCheaperMediaAlternative(estimateInput, estimatedUsd, offered) : null;
+        const confirm = requireHighCostConfirmation({
+          tenant,
+          model,
+          estimatedUsd,
+          body: request.body,
+          cheaperAlternative,
+          headers: rate.headers,
+        });
+        if (!confirm.confirmed) {
+          return spendGuardResponse(confirm.error);
+        }
+        const spend = admitGenerativeSpend(tenant, { estimatedUsd });
+        if (!spend.allowed) {
+          return {
+            type: "json",
+            status: spend.error.status,
+            body: spend.error.payload,
+            headers: { ...rate.headers, ...spend.headers },
+          };
+        }
+        releaseSpend = spend.release;
+        const result = await withGenerativeGuardScope(tenant, "media", () => generateStudioImage(tenant, parsed));
+        return jsonOk(result, 201, undefined, rate.headers);
+      } finally {
+        releaseSpend?.();
+      }
+    });
   } catch (error) {
-    return jsonError(error);
+    return guardErrorOrJson(error);
   }
 }
 
@@ -99,15 +235,12 @@ export async function handleGetVideos(request: HostRequest): Promise<HostResult>
     const tenant = await getTenant(request);
     const items = await listStudioGallery(tenant, "video");
     const settings = loadSettings(tenant);
+    const baseURL = resolvedGatewayBaseUrl();
+    // PRD-3: warm the pricing catalog on cold cache so pricing metadata stays fresh.
+    const pricingCatalog = await loadPricingCatalog(baseURL);
     // Video list prices are per second, so the gateway's flat per-call rate is never substituted here.
-    // Same as images: the pinned gateway, not whatever base URL the desk was pointed at.
     const models = attachMediaSpecs(
-      attachMediaPrices(
-        listStudioVideoModels(undefined, tenant),
-        "second",
-        cachedPricingCatalog(resolvedGatewayBaseUrl()),
-        resolvedGatewayBaseUrl(),
-      ),
+      attachMediaPrices(listStudioVideoModels(undefined, tenant), "second", pricingCatalog, baseURL),
       "video",
       tenant,
     );
@@ -133,12 +266,55 @@ export async function handlePostVideos(request: HostRequest): Promise<HostResult
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
-    const result = await withRunSlot(tenant, () =>
-      generateStudioVideo(tenant, parseVideoGenerateBody(request.body ?? {})),
-    );
-    return jsonOk(result, 201);
+    return await withRunSlot(tenant, async () => {
+      let releaseSpend: (() => void) | undefined;
+      try {
+        const rate = checkGenerativeRateLimit(tenant, "media");
+        if (!rate.allowed) {
+          return spendGuardResponse(rate.error);
+        }
+        const parsed = parseVideoGenerateBody(request.body ?? {});
+        const { model: defaultModel, offered } = await resolveDefaultVideoModelForCost(tenant);
+        const model = parsed.model ?? defaultModel;
+        const seconds = parsed.seconds ?? (model ? snapVideoSeconds(model, 5) : 5);
+        const estimateInput = {
+          kind: "video" as const,
+          model,
+          seconds,
+          resolution: parseVideoResolution(parsed.resolution),
+        };
+        const estimatedUsd = estimateStudioJobCostUsd(estimateInput);
+        const cheaperAlternative =
+          estimatedUsd !== null ? findCheaperMediaAlternative(estimateInput, estimatedUsd, offered) : null;
+        const confirm = requireHighCostConfirmation({
+          tenant,
+          model,
+          estimatedUsd,
+          body: request.body,
+          cheaperAlternative,
+          headers: rate.headers,
+        });
+        if (!confirm.confirmed) {
+          return spendGuardResponse(confirm.error);
+        }
+        const spend = admitGenerativeSpend(tenant, { estimatedUsd });
+        if (!spend.allowed) {
+          return {
+            type: "json",
+            status: spend.error.status,
+            body: spend.error.payload,
+            headers: { ...rate.headers, ...spend.headers },
+          };
+        }
+        releaseSpend = spend.release;
+        const result = await withGenerativeGuardScope(tenant, "media", () => generateStudioVideo(tenant, parsed));
+        return jsonOk(result, 201, undefined, rate.headers);
+      } finally {
+        releaseSpend?.();
+      }
+    });
   } catch (error) {
-    return jsonError(error);
+    return guardErrorOrJson(error);
   }
 }
 
@@ -157,22 +333,10 @@ export async function handleGetMusic(request: HostRequest): Promise<HostResult> 
       settingsModel: settings.musicGenModel,
       catalogPreferred: defaultStudioMusicModel(catalog, tenant),
     });
-    // An agent or Settings pin can name a relay id this build does not know, and `generateStudioMusic`
-    // will happily use it. The picker has to be able to show what generate will send, so the resolved
-    // pin joins the list rather than leaving the select on a value it has no option for. A pin the
-    // key's calls refused does not join: then the list is empty and the page says why
-    // (`studioMusicPicker`, `apps/web/lib/music-models.ts`).
-    //
-    // Music is billed a flat rate per job, so the "track" unit takes the gateway catalog's per-call
-    // figure. No vendor list price exists for Suno at all — it sells a consumer subscription, not an
-    // API — so a desk with no cached catalog honestly shows "no list price on file".
+    const baseURL = resolvedGatewayBaseUrl();
+    const pricingCatalog = await loadPricingCatalog(baseURL);
     const picker = studioMusicPicker(catalog, pinned, tenant);
-    const models = attachMediaPrices(
-      picker.models,
-      "track",
-      cachedPricingCatalog(resolvedGatewayBaseUrl()),
-      resolvedGatewayBaseUrl(),
-    );
+    const models = attachMediaPrices(picker.models, "track", pricingCatalog, baseURL);
     return jsonOk({
       items,
       models,
@@ -191,48 +355,126 @@ export async function handlePostMusic(request: HostRequest): Promise<HostResult>
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
-    const result = await withRunSlot(tenant, () =>
-      generateStudioMusic(tenant, parseMusicGenerateBody(request.body ?? {})),
-    );
-    return jsonOk(result, 201);
+    return await withRunSlot(tenant, async () => {
+      let releaseSpend: (() => void) | undefined;
+      try {
+        const rate = checkGenerativeRateLimit(tenant, "media");
+        if (!rate.allowed) {
+          return spendGuardResponse(rate.error);
+        }
+        const parsed = parseMusicGenerateBody(request.body ?? {});
+        const { model: defaultModel, offered } = await resolveDefaultMusicModelForCost(tenant);
+        const model = parsed.model ?? defaultModel;
+        const baseURL = resolvedGatewayBaseUrl();
+        const pricingCatalog = await loadPricingCatalog(baseURL);
+        const estimateInput = {
+          kind: "music" as const,
+          model,
+          count: 1,
+          catalog: pricingCatalog,
+          baseURL,
+        };
+        const estimatedUsd = estimateStudioJobCostUsd(estimateInput);
+        const cheaperAlternative =
+          estimatedUsd !== null ? findCheaperMediaAlternative(estimateInput, estimatedUsd, offered) : null;
+        const confirm = requireHighCostConfirmation({
+          tenant,
+          model,
+          estimatedUsd,
+          body: request.body,
+          cheaperAlternative,
+          headers: rate.headers,
+        });
+        if (!confirm.confirmed) {
+          return spendGuardResponse(confirm.error);
+        }
+        const spend = admitGenerativeSpend(tenant, { estimatedUsd });
+        if (!spend.allowed) {
+          return {
+            type: "json",
+            status: spend.error.status,
+            body: spend.error.payload,
+            headers: { ...rate.headers, ...spend.headers },
+          };
+        }
+        releaseSpend = spend.release;
+        const result = await withGenerativeGuardScope(tenant, "media", () => generateStudioMusic(tenant, parsed));
+        return jsonOk(result, 201, undefined, rate.headers);
+      } finally {
+        releaseSpend?.();
+      }
+    });
   } catch (error) {
-    return jsonError(error);
+    return guardErrorOrJson(error);
   }
 }
 
 export async function handlePostMusicLyrics(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     requireGatewayAllowedFor(tenant);
-    return jsonOk(await withRunSlot(tenant, () => writeStudioLyrics(tenant, parseLyricsWriteBody(request.body ?? {}))));
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    releaseSpend = guard.release;
+    const result = await withRunSlot(tenant, () =>
+      withGenerativeGuardScope(tenant, "text", () => writeStudioLyrics(tenant, parseLyricsWriteBody(request.body ?? {}))),
+    );
+    return jsonOk(result, 200, undefined, guard.headers);
   } catch (error) {
-    return jsonError(error);
+    return guardErrorOrJson(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 
 export async function handlePostDocuments(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
-    return jsonOk(
-      await withRunSlot(tenant, () => generateDocumentDraft(tenant, request.body ?? null, request.abortSignal)),
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    releaseSpend = guard.release;
+    const result = await withRunSlot(tenant, () =>
+      withGenerativeGuardScope(tenant, "text", () =>
+        generateDocumentDraft(tenant, request.body ?? null, request.abortSignal),
+      ),
     );
+    return jsonOk(result, 200, undefined, guard.headers);
   } catch (error) {
-    return jsonError(error);
+    return guardErrorOrJson(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 
 export async function handlePostDocumentsRegen(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
-    return jsonOk(
-      await withRunSlot(tenant, () => regenerateDocumentSection(tenant, request.body ?? null, request.abortSignal)),
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    releaseSpend = guard.release;
+    const result = await withRunSlot(tenant, () =>
+      withGenerativeGuardScope(tenant, "text", () =>
+        regenerateDocumentSection(tenant, request.body ?? null, request.abortSignal),
+      ),
     );
+    return jsonOk(result, 200, undefined, guard.headers);
   } catch (error) {
-    return jsonError(error);
+    return guardErrorOrJson(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 
@@ -247,6 +489,7 @@ export async function handlePostDocumentsDocx(request: HostRequest): Promise<Hos
       bytes: new Uint8Array(buffer),
       contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
       filename,
+      headers: { ...NO_STORE_EXPORT_HEADERS },
     };
   } catch (error) {
     return jsonError(error);
@@ -254,44 +497,83 @@ export async function handlePostDocumentsDocx(request: HostRequest): Promise<Hos
 }
 
 export async function handlePostPresentations(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
-    return jsonOk(
-      await withRunSlot(tenant, () =>
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    releaseSpend = guard.release;
+    const result = await withRunSlot(tenant, () =>
+      withGenerativeGuardScope(tenant, "text", () =>
         generatePresentationOutline(tenant, request.body ?? null, undefined, request.abortSignal),
       ),
     );
+    return jsonOk(result, 200, undefined, guard.headers);
   } catch (error) {
-    return jsonError(error);
+    return guardErrorOrJson(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 
 /** Same outline as POST /api/v1/presentations, with job.phase progress. */
 export async function handlePostPresentationsStream(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     requireGatewayAllowedFor(tenant);
-    return streamJob(
-      (emit, abortSignal) => generatePresentationOutline(tenant, request.body ?? null, emit, abortSignal),
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    const spendRelease = guard.release;
+    releaseSpend = spendRelease;
+    const stream = streamJob(
+      async (emit, abortSignal) => {
+        try {
+          return await withGenerativeGuardScope(tenant, "text", () =>
+            generatePresentationOutline(tenant, request.body ?? null, emit, abortSignal),
+          );
+        } finally {
+          spendRelease();
+        }
+      },
       { abortSignal: request.abortSignal, tenant },
     );
+    releaseSpend = undefined;
+    return stream;
   } catch (error) {
-    return jsonError(error);
+    return guardErrorOrJson(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 
 export async function handlePostPresentationsRegen(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
-    return jsonOk(
-      await withRunSlot(tenant, () => regeneratePresentationSlide(tenant, request.body ?? null, request.abortSignal)),
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    releaseSpend = guard.release;
+    const result = await withRunSlot(tenant, () =>
+      withGenerativeGuardScope(tenant, "text", () =>
+        regeneratePresentationSlide(tenant, request.body ?? null, request.abortSignal),
+      ),
     );
+    return jsonOk(result, 200, undefined, guard.headers);
   } catch (error) {
-    return jsonError(error);
+    return guardErrorOrJson(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 
@@ -307,6 +589,7 @@ export async function handlePostPresentationsPptx(request: HostRequest): Promise
       bytes: new Uint8Array(buffer),
       contentType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
       filename,
+      headers: { ...NO_STORE_EXPORT_HEADERS },
     };
   } catch (error) {
     return jsonError(error);
@@ -314,59 +597,117 @@ export async function handlePostPresentationsPptx(request: HostRequest): Promise
 }
 
 export async function handlePostResearch(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
-    return jsonOk(
-      await withRunSlot(tenant, () =>
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    releaseSpend = guard.release;
+    const result = await withRunSlot(tenant, () =>
+      withGenerativeGuardScope(tenant, "text", () =>
         generateResearchNotes(tenant, request.body ?? null, undefined, request.abortSignal),
       ),
     );
+    return jsonOk(result, 200, undefined, guard.headers);
   } catch (error) {
-    return jsonError(error);
+    return guardErrorOrJson(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 
 /** Same job as POST /api/v1/research, streamed as job.* SSE events (phase → step → source → done). */
 export async function handlePostResearchStream(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
-    return streamJob((emit, abortSignal) => generateResearchNotes(tenant, request.body ?? null, emit, abortSignal), {
-      abortSignal: request.abortSignal,
-      tenant,
-    });
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    const spendRelease = guard.release;
+    releaseSpend = spendRelease;
+    const stream = streamJob(
+      async (emit, abortSignal) => {
+        try {
+          return await withGenerativeGuardScope(tenant, "text", () =>
+            generateResearchNotes(tenant, request.body ?? null, emit, abortSignal),
+          );
+        } finally {
+          spendRelease();
+        }
+      },
+      { abortSignal: request.abortSignal, tenant },
+    );
+    releaseSpend = undefined;
+    return stream;
   } catch (error) {
-    return jsonError(error);
+    return guardErrorOrJson(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 
 export async function handlePostData(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
-    return jsonOk(
-      await withRunSlot(tenant, () => analyzeDataset(tenant, request.body ?? null, undefined, request.abortSignal)),
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    releaseSpend = guard.release;
+    const result = await withRunSlot(tenant, () =>
+      withGenerativeGuardScope(tenant, "text", () =>
+        analyzeDataset(tenant, request.body ?? null, undefined, request.abortSignal),
+      ),
     );
+    return jsonOk(result, 200, undefined, guard.headers);
   } catch (error) {
-    return jsonError(error);
+    return guardErrorOrJson(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 
 /** Same job as POST /api/v1/data, streamed: profiling -> analyzing (one step per SQL query) -> verifying -> saving. */
 export async function handlePostDataStream(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
-    return streamJob((emit, abortSignal) => analyzeDataset(tenant, request.body ?? null, emit, abortSignal), {
-      abortSignal: request.abortSignal,
-      tenant,
-    });
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    const spendRelease = guard.release;
+    releaseSpend = spendRelease;
+    const stream = streamJob(
+      async (emit, abortSignal) => {
+        try {
+          return await withGenerativeGuardScope(tenant, "text", () =>
+            analyzeDataset(tenant, request.body ?? null, emit, abortSignal),
+          );
+        } finally {
+          spendRelease();
+        }
+      },
+      { abortSignal: request.abortSignal, tenant },
+    );
+    releaseSpend = undefined;
+    return stream;
   } catch (error) {
-    return jsonError(error);
+    return guardErrorOrJson(error);
+  } finally {
+    releaseSpend?.();
   }
 }

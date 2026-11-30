@@ -99,7 +99,7 @@ describe("channels: the bot", () => {
     const connected = await connectBot();
     expect(connected.status).toBe(200);
     expect(connected.body).toMatchObject({ connected: true, username: "nultron_sandbox_bot" });
-    expect(connected.body.fingerprint).toMatch(/^sha256:/);
+    expect(connected.body.fingerprint).toMatch(/^key:[0-9a-f]{8}$/);
     expect(JSON.stringify(connected.body)).not.toContain(SANDBOX_TOKEN);
     expect(sandbox.calls).toContain("getMe");
 

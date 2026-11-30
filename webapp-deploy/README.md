@@ -1102,10 +1102,19 @@ cannot account for:
 1. Generate the new key and put it in Secrets Manager as a **new version** of
    `nultron/prod/agentforge-secrets-key`. Do not overwrite the current one yet.
 2. Take a backup (`scripts/backup.sh`). This is the rollback.
-3. Re-wrap: with both keys available, decrypt every `settings.enc` envelope with the old
-   key and re-encrypt with the new one. **There is no script for this yet** - writing and
-   drilling it is the Phase 4 item S4 names, and it is the single biggest hole in this
-   runbook.
+3. Re-wrap with [`scripts/rotate-wrap-key.ts`](../scripts/rotate-wrap-key.ts) (pass keys via
+   environment variables using `--from-env` / `--to-env`, never inline CLI flags, and rehearse
+   with `--dry-run` first; stop the app before the real run so no active session is re-sealed
+   under the old key mid-rotation):
+
+   ```sh
+   AGENTFORGE_DATA_DIR=/srv/agentforge/data \
+   AGENTFORGE_SERVER=1 \
+   OLD_WRAP_KEY="..." NEW_WRAP_KEY="..." \
+   pnpm exec tsx scripts/rotate-wrap-key.ts --from-env OLD_WRAP_KEY --to-env NEW_WRAP_KEY --dry-run
+   ```
+
+   Re-run without `--dry-run` once the dry run exits 0.
 4. Swap `SSMCurrent` to the new version and redeploy (`scripts/deploy.sh --no-pull`).
 5. Verify a gateway call still works, then delete the old version.
 6. Treat every tenant gateway key the old wrap key protected as exposed: rotate them with
@@ -1148,7 +1157,7 @@ and this folder is deliberately additive - it does not edit `apps/` or `packages
 
 | Row | What it needs | Where |
 |---|---|---|
-| **A1** | **Landed 2026-09-18.** With `AGENTFORGE_SERVER=1` mutating `/api` needs an Origin and a Host from `AGENTFORGE_TRUSTED_ORIGINS` (a missing Origin is rejected) plus the CSRF token (`__Host-agentforge_csrf` cookie, `x-agentforge-csrf` header). The proxy passes `Host` through unchanged. | `packages/host/src/local-request.ts`, `http-adapter.ts`, `csrf.ts` |
+| **A1** | **Landed 2026-09-18; hardened to Synchronizer CSRF (SEC-04/SEC-11).** With `AGENTFORGE_SERVER=1` mutating `/api` needs an Origin and a Host from `AGENTFORGE_TRUSTED_ORIGINS` (a missing Origin is rejected), a session-bound `x-agentforge-csrf` synchronizer token delivered via `X-CSRF-Token` (no JS-readable CSRF cookie), and a single-use `x-agentforge-action-nonce` on sensitive mutations. The proxy passes `Host` through unchanged and disables SSE buffering/read timeouts (`flush_interval -1`, `transport http { read_timeout 0 }`) while the app emits 15 s `: ping` SSE keepalives. | `packages/host/src/local-request.ts`, `http-adapter.ts`, `csrf.ts` |
 | **T4** | **Landed 2026-09-18.** The gate fails closed on the hosted build (meta marker injected by `server.ts`), and in server mode the host takes no key on trust and the stub runtime does not open it | `apps/web/lib/gateway-gate.ts`, `packages/host/src/gateway-gate.ts` |
 | **T8** | **Landed 2026-09-18.** Both reset scopes answer `403 reset_disabled` in server mode; per-tenant reset is Phase 3 | `packages/host/src/handlers/settings.ts` |
 | **S1** | **Landed 2026-09-18.** With `AGENTFORGE_SERVER=1`, `getLocalVaultKey` throws `SERVER_VAULT_KEY_REQUIRED` when `AGENTFORGE_SECRETS_KEY` is unset and `SERVER_VAULT_KEY_TOO_WEAK` when it carries under 32 bytes of entropy; the `.master-key` fallback is unreachable on the server. The gate is server mode, not `NODE_ENV` | `packages/db/src/vault-key.ts:123-134` |

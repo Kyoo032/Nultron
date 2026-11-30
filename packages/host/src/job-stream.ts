@@ -5,6 +5,8 @@ import { admitRun, type RunTenant } from "./run-limits";
 import type { HostStreamResult } from "./types";
 
 const INTERNAL_ERROR: Omit<JobErrorEvent, "message"> = { type: "job.error", code: "internal_error", status: 500 };
+const DEFAULT_HEARTBEAT_MS = 15_000;
+const HEARTBEAT_FRAME = ": ping\n\n";
 
 export function jobErrorFromUnknown(error: unknown): JobErrorEvent {
   if (error instanceof ApiError) {
@@ -38,9 +40,10 @@ export function throwIfJobAborted(signal: AbortSignal | undefined): void {
  */
 export function streamJob(
   run: (emit: JobEmitter, abortSignal: AbortSignal | undefined) => Promise<unknown>,
-  options: { abortSignal?: AbortSignal; tenant?: RunTenant } = {},
+  options: { abortSignal?: AbortSignal; tenant?: RunTenant; heartbeatMs?: number } = {},
 ): HostStreamResult {
   const release = options.tenant ? admitRun(options.tenant) : undefined;
+  const heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
   const queue: JobEvent[] = [];
   let finished = false;
   let wake: Waiter | null = null;
@@ -84,20 +87,39 @@ export function streamJob(
   );
 
   async function* events(): AsyncIterable<string> {
+    let pingTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearPing = (): void => {
+      if (pingTimer !== null) {
+        clearTimeout(pingTimer);
+        pingTimer = null;
+      }
+    };
     try {
       while (true) {
         if (queue.length === 0) {
           if (finished || options.abortSignal?.aborted) {
             return;
           }
-          await new Promise<void>((resolve) => {
-            const onAbort = () => resolve();
-            wake = () => {
+          const reason = await new Promise<"event" | "ping" | "abort">((resolve) => {
+            const settle = (value: "event" | "ping" | "abort"): void => {
+              clearPing();
               options.abortSignal?.removeEventListener("abort", onAbort);
-              resolve();
+              wake = null;
+              resolve(value);
             };
+            const onAbort = (): void => settle("abort");
+            wake = () => settle("event");
             options.abortSignal?.addEventListener("abort", onAbort, { once: true });
+            if (heartbeatMs > 0) {
+              pingTimer = setTimeout(() => settle("ping"), heartbeatMs);
+              if (typeof pingTimer === "object" && "unref" in pingTimer) {
+                pingTimer.unref();
+              }
+            }
           });
+          if (reason === "ping" && queue.length === 0 && !finished && !options.abortSignal?.aborted) {
+            yield HEARTBEAT_FRAME;
+          }
           continue;
         }
         const next = queue.shift();
@@ -106,6 +128,7 @@ export function streamJob(
         }
       }
     } finally {
+      clearPing();
       // The stream is over (finished, the client went away, or the consumer stopped reading).
       release?.();
     }

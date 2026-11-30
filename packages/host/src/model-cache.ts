@@ -5,12 +5,14 @@ import {
   ApiError,
   isServerMode,
   keyFingerprintOrNull,
+  kindFromEndpointTypesOf,
   mediaKind,
   normalizeAssignedGatewayEndpoint,
   parseAvailabilityStore,
   sanitizePublishedMediaParams,
   type AvailabilityStore,
   type ChatModel,
+  type MediaKind,
   type ModelProvider,
   type PricingHints,
   type PublishedMediaMap,
@@ -290,6 +292,21 @@ export function saveModelCache(cache: ModelCache, scope?: ModelCacheScope): Mode
   return cache;
 }
 
+/**
+ * Effective model kind matching `routeForScope` in `selectable-models.ts`: regex classification
+ * first, then gateway price-list hints promote chat-classified ids to `image` or `video`.
+ */
+export function classifyProbedModelKind(modelId: string, endpointHints?: PricingHints): MediaKind {
+  const kind = mediaKind(modelId);
+  if (kind === "chat" && endpointHints) {
+    const hinted = kindFromEndpointTypesOf(modelId, endpointHints);
+    if (hinted === "image" || hinted === "video") {
+      return hinted;
+    }
+  }
+  return kind;
+}
+
 export function probeSummary(cache?: ModelCache, scope?: ModelCacheScope) {
   const current = cache ?? loadModelCache(scope);
   const models = [
@@ -298,16 +315,21 @@ export function probeSummary(cache?: ModelCache, scope?: ModelCacheScope) {
     ...(current.google ?? []),
     ...(current.volcengine ?? []),
   ];
+  const seen = new Set<string>();
   const routed = { chat: 0, image: 0, video: 0, audio: 0, other: 0 };
   for (const model of models) {
-    routed[mediaKind(model.id)] += 1;
+    if (seen.has(model.id)) {
+      continue;
+    }
+    seen.add(model.id);
+    routed[classifyProbedModelKind(model.id, current.endpointHints)] += 1;
   }
   return {
     openaiCount: current.openai?.length ?? 0,
     anthropicCount: current.anthropic?.length ?? 0,
     googleCount: current.google?.length ?? 0,
     volcengineCount: current.volcengine?.length ?? 0,
-    totalCount: models.length,
+    totalCount: seen.size,
     chatCount: routed.chat,
     imageCount: routed.image,
     videoCount: routed.video,

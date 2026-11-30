@@ -61,6 +61,10 @@ export type YahooFetchOptions = {
   signal?: AbortSignal;
   now?: () => Date;
   timeoutMs?: number;
+  /** Test hook for retry backoff delay. Defaults to jittered 150-400 ms sleep. */
+  delay?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** Test hook for direct Yahoo v8/finance/chart fallback fetches. */
+  chartFetch?: typeof fetch;
 };
 
 export type ResolveSymbolsResult = {
@@ -77,6 +81,51 @@ export function yahooQuoteUrl(symbol: string): string {
 
 type YahooFinanceInstance = InstanceType<typeof YahooFinance>;
 let shared: YahooFinanceInstance | null = null;
+
+/** Drop the module-level yahoo-finance2 singleton so a poisoned crumb/cookie is replaced on the next call. */
+export function resetYahooInstance(): void {
+  shared = null;
+}
+
+const YAHOO_AUTH_OR_THROTTLE_RE =
+  /crumb|cookie|consent|unauthorized|forbidden|too many requests|rate limit|\b401\b|\b403\b|\b429\b/i;
+
+export function isYahooAuthOrThrottleError(error: unknown): boolean {
+  if (!error) {
+    return false;
+  }
+  const record = rec(error);
+  const status = num(record?.status) ?? num(record?.statusCode) ?? num(rec(record?.response)?.status);
+  if (status === 401 || status === 403 || status === 429) {
+    return true;
+  }
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  return YAHOO_AUTH_OR_THROTTLE_RE.test(message);
+}
+
+const YAHOO_V8_CHART_ORIGIN = "https://query1.finance.yahoo.com/v8/finance/chart";
+const YAHOO_V8_USER_AGENT = "Mozilla/5.0";
+
+function defaultRetryDelay(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function jitteredRetryMs(): number {
+  return 150 + Math.floor(Math.random() * 250);
+}
 
 function instance(): YahooFinanceInstance {
   if (!shared) {
@@ -214,7 +263,94 @@ function unique(symbols: readonly string[]): string[] {
   return [...new Set(symbols.map((symbol) => symbol.trim()).filter(Boolean))];
 }
 
-/** One `quote()` batch. Empty input is an empty result without a network call. */
+/** Parse quote metadata from a Yahoo `v8/finance/chart` response (direct HTTP or `yahoo-finance2` chart()). */
+export function parseChartMetaQuote(symbol: string, payload: unknown, observedAt: string): Quote | null {
+  const root = rec(payload);
+  const chartList = rec(root?.chart)?.result;
+  const chartResult = Array.isArray(chartList) ? rec(chartList[0]) : root;
+  const meta = rec(chartResult?.meta);
+  if (!meta) {
+    return null;
+  }
+  const resolvedSymbol = str(meta.symbol) || symbol;
+  const price = num(meta.regularMarketPrice);
+  const previousClose = num(meta.chartPreviousClose) ?? num(meta.previousClose);
+  const effectivePrice = price ?? previousClose;
+  if (effectivePrice === null) {
+    return null;
+  }
+  const changePercent =
+    price !== null && previousClose !== null && previousClose > 0
+      ? ((price - previousClose) / previousClose) * 100
+      : null;
+  return quoteSchema.parse({
+    symbol: resolvedSymbol,
+    name: str(meta.shortName) || str(meta.longName),
+    price: effectivePrice,
+    changePercent,
+    previousClose,
+    preMarketPrice: null,
+    preMarketChangePercent: null,
+    postMarketPrice: null,
+    postMarketChangePercent: null,
+    volume: num(meta.regularMarketVolume),
+    marketCap: null,
+    marketState: marketStateOf(meta.marketState),
+    currency: str(meta.currency),
+    exchange: str(meta.exchangeName) || str(meta.fullExchangeName),
+    ref: refFor(resolvedSymbol, observedAt),
+  });
+}
+
+async function fetchChartMetaDirect(symbol: string, fetchImpl: typeof fetch, signal: AbortSignal): Promise<unknown> {
+  const url = `${YAHOO_V8_CHART_ORIGIN}/${encodeURIComponent(symbol)}?interval=1d&range=5d`;
+  const response = await fetchImpl(url, {
+    method: "GET",
+    headers: { Accept: "application/json", "User-Agent": YAHOO_V8_USER_AGENT },
+    signal,
+  });
+  if (!response.ok) {
+    throw new Error(`Yahoo v8 chart returned HTTP ${response.status}`);
+  }
+  return response.json();
+}
+
+async function fetchQuotesViaChartMeta(
+  symbols: readonly string[],
+  opts: YahooFetchOptions,
+  client: YahooClient,
+  now: () => Date,
+  signal: AbortSignal,
+): Promise<Quote[]> {
+  const observedAt = now().toISOString();
+  const period2 = now();
+  const period1 = new Date(period2.getTime() - 5 * 86_400_000);
+  const settled = await Promise.allSettled(
+    symbols.map(async (symbol) => {
+      const payload = opts.chartFetch
+        ? await fetchChartMetaDirect(symbol, opts.chartFetch, signal)
+        : opts.client
+          ? await client.chart(symbol, { period1, period2 }, signal)
+          : await fetchChartMetaDirect(symbol, fetch, signal).catch(() =>
+              client.chart(symbol, { period1, period2 }, signal),
+            );
+      return parseChartMetaQuote(symbol, payload, observedAt);
+    }),
+  );
+  const out: Quote[] = [];
+  for (const item of settled) {
+    if (item.status === "fulfilled" && item.value) {
+      out.push(item.value);
+    }
+  }
+  return out;
+}
+
+/**
+ * One `quote()` batch. Empty input is an empty result without a network call.
+ * On auth/crumb/401/403/429 failures, resets the `yahoo-finance2` singleton,
+ * runs one jittered retry, and falls back to Yahoo `v8/finance/chart` quote metadata.
+ */
 export async function fetchQuotes(symbols: readonly string[], opts: YahooFetchOptions = {}): Promise<Quote[]> {
   const wanted = unique(symbols);
   if (wanted.length === 0) {
@@ -222,9 +358,35 @@ export async function fetchQuotes(symbols: readonly string[], opts: YahooFetchOp
   }
   const { client, now, timeoutMs } = resolveOptions(opts);
   const { signal, dispose } = withTimeout(opts.signal, timeoutMs);
+  const delay = opts.delay ?? defaultRetryDelay;
   try {
-    const payload = await client.quote(wanted, signal);
-    return parseQuotes(payload, wanted, now().toISOString());
+    try {
+      const payload = await client.quote(wanted, signal);
+      return parseQuotes(payload, wanted, now().toISOString());
+    } catch (firstError) {
+      if (signal.aborted || !isYahooAuthOrThrottleError(firstError)) {
+        throw firstError;
+      }
+      resetYahooInstance();
+      await delay(jitteredRetryMs(), signal);
+      if (signal.aborted) {
+        throw firstError;
+      }
+      const retryClient = opts.client ?? createYahooClient();
+      try {
+        const retryPayload = await retryClient.quote(wanted, signal);
+        return parseQuotes(retryPayload, wanted, now().toISOString());
+      } catch (retryError) {
+        if (signal.aborted) {
+          throw retryError;
+        }
+        const chartQuotes = await fetchQuotesViaChartMeta(wanted, opts, retryClient, now, signal);
+        if (chartQuotes.length > 0) {
+          return chartQuotes;
+        }
+        throw retryError;
+      }
+    }
   } finally {
     dispose();
   }

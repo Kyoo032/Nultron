@@ -70,6 +70,13 @@ const MODES = [
 
 type Mode = (typeof MODES)[number]["id"];
 
+type CostConfirmPrompt = {
+  message: string;
+  estimatedUsd?: number;
+  thresholdUsd?: number;
+  model?: string;
+};
+
 export function MusicStudio() {
   const { gatewayName } = useProductBrand();
   const [items, setItems] = useState<LibraryItem[]>([]);
@@ -88,6 +95,7 @@ export function MusicStudio() {
   const [generating, setGenerating] = useState(false);
   const [drafting, setDrafting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [costConfirm, setCostConfirm] = useState<CostConfirmPrompt | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -183,13 +191,13 @@ export function MusicStudio() {
     }
   }
 
-  async function onSubmit(event: FormEvent) {
-    event.preventDefault();
+  async function submitMusic(options?: { confirmCost?: boolean }) {
     if (!brief.trim() || busy || !keyReady) {
       return;
     }
     setGenerating(true);
     setError(null);
+    setCostConfirm(null);
     try {
       const response = await apiFetch("/api/v1/music", {
         method: "POST",
@@ -202,10 +210,32 @@ export function MusicStudio() {
           title: caps.title ? title.trim() || undefined : undefined,
           instrumental: caps.instrumental ? instrumental : undefined,
           model: model || undefined,
+          ...(options?.confirmCost ? { confirmCost: true } : {}),
         }),
       });
-      const data = (await response.json().catch(() => ({}))) as unknown;
+      const data = (await response.json().catch(() => ({}))) as {
+        error?: {
+          code?: string;
+          message?: string;
+          estimatedUsd?: number;
+          thresholdUsd?: number;
+          model?: string;
+        };
+      };
       if (!response.ok) {
+        if (response.status === 409 && data.error?.code === "cost_confirmation_required") {
+          const estimatedUsd = typeof data.error.estimatedUsd === "number" ? data.error.estimatedUsd : undefined;
+          const costLabel = estimatedUsd !== undefined ? `$${estimatedUsd.toFixed(2)}` : "";
+          setCostConfirm({
+            message:
+              data.error.message ??
+              (costLabel ? t("music.costConfirm.body", { cost: costLabel }) : t("music.costConfirm.title")),
+            estimatedUsd,
+            thresholdUsd: typeof data.error.thresholdUsd === "number" ? data.error.thresholdUsd : undefined,
+            model: typeof data.error.model === "string" ? data.error.model : model || undefined,
+          });
+          return;
+        }
         // Whatever the gateway said — model not enabled for this key, quota exhausted, relay missing —
         // is in one of the host's two error shapes. Both reach the banner; neither is swallowed.
         setError(readApiErrorMessage(data, t("music.generateError")));
@@ -219,6 +249,11 @@ export function MusicStudio() {
     }
   }
 
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    await submitMusic();
+  }
+
   return (
     <main
       data-mode="music"
@@ -226,6 +261,39 @@ export function MusicStudio() {
       data-testid="music-studio"
     >
       <ModeHeader icon="music" title={t("music.title")} outcome={t("music.expectedInputs")} />
+
+      {costConfirm ? (
+        <div
+          className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-sm text-[var(--text)]"
+          role="alert"
+          data-testid="music-studio-cost-confirm"
+        >
+          <div className="min-w-0 flex-1">
+            <p className="font-medium text-[var(--text)]">{t("music.costConfirm.title")}</p>
+            <p className="mt-0.5 text-xs text-[var(--text-2)]">{costConfirm.message}</p>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="btn btn-primary h-8 rounded-pill px-3 text-xs"
+              disabled={busy}
+              onClick={() => void submitMusic({ confirmCost: true })}
+              data-testid="music-studio-cost-confirm-submit"
+            >
+              {t("music.costConfirm.confirm")}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary h-8 rounded-pill px-3 text-xs"
+              disabled={busy}
+              onClick={() => setCostConfirm(null)}
+              data-testid="music-studio-cost-confirm-cancel"
+            >
+              {t("music.costConfirm.cancel")}
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {error && !isGatewayBlockedText(error) ? (
         <div
@@ -261,7 +329,10 @@ export function MusicStudio() {
             <ModelSelect
               models={modelOptions}
               value={model}
-              onChange={setModel}
+              onChange={(next) => {
+                setModel(next);
+                setCostConfirm(null);
+              }}
               disabled={busy}
               testId="music-studio-model"
               className="select-field min-w-[12rem] flex-1"

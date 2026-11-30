@@ -47,6 +47,7 @@ describe("Key 114: catalogVersion notifies kept-alive studios after key / catalo
     expect(isCatalogMutationPath("/api/v1/settings")).toBe(true);
     expect(isCatalogMutationPath("/api/v1/settings/reset")).toBe(true);
     expect(isCatalogMutationPath("/api/v1/settings/gateway/check")).toBe(true);
+    expect(isCatalogMutationPath("/api/v1/settings/gateway/rollback")).toBe(true);
     expect(isCatalogMutationPath("/api/v1/models")).toBe(true);
     expect(isCatalogMutationPath("/api/v1/videos")).toBe(false);
     expect(isCatalogMutationPath("/api/v1/threads")).toBe(false);
@@ -80,16 +81,20 @@ describe("Key 114: catalogVersion notifies kept-alive studios after key / catalo
     });
     expect(getCatalogVersion()).toBe(3);
 
+    // Gateway key rollback also notifies listeners so model pickers refresh cleanly.
+    await apiFetch("/api/v1/settings/gateway/rollback", { method: "POST" });
+    expect(getCatalogVersion()).toBe(4);
+
     // Unrelated writes do not bump catalogVersion.
     await apiFetch("/api/v1/threads", { method: "POST", body: "{}" });
-    expect(getCatalogVersion()).toBe(3);
+    expect(getCatalogVersion()).toBe(4);
 
     // Failed settings save (403) does not bump catalogVersion.
     stubOkFetch(403);
     await apiFetch("/api/v1/settings", { method: "POST", body: "{}" });
-    expect(getCatalogVersion()).toBe(3);
+    expect(getCatalogVersion()).toBe(4);
 
-    expect(notifications).toEqual([1, 2, 3]);
+    expect(notifications).toEqual([1, 2, 3, 4]);
     unsub();
   });
 

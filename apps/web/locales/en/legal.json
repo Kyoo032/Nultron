@@ -13,7 +13,7 @@
     "newMatter": "New matter",
     "run": "Run matter",
     "saving": "Saving…",
-    "runHint": "Upload at least one .docx and enter the client and the counterparty",
+    "runHint": "Upload at least one .docx or .pdf and enter the client and the counterparty",
     "untitled": "Untitled matter",
     "nextTurnTitle": "{title} · next turn",
     "openSettings": "Open {settings}."
@@ -28,8 +28,8 @@
     "openMatter": "Could not open that matter",
     "nextTurn": "Could not start the next turn",
     "download": "Could not download {filename}",
-    "docxOnly": "Only .docx files are accepted in v1. Convert PDF or other formats to .docx first.",
-    "stub": "Legal needs a live gateway. Paste a Toko Token API key in Settings, then try again.",
+    "docxOnly": "Only .docx and .pdf files are accepted.",
+    "stub": "Legal needs a live gateway. Paste a {gatewayName} API key in Settings, then try again.",
     "partyRequired": "Enter the client name first.",
     "counterpartyRequired": "Enter the counterparty first.",
     "positionRequired": "Enter the position you act in, e.g. buyer.",
@@ -104,8 +104,9 @@
     "executive-summary": "Summary .docx"
   },
   "files": {
-    "drop": "Drop .docx files or choose them. Up to 25 MB per file.",
-    "docxOnly": ".docx only in this version · {count} {filesWord}",
+    "drop": "Drop .docx or .pdf files or choose them. Up to 25 MB per file.",
+    "acceptedFormats": ".docx or .pdf · {count} {filesWord}",
+    "docxOnly": ".docx or .pdf · {count} {filesWord}",
     "file": "file",
     "files": "files",
     "queued": "queued",

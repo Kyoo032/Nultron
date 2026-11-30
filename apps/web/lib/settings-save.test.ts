@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
-import { readSettingsAnswer, settingsSaveBody } from "@/components/settings-page";
+import { readSettingsAnswer, settingsPolicyBody, settingsSaveBody } from "@/components/settings-page";
 import { applyLocale, resetLocaleForTests, t } from "./i18n";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -83,6 +83,14 @@ describe("readSettingsAnswer", () => {
       "settings.saveFailed",
     );
     expect(answer).toEqual({ kind: "blocked", status: "invalid_key" });
+  });
+
+  it("preserves reauth_required code so Settings can prompt for fresh sign-in", async () => {
+    const answer = await readSettingsAnswer(
+      async () => json(403, { error: { code: "reauth_required", message: "Sign in again" } }),
+      "settings.saveFailed",
+    );
+    expect(answer).toEqual({ kind: "failed", message: "Sign in again", code: "reauth_required" });
   });
 });
 
@@ -156,25 +164,29 @@ describe("the Settings page wiring", () => {
 });
 
 describe("settingsSaveBody", () => {
-  it("leaves a blank key field out, so saving another setting keeps the saved key", () => {
-    expect(settingsSaveBody({ mayChangeKey: true, openaiApiKey: "", editTurnCapUsd: 5 })).toEqual({
-      editTurnCapUsd: 5,
-    });
-    expect(settingsSaveBody({ mayChangeKey: true, openaiApiKey: "   ", editTurnCapUsd: 5 })).toEqual({
-      editTurnCapUsd: 5,
-    });
+  it("leaves a blank key field out, so saving keeps the saved key", () => {
+    expect(settingsSaveBody({ mayChangeKey: true, openaiApiKey: "" })).toEqual({});
+    expect(settingsSaveBody({ mayChangeKey: true, openaiApiKey: "   " })).toEqual({});
   });
 
-  it("sends a key someone typed", () => {
-    expect(settingsSaveBody({ mayChangeKey: true, openaiApiKey: "sk-new-key", editTurnCapUsd: 2 })).toEqual({
+  it("sends a key someone typed and carries confirmKeyReplace when replacing", () => {
+    expect(settingsSaveBody({ mayChangeKey: true, openaiApiKey: "sk-new-key" })).toEqual({
       openaiApiKey: "sk-new-key",
-      editTurnCapUsd: 2,
+    });
+    expect(settingsSaveBody({ mayChangeKey: true, openaiApiKey: "sk-new-key", confirmKeyReplace: true })).toEqual({
+      openaiApiKey: "sk-new-key",
+      confirmKeyReplace: true,
     });
   });
 
   it("sends no shared field for someone who may not change it", () => {
-    // A member's body carries only what is theirs: no key, and no edit cap — the host refuses a
-    // member's write to a shared setting, so sending the displayed cap would fail every save.
-    expect(settingsSaveBody({ mayChangeKey: false, openaiApiKey: "sk-new-key", editTurnCapUsd: 2 })).toEqual({});
+    expect(settingsSaveBody({ mayChangeKey: false, openaiApiKey: "sk-new-key", confirmKeyReplace: true })).toEqual({});
+  });
+});
+
+describe("settingsPolicyBody", () => {
+  it("sends editTurnCapUsd only when the user may change policy (SEC-03)", () => {
+    expect(settingsPolicyBody({ mayChangePolicy: true, editTurnCapUsd: 5 })).toEqual({ editTurnCapUsd: 5 });
+    expect(settingsPolicyBody({ mayChangePolicy: false, editTurnCapUsd: 5 })).toEqual({});
   });
 });

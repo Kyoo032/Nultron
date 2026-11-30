@@ -250,6 +250,19 @@ routes and queries over a real Postgres, and the default mode's screens and rout
 | [SR-215](#sr-215) | Medium | A bucket writer could re-offer one desk's valid archive under another desk's name and `restore.sh` would overwrite the named desk with it | Fixed in PR #285 (2026-11-26): `backup.sh` embeds `backup-meta.json` (`{"desk","createdAt"}`) in every archive before tarring, and `restore.sh` reads the desk id from that member and refuses a mismatch with `--desk` or the filename; a run pinned by `COMPOSE_PROJECT_NAME`/`-p` refuses any desk outside the pin. Unit-tested (`webapp-deploy/scripts/backup-restore.test.mjs`), not driven on a real server | — |
 | [SR-234](#sr-234) | Medium | F5b review: the email channel could overreach its desk (member-written allowlists, forged From, unverified addresses, shared mail threads, removed members, plaintext SMTP) or drop mail permanently | `fixed in tree, unverified live` (2026-11-26, `devin/1795703647-email-channel`): mutations administer-gated + member-checked, relay envelope sender preferred, addresses generated/domain-bound, per-user mail threads + stale refile, member check in resolveEmailActor, STARTTLS required on remote smtp, transient failures unmark dedupe, desk delete frees addresses | Live drive with a real relay |
 | [SR-233](#sr-233) | Medium | The email inbound webhook is a second unauthenticated route: a forged or replayed delivery could start runs or mail the desk | `fixed in tree, unverified live` (2026-11-26, F5b `devin/1795703647-email-channel`): HMAC-SHA256 signature verified constant-time before parsing (503 unconfigured, 401 bad), dedupe PK on `(channel_id, provider_message_id)`, auto-submitted mail never answered, per-sender hourly cap, unknown senders ignored or refused by policy, bodies sealed in the message store only, audit carries sender hash + rule, never text | Deploy with `AGENTFORGE_EMAIL_WEBHOOK_SECRET` + `AGENTFORGE_SMTP_URL`; live drive with a real relay |
+| [SR-236](#sr-236) | High | `SEC-01` (extends [SR-133](#sr-133)): Preview desk edge auth (`PreviewGate` / Caddy Basic Auth) lacked progressive per-IP backoff, desk-wide lockout, structured auth logging, and step-up re-auth | Hardened in tree (2026-11-30): `PreviewGate` enforces injected-clock per-IP rate limiting, exponential backoff, 15m desk-wide lockout after 5 consecutive failures, structured HMAC-hashed auth logs + F2 `auth.sign_in`/`auth.sign_out` audit hook, and `POST /login/reauth` (5m `reauthAt`). Live ops: keep Caddy Basic Auth until form cutover and deploy edge fail2ban / rate-limiting on `app.nultron-ai.xyz` | Deploy edge fail2ban on live preview host; `apps/web/server/preview-gate.test.ts` |
+| [SR-237](#sr-237) | High | `SEC-02` / `D1`: `POST /api/v1/settings` persisted unvalidated gateway keys before probing, locking desks out on bad keys with no confirmation, re-auth, rollback, or owner notice | Closed in tree (2026-11-30): pre-save `checkGatewayLive` probe returns `422` preserving existing key/verdict + denied audit; 7-day sealed `previousOpenaiApiKey` + `POST /api/v1/settings/gateway/rollback`; `confirmKeyReplace` + 15m session / 5m PreviewGate re-auth with recovery UI; sanitized owner alert via `notifyWorkspaceOwner` | `packages/host/src/handlers/settings.test.ts`, `settings-key-roles.test.ts`, `apps/web/lib/onboarding-screen.test.tsx`, `settings-save.test.ts` |
+| [SR-238](#sr-238) | High | `SEC-03` / `D8` (extends [SR-235](#sr-235)): `injectionGuardBypass` could be toggled over HTTP, policy fields (`disabledTools`, `editTurnCapUsd`, `modelAllowlist`) shared the general settings route, and out-of-range `editTurnCapUsd` clamped silently | Closed in tree (2026-11-30): `injectionGuardBypass` refused over HTTP in ALL modes (`403 settings_operator_only`, dev-only env var); policy fields moved to `OWNER_ONLY_ROUTES` `PUT /api/v1/settings/policy` (refuses `apikey-*` & non-owners); strict registered-tool allowlist keeps `run_code` off unless `AGENTFORGE_CODE_RUNS=on`; finite `[0.5, 50]` `editTurnCapUsd` returns `400` without clamping | `packages/host/src/handlers/settings.test.ts`, `settings-guard-bypass-desk.test.ts`, `role-matrix.test.ts`, E2E `security-and-prd.spec.ts` |
+| [SR-239](#sr-239) | Medium | `SEC-04` (closes [SR-07](#sr-07)): JS-readable double-submit CSRF cookie (`agentforge_csrf`) exposed the CSRF token to `document.cookie` and broke across session rotation | Closed in tree (2026-11-30): retired JS-readable CSRF cookie in favor of 12h HMAC synchronizer tokens delivered via `X-CSRF-Token` bound to `HttpOnly` session cookies (`__Host-nultron_csrf_sid` / Portal / PreviewGate), re-bound on logout, held in module memory only | `packages/host/src/csrf.test.ts`, `http-adapter.test.ts`, `apps/web/lib/api-client.test.ts` |
+| [SR-240](#sr-240) | High | `SEC-05` (extends [SR-167](#sr-167)): No unified generative RPM limiter, UTC daily/monthly spend cap circuit breaker, spend-spike alert, or `>$1` human cost confirmation across generative routes | Closed in tree (2026-11-30): `packages/host/src/spend-guard.ts` enforces text/media RPM caps, leak-free in-flight UTC spend caps + fallback reserve, 24h vs 7d median spike alerts via `notifyWorkspaceOwner(..., kind: "spend_spike")`, and `409 cost_confirmation_required` (`confirmCost: true`) across Chat, studios, edit, meetings, knowledge, voice, and team-propose | `packages/host/src/spend-guard.test.ts`, `handlers/jobs.test.ts`, `handlers/knowledge.test.ts`, `pnpm verify:paid-gate` |
+| [SR-241](#sr-241) | Medium | `SEC-06`: Authenticated API JSON responses and sensitive downloads/exports could be cached by shared or browser caches | Closed in tree (2026-11-30): `API_NO_STORE` (`no-store, no-cache, must-revalidate, private`) + `Pragma: no-cache` enforced on all JSON `/api` responses, rejections, webhook answers, and artifact/finance/market/job/open-slide exports | `packages/host/src/http-adapter.test.ts`, `handlers/artifacts.test.ts`, `handlers/jobs.test.ts`, E2E `security-and-prd.spec.ts` |
+| [SR-242](#sr-242) | Medium | `SEC-07`: API payloads (`/threads`, `/settings`, `/models`, `/usage`) exposed internal IDs (`organizationId`/`workspaceId`/`userId`), tool inventory/routes, unused provider fingerprints, gateway key names, and non-admin unavailable-model details | Closed in tree (2026-11-30): projected thread/messages/subagents; trimmed `/settings` and narrowed `probe`; role-gated `modelAvailability.unavailable` and `openaiKeyFingerprint` to `canAdminister`; stripped `thisKey.data.name` on `/settings` and `/usage` | `packages/host/src/handlers/threads.test.ts`, `settings.test.ts`, `models.test.ts`, `account-usage.test.ts` |
+| [SR-243](#sr-243) | Medium | `SEC-08`: Wildcard SPA fallback answered dotfile/config/API probes (`/.env`, `/.git/config`, `/package.json`, missing `.map`, `/api/`) with `200 text/html` | Closed in tree (2026-11-30): `isAllowedSpaPath` allowlist + dotfile pre-guard in `apps/web/server.ts` returns `404 text/plain` with `Cache-Control: no-store` and `X-Content-Type-Options: nosniff` | `apps/web/lib/spa-routes.test.ts`, E2E `security-and-prd.spec.ts` |
+| [SR-244](#sr-244) | Medium | `SEC-09` (extends [SR-32](#sr-32)): Product CSP carried `style-src 'unsafe-inline'` and `PreviewGate` login page carried inline script/style without hashes | Closed in tree (2026-11-30): strict `style-src 'self'` in `security-headers.ts`, `webapp-deploy/Caddyfile`, and `k8s/base/caddy/security.caddy`; `PreviewGate.PAGE_CSP` pins both static scripts and stylesheet by SHA-256 hash with zero `'unsafe-inline'`; Playwright asserts zero `securitypolicyviolation` events across built `dist/` views | `packages/host/src/security-headers.test.ts`, `apps/web/server/preview-gate.test.ts`, E2E `security-and-prd.spec.ts` |
+| [SR-245](#sr-245) | Medium | `SEC-10`: Destructive/admin/auth mutations (`workspace.delete`, `thread.delete`, `knowledge.delete`, `resource.delete`, `settings.reset`, `gateway.key_rollback`, `channel.connect`/`disconnect`, `PreviewGate` auth) lacked F2 audit coverage | Closed in tree (2026-11-30): expanded `AUDIT_EVENTS` to 27 events; wired `reportAuditEvent` across all destructive/mutation handlers and `PreviewGate` `onAuthEvent` (fail-soft); added `tenant.userId` fallback in `handlers/audit.ts` and synced `ActivityLogPage` EN/ID filters | `packages/host/src/handlers/{audit,threads,workspaces,meetings,knowledge,channels,customers,settings}.test.ts`, `apps/web/lib/activity-log-page.test.ts`, `server/preview-gate.test.ts` |
+| [SR-246](#sr-246) | Medium | `SEC-11`: High-impact security mutations (provider key changes, resets, rollbacks, policy updates, API key lifecycle) lacked single-use replay protection beyond session CSRF | Closed in tree (2026-11-30): single-use 2-minute action nonces (`POST /api/v1/csrf/nonce`, capped at 20 per session / 2000 total, `401` when unauthenticated in `serverMode`) enforced via `requiresActionNonce` and auto-fetched by `apps/web/lib/api-client.ts` | `packages/host/src/csrf.test.ts`, `http-adapter.test.ts`, `apps/web/lib/api-client.test.ts` |
+| [SR-247](#sr-247) | Medium | `SEC-12` (extends [SR-98](#sr-98)): Knowledge URL fetch returned upstream status/error details and lacked a dedicated per-user URL-fetch rate limit | Closed in tree (2026-11-30): genericized URL-fetch errors in `safe-fetch.ts` (`"Could not fetch this URL"`) and added per-tenant/user `10 rpm / burst 5` limiter (`429 rate_limited` + `Retry-After`) plus SSRF/redirect-hop route tests in `handlers/knowledge.test.ts` | `packages/core/src/security/safe-fetch.test.ts`, `packages/host/src/handlers/knowledge.test.ts` |
+| [SR-248](#sr-248) | Low | `SEC-13` (extends [SR-202](#sr-202), [SR-214](#sr-214), [SR-218](#sr-218)): Unsalted `sha256:` key fingerprints allowed cross-org/offline correlation of API key digests | Closed in tree (2026-11-30): per-org vault-keyed HMAC-SHA256 `saltedKeyFingerprint` (`key:<8 hex>`) with zero-downtime legacy `sha256:` dual-match in `gateway-gate.ts`, decoupled from PR `#287` endpoint slot tags, and role-gated to `canAdminister` in server mode | `packages/core/src/security/fingerprint.test.ts`, `packages/host/src/gateway-gate.test.ts`, `handlers/settings.test.ts` |
 | [SR-82](#sr-82) | Low | Open Slide port must not grow a new outbound host | Checked, not an issue (2026-09-27) | — |
 | [SR-83](#sr-83) | Low | The Nultron rename leaves the old DPSBuddy desk, its keychain entry and its server-side names behind | Open — accepted by design (2026-09-29) | Personal: none. Enterprise: blocks calling the migration done |
 | [SR-01](#sr-01) | Low | `apps/portal/compose.yml` hardcodes `POSTGRES_PASSWORD: portal` | Accepted for dev only | Dev only |
@@ -8033,3 +8046,141 @@ Review fix 2026-11-29 on `devin/1795703645-injection-layer2` (Devin Review findi
 - Inline CSS read without a browser's parse and cascade (round 3: quoted text such as `--tooltip: &quot;Use display&#58;none …&quot;`; round 4: `;` inside a `{}`/`[]` custom-property value, a later `opacity:1` overriding `opacity:0.0`, and the miss: CSS escapes such as `content:\"` or `displ\61y` hiding a later declaration). Fixed by one CSS Syntax 3 declaration-list tokenizer plus cascade instead of regexes. `parseInlineStyle` `injection-guard.ts:208`: comments are dropped, strings and `\` escapes are consumed whole (`consumeCssEscape` `:189`), and `;` splits only outside `()`/`[]`/`{}` blocks; `!important` is read only from an unescaped top-level `!` (`:218`). `judgeDeclaration` `:312` keeps only declarations a browser keeps (keyword, number and length grammar for `display`, `visibility`, `opacity`, `font-size` and `height`; CSS-wide keywords and `var()`/`calc()` are taken as valid). `hidesElement` `:340` resolves the cascade, where the last valid declaration wins and `!important` beats normal (`:349`), and only then tests for hiding (`display: none`, `visibility: hidden|collapse`, `opacity <= 0`, a zero `font-size` or `height`). Custom properties are tokenized so their blocks are consumed, but they never count as hiding. Tests: `injection-guard.test.ts:106` (quoted text) and `:119` (nested blocks, equal-importance and `!important` overrides, invalid later values dropped, escaped names, values, quotes, `;` and `important`). Known residual, accepted: `var()`/`calc()` are not evaluated, so `--d:none; display:var(--d)` or `opacity:calc(0)` is not flagged; inherited or stylesheet CSS is out of scope for an inline-attribute screen.
 
 Gate: none — this is the mitigation itself. Known residual: a tainted run refuses sensitive tools until F3 approval cards ship (spec-accepted); the judge is fail-open on gateway errors (detection loss is audited via `guardrail.decision` and logged, not fatal).
+
+---
+
+### SR-236 {#sr-236}
+
+**SEC-01 — Preview edge authentication hardening (extends [SR-133](#sr-133)).** High. Status: Hardened in tree (2026-11-30, `nultron-enterprise`).
+
+Evidence & fix:
+- `apps/web/server/preview-gate.ts:380,926-1009`: `PreviewGate` now uses an injectable clock for per-IP rate limiting, exponential per-IP failure backoff, and a 15-minute desk-wide lockout after `DESK_LOCKOUT_THRESHOLD = 5` consecutive failures across IPs (doubling on repeat strikes).
+- `apps/web/server/preview-gate.ts:61-92,1022-1046`: structured JSON auth logs emit truncated per-process HMAC-SHA256 `usernameHash` (never raw credentials/cookies), and `apps/web/server.ts:88-107` wires `onAuthEvent` fail-soft to `reportAuditEvent` (`auth.sign_in` / `auth.sign_out`).
+- `apps/web/server/preview-gate.ts:1077-1135`: adds `POST /login/reauth` stamping a 5-minute `reauthAt` window surfaced through `getPreviewSession(req)` for sensitive mutations (`SEC-02`).
+
+Live ops note: On `app.nultron-ai.xyz`, keep edge Caddy Basic Auth active until the preview cutover checks pass (`webapp-deploy/README.md`), and pair edge Caddy with host-level fail2ban / IP rate limiting on the Tencent Lighthouse instance (`nultron-files/deploy/tencent/README.md`).
+
+Gate: `apps/web/server/preview-gate.test.ts` (52 tests passing).
+
+### SR-237 {#sr-237}
+
+**SEC-02 / D1 — Gateway key mutation pre-save validation, confirmation, re-auth, 7-day rollback, and owner notice.** High. Status: Closed in tree (2026-11-30, `nultron-enterprise`).
+
+Evidence & fix:
+- `packages/host/src/handlers/settings.ts:404,451-585`: `handlePostSettings` runs a live pre-save `checkGatewayLive` probe (respecting DFIND-155 `assignedGatewayEndpoint` / `assignedGatewayKey`) and returns `422` preserving the existing saved key and gate verdict (plus a denied `settings.change` audit row) when the candidate key fails validation.
+- `packages/host/src/handlers/settings.ts:437,578,791-875` and `packages/host/src/settings-store.ts`: retains the replaced key sealed at rest in `previousOpenaiApiKey` for 7 days and exposes `POST /api/v1/settings/gateway/rollback` (`ADMINISTER_ROUTES`, refuses `apikey-*`, live-probes before swap, invalidates `apps/web/lib/catalog-version.ts`).
+- Replacing an existing key requires `confirmKeyReplace: true` and fresh authentication (15-minute hosted session or 5-minute PreviewGate `previewReauthAt`), with recovery UI in `apps/web/components/settings-page.tsx` and `apps/web/components/onboarding-screen.tsx`.
+- `packages/host/src/channels/email/notices.ts:58-134`: sends secret/PII-scrubbed `gateway_key_changed` owner alerts via `notifyWorkspaceOwner`.
+
+Gate: `packages/host/src/handlers/settings.test.ts`, `packages/host/src/handlers/settings-key-roles.test.ts`, `apps/web/lib/onboarding-screen.test.tsx`, `apps/web/lib/settings-save.test.ts`, `apps/web/lib/catalog-version.test.tsx`.
+
+### SR-238 {#sr-238}
+
+**SEC-03 / D8 — Ban HTTP `injectionGuardBypass`, isolate owner policy route, and reject out-of-range `editTurnCapUsd` (extends [SR-235](#sr-235)).** High. Status: Closed in tree (2026-11-30, `nultron-enterprise`).
+
+Evidence & fix:
+- `packages/host/src/handlers/settings.ts:243,458,728` and `packages/host/src/injection-guard-bypass.ts`: `injectionGuardBypass` is refused over HTTP in ALL modes (`403 settings_operator_only`) and may only be set via `AGENTFORGE_INJECTION_GUARD_BYPASS=1` in non-server, non-production dev runs.
+- `packages/host/src/handlers/settings.ts:229-245,672,716-775` and `packages/host/src/role-policy.ts`: policy fields (`disabledTools`, `editTurnCapUsd`, `modelAllowlist`, `toolKeys`, `toolBackends`) are rejected on `POST /api/v1/settings` (`403 settings_policy_only`) and served exclusively on `OWNER_ONLY_ROUTES` `PUT /api/v1/settings/policy` (refusing `apikey-*` and non-owners). `disabledTools` is checked against the registered tool registry while keeping `run_code` locked off when `AGENTFORGE_CODE_RUNS !== "on"`; `editTurnCapUsd` strictly validates finite `[0.5, 50]` returning `400 invalid_request` with zero silent clamping (`D8`).
+
+Gate: `packages/host/src/handlers/settings.test.ts`, `packages/host/src/settings-guard-bypass-desk.test.ts`, `packages/host/src/role-matrix.test.ts`, `apps/web/tests/e2e/security-and-prd.spec.ts`.
+
+### SR-239 {#sr-239}
+
+**SEC-04 — Synchronizer-token CSRF bound to `HttpOnly` session cookies (closes [SR-07](#sr-07)).** Medium. Status: Closed in tree (2026-11-30, `nultron-enterprise`).
+
+Evidence & fix:
+- `packages/host/src/csrf.ts:21-205` and `packages/host/src/http-adapter.ts:812-822`: retired the JS-readable double-submit `agentforge_csrf` cookie (and removed deprecated `CSRF_COOKIE_SECURE`). Safe `/api` GETs mint a 12-hour HMAC synchronizer token `${salt}.${iat}.${hmac}` bound to an `HttpOnly` cookie (`__Host-nultron_csrf_sid` / Portal session / PreviewGate session) and return it in `X-CSRF-Token`. Logout re-binds `X-CSRF-Token` cleanly so subsequent logins never fail with stale tokens.
+- `apps/web/lib/api-client.ts:39-150`: stores the synchronizer token in module memory only, primes via `GET /api/v1/ping` if absent, echoes it in `x-agentforge-csrf`, and clears it on `401`, logout, or `403 csrf_invalid`/`csrf_missing`.
+
+Gate: `packages/host/src/csrf.test.ts`, `packages/host/src/http-adapter.test.ts`, `packages/host/src/run-limits-adapter.test.ts`, `apps/web/lib/api-client.test.ts`.
+
+### SR-240 {#sr-240}
+
+**SEC-05 — Unified generative RPM limits, UTC spend-quota circuit breaker, spend-spike alerting, and `>$1` cost confirmation (extends [SR-167](#sr-167)).** High. Status: Closed in tree (2026-11-30, `nultron-enterprise`).
+
+Evidence & fix:
+- `packages/host/src/spend-guard.ts:561-965`: enforces per-tenant generative RPM (`text` 30 rpm / burst 10, `media` 10 rpm / burst 4) returning `429` + `RateLimit-*` + `Retry-After` in both server mode and production preview; enforces UTC daily/monthly spend caps with leak-free desk-wide in-flight spend reservations (`finally` release on errors) and unpriced fallback reserve; checks rolling 24h spend against 7-day median (`>3x`, `$1` floor, 24h dedupe) emitting `limit.hit` (`rule: "spend_spike"`) and emailing via `notifyWorkspaceOwner({ workspaceId, kind: "spend_spike", detail })`; enforces `409 cost_confirmation_required` (`confirmCost: true`) above `$1` (skipped in stub runtime).
+- Wired across `packages/host/src/runs.ts`, `job-regen.ts`, `team-propose.ts`, `voice/ask.ts`, `handlers/{jobs,edit,meetings,knowledge}.ts` with nested `withGenerativeGuardScope` deduplication, and paired with confirmation prompts in `apps/web/components/{images-studio,videos-studio,music-studio,edit-generate-tab}.tsx`.
+
+Gate: `packages/host/src/spend-guard.test.ts`, `packages/host/src/handlers/jobs.test.ts`, `packages/host/src/handlers/knowledge.test.ts`, `pnpm verify:paid-gate`.
+
+### SR-241 {#sr-241}
+
+**SEC-06 — `Cache-Control: no-store` + `Pragma: no-cache` on authenticated API and sensitive export responses.** Medium. Status: Closed in tree (2026-11-30, `nultron-enterprise`).
+
+Evidence & fix:
+- `packages/host/src/http-adapter.ts:47` stamps `API_NO_STORE` (`no-store, no-cache, must-revalidate, private`) and `Pragma: no-cache` on all JSON `/api` responses and rejections.
+- Export and download handlers in `packages/host/src/handlers/{artifacts,finance,finance-export,jobs,market,open-slide}.ts` and `packages/host/src/inbox/webhook.ts` explicitly apply `no-store` + `Pragma: no-cache`.
+
+Gate: `packages/host/src/http-adapter.test.ts`, `packages/host/src/handlers/artifacts.test.ts`, `packages/host/src/handlers/jobs.test.ts`, `apps/web/tests/e2e/security-and-prd.spec.ts`.
+
+### SR-242 {#sr-242}
+
+**SEC-07 — Response payload minimization and role-gating across `/threads`, `/settings`, `/models`, and `/usage`.** Medium. Status: Closed in tree (2026-11-30, `nultron-enterprise`).
+
+Evidence & fix:
+- `packages/host/src/handlers/threads.ts:21-49`: `projectThread`, `projectMessage`, and `projectSubagent` strip internal `organizationId`, `workspaceId`, and `userId` while preserving `agentId`.
+- `packages/host/src/handlers/settings.ts` and `packages/host/src/handlers/models.ts`: omit `toolRoutes`, `toolCatalog`, `workspaceId`, unused provider fingerprints, and `hasToolKeys`/`toolBackends` (server mode), narrow `probe` to `{ detectedDialect }`, and gate `modelAvailability.unavailable` and `openaiKeyFingerprint` to `canAdminister` in server mode.
+- `packages/core/src/gateway/account.ts` and `packages/host/src/account-usage.ts`: strip upstream `thisKey.data.name` from `/settings` and `/usage`.
+
+Gate: `packages/host/src/handlers/threads.test.ts`, `packages/host/src/handlers/settings.test.ts`, `packages/host/src/handlers/models.test.ts`, `packages/host/src/account-usage.test.ts`.
+
+### SR-243 {#sr-243}
+
+**SEC-08 — Strict SPA route allowlist and dotfile pre-guard preventing `200 text/html` soft-404s.** Medium. Status: Closed in tree (2026-11-30, `nultron-enterprise`).
+
+Evidence & fix:
+- `apps/web/lib/spa-routes.ts:103` defines `isAllowedSpaPath(pathname)` covering only valid application routes; `apps/web/server.ts:34-47,128-168` blocks dotfile segments (`/.env`, `/.git/config`) ahead of `express.static`, serves `index.html` with `{ root: dist }` so dot-prefixed install paths never false-404, and answers any unallowlisted path (`/package.json`, missing `.map` files, `/api/`, `/api/v1/`) with `404 text/plain`, `Cache-Control: no-store`, and `X-Content-Type-Options: nosniff`.
+
+Gate: `apps/web/lib/spa-routes.test.ts`, `apps/web/tests/e2e/security-and-prd.spec.ts`.
+
+### SR-244 {#sr-244}
+
+**SEC-09 — Remove `'unsafe-inline'` from product and PreviewGate CSP (extends [SR-32](#sr-32)).** Medium. Status: Closed in tree (2026-11-30, `nultron-enterprise`).
+
+Evidence & fix:
+- `packages/host/src/security-headers.ts:27-39`, `webapp-deploy/Caddyfile:137`, and `webapp-deploy/k8s/base/caddy/security.caddy:79` enforce `style-src 'self'` and `script-src 'self'` with zero `'unsafe-inline'`.
+- `apps/web/src/csp-zod-init.ts` (imported first in `apps/web/src/main.tsx:1`) configures `z.config({ jitless: true })` so Zod v4 does not probe `new Function` (`eval`) and trigger `script-src` CSP violation reports on every page load.
+- `apps/web/server/preview-gate.ts:361-370` pins `PreviewGate.PAGE_CSP` to static SHA-256 hashes of both inline scripts and the inline stylesheet with localized copy passed via `data-label-*` attributes.
+
+Gate: `packages/host/src/security-headers.test.ts`, `apps/web/server/preview-gate.test.ts`, and browser `securitypolicyviolation` zero-violation check across built `dist/` views in `apps/web/tests/e2e/security-and-prd.spec.ts`.
+
+### SR-245 {#sr-245}
+
+**SEC-10 — Complete F2 audit event coverage across destructive, admin, channel, and preview-auth mutations.** Medium. Status: Closed in tree (2026-11-30, `nultron-enterprise`).
+
+Evidence & fix:
+- `packages/core/src/audit/events.ts:9-37`: expanded `AUDIT_EVENTS` to 27 metadata-only events (`settings.reset`, `gateway.key_rollback`, `thread.delete`, `knowledge.delete`, `workspace.delete`, `resource.delete`, `channel.connect`, `channel.disconnect`).
+- Wired `reportAuditEvent` across `packages/host/src/handlers/{settings,threads,workspaces,meetings,knowledge,channels,customers,mcp,datasets,artifacts,media,legal}.ts`, `packages/host/src/channels/email/routes.ts`, and `apps/web/server.ts` (`PreviewGate` `onAuthEvent` fail-soft); added `tenant.userId` fallback in `packages/host/src/handlers/audit.ts`; synced `apps/web/components/activity-log-page.tsx` and EN/ID `settings.json` filters.
+
+Gate: `packages/host/src/handlers/{audit,threads,workspaces,meetings,knowledge,channels,customers,settings}.test.ts`, `apps/web/lib/activity-log-page.test.ts`, `apps/web/server/preview-gate.test.ts`.
+
+### SR-246 {#sr-246}
+
+**SEC-11 — Single-use action nonces on sensitive security mutations.** Medium. Status: Closed in tree (2026-11-30, `nultron-enterprise`).
+
+Evidence & fix:
+- `packages/host/src/csrf.ts:51,218-280` and `packages/host/src/http-adapter.ts:812-817,970-995`: single-use 2-minute action nonces minted by `POST /api/v1/csrf/nonce` (refusing unauthenticated `serverMode` callers with `401 auth_required`, bounded by `ACTION_NONCE_MAX_PER_SESSION = 20` and `ACTION_NONCE_MAX_ENTRIES = 2000`) are enforced via `requiresActionNonce` on provider key saves, key resets/rollbacks, policy updates, and API key create/revoke/rotate.
+- `apps/web/lib/api-client.ts:103-160`: `isSensitiveActionRequest` and `fetchActionNonce` automatically acquire and attach `x-agentforge-action-nonce`.
+
+Gate: `packages/host/src/csrf.test.ts`, `packages/host/src/http-adapter.test.ts`, `apps/web/lib/api-client.test.ts`.
+
+### SR-247 {#sr-247}
+
+**SEC-12 — Genericize Knowledge URL fetch errors and add per-user URL-fetch rate limiting (extends [SR-98](#sr-98)).** Medium. Status: Closed in tree (2026-11-30, `nultron-enterprise`).
+
+Evidence & fix:
+- `packages/core/src/security/safe-fetch.ts:325` and `packages/host/src/knowledge.ts`: replace raw upstream status/body details with generic `"Could not fetch this URL"` / `"URL redirect had no destination"` errors so internal hosts/banners cannot be fingerprinted via error reflection.
+- `packages/host/src/handlers/knowledge.ts:430-452,528-536`: enforces a per-tenant/user `10 rpm / burst 5` limiter (`429 rate_limited` + `Retry-After`) ahead of `enforceGenerativeRouteGuard` on `POST /api/v1/knowledge/sources/url`.
+
+Gate: `packages/core/src/security/safe-fetch.test.ts`, `packages/host/src/handlers/knowledge.test.ts` (including HTTP/IPv6/metadata/nip.io/redirect-hop SSRF tests).
+
+### SR-248 {#sr-248}
+
+**SEC-13 — Salted per-org HMAC key fingerprints decoupled from endpoint slot tags (extends [SR-202](#sr-202), [SR-214](#sr-214), [SR-218](#sr-218)).** Low. Status: Closed in tree (2026-11-30, `nultron-enterprise`).
+
+Evidence & fix:
+- `packages/core/src/security/fingerprint.ts:31-55`: introduces vault-keyed per-org HMAC-SHA256 `saltedKeyFingerprint` (`key:<8 hex>`) and `saltedKeyFingerprintOrNull`, replacing unsalted `sha256:` key fingerprints in `settings-store.ts`, `handlers/settings.ts`, `gateway-gate.ts`, `mcp/store.ts`, and `.cursor/skills/verify-agentforge/scripts/doctor.mjs`.
+- `packages/host/src/gateway-gate.ts` supports zero-downtime dual-match against legacy `sha256:` gate verdicts on disk while keeping PR `#287` endpoint slot tags decoupled; `openaiKeyFingerprint` is role-gated to `canAdminister` in server mode.
+
+Gate: `packages/core/src/security/fingerprint.test.ts`, `packages/host/src/gateway-gate.test.ts`, `packages/host/src/handlers/settings.test.ts`.

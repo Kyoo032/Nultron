@@ -1,23 +1,31 @@
-import { isServerMode, type StoredSecrets } from "@agentforge/core";
+import { isServerMode, type EnvLike, type StoredSecrets } from "@agentforge/core";
 
-const bypassed = new Set<string>();
-
-function slot(tenantId: string, workspaceId: string): string {
-  return JSON.stringify([tenantId, workspaceId]);
-}
-
-export function setInjectionGuardBypass(tenantId: string, workspaceId: string, on: boolean): void {
-  if (on && !isServerMode()) {
-    bypassed.add(slot(tenantId, workspaceId));
-    return;
+/**
+ * SEC-03: Prompt-injection guard bypass is NEVER writable over HTTP or from stored settings.
+ * It may be enabled only via the local developer environment variable
+ * `AGENTFORGE_INJECTION_GUARD_BYPASS=1` when off server mode and outside production.
+ */
+export function isInjectionGuardBypassEnabled(env: EnvLike = process.env): boolean {
+  if (isServerMode(env) || env.NODE_ENV === "production") {
+    return false;
   }
-  bypassed.delete(slot(tenantId, workspaceId));
+  return env.AGENTFORGE_INJECTION_GUARD_BYPASS?.trim() === "1";
 }
 
-export function withInjectionGuardBypass(secrets: StoredSecrets, tenantId: string, workspaceId: string): StoredSecrets {
-  return !isServerMode() && bypassed.has(slot(tenantId, workspaceId))
-    ? { ...secrets, injectionGuardBypass: true }
-    : secrets;
+export function withInjectionGuardBypass(
+  secrets: StoredSecrets,
+  _tenantId?: string,
+  _workspaceId?: string,
+  env: EnvLike = process.env,
+): StoredSecrets {
+  if (isInjectionGuardBypassEnabled(env)) {
+    return { ...secrets, injectionGuardBypass: true };
+  }
+  if (secrets.injectionGuardBypass !== undefined) {
+    const { injectionGuardBypass: _dropped, ...rest } = secrets;
+    return rest;
+  }
+  return secrets;
 }
 
 export function carriesStoredBypass(workspaces: Record<string, unknown>): boolean {

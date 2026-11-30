@@ -75,7 +75,17 @@ export async function handlePostMarketDocx(request: HostRequest): Promise<HostRe
     // The briefing comes from the client: it must pass the advice guard again before anything is rendered.
     assertBriefingHasNoAdvice(parsed.data.sections);
     const { buffer, filename } = await buildMarketBriefingDocx(parsed.data);
-    return { type: "bytes", status: 200, bytes: new Uint8Array(buffer), contentType: DOCX_MIME, filename };
+    return {
+      type: "bytes",
+      status: 200,
+      bytes: new Uint8Array(buffer),
+      contentType: DOCX_MIME,
+      filename,
+      headers: {
+        "Cache-Control": "no-store, no-cache, must-revalidate, private",
+        Pragma: "no-cache",
+      },
+    };
   } catch (error) {
     return jsonError(error);
   }

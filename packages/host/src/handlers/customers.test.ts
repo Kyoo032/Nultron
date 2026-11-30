@@ -270,7 +270,7 @@ describe("connecting a number", () => {
       verifiedName: "Company A Coffee",
       pinnedOrigin: true,
     });
-    expect(bodyOf(result).fingerprint).toMatch(/^sha256:/);
+    expect(bodyOf(result).fingerprint).toMatch(/^key:[0-9a-f]{8}$/);
     const everything = JSON.stringify([
       bodyOf(result),
       bodyOf(await call("a", "GET", "/api/v1/customers/whatsapp")),

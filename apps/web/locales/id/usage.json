@@ -21,7 +21,12 @@
     "summaryOne": "{display} · {count} model",
     "priced": "{count} proses yang sudah dihitung biayanya dalam rentang ini.",
     "pricedOne": "{count} proses yang sudah dihitung biayanya dalam rentang ini.",
-    "fetching": "Mengambil biaya meja kerja…"
+    "fetching": "Mengambil biaya meja kerja…",
+    "estimated": "{display} (perkiraan)",
+    "unpricedOnly": "{count} proses belum ada harga katalog",
+    "unpricedOnlyOne": "{count} proses belum ada harga katalog",
+    "estimatedWithUnpriced": "{display} (perkiraan) · {count} proses belum terhitung",
+    "estimatedWithUnpricedOne": "{display} (perkiraan) · {count} proses belum terhitung"
   },
   "chart": {
     "label": "Biaya dari waktu ke waktu",
@@ -43,7 +48,11 @@
     "unpriced": "{model}: ditagih setelah selesai · {runs} proses",
     "unpricedOne": "{model}: ditagih setelah selesai · {runs} proses",
     "unpricedKnown": "{model}: {display} · {runs} proses",
-    "unpricedKnownOne": "{model}: {display} · {runs} proses"
+    "unpricedKnownOne": "{model}: {display} · {runs} proses",
+    "estimated": "{model}: ~{display} (perkiraan) · {runs} proses",
+    "estimatedOne": "{model}: ~{display} (perkiraan) · {runs} proses",
+    "unpricedLabel": "Belum ada harga",
+    "estimatedLabel": "Perkiraan"
   },
   "loading": "Memuat…",
   "footer": "Perkiraan untuk meja kerja dihitung dari token masuk dan keluar {productName} dan harga katalog {gatewayName}. Pengeluaran kunci ini mencakup aplikasi lain yang memakai kunci yang sama, jadi bisa berbeda dari total meja kerja.",

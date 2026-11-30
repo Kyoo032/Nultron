@@ -19,6 +19,7 @@ import {
   resolveProductModes,
   resolveWorkspaceModes,
   sanitizeProductModes,
+  validateProductModes,
 } from "./product-modes";
 
 describe("sanitizeProductModes", () => {
@@ -33,6 +34,31 @@ describe("sanitizeProductModes", () => {
 
   it("preserves an explicit empty list", () => {
     expect(sanitizeProductModes([])).toEqual([]);
+  });
+});
+
+describe("validateProductModes", () => {
+  it("accepts valid mode ids in catalog order and deduplicates them", () => {
+    expect(validateProductModes(["videos", "chat", "images", "videos"])).toEqual({
+      ok: true,
+      modes: ["chat", "images", "videos"],
+    });
+    expect(validateProductModes([])).toEqual({ ok: true, modes: [] });
+  });
+
+  it("rejects unknown, singular, parked, and non-string mode ids", () => {
+    expect(validateProductModes(["chat", "video", "image", "agents"])).toEqual({
+      ok: false,
+      invalid: ["video", "image", "agents"],
+    });
+    expect(validateProductModes(["chat", 42, null])).toEqual({
+      ok: false,
+      invalid: ["42", "null"],
+    });
+    expect(validateProductModes("images")).toEqual({
+      ok: false,
+      invalid: ["images"],
+    });
   });
 });
 
@@ -192,13 +218,13 @@ describe("firstVisibleHref and hidden redirects", () => {
     expect(firstVisibleHref(["images", "videos"])).toBe("/images");
   });
 
-  it("redirects parked Agents and Studio plus hidden generate studios", () => {
+  it("redirects parked Agents and Studio paths, and leaves valid hidden modes in place for the Activate card", () => {
     const visible = ["chat", "documents"] as const;
     expect(isParkedAgentPath("/studio/new")).toBe(true);
-    expect(redirectIfHiddenMode("/videos", [...visible])).toBe("/chat");
-    expect(redirectIfHiddenMode("/images", [...visible])).toBe("/chat");
-    expect(redirectIfHiddenMode("/research", [...visible])).toBe("/chat");
-    expect(redirectIfHiddenMode("/presentations", [...visible])).toBe("/chat");
+    expect(redirectIfHiddenMode("/videos", [...visible])).toBeNull();
+    expect(redirectIfHiddenMode("/images", [...visible])).toBeNull();
+    expect(redirectIfHiddenMode("/research", [...visible])).toBeNull();
+    expect(redirectIfHiddenMode("/presentations", [...visible])).toBeNull();
     expect(redirectIfHiddenMode("/documents", [...visible])).toBeNull();
     expect(redirectIfHiddenMode("/chat", [...visible])).toBeNull();
     expect(redirectIfHiddenMode("/studio/new", [...visible])).toBe("/chat");
@@ -211,10 +237,10 @@ describe("firstVisibleHref and hidden redirects", () => {
     expect(redirectIfHiddenMode("/dashboard", ["chat"])).toBeNull();
     expect(redirectIfHiddenMode("/dashboard/images", ["chat"])).toBeNull();
     expect(redirectIfHiddenMode("/dashboard/finance", ["chat"])).toBeNull();
-    expect(redirectIfHiddenMode("/finance", [...visible])).toBe("/chat");
-    expect(redirectIfHiddenMode("/data", [...visible])).toBe("/chat");
-    expect(redirectIfHiddenMode("/market", [...visible])).toBe("/chat");
-    expect(redirectIfHiddenMode("/legal", [...visible])).toBe("/chat");
+    expect(redirectIfHiddenMode("/finance", [...visible])).toBeNull();
+    expect(redirectIfHiddenMode("/data", [...visible])).toBeNull();
+    expect(redirectIfHiddenMode("/market", [...visible])).toBeNull();
+    expect(redirectIfHiddenMode("/legal", [...visible])).toBeNull();
     expect(redirectIfHiddenMode("/legal", ["chat", "legal"])).toBeNull();
   });
 
@@ -234,10 +260,10 @@ describe("firstVisibleHref and hidden redirects", () => {
     expect(resolveWorkspaceModes(["legal", "chat"])).toEqual(["chat", "legal"]);
   });
 
-  it("keeps /chat even when that tab is off the rail", () => {
+  it("keeps /chat and valid modes without silent redirect, while redirecting parked /agents to the first visible href", () => {
     const visible = ["documents"] as const;
     expect(redirectIfHiddenMode("/chat", [...visible])).toBeNull();
     expect(redirectIfHiddenMode("/agents", [...visible])).toBe("/documents");
-    expect(redirectIfHiddenMode("/images", [...visible])).toBe("/documents");
+    expect(redirectIfHiddenMode("/images", [...visible])).toBeNull();
   });
 });

@@ -45,8 +45,18 @@ const MS_PER_SECOND = 1_000;
 
 export type RateScope = "ip" | "session" | "auth";
 
-/** `retryAfterSeconds` is 0 when allowed, so callers never narrow on `allowed` to read it. */
-export type BucketDecision = { readonly allowed: boolean; readonly retryAfterSeconds: number };
+/**
+ * `retryAfterSeconds` is 0 when allowed, so callers never narrow on `allowed` to read it.
+ * `limit`, `remaining`, and `resetSeconds` back the standard `RateLimit-*` response headers
+ * (0 across all three when the limiter is switched off).
+ */
+export type BucketDecision = {
+  readonly allowed: boolean;
+  readonly retryAfterSeconds: number;
+  readonly limit: number;
+  readonly remaining: number;
+  readonly resetSeconds: number;
+};
 
 export type RateDecision = BucketDecision & { readonly scope: RateScope | null };
 
@@ -68,8 +78,32 @@ export interface RateLimiter {
 /** One bucket, replaced rather than mutated on every take. */
 type Bucket = { readonly tokens: number; readonly at: number };
 
-const ALLOWED: BucketDecision = { allowed: true, retryAfterSeconds: 0 };
-const RATE_ALLOWED: RateDecision = { ...ALLOWED, scope: null };
+const OFF_DECISION: BucketDecision = {
+  allowed: true,
+  retryAfterSeconds: 0,
+  limit: 0,
+  remaining: 0,
+  resetSeconds: 0,
+};
+const RATE_ALLOWED: RateDecision = { ...OFF_DECISION, scope: null };
+
+/** Standard IETF `RateLimit-*` headers (plus `Retry-After` on denials). Empty when limiter is off. */
+export function rateLimitHeaders(
+  decision: Pick<BucketDecision, "allowed" | "retryAfterSeconds" | "limit" | "remaining" | "resetSeconds">,
+): Record<string, string> {
+  if (decision.limit <= 0) {
+    return {};
+  }
+  const headers: Record<string, string> = {
+    "RateLimit-Limit": String(decision.limit),
+    "RateLimit-Remaining": String(Math.max(0, decision.remaining)),
+    "RateLimit-Reset": String(Math.max(0, decision.resetSeconds)),
+  };
+  if (!decision.allowed && decision.retryAfterSeconds > 0) {
+    headers["Retry-After"] = String(decision.retryAfterSeconds);
+  }
+  return headers;
+}
 
 export function createRateLimiter({ rpm, burst, maxKeys = MAX_RATE_KEYS }: RateLimiterOptions): RateLimiter {
   const perMs = rpm / MS_PER_MINUTE;
@@ -80,7 +114,7 @@ export function createRateLimiter({ rpm, burst, maxKeys = MAX_RATE_KEYS }: RateL
 
   const take = (key: string, now: number): BucketDecision => {
     if (perMs <= 0) {
-      return ALLOWED;
+      return OFF_DECISION;
     }
     const current = buckets.get(key);
     const tokens = current ? Math.min(capacity, current.tokens + Math.max(0, now - current.at) * perMs) : capacity;
@@ -89,11 +123,27 @@ export function createRateLimiter({ rpm, burst, maxKeys = MAX_RATE_KEYS }: RateL
     }
     if (tokens < 1) {
       buckets.set(key, { tokens, at: now });
-      return { allowed: false, retryAfterSeconds: retryAfter(1 - tokens, perMs) };
+      const wait = retryAfter(1 - tokens, perMs);
+      return {
+        allowed: false,
+        retryAfterSeconds: wait,
+        limit: capacity,
+        remaining: 0,
+        resetSeconds: wait,
+      };
     }
-    buckets.set(key, { tokens: tokens - 1, at: now });
+    const nextTokens = tokens - 1;
+    buckets.set(key, { tokens: nextTokens, at: now });
     evictOldest(buckets, maxKeys);
-    return ALLOWED;
+    const resetSeconds =
+      nextTokens >= capacity ? 0 : Math.max(1, Math.ceil((capacity - nextTokens) / perMs / MS_PER_SECOND));
+    return {
+      allowed: true,
+      retryAfterSeconds: 0,
+      limit: capacity,
+      remaining: Math.floor(nextTokens),
+      resetSeconds,
+    };
   };
 
   return { take, size: () => buckets.size };
@@ -239,16 +289,20 @@ export function checkRequestRate(input: RateCheckInput): RateDecision {
     ["auth", auth, isAuthPath(input.path) ? input.ip : null],
     ["session", session, input.sessionKey],
   ];
+  let tightest: RateDecision | null = null;
   for (const [scope, limiter, key] of checks) {
     if (key === null) {
       continue;
     }
     const decision = limiter.take(key, now);
     if (!decision.allowed) {
-      return { allowed: false, retryAfterSeconds: decision.retryAfterSeconds, scope };
+      return { ...decision, scope };
+    }
+    if (decision.limit > 0 && (!tightest || decision.remaining < tightest.remaining)) {
+      tightest = { ...decision, scope };
     }
   }
-  return RATE_ALLOWED;
+  return tightest ?? RATE_ALLOWED;
 }
 
 /**
@@ -270,7 +324,7 @@ export const DEFAULT_API_KEY_RPM = 60;
 export function checkApiKeyRate(
   key: { readonly id: string; readonly rate_limit_rpm: number | null },
   now = Date.now(),
-): { allowed: boolean; retryAfterSeconds: number } {
+): BucketDecision {
   const rpm = key.rate_limit_rpm ?? DEFAULT_API_KEY_RPM;
   const bucket = `apikey:${key.id}:${rpm}`;
   let limiter = apiKeyLimiters.get(bucket);

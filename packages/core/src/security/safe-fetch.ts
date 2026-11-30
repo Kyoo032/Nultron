@@ -322,7 +322,7 @@ export async function fetchPublicHttps(url: string, options: SafeFetchOptions = 
         if (REDIRECT_STATUSES.has(response.status)) {
           const next = nextHopUrl(current, response.headers.get("location"));
           if (!next) {
-            throw new ApiError("invalid_request", `Redirect without a location (${response.status})`, 400);
+            throw new ApiError("invalid_request", "URL redirect had no destination", 400);
           }
           current = next;
           parsed = new URL(next);

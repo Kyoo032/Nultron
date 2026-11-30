@@ -88,11 +88,16 @@ describe("studio model prices", () => {
     expect(attachMediaPrices([model("mj_video")], "second", CATALOG, undefined, NOW)[0].price).toBeNull();
   });
 
-  it("returns null with no catalog cached and leaves the input models untouched", () => {
-    const input = [model("mj_imagine")];
+  it("returns null for unpriced models with no catalog cached and leaves the input models untouched", () => {
+    const input = [model("totally-unpriced-image")];
     const rows = attachMediaPrices(input, "image", null, undefined, NOW);
     expect(rows[0].price).toBeNull();
     expect(input[0]).not.toHaveProperty("price");
+
+    // PRD-3: active families like mj_imagine now carry a conservative source: "estimate" fallback.
+    const [mjRow] = attachMediaPrices([model("mj_imagine")], "image", null, undefined, NOW);
+    expect(mjRow?.price?.source).toBe("estimate");
+    expect(mjRow?.price?.confidence).toBe("low");
   });
 });
 
@@ -162,5 +167,67 @@ describe("studio job handlers via the router", () => {
     expect(row?.price?.unit).toBe("second");
     expect(row?.price?.origin).toBe("list");
     expect(row?.price?.tiers["720p"]).toBeCloseTo(0.07);
+  });
+
+  it("sets Cache-Control: no-store and Pragma: no-cache on DOCX and PPTX exports (SEC-06)", async () => {
+    const docx = await dispatch(
+      request("POST", "/api/v1/documents/docx", {
+        body: {
+          title: "Board Memo",
+          sections: [{ heading: "Summary", body: "Confidential figures." }],
+        },
+      }),
+    );
+    expect(docx.type).toBe("bytes");
+    if (docx.type === "bytes") {
+      expect(docx.status).toBe(200);
+      expect(docx.headers?.["Cache-Control"]).toBe("no-store, no-cache, must-revalidate, private");
+      expect(docx.headers?.Pragma).toBe("no-cache");
+    }
+
+    const pptx = await dispatch(
+      request("POST", "/api/v1/presentations/pptx", {
+        body: {
+          title: "Q4 Deck",
+          slides: [{ heading: "Overview", bullets: ["Revenue up 20%"] }],
+        },
+      }),
+    );
+    expect(pptx.type).toBe("bytes");
+    if (pptx.type === "bytes") {
+      expect(pptx.status).toBe(200);
+      expect(pptx.headers?.["Cache-Control"]).toBe("no-store, no-cache, must-revalidate, private");
+      expect(pptx.headers?.Pragma).toBe("no-cache");
+    }
+  });
+
+  it("returns 409 cost_confirmation_required on expensive video jobs above threshold until confirmCost: true (SEC-05)", async () => {
+    const prevThreshold = process.env.AGENTFORGE_HIGH_COST_CONFIRM_USD;
+    process.env.AGENTFORGE_HIGH_COST_CONFIRM_USD = "1.00";
+    try {
+      const blocked = await dispatch(
+        request("POST", "/api/v1/videos", {
+          body: { prompt: "aerial sunset", model: "veo_3_1", seconds: 5, resolution: "720p" },
+        }),
+      );
+      expect(blocked.type).toBe("json");
+      if (blocked.type === "json") {
+        expect(blocked.status).toBe(409);
+        expect(blocked.body).toMatchObject({
+          error: {
+            code: "cost_confirmation_required",
+            estimatedUsd: 2,
+            thresholdUsd: 1,
+            model: "veo_3_1",
+          },
+        });
+      }
+    } finally {
+      if (prevThreshold === undefined) {
+        delete process.env.AGENTFORGE_HIGH_COST_CONFIRM_USD;
+      } else {
+        process.env.AGENTFORGE_HIGH_COST_CONFIRM_USD = prevThreshold;
+      }
+    }
   });
 });

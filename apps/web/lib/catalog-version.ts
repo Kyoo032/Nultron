@@ -3,7 +3,7 @@ import { useSyncExternalStore } from "react";
 /**
  * Monotonic version bumped whenever a successful write can change the active gateway key or the
  * probed model catalog (`POST /api/v1/settings`, `/api/v1/settings/reset`,
- * `/api/v1/settings/gateway/check`, `/api/v1/models`).
+ * `/api/v1/settings/gateway/check`, `/api/v1/settings/gateway/rollback`, `/api/v1/models`).
  *
  * Work-mode panes stay mounted in `WorkModeKeepAlive`, so a studio that fetched its model list at
  * mount would otherwise keep the old key's models after switching keys in Settings without a full
@@ -14,6 +14,7 @@ const CATALOG_MUTATION_PATHS: ReadonlySet<string> = new Set([
   "/api/v1/settings",
   "/api/v1/settings/reset",
   "/api/v1/settings/gateway/check",
+  "/api/v1/settings/gateway/rollback",
   "/api/v1/models",
 ]);
 

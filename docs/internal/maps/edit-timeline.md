@@ -108,7 +108,7 @@ callers that arrive during one walk (`resolveCachedAsync`, `:332`), and dropped 
 `resetFfmpegBinaryCache` (`:55`) — the Check-again route above is its one production caller; the
 component installer has no ffmpeg entry yet (`components/manifest.ts`).
 
-**Packaged boot.** `bootstrapPackaged` (`apps/desktop/main.cjs:641`) writes `host-status.json` without
+**Packaged boot.** `bootstrapPackaged` (`apps/desktop/main.cjs`) writes `host-status.json` without
 `editFfmpeg`, awaits `navigateToUi()`, and only then starts `recordEditFfmpeg` (`:700`), which asks this
 route once (warming the cache) and writes the file again with the block. Before 2026-09-29 the probe was
 awaited ahead of the first paint (269-302 ms of the ~290-320 ms between the host answering and the

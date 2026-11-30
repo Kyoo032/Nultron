@@ -1,4 +1,10 @@
-import { DEFAULT_GROUP_RATIO, gatewayOriginFromBaseUrl, quotaToUsd, resolvedGatewayBaseUrl } from "../gateway";
+import {
+  DEFAULT_GROUP_RATIO,
+  gatewayOriginFromBaseUrl,
+  quotaToUsd,
+  resolvedGatewayBaseUrl,
+  resolvedGatewayName,
+} from "../gateway";
 import { isNetworkUnreachableError } from "../models/probe";
 import { redactSecrets } from "../security/redact";
 import { assertAllowedEndpointUrl } from "../security/tls";
@@ -408,7 +414,7 @@ export async function fetchThisKeyUsage(input: {
     }
   }
   if (primary.status === 401 || primary.status === 403) {
-    throw new Error("This key could not read usage. Open the Toko Token dashboard for billed spend.");
+    throw new Error(`This key could not read usage. Open the ${resolvedGatewayName()} dashboard for billed spend.`);
   }
   if (primary.status === 404 || !primary.ok) {
     const subscription = await getJson(`${origin}/v1/dashboard/billing/subscription`, headers, fetchFn);

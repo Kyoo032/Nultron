@@ -12,13 +12,13 @@
  * channel is a transport, not a job.
  */
 
-import { ApiError, keyFingerprintOrNull, type TenantContext } from "@agentforge/core";
+import { ApiError, reportAuditEvent, type TenantContext } from "@agentforge/core";
 import { assertSendableText, parseChatTarget } from "@agentforge/core/channels";
 import { isPinnedTelegramOrigin, resolvedTelegramApiOrigin } from "@agentforge/core/channels/pinned";
 import type { HostRequest, HostResult } from "../types";
 import { jsonError, jsonOk } from "../errors";
 import { getTenant } from "../tenant";
-import { loadSettings, saveSettings } from "../settings-store";
+import { loadSettings, saveSettings, wireKeyFingerprint } from "../settings-store";
 import { assertBotTokenShape, TelegramClient } from "../channels/telegram";
 import { channelStore, requireChannel, type AppendMessageInput } from "../channels/store";
 
@@ -62,8 +62,8 @@ function botPayload(tenant: TenantContext) {
     username: identity?.username ?? null,
     name: identity?.name ?? null,
     connectedAt: identity?.connectedAt ?? null,
-    // The fingerprint is the same non-secret handle Settings shows for the gateway key.
-    fingerprint: keyFingerprintOrNull(token),
+    // The fingerprint is the same salted non-secret handle Settings shows for the gateway key (SEC-13).
+    fingerprint: wireKeyFingerprint(token, tenant.organizationId),
     /** False only on a developer machine pointed at a mock; the page says so out loud. */
     pinnedOrigin: isPinnedTelegramOrigin(resolvedTelegramApiOrigin()),
   };
@@ -87,6 +87,17 @@ export function handlePostTelegramBot(request: HostRequest, deps: ChannelDeps = 
     const identity = await client.getMe();
     saveSettings({ telegramBotToken: token }, tenant);
     channelStore().writeBot(tenant, { ...identity, connectedAt: Date.now() });
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "channel.connect",
+      actorKind: "user",
+      actorId: request.session?.userId ?? tenant.userId ?? null,
+      channel: "telegram",
+      targetKind: "telegram_bot",
+      targetId: identity.username ?? "bot",
+      outcome: "ok",
+    });
     return jsonOk(botPayload(tenant));
   });
 }
@@ -99,6 +110,16 @@ export function handleDeleteTelegramBot(request: HostRequest): Promise<HostResul
   return withTenant(request, (tenant) => {
     saveSettings({ telegramBotToken: "" }, tenant);
     channelStore().clearBot(tenant);
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "channel.disconnect",
+      actorKind: "user",
+      actorId: request.session?.userId ?? tenant.userId ?? null,
+      channel: "telegram",
+      targetKind: "telegram_bot",
+      outcome: "ok",
+    });
     return jsonOk(botPayload(tenant));
   });
 }
@@ -127,6 +148,17 @@ export function handlePostChannels(request: HostRequest, deps: ChannelDeps = {})
       title: chat.title,
       chatType: chat.type,
     });
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "channel.connect",
+      actorKind: "user",
+      actorId: request.session?.userId ?? tenant.userId ?? null,
+      channel: "telegram",
+      targetKind: "channel",
+      targetId: channel.id,
+      outcome: "ok",
+    });
     return jsonOk(channel, 201);
   });
 }
@@ -140,6 +172,17 @@ export function handleDeleteChannel(request: HostRequest): Promise<HostResult> {
     if (!channelStore().remove(tenant, request.params.channelId)) {
       throw new ApiError("not_found", "Channel not found", 404);
     }
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "channel.disconnect",
+      actorKind: "user",
+      actorId: request.session?.userId ?? tenant.userId ?? null,
+      channel: "telegram",
+      targetKind: "channel",
+      targetId: request.params.channelId,
+      outcome: "ok",
+    });
     return jsonOk({ ok: true });
   });
 }

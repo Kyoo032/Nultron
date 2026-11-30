@@ -98,7 +98,7 @@ afterEach(async () => {
   const home = await homeDesk();
   await json("POST", `/api/v1/workspaces/${home.id}/select`);
   // A blank save keeps a key, so the explicit "forget my key" (every desk) is the cleanup.
-  await json("POST", "/api/v1/settings/reset", { scope: "key" });
+  await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
   globalThis.fetch = realFetch;
 });
 
@@ -137,7 +137,7 @@ describe("POST /api/v1/workspaces on an install with a gateway key", () => {
     const desk = await createDesk("verify-desk-own-key");
 
     // Keys stay per desk: replacing the copy on the new desk does not touch Default's.
-    await json("POST", "/api/v1/settings", { openaiApiKey: OTHER_KEY });
+    await json("POST", "/api/v1/settings", { openaiApiKey: OTHER_KEY, confirmKeyReplace: true });
     const replaced = (await currentSettings()).fingerprint;
     expect(replaced).not.toBe(original);
 
@@ -182,5 +182,41 @@ describe("POST /api/v1/workspaces on an install with no gateway key", () => {
 
     await json("POST", `/api/v1/workspaces/${(await homeDesk()).id}/select`);
     await deleteDesk(desk);
+  });
+});
+
+describe("PATCH /api/v1/workspaces/:id strict productModes validation", () => {
+  it("rejects unknown mode ids with 400 invalid_request naming the invalid ids", async () => {
+    const desk = await createDesk("strict-modes-desk");
+    const bad = await json("PATCH", `/api/v1/workspaces/${desk.id}`, {
+      productModes: ["chat", "video", "document"],
+    });
+    expect(bad.status).toBe(400);
+    const err = bad.body.error as { code?: string; message?: string };
+    expect(err.code).toBe("invalid_request");
+    expect(err.message).toContain("video");
+    expect(err.message).toContain("document");
+
+    const ok = await json("PATCH", `/api/v1/workspaces/${desk.id}`, {
+      productModes: ["chat", "videos", "documents"],
+    });
+    expect(ok.status).toBe(200);
+    expect((ok.body.workspace as { productModes: string[] }).productModes).toEqual(["chat", "documents", "videos"]);
+
+    await json("POST", `/api/v1/workspaces/${(await homeDesk()).id}/select`);
+    await deleteDesk(desk);
+
+    const { sql } = await import("@agentforge/db");
+    const auditRow = sql
+      .prepare(
+        "SELECT event, target_kind, target_id, outcome FROM audit_events WHERE event = 'workspace.delete' AND target_id = ? ORDER BY seq DESC LIMIT 1",
+      )
+      .get(desk.id) as { event: string; target_kind: string; target_id: string; outcome: string } | undefined;
+    expect(auditRow).toEqual({
+      event: "workspace.delete",
+      target_kind: "workspace",
+      target_id: desk.id,
+      outcome: "ok",
+    });
   });
 });

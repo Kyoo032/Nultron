@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import http from "node:http";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -5,7 +6,7 @@ import type { Request } from "express";
 import express from "express";
 import { afterEach, describe, expect, it } from "vitest";
 import { createRateLimiter } from "../../../packages/host/src/rate-limit";
-import { PreviewGate } from "./preview-gate";
+import { getPreviewSession, PreviewGate, type PreviewAuthEvent, type PreviewSessionInfo } from "./preview-gate";
 
 const USER = "preview";
 const PASSWORD = "correct-horse";
@@ -28,21 +29,34 @@ afterEach(async () => {
   );
 });
 
-function gate(options?: { secure?: boolean; burst?: number; now?: () => number }): PreviewGate {
+function gate(options?: {
+  secure?: boolean;
+  burst?: number;
+  rpm?: number;
+  now?: () => number;
+  onAuthEvent?: (event: PreviewAuthEvent) => void;
+  logSink?: (line: string) => void;
+}): PreviewGate {
   return new PreviewGate({
     user: USER,
     password: PASSWORD,
     secure: options?.secure ?? true,
-    limiter: createRateLimiter({ rpm: 60, burst: options?.burst ?? 8 }),
+    limiter: createRateLimiter({ rpm: options?.rpm ?? 60, burst: options?.burst ?? 8 }),
     now: options?.now,
+    onAuthEvent: options?.onAuthEvent,
+    logSink: options?.logSink ?? (() => {}),
   });
 }
 
-async function listen(preview: PreviewGate): Promise<number> {
+async function listen(
+  preview: PreviewGate,
+  onPass?: (req: http.IncomingMessage) => void,
+): Promise<number> {
   const app = express();
   app.disable("x-powered-by");
   app.use(preview.middleware());
-  app.use((_req, res) => {
+  app.use((req, res) => {
+    onPass?.(req);
     res.status(200).type("text/plain").send("desk");
   });
   const server = await new Promise<http.Server>((resolve) => {
@@ -668,9 +682,298 @@ describe("PreviewGate.clientKey", () => {
 describe("server.ts installs the gate before the API", () => {
   it("reads the preview variables before handleNodeRequest", () => {
     const source = readFileSync(fileURLToPath(new URL("../server.ts", import.meta.url)), "utf8");
-    const installed = source.indexOf("PreviewGate.fromEnv(process.env)");
+    const installed = source.indexOf("PreviewGate.fromEnv(process.env");
     const api = source.indexOf("void handleNodeRequest");
     expect(installed).toBeGreaterThan(-1);
     expect(installed).toBeLessThan(api);
+  });
+});
+
+describe("SEC-01: clock injection, progressive backoff, desk-wide lockout, and auth logs", () => {
+  it("uses the injected clock for per-IP rate limiting (no Date.now() drift)", async () => {
+    let now = 5_000_000;
+    const port = await listen(gate({ burst: 1, rpm: 60, now: () => now }));
+    const wrong = new URLSearchParams({ username: USER, password: "wrong" }).toString();
+    expect((await request(port, { method: "POST", path: "/login", body: wrong })).status).toBe(401);
+    // Same frozen tick -> token bucket empty -> 429.
+    expect((await request(port, { method: "POST", path: "/login", body: wrong })).status).toBe(429);
+    // Advance injected clock by 2s (60 rpm refills 1 token/sec) -> allowed again!
+    now += 2_000;
+    expect((await request(port, { method: "POST", path: "/login", body: wrong })).status).toBe(401);
+  });
+
+  it("applies per-IP progressive backoff after consecutive failures", async () => {
+    let now = 10_000_000;
+    const port = await listen(gate({ burst: 20, rpm: 600, now: () => now }));
+    const wrong = new URLSearchParams({ username: USER, password: "wrong" }).toString();
+    // Failures 1 and 2 have no backoff yet.
+    expect((await request(port, { method: "POST", path: "/login", body: wrong })).status).toBe(401);
+    expect((await request(port, { method: "POST", path: "/login", body: wrong })).status).toBe(401);
+    // Failure 3 triggers a 2s per-IP backoff.
+    expect((await request(port, { method: "POST", path: "/login", body: wrong })).status).toBe(401);
+    const blocked1 = await request(port, { method: "POST", path: "/login", body: wrong });
+    expect(blocked1.status).toBe(429);
+    expect(Number(blocked1.headers["retry-after"])).toBe(2);
+    // Advance 2s -> failure 4 triggers a 4s per-IP backoff.
+    now += 2_000;
+    expect((await request(port, { method: "POST", path: "/login", body: wrong })).status).toBe(401);
+    const blocked2 = await request(port, { method: "POST", path: "/login", body: wrong });
+    expect(blocked2.status).toBe(429);
+    expect(Number(blocked2.headers["retry-after"])).toBe(4);
+  });
+
+  it("enforces a 15-minute desk-wide lockout after 5 consecutive failures across IPs and doubles on repeat strike", async () => {
+    let now = 20_000_000;
+    const events: PreviewAuthEvent[] = [];
+    const port = await listen(
+      gate({
+        burst: 20,
+        now: () => now,
+        onAuthEvent: (event) => events.push(event),
+      }),
+    );
+    const wrong = new URLSearchParams({ username: USER, password: "wrong" }).toString();
+    for (let i = 1; i <= 4; i += 1) {
+      const res = await request(port, {
+        method: "POST",
+        path: "/login",
+        headers: { "x-forwarded-for": `203.0.113.${i}` },
+        body: wrong,
+      });
+      expect(res.status).toBe(401);
+    }
+    // 5th consecutive failure triggers 15-minute (900s) desk-wide lockout.
+    const fifth = await request(port, {
+      method: "POST",
+      path: "/login",
+      headers: { "x-forwarded-for": "203.0.113.5" },
+      body: wrong,
+    });
+    expect(fifth.status).toBe(429);
+    expect(Number(fifth.headers["retry-after"])).toBe(900);
+
+    // Even a valid credential from a fresh IP is refused during desk-wide lockout.
+    const duringLock = await request(port, {
+      method: "POST",
+      path: "/login",
+      headers: { "x-forwarded-for": "203.0.113.99" },
+      body: new URLSearchParams({ username: USER, password: PASSWORD }).toString(),
+    });
+    expect(duringLock.status).toBe(429);
+    expect(Number(duringLock.headers["retry-after"])).toBe(900);
+
+    // Advance 15 minutes; another wrong attempt doubles lockout to 30 minutes (1800s).
+    now += 900_000;
+    const secondStrike = await request(port, {
+      method: "POST",
+      path: "/login",
+      headers: { "x-forwarded-for": "203.0.113.6" },
+      body: wrong,
+    });
+    expect(secondStrike.status).toBe(429);
+    expect(Number(secondStrike.headers["retry-after"])).toBe(1800);
+
+    // Advance 30 minutes; valid login succeeds and resets counters.
+    now += 1_800_000;
+    const ok = await request(port, {
+      method: "POST",
+      path: "/login",
+      headers: { "x-forwarded-for": "203.0.113.7" },
+      body: new URLSearchParams({ username: USER, password: PASSWORD }).toString(),
+    });
+    expect(ok.status).toBe(303);
+    expect(events.map((e) => e.outcome)).toContain("locked");
+    expect(events.at(-1)?.outcome).toBe("success");
+  });
+
+  it("emits structured JSON auth logs with hashed username and never raw password or cookie", async () => {
+    const now = 30_000_000;
+    const lines: string[] = [];
+    const events: PreviewAuthEvent[] = [];
+    const port = await listen(
+      gate({
+        now: () => now,
+        logSink: (line) => lines.push(line),
+        onAuthEvent: (event) => events.push(event),
+      }),
+    );
+    await request(port, {
+      method: "POST",
+      path: "/login",
+      headers: { "user-agent": "AuditBot/1.0", "x-forwarded-for": "198.51.100.10" },
+      body: new URLSearchParams({ username: USER, password: "wrong-secret-password" }).toString(),
+    });
+    const loginRes = await request(port, {
+      method: "POST",
+      path: "/login",
+      headers: { "user-agent": "AuditBot/1.0", "x-forwarded-for": "198.51.100.10" },
+      body: new URLSearchParams({ username: USER, password: PASSWORD }).toString(),
+    });
+    const cookie = cookieHeader(setCookie(loginRes.headers));
+    await request(port, {
+      method: "POST",
+      path: "/logout",
+      headers: { cookie, "user-agent": "AuditBot/1.0", "x-forwarded-for": "198.51.100.10" },
+    });
+
+    expect(lines).toHaveLength(3);
+    const parsed = lines.map((line) => JSON.parse(line) as PreviewAuthEvent);
+    expect(parsed.map((p) => p.outcome)).toEqual(["failed", "success", "logout"]);
+    for (const entry of parsed) {
+      expect(entry.event).toBe("preview_auth");
+      expect(entry.ip).toBe("198.51.100.10");
+      expect(entry.ua).toBe("AuditBot/1.0");
+      expect(entry.ts).toBe(new Date(now).toISOString());
+      expect(entry.usernameHash).toMatch(/^sha256:[0-9a-f]{16}$/);
+    }
+    const joined = lines.join("\n");
+    expect(joined).not.toContain(PASSWORD);
+    expect(joined).not.toContain("wrong-secret-password");
+    expect(joined).not.toContain(cookie);
+    expect(events).toHaveLength(3);
+  });
+});
+
+describe("SEC-01: POST /login/reauth and getPreviewSession()", () => {
+  it("stamps reauthAt for 5 minutes, exposes verified session via getPreviewSession, and rejects bad password/unauth/cross-site", async () => {
+    let now = 40_000_000;
+    const events: PreviewAuthEvent[] = [];
+    const seenSessions: Array<PreviewSessionInfo | null> = [];
+    const port = await listen(
+      gate({ now: () => now, onAuthEvent: (event) => events.push(event) }),
+      (req) => seenSessions.push(getPreviewSession(req)),
+    );
+
+    // Public /healthz has no preview session.
+    expect((await request(port, { path: "/healthz" })).status).toBe(200);
+    expect(seenSessions.at(-1)).toBeNull();
+
+    // Unauthenticated reauth returns 401.
+    const unauth = await request(port, {
+      method: "POST",
+      path: "/login/reauth",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ password: PASSWORD }),
+    });
+    expect(unauth.status).toBe(401);
+
+    // Sign in.
+    const loginRes = await request(port, {
+      method: "POST",
+      path: "/login",
+      body: new URLSearchParams({ username: USER, password: PASSWORD }).toString(),
+    });
+    const cookie = cookieHeader(setCookie(loginRes.headers));
+
+    // Before reauth, getPreviewSession returns { id, reauthAt: null }.
+    expect((await request(port, { path: "/chat", headers: { cookie } })).status).toBe(200);
+    const before = seenSessions.at(-1);
+    expect(before?.id).toBeTruthy();
+    expect(before?.reauthAt).toBeNull();
+
+    // Cross-site reauth is refused with 403.
+    const cross = await request(port, {
+      method: "POST",
+      path: "/login/reauth",
+      headers: { cookie, "content-type": "application/json", "sec-fetch-site": "cross-site" },
+      body: JSON.stringify({ password: PASSWORD }),
+    });
+    expect(cross.status).toBe(403);
+
+    // Wrong password returns 401 and logs reauth_failed.
+    const bad = await request(port, {
+      method: "POST",
+      path: "/login/reauth",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ password: "wrong" }),
+    });
+    expect(bad.status).toBe(401);
+    expect(events.at(-1)?.outcome).toBe("reauth_failed");
+
+    // Valid password returns 200 { ok: true, reauthAt } with no-store and logs reauth_ok.
+    now += 10_000;
+    const ok = await request(port, {
+      method: "POST",
+      path: "/login/reauth",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ password: PASSWORD }),
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.headers["cache-control"]).toContain("no-store");
+    expect(JSON.parse(ok.body)).toEqual({ ok: true, reauthAt: now });
+    expect(events.at(-1)?.outcome).toBe("reauth_ok");
+
+    // Within 5-minute window, getPreviewSession carries reauthAt.
+    now += 4 * 60 * 1000;
+    expect((await request(port, { path: "/chat", headers: { cookie } })).status).toBe(200);
+    expect(seenSessions.at(-1)).toEqual({ id: before?.id, reauthAt: 40_010_000 });
+
+    // Past 5-minute window, reauthAt expires back to null.
+    now += 2 * 60 * 1000;
+    expect((await request(port, { path: "/chat", headers: { cookie } })).status).toBe(200);
+    expect(seenSessions.at(-1)).toEqual({ id: before?.id, reauthAt: null });
+  });
+});
+
+describe("SEC-09: PreviewGate login page uses static SHA-256 CSP hashes with zero unsafe-inline", () => {
+  function sha256Token(content: string): string {
+    return `'sha256-${createHash("sha256").update(content, "utf8").digest("base64")}'`;
+  }
+
+  it.each(["en", "id"] as const)("serves zero unsafe-inline and exact hashes for both scripts and style (%s)", async (locale) => {
+    expect(PreviewGate.PAGE_CSP).not.toContain("unsafe-inline");
+    const port = await listen(gate());
+    const res = await request(port, { path: "/login", headers: { "accept-language": locale } });
+    expect(res.status).toBe(200);
+    const csp = String(res.headers["content-security-policy"] ?? "");
+    expect(csp).toBe(PreviewGate.PAGE_CSP);
+    expect(csp).not.toContain("unsafe-inline");
+
+    const scripts = [...res.body.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1] ?? "");
+    const styles = [...res.body.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1] ?? "");
+    expect(scripts).toHaveLength(2);
+    expect(styles).toHaveLength(1);
+    for (const script of scripts) {
+      expect(csp).toContain(sha256Token(script));
+    }
+    expect(csp).toContain(sha256Token(styles[0] ?? ""));
+
+    // Localized labels live in data attributes rather than interpolated script strings.
+    const copy = PreviewGate.text(locale);
+    expect(res.body).toContain(`data-label-show="${copy.show}"`);
+    expect(res.body).toContain(`data-label-hide="${copy.hide}"`);
+    expect(res.body).toContain(`data-label-busy="${copy.busy}"`);
+  });
+});
+
+describe("SEC-10: previewAuthAuditEvent maps PreviewGate auth outcomes to strict F2 audit events", () => {
+  it("maps every PreviewAuthOutcome cleanly without leaking credentials", async () => {
+    const { auditEventInput } = await import("@agentforge/core");
+    const { previewAuthAuditEvent } = await import("./preview-gate");
+    const base = {
+      event: "preview_auth" as const,
+      ts: "2026-11-30T00:00:00.000Z",
+      ip: "203.0.113.10",
+      ua: "Mozilla/5.0",
+      usernameHash: "sha256:0123456789abcdef",
+    };
+    const cases = [
+      { outcome: "success" as const, event: "auth.sign_in", auditOutcome: "ok", rule: undefined },
+      { outcome: "reauth_ok" as const, event: "auth.sign_in", auditOutcome: "ok", rule: "reauth" },
+      { outcome: "logout" as const, event: "auth.sign_out", auditOutcome: "ok", rule: undefined },
+      { outcome: "failed" as const, event: "auth.sign_in", auditOutcome: "failed", rule: undefined },
+      { outcome: "reauth_failed" as const, event: "auth.sign_in", auditOutcome: "failed", rule: "reauth" },
+      { outcome: "rate_limited" as const, event: "auth.sign_in", auditOutcome: "denied", rule: "rate_limited" },
+      { outcome: "locked" as const, event: "auth.sign_in", auditOutcome: "denied", rule: "locked" },
+    ];
+    for (const c of cases) {
+      const mapped = previewAuthAuditEvent({ ...base, outcome: c.outcome }, { tenantId: "local", orgId: "org-1" });
+      expect(() => auditEventInput.parse(mapped)).not.toThrow();
+      expect(mapped.event).toBe(c.event);
+      expect(mapped.outcome).toBe(c.auditOutcome);
+      expect(mapped.rule).toBe(c.rule);
+      expect(mapped.channel).toBe("preview_gate");
+      expect(mapped.actorId).toBe(base.usernameHash);
+    }
   });
 });

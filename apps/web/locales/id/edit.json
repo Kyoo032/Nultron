@@ -96,7 +96,13 @@
     "generate": "Buat",
     "generating": "Membuat…",
     "seconds": "{value}s",
-    "failed": "Pembuatan gagal"
+    "failed": "Pembuatan gagal",
+    "costConfirm": {
+      "title": "Konfirmasi perkiraan biaya",
+      "body": "Pembuatan ini diperkirakan sekitar {cost}. Konfirmasi untuk melanjutkan.",
+      "confirm": "Konfirmasi & buat",
+      "cancel": "Batal"
+    }
   },
   "templates": {
     "heading": "Mulai dari template prompt",

@@ -36,11 +36,14 @@ const priced: string[] = [];
 
 vi.mock("./budget", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./budget")>();
+  const { estimateJobUsd } = await import("@agentforge/core");
+  // Pin date within PRICE_TABLE's 90-day asOf window so routing assertions stay time-invariant.
+  const PRICE_CHECK_DATE = new Date("2026-10-01T00:00:00.000Z");
   return {
     ...actual,
     estimateEditJobUsd: (model: string, opts?: Parameters<typeof actual.estimateEditJobUsd>[1]) => {
       priced.push(model);
-      return actual.estimateEditJobUsd(model, opts);
+      return estimateJobUsd(model, opts, PRICE_CHECK_DATE);
     },
   };
 });

@@ -1,4 +1,4 @@
-import { ApiError, isAppLocale, parseAppLocale, type AppLocale } from "@agentforge/core";
+import { ApiError, isAppLocale, parseAppLocale, reportAuditEvent, type AppLocale } from "@agentforge/core";
 import { TRANSCRIPT_MAX_CHARS, meetingTranscriptSchema } from "@agentforge/core/meeting";
 import type { HostRequest, HostResult } from "../types";
 import { jsonError, jsonOk } from "../errors";
@@ -12,6 +12,7 @@ import { resolveMeetingAsr } from "../meeting/transcribe";
 import { usesBundledFfmpeg } from "../edit/ffmpeg-setup";
 import { ffmpegAvailable } from "../meeting/audio";
 import { localeForRun } from "../run-context";
+import { enforceGenerativeRouteGuard, spendGuardErrorResult, withGenerativeGuardScope } from "../spend-guard";
 import { getTenant } from "../tenant";
 
 function body(request: HostRequest): Record<string, unknown> {
@@ -78,10 +79,21 @@ export async function handleGetMeeting(request: HostRequest): Promise<HostResult
 export async function handleDeleteMeeting(request: HostRequest): Promise<HostResult> {
   try {
     const tenant = await getTenant(request);
-    const removed = meetingStore().remove(tenant, request.params.meetingId ?? "");
+    const meetingId = request.params.meetingId ?? "";
+    const removed = meetingStore().remove(tenant, meetingId);
     if (!removed) {
       throw new ApiError("not_found", "Meeting not found", 404);
     }
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "resource.delete",
+      actorKind: "user",
+      actorId: request.session?.userId ?? tenant.userId ?? null,
+      targetKind: "meeting",
+      targetId: meetingId,
+      outcome: "ok",
+    });
     return jsonOk({ ok: true });
   } catch (error) {
     return jsonError(error);
@@ -137,26 +149,52 @@ export async function handlePostMeetingTranscript(request: HostRequest): Promise
 }
 
 export async function handlePostMeetingTranscribe(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    const spendRelease = guard.release;
+    releaseSpend = spendRelease;
     const meetingId = request.params.meetingId ?? "";
     const language = readOptionalString(body(request).language);
-    return streamJob((emit, abortSignal) => transcribeMeeting(tenant, meetingId, { emit, abortSignal, language }), {
-      abortSignal: request.abortSignal,
-      tenant,
-    });
+    const stream = streamJob(
+      async (emit, abortSignal) => {
+        try {
+          return await withGenerativeGuardScope(tenant, "text", () =>
+            transcribeMeeting(tenant, meetingId, { emit, abortSignal, language }),
+          );
+        } finally {
+          spendRelease();
+        }
+      },
+      { abortSignal: request.abortSignal, tenant },
+    );
+    releaseSpend = undefined;
+    return stream;
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 
 export async function handlePostMeetingMinutes(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    const spendRelease = guard.release;
+    releaseSpend = spendRelease;
     const meetingId = request.params.meetingId ?? "";
     const input = body(request);
     const model = readOptionalString(input.model);
@@ -164,34 +202,63 @@ export async function handlePostMeetingMinutes(request: HostRequest): Promise<Ho
     const translate = input.translate !== false;
     // What the owner asked for steers the minutes only. A bad one is a plain 400, before the stream starts.
     const prompt = readMeetingRequest(input, tenant);
-    return streamJob(
-      (emit, abortSignal) =>
-        generateMinutes(tenant, meetingId, { emit, abortSignal, model, modelExplicit, translate, prompt }),
+    const stream = streamJob(
+      async (emit, abortSignal) => {
+        try {
+          return await withGenerativeGuardScope(tenant, "text", () =>
+            generateMinutes(tenant, meetingId, { emit, abortSignal, model, modelExplicit, translate, prompt }),
+          );
+        } finally {
+          spendRelease();
+        }
+      },
       { abortSignal: request.abortSignal, tenant },
     );
+    releaseSpend = undefined;
+    return stream;
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 
 /** Upload to minutes in one stream: what the studio's single button calls. */
 export async function handlePostMeetingRunStream(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    const spendRelease = guard.release;
+    releaseSpend = spendRelease;
     const meetingId = request.params.meetingId ?? "";
     const input = body(request);
     const model = readOptionalString(input.model);
     const modelExplicit = readModelPinned(input);
     const translate = input.translate !== false;
     const prompt = readMeetingRequest(input, tenant);
-    return streamJob(
-      (emit, abortSignal) =>
-        runMeeting(tenant, meetingId, { emit, abortSignal, model, modelExplicit, translate, prompt }),
+    const stream = streamJob(
+      async (emit, abortSignal) => {
+        try {
+          return await withGenerativeGuardScope(tenant, "text", () =>
+            runMeeting(tenant, meetingId, { emit, abortSignal, model, modelExplicit, translate, prompt }),
+          );
+        } finally {
+          spendRelease();
+        }
+      },
       { abortSignal: request.abortSignal, tenant },
     );
+    releaseSpend = undefined;
+    return stream;
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
+  } finally {
+    releaseSpend?.();
   }
 }

@@ -161,7 +161,11 @@
     "belowAverage": "Di bawah rata-rata {days} hari",
     "tradingView": "TradingView: {rating}",
     "unavailable": "Data harga belum bisa dijangkau saat ini. Daftar pantauan Anda tetap tersimpan, coba lagi sebentar lagi.",
-    "retry": "Coba lagi"
+    "retry": "Coba lagi",
+    "staleBanner": "Menampilkan harga dari cache karena sumber harga langsung tidak bisa dijangkau. Angka mungkin sudah tidak terbaru.",
+    "fallbackBanner": "Menampilkan harga dari sumber cadangan sementara sumber harga utama tidak tersedia.",
+    "runDegraded": "Buat briefing tanpa harga langsung",
+    "degradedHint": "Harga langsung sedang gangguan, tetapi Anda tetap bisa membuat briefing dengan catatan keterbatasan data."
   },
   "session": {
     "pre": "Pra-pasar",

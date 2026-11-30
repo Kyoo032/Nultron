@@ -364,6 +364,8 @@ export const marketWatchRequestSchema = z.object({
    * then never swaps it for a stand-in. Declared here because an undeclared key is stripped.
    */
   modelPinned: z.boolean().optional(),
+  /** True only when the user explicitly opts into a degraded briefing after live feeds fail (D4). */
+  allowDegraded: z.boolean().optional(),
 });
 export type MarketWatchRequest = z.infer<typeof marketWatchRequestSchema>;
 

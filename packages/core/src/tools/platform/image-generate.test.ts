@@ -111,6 +111,31 @@ describe("imageGenerateTool", () => {
       image: "https://cdn.example/billed.png",
     });
   });
+
+  it("propagates HTTP 503 and no_channel refusal class on supply-pool failure", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 503,
+      json: async () => ({
+        error: {
+          code: "model_not_found",
+          message: "Supply pool unavailable for model gpt-image-2.5-flare",
+        },
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await runWithToolSecrets(
+      { secrets: { OPENAI_API_KEY: "sk-model", OPENAI_BASE_URL: "https://api.tokotokenai.com/v1" }, backends: {} },
+      () => invokeTool(imageGenerateTool, { prompt: "a lantern" }, tenant),
+    );
+    expect(result).toMatchObject({
+      success: false,
+      status: 503,
+      refusalClass: "no_channel",
+      code: "supply_pool_unavailable",
+      error: "Supply pool unavailable for model gpt-image-2.5-flare",
+    });
+  });
 });
 
 describe("imageGenerateTool model choice", () => {

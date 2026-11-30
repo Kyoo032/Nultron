@@ -160,6 +160,79 @@ describe("fetchQuotes", () => {
     };
     await expect(fetchQuotes(["MU"], { client, now, signal: controller.signal })).rejects.toThrow("client left");
   });
+
+  it("retries once after jittered delay on 401/403/429/crumb error and succeeds when retry recovers", async () => {
+    let attempts = 0;
+    const delays: number[] = [];
+    const client: YahooClient = {
+      ...fakeClient(),
+      async quote(symbols) {
+        attempts += 1;
+        if (attempts === 1) {
+          throw new Error("HTTP 429 Too Many Requests: invalid crumb");
+        }
+        return clone(quotesFixture.rows).filter((row) => symbols.includes(row.symbol));
+      },
+    };
+    const quotes = await fetchQuotes(["MU"], {
+      client,
+      now,
+      delay: async (ms) => {
+        delays.push(ms);
+      },
+    });
+    expect(attempts).toBe(2);
+    expect(delays).toHaveLength(1);
+    expect(quotes.map((quote) => quote.symbol)).toEqual(["MU"]);
+  });
+
+  it("falls back to Yahoo v8/finance/chart metadata when v7/finance/quote stays blocked", async () => {
+    const chartCalls: string[] = [];
+    const client = fakeClient({ quoteError: new Error("HTTP 403 Forbidden (crumb rejected)") });
+    const chartFetch = (async (input: string | URL | Request) => {
+      chartCalls.push(String(input));
+      return new Response(
+        JSON.stringify({
+          chart: {
+            result: [
+              {
+                meta: {
+                  symbol: "MU",
+                  shortName: "Micron Technology, Inc.",
+                  regularMarketPrice: 1005.5,
+                  chartPreviousClose: 1000.0,
+                  regularMarketVolume: 12000000,
+                  currency: "USD",
+                  exchangeName: "NMS",
+                  marketState: "REGULAR",
+                },
+              },
+            ],
+          },
+        }),
+        { status: 200 },
+      );
+    }) as typeof fetch;
+
+    const quotes = await fetchQuotes(["MU"], {
+      client,
+      now,
+      delay: async () => {},
+      chartFetch,
+    });
+    expect(client.calls.filter((call) => call.method === "quote")).toHaveLength(2);
+    expect(chartCalls).toHaveLength(1);
+    expect(chartCalls[0]).toContain("/v8/finance/chart/MU");
+    expect(quotes).toHaveLength(1);
+    expect(quotes[0]).toMatchObject({
+      symbol: "MU",
+      price: 1005.5,
+      previousClose: 1000,
+      currency: "USD",
+      exchange: "NMS",
+    });
+    expect(quotes[0]?.changePercent).toBeCloseTo(0.55, 5);
+  });
 });
 
 describe("parseHistory", () => {

@@ -211,5 +211,15 @@
     "skillsCountOne": "1 keahlian",
     "converses": "Chat + Dasbor",
     "studio": "Dasbor tambahan"
+  },
+  "notOnDesk": {
+    "title": "{name} belum aktif di meja kerja Anda",
+    "body": "Aktifkan {name} untuk menambahkannya ke bilah samping meja kerja dan membuka ruang kerjanya di sini, atau buka lewat Dasbor.",
+    "activate": "Aktifkan",
+    "activating": "Mengaktifkan…",
+    "openAgents": "Buka Agen",
+    "openDashboard": "Buka di Dasbor",
+    "adminOnly": "Hanya pemilik atau admin ruang kerja yang dapat mengaktifkan spesialis di meja kerja ini.",
+    "error": "Spesialis ini gagal diaktifkan."
   }
 }

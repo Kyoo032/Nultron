@@ -31,7 +31,7 @@ delete process.env.AGENTFORGE_SERVER;
 delete process.env.AGENTFORGE_MAX_RUNS_PER_TENANT;
 delete process.env.AGENTFORGE_MAX_RUNS_TOTAL;
 
-import { CSRF_COOKIE_SECURE, CSRF_HEADER, mintCsrfTokenFor } from "./csrf";
+import { CSRF_HEADER, mintCsrfTokenFor } from "./csrf";
 import { SESSION_COOKIE_SECURE, createSession } from "./auth/session";
 import type { HostJsonResult, HostRequest, HostResult } from "./types";
 
@@ -163,7 +163,7 @@ function fakeRequest(method: string, url: string, body?: unknown): IncomingMessa
     "x-forwarded-proto": "https",
     host: HOST,
     origin: ORIGIN,
-    cookie: `${SESSION_COOKIE_SECURE}=${sessionId}; ${CSRF_COOKIE_SECURE}=${token}`,
+    cookie: `${SESSION_COOKIE_SECURE}=${sessionId}`,
     [CSRF_HEADER]: token,
     "x-agentforge-transport": "web",
     "content-type": "application/json",

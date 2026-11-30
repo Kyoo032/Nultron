@@ -90,15 +90,30 @@ export function JobProgressList({ progress, busy, mode, testId = "job-progress",
           {progress.phases.map((phase) => {
             const last = phase.steps.at(-1);
             const count = last?.total ? ` ${last.current ?? phase.steps.length}/${last.total}` : "";
+            const iconClass =
+              phase.status === "active"
+                ? "text-[var(--accent)]"
+                : phase.status === "failed"
+                  ? "text-[var(--danger)]"
+                  : "text-[var(--text-3)]";
+            const iconGlyph = phase.status === "active" ? "●" : phase.status === "failed" ? "✕" : "✓";
+            const labelClass =
+              phase.status === "active"
+                ? "font-medium text-[var(--text)]"
+                : phase.status === "failed"
+                  ? "font-medium text-[var(--danger)]"
+                  : "text-[var(--text-2)]";
             return (
-              <li key={phase.phase} className="flex items-baseline gap-2" data-testid={`${testId}-phase`}>
-                <span
-                  className={phase.status === "active" ? "text-[var(--accent)]" : "text-[var(--text-3)]"}
-                  aria-hidden
-                >
-                  {phase.status === "active" ? "●" : "✓"}
+              <li
+                key={phase.phase}
+                className="flex items-baseline gap-2"
+                data-testid={`${testId}-phase`}
+                data-status={phase.status}
+              >
+                <span className={iconClass} aria-hidden>
+                  {iconGlyph}
                 </span>
-                <span className={phase.status === "active" ? "font-medium text-[var(--text)]" : "text-[var(--text-2)]"}>
+                <span className={labelClass}>
                   {labelFor ? labelFor(phase.label) : phase.label}
                   {count}
                 </span>
