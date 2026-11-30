@@ -15,6 +15,7 @@ import { loadSettings } from "./settings-store";
 import { listSelectableModels, toolMediaModels } from "./selectable-models";
 import { chooseTierRun } from "./tier-resolve";
 import { localeForRun } from "./run-context";
+import { admitInternalGenerativeCall } from "./spend-guard";
 import { recordChatRunUsage } from "./usage-record";
 
 /**
@@ -115,6 +116,8 @@ function proposalVersion(tenant: TenantContext, model: string, prompt: string): 
 export async function proposeTeam(tenant: TenantContext, brief: string): Promise<TeamProposal> {
   const settings = loadSettings(tenant);
   requireGatewayAllowed(settings, { tenant });
+  // SEC-05: propagate generative RPM / spend-quota refusals (429) rather than swallowing into fallback.
+  const releaseSpend = admitInternalGenerativeCall(tenant, { bucket: "text" });
   const fallback = () => proposeTeamDeterministic(brief);
   try {
     const catalog = listSelectableModels(tenant);
@@ -152,5 +155,7 @@ export async function proposeTeam(tenant: TenantContext, brief: string): Promise
     return parseProposal(text, brief) ?? fallback();
   } catch {
     return fallback();
+  } finally {
+    releaseSpend();
   }
 }

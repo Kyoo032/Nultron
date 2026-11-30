@@ -76,8 +76,17 @@ export function attachMediaPrices(
   baseURL?: string,
   now: Date = new Date(),
 ): PricedStudioModel[] {
-  return models.map((model) => ({
-    ...model,
-    price: findMediaListPrice(model.id) ?? (catalog ? gatewayFlatPrice(catalog, model.id, unit, baseURL, now) : null),
-  }));
+  return models.map((model) => {
+    const listed = findMediaListPrice(model.id);
+    // Verified vendor / third-party list prices win first; when only a conservative fallback
+    // estimate (or nothing) is in the table, prefer the gateway's live flat price if cached.
+    const price =
+      listed && listed.source !== "estimate"
+        ? listed
+        : ((catalog ? gatewayFlatPrice(catalog, model.id, unit, baseURL, now) : null) ?? listed);
+    return {
+      ...model,
+      price,
+    };
+  });
 }

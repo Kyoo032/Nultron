@@ -57,21 +57,49 @@ describe("offline fill-in catalogue", () => {
 });
 
 describe("mergeChatCatalog", () => {
-  it("replaces a provider when the endpoint returned models", () => {
+  it("uses only live probed models without backfilling static unprobed provider seeds", () => {
     const merged = mergeChatCatalog({
       openai: [{ id: "openai/gpt-4o", label: "GPT-4o", provider: "openai", inputModalities: ["text", "image"] }],
     });
-    expect(merged.filter((model) => model.provider === "openai").map((model) => model.id)).toEqual(["openai/gpt-4o"]);
-    expect(merged.some((model) => model.id === "gemini-3.5-flash")).toBe(true);
+    expect(merged.map((model) => model.id)).toEqual(["openai/gpt-4o"]);
+    expect(merged.some((model) => model.id === "gemini-3.5-flash")).toBe(false);
+    expect(merged.some((model) => model.id === "claude-sonnet-5")).toBe(false);
+    expect(merged.some((model) => model.id === "doubao-seed-1-6-thinking")).toBe(false);
   });
 
-  it("drops duplicate ids when a gateway already listed them", () => {
+  it("returns the static seed catalog only when no live provider has been probed", () => {
+    const merged = mergeChatCatalog({});
+    expect(merged.some((model) => model.id === "gemini-3.5-flash")).toBe(true);
+    expect(merged.some((model) => model.id === "claude-sonnet-5")).toBe(true);
+    expect(merged.some((model) => model.id === "gpt-4o-mini")).toBe(true);
+  });
+
+  it("does not backfill static seeds when hasLiveProbe is set even if provider arrays are empty", () => {
+    expect(mergeChatCatalog({}, { hasLiveProbe: true })).toEqual([]);
+  });
+
+  it("drops duplicate ids across multiple live providers", () => {
     const merged = mergeChatCatalog({
       openai: [
         { id: "claude-sonnet-5", label: "Claude Sonnet 5", provider: "openai", inputModalities: ["text", "image"] },
       ],
+      anthropic: [
+        {
+          id: "claude-sonnet-5",
+          label: "Claude Sonnet 5 (Anthropic)",
+          provider: "anthropic",
+          inputModalities: ["text", "image"],
+        },
+        {
+          id: "claude-opus-5",
+          label: "Claude Opus 5",
+          provider: "anthropic",
+          inputModalities: ["text", "image"],
+        },
+      ],
     });
     expect(merged.filter((model) => model.id === "claude-sonnet-5")).toHaveLength(1);
+    expect(merged.map((model) => model.id).sort()).toEqual(["claude-opus-5", "claude-sonnet-5"]);
   });
 });
 

@@ -13,7 +13,6 @@ import {
   isServerMode,
   isMusicModelId,
   isSpeechModelId,
-  mediaKind,
   mergeChatCatalog,
   probeAnthropicModels,
   probeGoogleModels,
@@ -36,6 +35,7 @@ import {
   type StoredSecrets,
 } from "@agentforge/core";
 import {
+  classifyProbedModelKind,
   loadModelCache,
   modelCacheOwner,
   modelCacheSlot,
@@ -61,7 +61,7 @@ function liveModelIds(cache: ModelCache, kind?: "chat"): string[] {
     ...(cache.volcengine ?? []),
   ].map((model) => model.id);
   if (kind === "chat") {
-    return ids.filter((id) => mediaKind(id) === "chat");
+    return ids.filter((id) => classifyProbedModelKind(id, cache.endpointHints) === "chat");
   }
   return ids;
 }
@@ -102,12 +102,15 @@ function memoizedCatalog(scope?: ModelCacheScope): ChatModel[] {
   }
   const cache = loadModelCache(scope);
   const models = withContextLengths(
-    mergeChatCatalog({
-      openai: cache.openai,
-      anthropic: cache.anthropic,
-      google: cache.google,
-      volcengine: cache.volcengine,
-    }),
+    mergeChatCatalog(
+      {
+        openai: cache.openai,
+        anthropic: cache.anthropic,
+        google: cache.google,
+        volcengine: cache.volcengine,
+      },
+      { hasLiveProbe: Boolean(cache.detectedDialect) },
+    ),
     loadModelsDevRegistry(),
   );
   catalogMemo.delete(slot);
@@ -191,21 +194,27 @@ export function listProbedModels(cache?: ModelCache, scope?: ModelCacheScope): C
   if (!cache) {
     warmHostedModelCache(scope);
   }
-  return [
+  const seen = new Set<string>();
+  const all = [
     ...(current.openai ?? []),
     ...(current.anthropic ?? []),
     ...(current.google ?? []),
     ...(current.volcengine ?? []),
   ];
+  return all.filter((model) => {
+    if (seen.has(model.id)) {
+      return false;
+    }
+    seen.add(model.id);
+    return true;
+  });
 }
 
 export function listProbedVideoModels(cache?: ModelCache, scope?: ModelCacheScope): ChatModel[] {
   const hints = (cache ?? loadModelCache(scope)).endpointHints;
   return filterAllowedModels(
     dropRefusedModels(
-      listProbedModels(cache, scope).filter(
-        (model) => mediaKind(model.id) === "video" || kindFromEndpointTypesOf(model.id, hints) === "video",
-      ),
+      listProbedModels(cache, scope).filter((model) => classifyProbedModelKind(model.id, hints) === "video"),
       scope,
     ),
     scope,

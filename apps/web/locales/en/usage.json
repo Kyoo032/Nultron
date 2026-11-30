@@ -21,7 +21,12 @@
     "summaryOne": "{display} · {count} model",
     "priced": "{count} priced runs in this range.",
     "pricedOne": "{count} priced run in this range.",
-    "fetching": "Fetching desk spend…"
+    "fetching": "Fetching desk spend…",
+    "estimated": "{display} (estimated)",
+    "unpricedOnly": "{count} runs not priced yet",
+    "unpricedOnlyOne": "{count} run not priced yet",
+    "estimatedWithUnpriced": "{display} (estimated) · {count} unpriced runs",
+    "estimatedWithUnpricedOne": "{display} (estimated) · {count} unpriced run"
   },
   "chart": {
     "label": "Spend over time",
@@ -43,7 +48,11 @@
     "unpriced": "{model}: billed after they finish · {runs} runs",
     "unpricedOne": "{model}: billed after they finish · {runs} run",
     "unpricedKnown": "{model}: {display} · {runs} runs",
-    "unpricedKnownOne": "{model}: {display} · {runs} run"
+    "unpricedKnownOne": "{model}: {display} · {runs} run",
+    "estimated": "{model}: ~{display} (estimated) · {runs} runs",
+    "estimatedOne": "{model}: ~{display} (estimated) · {runs} run",
+    "unpricedLabel": "Unpriced",
+    "estimatedLabel": "Estimated"
   },
   "loading": "Loading…",
   "footer": "Desk estimate uses {productName} input and output tokens and {gatewayName} catalog prices. This-key wallet spend includes other apps on the same key and will not match the desk total.",

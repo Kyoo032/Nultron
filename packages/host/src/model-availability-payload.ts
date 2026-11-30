@@ -12,7 +12,7 @@ import {
   listImageModels,
   listMusicModels,
   listProbedVideoModels,
-  listRoutedModels,
+  listSelectableModels,
   listSpeechModels,
 } from "./selectable-models";
 
@@ -21,7 +21,7 @@ export function modelAvailabilityBody(scope?: ModelCacheScope): ModelAvailabilit
   return {
     ...base,
     kinds: {
-      chat: { offered: listRoutedModels(undefined, scope).chat.length },
+      chat: { offered: listSelectableModels(scope).length },
       image: { offered: listImageModels(scope).length },
       video: { offered: listProbedVideoModels(undefined, scope).length },
       music: { offered: listMusicModels(scope).length },

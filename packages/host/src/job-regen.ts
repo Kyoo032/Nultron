@@ -28,6 +28,7 @@ import { runWithJobModelFallback, type JobModelOutcome } from "./job-model-fallb
 import { toolMediaModels } from "./selectable-models";
 import { log } from "./log";
 import { loadSettings } from "./settings-store";
+import { SpendGuardError, admitInternalGenerativeCall } from "./spend-guard";
 import { localeForRun } from "./run-context";
 import { withToolRun } from "./tool-run-context";
 
@@ -224,6 +225,8 @@ async function runJobAssistantOnce(options: {
           fn,
         );
 
+  const releaseSpend = admitInternalGenerativeCall(options.tenant, { bucket: "text" });
+  try {
   // File writes by a tool record who made them; a job has no thread, so the run is named here.
   await openGuard(() =>
     withToolRun({ runId, mode: spec?.mode ?? usageMode }, () =>
@@ -259,6 +262,9 @@ async function runJobAssistantOnce(options: {
       }),
     ),
   );
+  } finally {
+    releaseSpend();
+  }
 
   if (failedMessage) {
     throw new ApiError("generation_failed", failedMessage, 502);
@@ -339,6 +345,9 @@ export async function collectJobAssistantRun(options: JobAssistantOptions): Prom
       // 499 `aborted`, not the signal's raw reason, so a caller that swallows a failed call (a
       // repair pass, a naming pass) can tell a cancel from a model that could not answer.
       throwIfJobAborted(options.signal);
+      if (error instanceof SpendGuardError) {
+        throw error;
+      }
       return { ok: false, error, streamed };
     }
   });
