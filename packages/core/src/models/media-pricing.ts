@@ -90,12 +90,15 @@ const XAI_PRICING = "https://docs.x.ai/developers/pricing";
 const REPO_DOC = "repo:docs/internal/gateway-model-selection.md";
 const MODELARK_THIRDPARTY = "thirdparty:byteplus-modelark-rate-card";
 const COMETAPI_THIRDPARTY = "thirdparty:cometapi-citing-byteplus";
+const ESTIMATE_SOURCE = "estimate";
 
 const MODELARK_CITATION = "BytePlus ModelArk rate card, read through a reseller listing, not the vendor page";
 const COMETAPI_CITATION = "CometAPI citing BytePlus, not the vendor page";
 const REPO_CITATION = "docs/internal/gateway-model-selection.md, transcribed from vendor announcements";
+const ESTIMATE_CITATION = "Conservative fallback estimate; vendor list price not yet transcribed";
 
 const CHECKED = "2026-09-15";
+const ESTIMATE_CHECKED = "2026-11-30";
 
 /** Per-image token-derived note shared by the OpenAI rows. */
 const OPENAI_DERIVED =
@@ -296,6 +299,169 @@ const ENTRIES: MediaPriceEntry[] = [
       checkedAt: CHECKED,
       confidence: "high",
       origin: "list",
+    },
+  },
+  // Conservative fallback estimates for active IMAGE_PREF and offered image families without a
+  // transcribed vendor rate card. Marked `source: "estimate"` and `confidence: "low"` so the UI
+  // softens them with `~` and a live gateway flat price still takes precedence when cached.
+  {
+    ids: ["seedream-5.0-pro", "doubao-seedream-5-0-pro-260628"],
+    pattern: /^(seedream-5[._-]0-pro|doubao-seedream-5-0-pro)/i,
+    price: {
+      vendor: "",
+      unit: "image",
+      tiers: { default: 0.05 },
+      defaultTier: "default",
+      source: ESTIMATE_SOURCE,
+      citation: ESTIMATE_CITATION,
+      checkedAt: ESTIMATE_CHECKED,
+      confidence: "low",
+      origin: "list",
+      note: "Conservative per-image fallback estimate for Seedream 5.0 Pro.",
+    },
+  },
+  {
+    ids: ["flux-2-pro", "flux-pro"],
+    pattern: /^flux[-_]/i,
+    price: {
+      vendor: "",
+      unit: "image",
+      tiers: { default: 0.04 },
+      defaultTier: "default",
+      source: ESTIMATE_SOURCE,
+      citation: ESTIMATE_CITATION,
+      checkedAt: ESTIMATE_CHECKED,
+      confidence: "low",
+      origin: "list",
+      note: "Conservative per-image fallback estimate for FLUX models.",
+    },
+  },
+  {
+    ids: ["imagen-4", "imagen-3"],
+    pattern: /^imagen[-_]/i,
+    price: {
+      vendor: "",
+      unit: "image",
+      tiers: { default: 0.04 },
+      defaultTier: "default",
+      source: ESTIMATE_SOURCE,
+      citation: ESTIMATE_CITATION,
+      checkedAt: ESTIMATE_CHECKED,
+      confidence: "low",
+      origin: "list",
+      note: "Conservative per-image fallback estimate for Imagen models.",
+    },
+  },
+  {
+    ids: ["qwen-image"],
+    pattern: /^qwen-image/i,
+    price: {
+      vendor: "",
+      unit: "image",
+      tiers: { default: 0.03 },
+      defaultTier: "default",
+      source: ESTIMATE_SOURCE,
+      citation: ESTIMATE_CITATION,
+      checkedAt: ESTIMATE_CHECKED,
+      confidence: "low",
+      origin: "list",
+      note: "Conservative per-image fallback estimate for Qwen Image models.",
+    },
+  },
+  {
+    ids: ["wan2.7-image"],
+    pattern: /^wan2[._-]7-image/i,
+    price: {
+      vendor: "",
+      unit: "image",
+      tiers: { default: 0.04 },
+      defaultTier: "default",
+      source: ESTIMATE_SOURCE,
+      citation: ESTIMATE_CITATION,
+      checkedAt: ESTIMATE_CHECKED,
+      confidence: "low",
+      origin: "list",
+      note: "Conservative per-image fallback estimate for Wan 2.7 Image models.",
+    },
+  },
+  {
+    ids: ["z-image-turbo", "z-image"],
+    pattern: /^z-image/i,
+    price: {
+      vendor: "",
+      unit: "image",
+      tiers: { default: 0.03 },
+      defaultTier: "default",
+      source: ESTIMATE_SOURCE,
+      citation: ESTIMATE_CITATION,
+      checkedAt: ESTIMATE_CHECKED,
+      confidence: "low",
+      origin: "list",
+      note: "Conservative per-image fallback estimate for Z-Image models.",
+    },
+  },
+  {
+    ids: ["kling_image", "kling_omni_image"],
+    pattern: /^kling[_-](?:omni[_-])?image/i,
+    price: {
+      vendor: "",
+      unit: "image",
+      tiers: { default: 0.05 },
+      defaultTier: "default",
+      source: ESTIMATE_SOURCE,
+      citation: ESTIMATE_CITATION,
+      checkedAt: ESTIMATE_CHECKED,
+      confidence: "low",
+      origin: "list",
+      note: "Conservative per-image fallback estimate for Kling image models.",
+    },
+  },
+  {
+    ids: ["dall-e-3"],
+    pattern: /^dall-e-3/i,
+    price: {
+      vendor: "",
+      unit: "image",
+      tiers: { default: 0.04, high: 0.08 },
+      defaultTier: "default",
+      source: ESTIMATE_SOURCE,
+      citation: ESTIMATE_CITATION,
+      checkedAt: ESTIMATE_CHECKED,
+      confidence: "low",
+      origin: "list",
+      note: "Conservative per-image fallback estimate for DALL-E 3.",
+    },
+  },
+  {
+    ids: ["dall-e-2"],
+    pattern: /^dall-e/i,
+    price: {
+      vendor: "",
+      unit: "image",
+      tiers: { default: 0.02 },
+      defaultTier: "default",
+      source: ESTIMATE_SOURCE,
+      citation: ESTIMATE_CITATION,
+      checkedAt: ESTIMATE_CHECKED,
+      confidence: "low",
+      origin: "list",
+      note: "Conservative per-image fallback estimate for DALL-E models.",
+    },
+  },
+  {
+    ids: ["mj_imagine"],
+    pattern: /^mj_(?!video\b)/i,
+    price: {
+      vendor: "",
+      unit: "image",
+      tiers: { default: 0.05 },
+      defaultTier: "default",
+      source: ESTIMATE_SOURCE,
+      citation: ESTIMATE_CITATION,
+      checkedAt: ESTIMATE_CHECKED,
+      confidence: "low",
+      origin: "list",
+      note: "Conservative per-image fallback estimate for Midjourney image actions.",
     },
   },
   // ---------------------------------------------------------------- videos

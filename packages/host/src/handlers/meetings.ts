@@ -12,6 +12,7 @@ import { resolveMeetingAsr } from "../meeting/transcribe";
 import { usesBundledFfmpeg } from "../edit/ffmpeg-setup";
 import { ffmpegAvailable } from "../meeting/audio";
 import { localeForRun } from "../run-context";
+import { enforceGenerativeRouteGuard, spendGuardErrorResult, withGenerativeGuardScope } from "../spend-guard";
 import { getTenant } from "../tenant";
 
 function body(request: HostRequest): Record<string, unknown> {
@@ -137,26 +138,52 @@ export async function handlePostMeetingTranscript(request: HostRequest): Promise
 }
 
 export async function handlePostMeetingTranscribe(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    const spendRelease = guard.release;
+    releaseSpend = spendRelease;
     const meetingId = request.params.meetingId ?? "";
     const language = readOptionalString(body(request).language);
-    return streamJob((emit, abortSignal) => transcribeMeeting(tenant, meetingId, { emit, abortSignal, language }), {
-      abortSignal: request.abortSignal,
-      tenant,
-    });
+    const stream = streamJob(
+      async (emit, abortSignal) => {
+        try {
+          return await withGenerativeGuardScope(tenant, "text", () =>
+            transcribeMeeting(tenant, meetingId, { emit, abortSignal, language }),
+          );
+        } finally {
+          spendRelease();
+        }
+      },
+      { abortSignal: request.abortSignal, tenant },
+    );
+    releaseSpend = undefined;
+    return stream;
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 
 export async function handlePostMeetingMinutes(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    const spendRelease = guard.release;
+    releaseSpend = spendRelease;
     const meetingId = request.params.meetingId ?? "";
     const input = body(request);
     const model = readOptionalString(input.model);
@@ -164,34 +191,63 @@ export async function handlePostMeetingMinutes(request: HostRequest): Promise<Ho
     const translate = input.translate !== false;
     // What the owner asked for steers the minutes only. A bad one is a plain 400, before the stream starts.
     const prompt = readMeetingRequest(input, tenant);
-    return streamJob(
-      (emit, abortSignal) =>
-        generateMinutes(tenant, meetingId, { emit, abortSignal, model, modelExplicit, translate, prompt }),
+    const stream = streamJob(
+      async (emit, abortSignal) => {
+        try {
+          return await withGenerativeGuardScope(tenant, "text", () =>
+            generateMinutes(tenant, meetingId, { emit, abortSignal, model, modelExplicit, translate, prompt }),
+          );
+        } finally {
+          spendRelease();
+        }
+      },
       { abortSignal: request.abortSignal, tenant },
     );
+    releaseSpend = undefined;
+    return stream;
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 
 /** Upload to minutes in one stream: what the studio's single button calls. */
 export async function handlePostMeetingRunStream(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    const spendRelease = guard.release;
+    releaseSpend = spendRelease;
     const meetingId = request.params.meetingId ?? "";
     const input = body(request);
     const model = readOptionalString(input.model);
     const modelExplicit = readModelPinned(input);
     const translate = input.translate !== false;
     const prompt = readMeetingRequest(input, tenant);
-    return streamJob(
-      (emit, abortSignal) =>
-        runMeeting(tenant, meetingId, { emit, abortSignal, model, modelExplicit, translate, prompt }),
+    const stream = streamJob(
+      async (emit, abortSignal) => {
+        try {
+          return await withGenerativeGuardScope(tenant, "text", () =>
+            runMeeting(tenant, meetingId, { emit, abortSignal, model, modelExplicit, translate, prompt }),
+          );
+        } finally {
+          spendRelease();
+        }
+      },
       { abortSignal: request.abortSignal, tenant },
     );
+    releaseSpend = undefined;
+    return stream;
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
+  } finally {
+    releaseSpend?.();
   }
 }

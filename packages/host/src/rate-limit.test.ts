@@ -12,6 +12,7 @@ import {
   createRateLimiter,
   isAuthPath,
   rateLimitConfig,
+  rateLimitHeaders,
   resetRateLimiters,
   sessionRateKey,
 } from "./rate-limit";
@@ -57,6 +58,31 @@ describe("createRateLimiter token bucket", () => {
     expect(limiter.take("a", 0).allowed).toBe(true);
     expect(limiter.take("a", 0).allowed).toBe(false);
     expect(limiter.take("b", 0).allowed).toBe(true);
+  });
+
+  it("exposes limit, remaining, resetSeconds and standard RateLimit-* headers", () => {
+    const limiter = createRateLimiter({ rpm: 60, burst: 3 });
+    const first = limiter.take("a", 0);
+    expect(first).toEqual({ allowed: true, retryAfterSeconds: 0, limit: 3, remaining: 2, resetSeconds: 1 });
+    expect(rateLimitHeaders(first)).toEqual({
+      "RateLimit-Limit": "3",
+      "RateLimit-Remaining": "2",
+      "RateLimit-Reset": "1",
+    });
+    expect(limiter.take("a", 0).remaining).toBe(1);
+    expect(limiter.take("a", 0).remaining).toBe(0);
+
+    const denied = limiter.take("a", 0);
+    expect(denied).toEqual({ allowed: false, retryAfterSeconds: 1, limit: 3, remaining: 0, resetSeconds: 1 });
+    expect(rateLimitHeaders(denied)).toEqual({
+      "RateLimit-Limit": "3",
+      "RateLimit-Remaining": "0",
+      "RateLimit-Reset": "1",
+      "Retry-After": "1",
+    });
+
+    const off = createRateLimiter({ rpm: 0, burst: 3 }).take("a", 0);
+    expect(rateLimitHeaders(off)).toEqual({});
   });
 
   it("is a no-op when rpm is zero or negative, so an operator can switch it off", () => {

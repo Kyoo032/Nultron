@@ -1,0 +1,126 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LOCAL_TENANT_ID, type TenantContext } from "@agentforge/core";
+
+const dataDir = mkdtempSync(join(tmpdir(), "agentforge-account-usage-"));
+process.env.AGENTFORGE_DATA_DIR = dataDir;
+process.env.AGENTFORGE_SECRETS_KEY = "a".repeat(64);
+delete process.env.AGENTFORGE_SETTINGS_PATH;
+delete process.env.DATABASE_URL;
+delete process.env.AGENTFORGE_SERVER;
+delete process.env.AGENTFORGE_RUNTIME;
+
+const {
+  cachedPricingCatalog,
+  clearPricingCache,
+  clearThisKeyCache,
+  loadAccountUsage,
+  loadPricingCatalog,
+  loadRangeUsage,
+} = await import("./account-usage");
+
+const tenant: TenantContext = {
+  tenantId: LOCAL_TENANT_ID,
+  organizationId: "org-acct",
+  workspaceId: "ws-acct",
+  userId: "user-acct",
+  role: "owner",
+};
+
+describe("account-usage (SEC-07 key name strip & PRD-3 cold-cache pricing)", () => {
+  beforeEach(() => {
+    clearThisKeyCache();
+    clearPricingCache();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    clearThisKeyCache();
+    clearPricingCache();
+  });
+
+  afterAll(async () => {
+    const { sql } = await import("@agentforge/db");
+    sql.close();
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
+
+  it("strips thisKey.data.name before returning on both loadAccountUsage and loadRangeUsage", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: unknown) => {
+        const url = String(input);
+        if (url.endsWith("/api/usage/token/")) {
+          return new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                name: "tester02-internal-token-name",
+                total_granted: 1_000_000,
+                total_used: 250_000,
+                total_available: 750_000,
+                unlimited_quota: false,
+                expires_at: 0,
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.endsWith("/api/pricing")) {
+          return new Response(
+            JSON.stringify({
+              data: [{ model_name: "gpt-5.6-sol", quota_type: 0, model_ratio: 1, completion_ratio: 2 }],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response("{}", { status: 404 });
+      }),
+    );
+
+    const settings = { openaiApiKey: "sk-sec07-test-key-0123456789abcdef" };
+    const account = await loadAccountUsage(settings, tenant);
+    expect(account.thisKey.status).toBe("ok");
+    if (account.thisKey.status === "ok") {
+      expect("name" in account.thisKey.data).toBe(false);
+      expect(account.thisKey.data.usedUsd).toBeCloseTo(0.5, 6);
+      expect(account.thisKey.data.remainingUsd).toBeCloseTo(1.5, 6);
+    }
+
+    const range = await loadRangeUsage(settings, tenant, "day");
+    expect(range.thisKey.status).toBe("ok");
+    if (range.thisKey.status === "ok") {
+      expect("name" in range.thisKey.data).toBe(false);
+    }
+  });
+
+  it("refreshes pricing catalog on cold cache and coalesces concurrent callers", async () => {
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: unknown) => {
+        if (String(input).endsWith("/api/pricing")) {
+          calls += 1;
+          return new Response(
+            JSON.stringify({
+              data: [{ model_name: "suno_music", quota_type: 1, model_price: 0.08 }],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response("{}", { status: 404 });
+      }),
+    );
+
+    const baseUrl = "https://api.tokotokenai.com/v1";
+    expect(cachedPricingCatalog(baseUrl)).toBeNull();
+
+    const [a, b] = await Promise.all([loadPricingCatalog(baseUrl), loadPricingCatalog(baseUrl)]);
+    expect(calls).toBe(1);
+    expect(a?.models[0]?.modelName).toBe("suno_music");
+    expect(b).toBe(a);
+    expect(cachedPricingCatalog(baseUrl)).toBe(a);
+  });
+});

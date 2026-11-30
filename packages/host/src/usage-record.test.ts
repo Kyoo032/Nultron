@@ -302,10 +302,25 @@ describe("usage recording", () => {
       });
     });
 
-    it("prices media from the list table and says so when there is none", () => {
+    it("prices media from the list table, falls back to gatewayFlatPrice, and says so when there is none", () => {
       expect(priceImageUsage("seedream-4.5", 3)).toEqual({ costUsdMicros: 120_000 });
       expect(priceVideoUsage("veo-3.1-lite", 4, "720p")).toEqual({ costUsdMicros: 200_000 });
-      expect(priceImageUsage("nope", 1)).toEqual({ costUsdMicros: null, unpricedReason: "no_list_price" });
+      expect(priceImageUsage("nope", 1, undefined, null)).toEqual({
+        costUsdMicros: null,
+        unpricedReason: "no_list_price",
+      });
+      // Falls back to gatewayFlatPrice for image models missing from media-pricing.ts.
+      const imgCatalog: PricingCatalog = {
+        models: [
+          { modelName: "custom-gw-image", quotaType: 1, modelRatio: 0, completionRatio: 0, modelPrice: 0.06 },
+          { modelName: "seedream-5.0-pro", quotaType: 1, modelRatio: 0, completionRatio: 0, modelPrice: 0.07 },
+        ],
+        groupRatio: {},
+      };
+      expect(priceImageUsage("custom-gw-image", 2, undefined, imgCatalog)).toEqual({ costUsdMicros: 120_000 });
+      // Prefers live gateway flat price over conservative source: "estimate" fallback, and uses estimate when uncached.
+      expect(priceImageUsage("seedream-5.0-pro", 1, undefined, imgCatalog)).toEqual({ costUsdMicros: 70_000 });
+      expect(priceImageUsage("seedream-5.0-pro", 1, undefined, null)).toEqual({ costUsdMicros: 50_000 });
       // A flat-rate job with no catalog is `catalog_unavailable`, not `no_list_price`: one is
       // fixable by a warm cache, the other is not.
       expect(priceJobUsage("suno-v5", 1, null)).toEqual({

@@ -141,19 +141,31 @@ function dedupeById(models: ChatModel[]): ChatModel[] {
   });
 }
 
-export function mergeChatCatalog(live: Partial<Record<ModelProvider, ChatModel[]>>): ChatModel[] {
+export type MergeChatCatalogOptions = {
+  /**
+   * True when a live probe already ran (for example `cache.detectedDialect` is set).
+   * When any live probe exists, unprobed static provider seed lists (`ANTHROPIC_MODELS`,
+   * `GOOGLE_MODELS`, `VOLCENGINE_MODELS`, etc.) are NOT backfilled, so offered counts match
+   * what the gateway or BYOK providers actually reported.
+   */
+  readonly hasLiveProbe?: boolean;
+};
+
+export function mergeChatCatalog(
+  live: Partial<Record<ModelProvider, ChatModel[]>>,
+  options?: MergeChatCatalogOptions,
+): ChatModel[] {
   const providers: ModelProvider[] = ["openai", "anthropic", "google", "volcengine"];
-  return sortChatModels(
-    dedupeById(
-      providers.flatMap((provider) => {
-        const probed = live[provider];
-        if (probed && probed.length > 0) {
-          return probed;
-        }
-        return CHAT_MODELS.filter((model) => model.provider === provider);
-      }),
-    ),
-  );
+  const hasProbedModels =
+    options?.hasLiveProbe === true ||
+    providers.some((provider) => {
+      const probed = live[provider];
+      return Array.isArray(probed) && probed.length > 0;
+    });
+  if (hasProbedModels) {
+    return sortChatModels(dedupeById(providers.flatMap((provider) => live[provider] ?? [])));
+  }
+  return sortChatModels(dedupeById(CHAT_MODELS));
 }
 
 export function resolveModelProvider(modelId: string, catalog: ChatModel[] = CHAT_MODELS): ModelProvider {

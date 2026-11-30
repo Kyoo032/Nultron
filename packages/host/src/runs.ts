@@ -97,6 +97,7 @@ import { runPolicyFor, withGeneralistWorkers } from "./virtual-agents";
 import { delegationRoster, delegationTargetsLine } from "./team-bots";
 import { WORKER_STREAM_IDLE_MS, withWorkerChannel } from "./workers/worker-channel";
 import { formatPastSessionsHint } from "./session-recall";
+import { admitInternalGenerativeCall } from "./spend-guard";
 import { log } from "./log";
 
 /** The longest reason the closing sentence of an interrupted turn carries: a failure's headline, not a stack. */
@@ -403,6 +404,9 @@ export async function* startModalityRun(options: {
     version,
     bindings: runBindings,
   } = await prepareChatRun(options);
+
+  // SEC-05: enforce generative RPM + daily/monthly spend quota before opening the stream or writing rows.
+  const releaseSpend = admitInternalGenerativeCall(options.tenant, { bucket: "text" });
 
   const queue = new StringQueue();
   let queueClosed = false;
@@ -999,6 +1003,7 @@ export async function* startModalityRun(options: {
       }
       send({ type: "run.completed", runId: runId ?? "unknown" });
     } finally {
+      releaseSpend();
       stall.close();
       if (wallClock) {
         clearTimeout(wallClock);

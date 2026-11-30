@@ -412,6 +412,26 @@ describe("gateway account requests", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("uses resolvedGatewayName on 401/403 instead of a hard-coded gateway brand", async () => {
+    const prev = process.env.AGENTFORGE_GATEWAY_NAME;
+    process.env.AGENTFORGE_GATEWAY_NAME = "Pusat Token";
+    try {
+      await expect(
+        fetchThisKeyUsage({
+          baseURL: GATEWAY_BASE_URL,
+          apiKey: "sk-not-a-real-key",
+          fetch: async () => new Response(JSON.stringify({ message: "denied" }), { status: 403 }),
+        }),
+      ).rejects.toThrow("This key could not read usage. Open the Pusat Token dashboard for billed spend.");
+    } finally {
+      if (prev === undefined) {
+        delete process.env.AGENTFORGE_GATEWAY_NAME;
+      } else {
+        process.env.AGENTFORGE_GATEWAY_NAME = prev;
+      }
+    }
+  });
+
   it("does not put the key in the redirect error", async () => {
     try {
       await fetchThisKeyUsage({

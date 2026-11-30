@@ -91,16 +91,30 @@ export function clearThisKeyCache(): void {
   thisKeyCache = null;
 }
 
+/**
+ * SEC-07: never expose the gateway key's internal label (`thisKey.data.name`) on `/api/v1/settings`
+ * or `/api/v1/usage`. Zero UI consumers read it, and it leaks operator/tenant naming metadata.
+ */
+function stripThisKeyName(state: ThisKeyState): ThisKeyState {
+  if (state.status !== "ok") {
+    return state;
+  }
+  const { name: _dropped, ...safeData } = state.data;
+  return { status: "ok", data: safeData };
+}
+
 async function thisKeyFor(settings: StoredSecrets): Promise<ThisKeyState> {
   const baseURL = gatewayBaseUrlFor(settings);
   const id = thisKeyCacheId(baseURL, settings.openaiApiKey);
   if (thisKeyCache && thisKeyCache.id === id && Date.now() - thisKeyCache.at < THIS_KEY_TTL_MS) {
     return thisKeyCache.state;
   }
-  const state = await loadThisKeyState({
-    baseURL,
-    apiKey: settings.openaiApiKey,
-  });
+  const state = stripThisKeyName(
+    await loadThisKeyState({
+      baseURL,
+      apiKey: settings.openaiApiKey,
+    }),
+  );
   thisKeyCache = { at: Date.now(), id, state };
   return state;
 }
@@ -157,6 +171,13 @@ function serializeByModel(rows: DeskModelSpend[]): DeskModelSpendPayload[] {
 /** A failed pricing fetch is remembered too, so an offline desk pays the timeout once, not per request. */
 const PRICING_FAIL_TTL_MS = 2 * 60 * 1000;
 let pricingFailure: { at: number; baseURL: string; error: unknown } | null = null;
+const pricingInFlight = new Map<string, Promise<PricingCatalog | null>>();
+
+export function clearPricingCache(): void {
+  pricingCache = null;
+  pricingFailure = null;
+  pricingInFlight.clear();
+}
 
 async function pricingFor(baseURL: string | undefined): Promise<PricingCatalog> {
   const key = baseURL?.trim() || "";
@@ -178,8 +199,8 @@ async function pricingFor(baseURL: string | undefined): Promise<PricingCatalog> 
 }
 
 /**
- * Catalog already in memory, or null. Never fetches: the studio model lists call this on a hot path and
- * must not wait on the gateway, so an uncached desk simply shows no gateway-origin price.
+ * Catalog already in memory, or null. Never fetches: synchronous metering paths call this and must
+ * not block on network I/O.
  */
 export function cachedPricingCatalog(baseURL: string | undefined): PricingCatalog | null {
   const key = baseURL?.trim() || "";
@@ -187,6 +208,37 @@ export function cachedPricingCatalog(baseURL: string | undefined): PricingCatalo
     return pricingCache.catalog;
   }
   return null;
+}
+
+/**
+ * PRD-3: return the cached gateway pricing catalog, or perform one coalesced refresh on a cold
+ * cache instead of silently returning `null`. Skips network in stub runtime unless `allowStub` is
+ * set, and fails soft (`null`) if the gateway is unreachable.
+ */
+export async function loadPricingCatalog(
+  baseURL: string | undefined,
+  options?: { readonly allowStub?: boolean },
+): Promise<PricingCatalog | null> {
+  const hit = cachedPricingCatalog(baseURL);
+  if (hit) {
+    return hit;
+  }
+  if (process.env.AGENTFORGE_RUNTIME === "stub" && !options?.allowStub) {
+    return null;
+  }
+  const key = baseURL?.trim() || "";
+  const pending = pricingInFlight.get(key);
+  if (pending) {
+    return pending;
+  }
+  const request = pricingFor(baseURL)
+    .then((catalog) => catalog)
+    .catch(() => null)
+    .finally(() => {
+      pricingInFlight.delete(key);
+    });
+  pricingInFlight.set(key, request);
+  return request;
 }
 
 export async function loadLocalAccountUsage(

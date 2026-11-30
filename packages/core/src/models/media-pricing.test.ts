@@ -19,7 +19,7 @@ describe("media price table", () => {
 
   it("carries a source, an ISO date and a confidence on every entry", () => {
     for (const entry of MEDIA_PRICE_ENTRIES) {
-      expect(entry.price.source).toMatch(/^(https?:\/\/|repo:|thirdparty:)/);
+      expect(entry.price.source).toMatch(/^(https?:\/\/|repo:|thirdparty:|estimate$)/);
       expect(entry.price.checkedAt).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       expect(["high", "medium", "low"]).toContain(entry.price.confidence);
       expect(entry.price.origin).toBe("list");
@@ -113,9 +113,37 @@ describe("findMediaListPrice", () => {
     expect(findMediaListPrice("gemini-3.1-flash-lite-image")?.tiers.default).toBe(0.0336);
   });
 
+  it("provides conservative source: 'estimate' fallbacks for active image families missing vendor rate cards", () => {
+    const cases = [
+      "seedream-5.0-pro",
+      "doubao-seedream-5-0-pro-260628",
+      "flux-2-pro",
+      "flux-schnell",
+      "imagen-4",
+      "imagen-3.0-generate-002",
+      "qwen-image",
+      "qwen-image-edit",
+      "wan2.7-image",
+      "wan2_7-image-pro",
+      "z-image-turbo",
+      "kling_image",
+      "kling_omni_image",
+      "dall-e-3",
+      "dall-e-2",
+      "mj_imagine",
+      "mj_blend",
+    ];
+    for (const id of cases) {
+      const price = findMediaListPrice(id);
+      expect(price, id).not.toBeNull();
+      expect(price?.source, id).toBe("estimate");
+      expect(price?.confidence, id).toBe("low");
+      expect(price?.unit, id).toBe("image");
+      expect(price?.tiers[price.defaultTier], id).toBeGreaterThan(0);
+    }
+  });
+
   it("returns null for ids with no list price on file", () => {
-    expect(findMediaListPrice("seedream-5.0-pro")).toBeNull();
-    expect(findMediaListPrice("mj_imagine")).toBeNull();
     expect(findMediaListPrice("mj_video")).toBeNull();
     expect(findMediaListPrice("")).toBeNull();
     expect(findMediaListPrice("   ")).toBeNull();

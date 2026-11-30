@@ -40,6 +40,7 @@ import {
   withAssignedGatewayEndpoint,
 } from "../gateway-endpoint-scope";
 import { toolMediaModels } from "../selectable-models";
+import { SpendGuardError, admitInternalGenerativeCall, withGenerativeGuardScope } from "../spend-guard";
 import { listMessages } from "../threads";
 import { withToolRun } from "../tool-run-context";
 import { recordChatRunUsage, recordTokenUsage } from "../usage-record";
@@ -199,12 +200,22 @@ export async function askNultron(input: AskInput, options: AskOptions = {}): Pro
       return refused(locale, error instanceof ApiError && error.status === 403 ? "gateway_blocked" : "failed");
     }
 
+    // SEC-05: enforce generative RPM + daily/monthly spend quota on spoken thinker turns too.
+    let releaseSpend: (() => void) | null = null;
+    try {
+      releaseSpend = admitInternalGenerativeCall(tenant, { bucket: "text" });
+    } catch (error) {
+      return refused(locale, error instanceof SpendGuardError ? "busy" : "failed");
+    }
+
     const busyKey = JSON.stringify([tenant.organizationId, threadId]);
     if (inFlight.has(busyKey)) {
+      releaseSpend();
       return refused(locale, "busy");
     }
     const release = admitVoiceSlot(tenant);
     if (!release) {
+      releaseSpend();
       return refused(locale, "busy");
     }
     inFlight.add(busyKey);
@@ -357,46 +368,53 @@ export async function askNultron(input: AskInput, options: AskOptions = {}): Pro
       // reaches it, and a `delegating` phase goes to the relay's caption. Everything else is ignored.
       // Each agent once: a delegation re-sends its phase on every heartbeat, and parallel ones interleave.
       const announced = new Set<string>();
-      await withAssignedGatewayEndpoint(
-        tenant.gatewayEndpoint ?? currentAssignedGatewayEndpoint(),
-        () =>
-          withToolRun({ runId, mode: prepared.agentPolicy ? prepared.agentPolicy.agent.id : "chat" }, () =>
-            withRunContext({ threadId: prepared.thread.id, agentId: prepared.thread.agentId, locale, voice: true }, () =>
-              runOutboundGuarded(outbound, () =>
-                withWorkerChannel(
-                  {
-                    emit: (_toolKey, job) => {
-                    if (job.type === "job.phase" && job.phase === "delegating" && !announced.has(job.label)) {
-                      announced.add(job.label);
-                      input.onProgress?.(job.label, "delegate");
-                    }
-                  },
-                  signal: run.signal,
-                },
+      await withGenerativeGuardScope(tenant, "text", () =>
+        withAssignedGatewayEndpoint(
+          tenant.gatewayEndpoint ?? currentAssignedGatewayEndpoint(),
+          () =>
+            withToolRun({ runId, mode: prepared.agentPolicy ? prepared.agentPolicy.agent.id : "chat" }, () =>
+              withRunContext(
+                { threadId: prepared.thread.id, agentId: prepared.thread.agentId, locale, voice: true },
                 () =>
-                  runtime.execute({
-                    tenant,
-                    runId,
-                    modality: "text",
-                    version: { ...prepared.version, systemPrompt: prepared.version.systemPrompt + voiceNote(locale) },
-                    bindings: voiceBindings(prepared.bindings),
-                    budget: VOICE_BUDGET,
-                    history,
-                    mediaPermission: prepared.mediaPermission,
-                    thinking: prepared.thinkingEnabled,
-                    reasoningEffort: prepared.reasoningEffort,
-                    reasoningEffortExplicit: prepared.reasoningEffortExplicit,
-                    wire: prepared.wire,
-                    locale,
-                    signal: run.signal,
-                    onEvent,
-                  }),
+                  runOutboundGuarded(outbound, () =>
+                    withWorkerChannel(
+                      {
+                        emit: (_toolKey, job) => {
+                          if (job.type === "job.phase" && job.phase === "delegating" && !announced.has(job.label)) {
+                            announced.add(job.label);
+                            input.onProgress?.(job.label, "delegate");
+                          }
+                        },
+                        signal: run.signal,
+                      },
+                      () =>
+                        runtime.execute({
+                          tenant,
+                          runId,
+                          modality: "text",
+                          version: {
+                            ...prepared.version,
+                            systemPrompt: prepared.version.systemPrompt + voiceNote(locale),
+                          },
+                          bindings: voiceBindings(prepared.bindings),
+                          budget: VOICE_BUDGET,
+                          history,
+                          mediaPermission: prepared.mediaPermission,
+                          thinking: prepared.thinkingEnabled,
+                          reasoningEffort: prepared.reasoningEffort,
+                          reasoningEffortExplicit: prepared.reasoningEffortExplicit,
+                          wire: prepared.wire,
+                          locale,
+                          signal: run.signal,
+                          onEvent,
+                        }),
+                    ),
+                  ),
               ),
             ),
-          ),
-          ),
-        // The key pairs with whichever endpoint won: the tenant's own or the request scope's (DFIND-155).
-        tenant.gatewayEndpoint != null ? (tenant.gatewayEndpointKey ?? null) : currentAssignedGatewayKey(),
+          // The key pairs with whichever endpoint won: the tenant's own or the request scope's (DFIND-155).
+          tenant.gatewayEndpoint != null ? (tenant.gatewayEndpointKey ?? null) : currentAssignedGatewayKey(),
+        ),
       );
     })().catch((error: unknown) => {
       state.failed = true;
@@ -444,6 +462,7 @@ export async function askNultron(input: AskInput, options: AskOptions = {}): Pro
         }
       }
       inFlight.delete(busyKey);
+      releaseSpend?.();
       release();
     }
   } catch (error) {
