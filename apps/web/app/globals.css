@@ -2272,6 +2272,14 @@ aside nav > p {
   }
 }
 
+.signin-backdrop {
+  background-color: var(--surface);
+  background-image:
+    radial-gradient(55% 38% at 92% -4%, color-mix(in srgb, var(--nultron-cyan) 12%, transparent), transparent 72%),
+    radial-gradient(60% 30% at 8% 104%, color-mix(in srgb, var(--nultron-blue) 8%, transparent), transparent 70%),
+    linear-gradient(180deg, color-mix(in srgb, var(--nultron-blue) 10%, var(--surface)) 0, color-mix(in srgb, var(--nultron-cyan) 5%, var(--surface)) 46%, var(--surface) 80%);
+}
+
 /* A hero panel: a flat tint in the mode's colour with a thick edge. No moving glow. */
 .hero-aurora {
   position: relative;

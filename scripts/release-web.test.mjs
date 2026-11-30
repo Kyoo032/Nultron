@@ -599,6 +599,39 @@ test(".env.example and portal.env.example name every required variable, empty un
   );
 });
 
+const PORTAL_OIDC_ENV = [
+  "PORTAL_OIDC_GOOGLE_CLIENT_ID",
+  "PORTAL_OIDC_GOOGLE_CLIENT_SECRET",
+  "PORTAL_OIDC_MICROSOFT_CLIENT_ID",
+  "PORTAL_OIDC_MICROSOFT_CLIENT_SECRET",
+  "PORTAL_OIDC_MICROSOFT_TENANT",
+];
+
+test("portal-db strips the OIDC client config in the source and released compose files (SR-249)", () => {
+  const bundle = renderBundle(TAG, CADDY_SOURCE);
+  for (const compose of [bundle["compose.yml"], SOURCE_COMPOSE]) {
+    const portalDb = serviceBlock(compose, "portal-db");
+    for (const name of PORTAL_OIDC_ENV) {
+      assert.match(portalDb, new RegExp(`-u ${name}\\b`), `portal-db must strip ${name}`);
+    }
+    assert.match(portalDb, /POSTGRES_PASSWORD="\$\$PORTAL_POSTGRES_PASSWORD"/);
+  }
+});
+
+test("portal.env.example documents OIDC SSO only as commented empty values, in source and bundle", () => {
+  const bundle = renderBundle(TAG, CADDY_SOURCE);
+  const source = readFileSync(join(REPO_ROOT, "webapp-deploy", "portal.env.example"), "utf8");
+  for (const example of [source, bundle["portal.env.example"]]) {
+    const lines = example.replace(/\r\n/g, "\n").split("\n");
+    for (const name of PORTAL_OIDC_ENV) {
+      assert.ok(lines.includes(`# ${name}=`), `${name} is documented, commented and empty`);
+      assert.ok(!lines.some((line) => line.startsWith(`${name}=`)), `${name} is never uncommented by default`);
+    }
+    assert.match(example, /https:\/\/<PORTAL_DOMAIN>\/auth\/oidc\/google\/callback/);
+    assert.match(example, /https:\/\/<PORTAL_DOMAIN>\/auth\/oidc\/microsoft\/callback/);
+  }
+});
+
 test("portal.env.example sets the sign-in mode to password, says code is still selectable, and the compose files leave it to portal.env", () => {
   const bundle = renderBundle(TAG, CADDY_SOURCE);
   const example = bundle["portal.env.example"];

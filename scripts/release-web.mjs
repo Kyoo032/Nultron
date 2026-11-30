@@ -295,8 +295,23 @@ export function envExample() {
   )}${optionalEnvBlock()}`;
 }
 
+/** The optional OIDC providers as comments only. Empty and commented means SSO is off by default. */
+function portalOidcEnvBlock() {
+  return `
+# ---- Optional: Google / Microsoft Entra ID OIDC SSO ----
+# An operator still provisions each seat; there is no self-signup. Callback URLs:
+# https://<PORTAL_DOMAIN>/auth/oidc/google/callback
+# https://<PORTAL_DOMAIN>/auth/oidc/microsoft/callback
+# PORTAL_OIDC_GOOGLE_CLIENT_ID=
+# PORTAL_OIDC_GOOGLE_CLIENT_SECRET=
+# PORTAL_OIDC_MICROSOFT_CLIENT_ID=
+# PORTAL_OIDC_MICROSOFT_CLIENT_SECRET=
+# PORTAL_OIDC_MICROSOFT_TENANT=
+`;
+}
+
 export function portalEnvExample() {
-  return envTemplate(
+  return `${envTemplate(
     `# Nultron Enterprise: the PORTAL side's environment. Loaded only by the portal, its prepare step and its
 # database, never by the app or the proxy. Copy to portal.env next to compose.yml and fill each one in.
 # Never commit portal.env. Passwords must be URL-safe (openssl rand -hex 24).`,
@@ -330,7 +345,7 @@ export function portalEnvExample() {
         "The From header: the display name Nultron and the verified sender address. Change it here to change the sender.",
       ],
     ],
-  );
+  )}${portalOidcEnvBlock()}`;
 }
 
 /** DEPLOY.md for one release; the text is in release-web-docs.mjs. */

@@ -2,6 +2,8 @@
 
 Product: both · Instance: hosted (review :3443 for live proof; no :3000 drive)
 
+Re-checked 2026-11-30 on `feat/native-login-and-env-hardening`, for the renderer handoff only: `/sign-in` is the Nultron-branded elevated card, a fresh arrival with no `?reason=` starts the portal handoff once on mount, a reasoned return never auto-fires, and a failed start leaves the reason banner with a retry (`apps/web/components/sign-in-screen.tsx`, `apps/web/lib/sign-in-screen.test.tsx`). The next paragraph is as verified below.
+
 Re-checked 2026-11-26 on `devin/1795694018-audit-log` (F2, branch head `5fd2adfe`): sign-in and sign-out emit `auth.sign_in` / `auth.sign_out` audit events (`auth/routes.ts`; failures and seat-cap denials ride the row's `outcome`, no separate event name), `applyRole` emits `role.change`, and `provision` (`auth/index.ts`) compares the membership's stored role to the portal's before/after `ensurePortalOwner` so a role change applied silently at sign-in lands the same `role.change` event. The next paragraph is as verified below.
 
 Re-checked 2026-11-26 on `devin/1795686920-opc-auditor-allowlist` (F8a + F8d): `POST /auth/token` also carries `model_allowlist` (`string[] | null`, from `tenant_config.model_allowlist`, parsed by `PortalTokens`/`portal-client.ts` only when the field is an array — a `null` never clears the list the host recorded at sign-in or refresh in `model-allowance.ts`); `PORTAL_ROLES` gains `auditor`, accepted by the `invite` and `account` operator CLIs and migration `0015_auditor_role.sql` widening `users_role_chk`/`invites_role_chk`. The next paragraph is as verified below.
@@ -690,13 +692,18 @@ everywhere, because it imports its catalog ([`tenant-entitlement.md`](tenant-ent
 
 **A signed-out hosted visitor sees the sign-in screen in place**, wherever they aimed, rather than
 being redirected to `/sign-in` — so a session that ends mid-use does not rewrite the address bar
-under the person.
+under the person. On a fresh arrival that screen is only the handoff beat: it starts the portal
+transfer itself once mounted.
 
-**`/sign-in`** (`apps/web/components/sign-in-screen.tsx`) is one button, `auth-signin-start`. Two of
-its rules are controls rather than polish. `?reason=` selects a key from a fixed list
-(`apps/web/lib/auth-reason.ts`) or the generic one, so a visitor's own string is never rendered. And
-`safeAuthorizeUrl` refuses anything that is not an absolute `http(s)` URL before `location.assign`
-sees it — a 200 from our own host is not permission to navigate wherever its body points.
+**`/sign-in`** (`apps/web/components/sign-in-screen.tsx`) is the Nultron-branded card with one
+button, `auth-signin-start`. Four of its rules are controls rather than polish. `?reason=` selects a
+key from a fixed list (`apps/web/lib/auth-reason.ts`) or the generic one, so a visitor's own string
+is never rendered. A fresh arrival with no reason calls the start route once on mount, guarded by a
+ref against StrictMode (`shouldAutoStartSignIn`, `:34-36`; the effect at `:123-129`), while any
+reasoned return does not auto-fire, so the portal can never be round-tripped in a redirect loop. A
+failed start puts its reason in the banner and re-enables the button. And `safeAuthorizeUrl` refuses
+anything that is not an absolute `http(s)` URL before `location.assign` sees it — a 200 from our own
+host is not permission to navigate wherever its body points.
 
 **`/auth/callback`** (`apps/web/src/pages/auth-callback-page.tsx`) holds four rules. The code leaves
 the address bar with `history.replaceState` **before** the exchange, not after. The exchange runs
@@ -896,7 +903,7 @@ old key as `--from` refused with exit 1.
 The renderer's half is proved by `apps/web/lib/auth-boot.test.tsx` (17 — the boot order, the public
 route set, and that a signed-out hosted visitor never reaches `/api/v1/settings`),
 `session.test.tsx` (22), `auth-callback.test.tsx` (15 — the strip-before-exchange order, the
-once-per-load guard, the full reload), `sign-in-screen.test.tsx` (15 — including that
+once-per-load guard, the full reload), `sign-in-screen.test.tsx` (22 — including the auto-start decision and that
 `safeAuthorizeUrl` refuses `javascript:`), `auth-reason.test.ts` (10),
 `account-session-row.test.tsx` (9), `session-signal.test.ts` (7) and `auth-locales.test.ts` (5). All
 green in this worktree on 2026-09-21: 238 tests across the round's 18 web suites.

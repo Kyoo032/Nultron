@@ -483,6 +483,7 @@ describe("response headers", () => {
     expect(headers?.["content-security-policy"]).toContain("script-src 'none'");
     expect(headers?.["content-security-policy"]).toContain("frame-ancestors 'none'");
     expect(headers?.["content-security-policy"]).toContain("form-action 'self'");
+    expect(headers?.["content-security-policy"]).toContain("font-src 'self'");
     expect(headers?.["x-frame-options"]).toBe("DENY");
     expect(headers?.["referrer-policy"]).toBe("no-referrer");
     expect(headers?.["cache-control"]).toContain("no-store");

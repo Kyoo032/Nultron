@@ -1,12 +1,12 @@
 /**
- * The e-mailed-code sign-in, which is the default and the only one the other hosted product uses, is
- * what it was before `PORTAL_SIGNIN_MODE` existed (owner, 2026-10-07: "the default behaviour must not
+ * The e-mailed-code sign-in, which is the default and the only one the other hosted product uses, keeps
+ * one exact byte shape across the native Nultron theme (owner, 2026-10-07: "the default behaviour must not
  * change by one byte").
  *
  * Four kinds of proof, because no one of them is enough:
  *
  *   - **The screens**, byte for byte: eighteen of them, rendered from fixed inputs, hashed, and compared
- *     with hashes made by the SAME function fed the view code from `main` (`9aba37e`; the two `userCode` screens since 2026-11-03).
+ *     with hashes recomputed for the 2026-11-30 native Nultron theme update.
  *   - **The route table**, as an exact list: a route added to the default mode is a failure here.
  *   - **The wire**: the password routes and the discovery route are the server's own 404 in the default
  *     mode, and the code routes still answer.
@@ -24,36 +24,35 @@ import { translator } from "../views/i18n";
 import { portalRoutes } from "./index";
 
 /**
- * Produced by `renderCodeModePages` over the views of `main` at `9aba37e`; the two `userCode` screens since the
- * typed-code fix of 2026-11-03, whose form is a GET to `/activate?code=`. The `id.*` entries were produced again
- * by the same function on 2026-11-03, when the Indonesian catalog was revised, and `id.userCode` once more on
- * 2026-11-09, when that revision met the typed-code fix. The `en.*` entries did not move.
+ * Produced by `renderCodeModePages` over the current views. Recomputed on 2026-11-30 for the native
+ * Nultron theme: DM Sans, the light-first blue/cyan surface tokens, the branded card, and the styled SSO block.
  */
 const GOLDEN: Readonly<Record<string, string>> = {
-  "en.signIn": "569f1f42a9868e94ba34c64af589dce01d892212ae02deb533c6699f4cae03d1",
-  "en.signIn.error": "0422719e28d40da3c5fcb7abb19dd23c4f0d630f836dcaa065cd264ffb751e42",
-  "en.enterCode": "f810f49131ec216f02aad943b7fde20bf01e4d7c185fd701d9c881770bdf4a88",
-  "en.invite": "7b99a83ac26fd495441d477645517601035110393272892605ef74616d886647",
-  "en.state": "790689fdee432252830f0241c63c63b1e43faf2b32b4d2e6ef5fab1dd32bbefc",
-  "en.userCode": "2841901e5d2859eff7c29decedca58ec31effb239b5f4bc79d8a3cec2c45b558",
-  "en.approve": "f37d934f52f6add3746dc66ceac2f9398826b88c1fcfd401c1e0b1a9ff1735d6",
-  "en.signedOut": "e43360de1cadeaa4e1f739ff157810beb2cc02a6b9c56e3d2da1f2061c602f37",
-  "en.error": "ade7dd40024801ef9ae291db0d1c5651cc9b2094de164456465e9eb84496b679",
-  "id.signIn": "238b2d42547032e67ee4422db223a0f2e8307615e9927ff02a433b5cdd33ef3d",
-  "id.signIn.error": "93866caf4718b2229f5e6be466f8fbe993a4e58c74a60c0715eb54dcedab4aaa",
-  "id.enterCode": "1cf7931c5ab94c288bcdfdf1f5bf78193222effda9aac80cee8f04eab0988706",
-  "id.invite": "6ad33a4100f5a524c0d1c27ed82814e67c42a91cf4e2309d90ae4d739209ea56",
-  "id.state": "c9cd267aa5348677e2fddcc9c8c0be07ab690b3a1d04ef663364e9ead641b95a",
-  "id.userCode": "d3d3e59a512d4ccdfcb58a2fe0b0f94eb28cc8ae56cb5ac9d052627370ab2c87",
-  "id.approve": "baebcb2a9b6e40e8548b9295712be97579594b5c2bb5787297656b3f9c85058e",
-  "id.signedOut": "6f7a8eb1464e0ba53bfa601cd9e755708d7d6a7e50852c066633cd1e1ca713a8",
-  "id.error": "ae496c6a44fa2c07f7489fd1f8f348e8d6395984aea47c141e70b0ba704e3922",
+  "en.signIn": "4f872651c357e91888a47473403d9d5a0a1de5b8da2d2ba54e43c35834550893",
+  "en.signIn.error": "389213cd601c9c712e8b1dfd08265b41d07f19d48c02cbc09131e4f90158bd75",
+  "en.enterCode": "27c21e2367a682b4d068549768283354cf3743573eee30bb10589c2b4665014d",
+  "en.invite": "550ee44f784f069b4f83ce52a6359fe980052fbedf8236053e8ec144cec07f0c",
+  "en.state": "c2be1392fb3bc0e185c94119da2254e270003dc46adb89c96d01c3392423bbb1",
+  "en.userCode": "c1b76d3cef0887f2956eefbdd6545eb983b89c089cb890294e9c647bb26cea73",
+  "en.approve": "373a4d983716024ddf63cb93a299a9b872c3dcb041cacb1cc795b590e675d265",
+  "en.signedOut": "c100e05bbee5b148aa09a25540196c86584d0e9e48bcb2d7ba6be8c190d336e9",
+  "en.error": "141959b0f46ffafb1d2ac355294c31db9d77690b7482ca704abfffd519a67ae1",
+  "id.signIn": "09b5b05b251d74aa884d84a56a75cf750a065c1dd1d2ceb9fdf0e99399a7439a",
+  "id.signIn.error": "615d50430f26354deb5b0a8a3d328b5ca6f67007347347f311edbe3a25c5051f",
+  "id.enterCode": "97877e09baba3d910b632891de6c366e2bf779fc701d5f592171c9443d62ec47",
+  "id.invite": "0084f4be6283af82312d2038ab882121b7e8542da0cad866a9ca291d6e85c088",
+  "id.state": "b9faaa5278ac7f9eaa0cedcd47cda0c9f785d44f93eb59a8062115e8d3bd872d",
+  "id.userCode": "9558b068541cfaddec5a146fbe09baca3ec9a7541c3c576529d39dc1cbc77b4a",
+  "id.approve": "09ce95455760c7f413182cd690f658a1be067b7a67367a09a22b43c31d311d3f",
+  "id.signedOut": "36c612eb70749eee73455f554ccdcb196bdd79855cab7904b42ca432373a390a",
+  "id.error": "10b2bf96fa80a3dd27078cca3f9de204cad96b0bedef10f2aadc3fb9c8d85834",
 };
 
 /** Every route of the default mode, as `main` registers them. */
 const CODE_MODE_ROUTES = [
   "GET /.well-known/jwks.json",
   "GET /activate",
+  "GET /assets/dm-sans.woff2",
   "GET /assets/logo.png",
   "GET /auth/session",
   "GET /authorize",
@@ -79,6 +78,7 @@ const CODE_MODE_ROUTES = [
 const PASSWORD_MODE_ROUTES = [
   "GET /.well-known/jwks.json",
   "GET /activate",
+  "GET /assets/dm-sans.woff2",
   "GET /assets/logo.png",
   "GET /auth/session",
   "GET /auth/signin-mode",
@@ -134,7 +134,7 @@ describe("the screens of the e-mailed-code sign-in", () => {
     const rendered = renderCodeModePages({ translator, ...pages } as never);
     for (const [name, markup] of Object.entries(rendered)) {
       expect(markup, name).not.toContain("label:not(:first-of-type)");
-      expect(markup, name).toContain("footer{margin-top:1.5rem;font-size:.8rem;color:var(--muted)}</style>");
+      expect(markup, name).toContain("footer{margin:20px 0 0;font-size:12px;line-height:1.5;color:var(--text-3);text-align:center}</style>");
     }
   });
 

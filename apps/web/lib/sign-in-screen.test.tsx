@@ -14,7 +14,7 @@ import { DEFAULT_PRODUCT_NAME } from "@agentforge/core/gateway";
 import { applyLocale, resetLocaleForTests } from "./i18n";
 import { ProductBrandProvider } from "./product-brand";
 import { SessionFixture } from "./session";
-import { safeAuthorizeUrl, SignInScreen, START_PATH, startSignIn } from "@/components/sign-in-screen";
+import { safeAuthorizeUrl, shouldAutoStartSignIn, SignInScreen, START_PATH, startSignIn } from "@/components/sign-in-screen";
 
 vi.mock("@/lib/api-client", () => ({
   isElectron: () => false,
@@ -84,6 +84,17 @@ describe("SignInScreen", () => {
     expect(markup).not.toContain("{productName}");
     expect(markup).toContain(`Sign in to ${DEFAULT_PRODUCT_NAME}`);
     expect(markup).toContain("Sign in to Nultron");
+  });
+
+  it("opens with the Nultron brand header inside the elevated sign-in card", () => {
+    const markup = render();
+    expect(markup).toContain("wordmark-nultron");
+    expect(markup).toContain('width="32" height="32"');
+    expect(markup).toContain("h-9 w-9");
+    expect(markup).toContain("shadow-float");
+    expect(markup).toContain("max-w-[420px]");
+    expect(markup).toContain("signin-backdrop");
+    expect(markup).not.toContain("style=");
   });
 
   it("shows no banner when the visitor arrived with nothing to explain", () => {
@@ -173,6 +184,15 @@ describe("SignInScreen when the portal signs people in with a password", () => {
     expect(markup).toContain("we email you a sign-in code each time");
     expect(markup).not.toContain("Continue to sign in");
     expect(markup).not.toContain("username and password");
+  });
+});
+
+describe("shouldAutoStartSignIn", () => {
+  it("hands a fresh arrival straight to the portal, but never a reasoned return", () => {
+    expect(shouldAutoStartSignIn(null)).toBe(true);
+    for (const reason of ["session_revoked", "refresh_expired", "seat_cap_reached", "login_not_configured", ""]) {
+      expect(shouldAutoStartSignIn(reason), reason).toBe(false);
+    }
   });
 });
 

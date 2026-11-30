@@ -20,7 +20,7 @@
  *     not an absolute `http(s)` URL, which is what keeps a `javascript:` value out of
  *     `location.assign`.
  */
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { apiFetch } from "@/lib/api-client";
 import { authReasonMessage, errorCodeFrom } from "@/lib/auth-reason";
@@ -30,6 +30,11 @@ import { useProductBrand, usesBundledMark } from "@/lib/product-brand";
 import { useSession } from "@/lib/session";
 
 export const START_PATH = "/api/v1/auth/start";
+
+/** Fresh arrivals go straight to the portal; a reason means the portal already sent the person back. */
+export function shouldAutoStartSignIn(arrivedWith: string | null): boolean {
+  return arrivedWith === null;
+}
 
 export type StartResult = { readonly ok: true; readonly url: string } | { readonly ok: false; readonly reason: string };
 
@@ -89,12 +94,13 @@ export function SignInScreen() {
   const usesPassword = useSession().signInMode === "password";
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const autoStarted = useRef(false);
 
   // What the portal sent us back with, until the button produces something newer to say.
   const arrivedWith = new URLSearchParams(location.search).get("reason");
   const reason = failure ?? arrivedWith;
 
-  async function onStart(): Promise<void> {
+  const onStart = useCallback(async (): Promise<void> => {
     setBusy(true);
     setFailure(null);
     const result = await startSignIn();
@@ -106,40 +112,55 @@ export function SignInScreen() {
     }
     setFailure(result.reason);
     setBusy(false);
-  }
+  }, []);
+
+  useEffect(() => {
+    if (!shouldAutoStartSignIn(arrivedWith) || autoStarted.current) {
+      return;
+    }
+    autoStarted.current = true;
+    void onStart();
+  }, [arrivedWith, onStart]);
 
   return (
-    <main className="h-full overflow-y-auto text-[var(--text)]" data-testid="auth-signin">
-      <div className="mx-auto flex min-h-full max-w-sm flex-col justify-center px-6 py-8">
-        {usesBundledMark(brand) ? (
-          <BrandMark size={32} alt={productName} className="mb-6" />
-        ) : logoSrc ? (
-          <img src={logoSrc} alt={productName} className="mb-6 h-8 w-8" />
-        ) : null}
-        <h1 className="text-2xl font-medium tracking-[var(--track)]">{t("auth.signIn.title", { productName })}</h1>
-        <p className="mt-2 text-[var(--text-2)]">
-          {usesPassword ? t("auth.signIn.introPassword") : t("auth.signIn.intro")}
-        </p>
-        {reason ? (
-          <p
-            className="mt-6 rounded-lg border border-[var(--line)] px-3 py-2 text-sm text-[var(--danger)]"
-            data-testid="auth-reason"
-          >
-            {authReasonMessage(reason)}
+    <main className="signin-backdrop h-full overflow-y-auto text-[var(--text)]" data-testid="auth-signin">
+      <div className="mx-auto flex min-h-full w-full max-w-[420px] flex-col justify-center px-6 py-8">
+        <section className="rounded-[18px] border border-[var(--line)] bg-[var(--surface)] px-6 pb-6 pt-7 shadow-float">
+          <div className="mb-6 flex items-center gap-2.5">
+            {usesBundledMark(brand) ? (
+              <BrandMark size={32} alt="" className="h-9 w-9 rounded-[10px]" />
+            ) : logoSrc ? (
+              <img src={logoSrc} alt="" className="h-9 w-9 rounded-[10px] object-contain" />
+            ) : null}
+            <p className={`text-[22px] font-bold leading-none tracking-[-0.035em] ${usesBundledMark(brand) ? "wordmark-nultron" : "text-[var(--text)]"}`}>
+              {productName}
+            </p>
+          </div>
+          <h1 className="text-2xl font-medium tracking-[var(--track)]">{t("auth.signIn.title", { productName })}</h1>
+          <p className="mt-2 text-[var(--text-2)]">
+            {usesPassword ? t("auth.signIn.introPassword") : t("auth.signIn.intro")}
           </p>
-        ) : null}
-        <button
-          type="button"
-          className="btn btn-primary mt-6 disabled:opacity-50"
-          onClick={() => void onStart()}
-          disabled={busy}
-          data-testid="auth-signin-start"
-        >
-          {busy ? t("auth.signIn.working") : usesPassword ? t("auth.signIn.actionPassword") : t("auth.signIn.action")}
-        </button>
-        <p className="mt-4 text-xs text-[var(--text-3)]">
-          {usesPassword ? t("auth.signIn.notePassword") : t("auth.signIn.noPassword")}
-        </p>
+          {reason ? (
+            <p
+              className="mt-5 rounded-md border border-[color-mix(in_srgb,var(--danger)_45%,var(--line))] bg-[color-mix(in_srgb,var(--danger)_12%,var(--surface))] px-3 py-2.5 text-sm text-[var(--danger)]"
+              data-testid="auth-reason"
+            >
+              {authReasonMessage(reason)}
+            </p>
+          ) : null}
+          <button
+            type="button"
+            className="btn btn-primary mt-6 w-full disabled:opacity-50"
+            onClick={() => void onStart()}
+            disabled={busy}
+            data-testid="auth-signin-start"
+          >
+            {busy ? t("auth.signIn.working") : usesPassword ? t("auth.signIn.actionPassword") : t("auth.signIn.action")}
+          </button>
+          <p className="mt-4 text-xs text-[var(--text-3)]">
+            {usesPassword ? t("auth.signIn.notePassword") : t("auth.signIn.noPassword")}
+          </p>
+        </section>
       </div>
     </main>
   );

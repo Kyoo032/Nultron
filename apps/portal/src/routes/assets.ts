@@ -26,9 +26,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PORTAL_ROOT } from "../paths";
 import type { PortalRoute } from "../server";
-import { LOGO_PATH } from "../views/layout";
+import { FONT_PATH, LOGO_PATH } from "../views/layout";
 
-export { LOGO_PATH };
+export { FONT_PATH, LOGO_PATH };
 
 const ASSETS_DIR = join(PORTAL_ROOT, "assets");
 
@@ -38,11 +38,16 @@ const ASSETS_DIR = join(PORTAL_ROOT, "assets");
  * build and throws here, at boot, rather than 500ing the first sign-in page somebody opens.
  */
 const LOGO_BYTES: Buffer = readFileSync(join(ASSETS_DIR, "logo.png"));
+const FONT_BYTES: Buffer = readFileSync(join(ASSETS_DIR, "dm-sans-400-latin.woff2"));
 
 const ONE_YEAR_SECONDS = 31_536_000;
 
 export function logoBytes(): Buffer {
   return LOGO_BYTES;
+}
+
+export function fontBytes(): Buffer {
+  return FONT_BYTES;
 }
 
 export function assetRoutes(): readonly PortalRoute[] {
@@ -60,6 +65,21 @@ export function assetRoutes(): readonly PortalRoute[] {
             "x-content-type-options": "nosniff",
           },
           bytes: LOGO_BYTES,
+        };
+      },
+    },
+    {
+      method: "GET" as const,
+      path: FONT_PATH,
+      handle() {
+        return {
+          status: 200,
+          headers: {
+            "content-type": "font/woff2",
+            "cache-control": `public, max-age=${ONE_YEAR_SECONDS}, immutable`,
+            "x-content-type-options": "nosniff",
+          },
+          bytes: FONT_BYTES,
         };
       },
     },

@@ -33,6 +33,7 @@ const BEFORE_FORM_ACTION = [
   // point somewhere else. Scripts stay at 'none'.
   "style-src 'unsafe-inline'",
   "img-src 'self' data:",
+  "font-src 'self'",
 ];
 const AFTER_FORM_ACTION = ["frame-ancestors 'none'", "base-uri 'none'"];
 
