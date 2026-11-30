@@ -447,6 +447,9 @@ export async function writeHostResult(
   streamOptions?.abortSignal?.addEventListener("abort", onStop, { once: true });
   try {
     for await (const chunk of result.events) {
+      if (res.writableEnded || res.destroyed) {
+        break;
+      }
       res.write(chunk);
     }
   } finally {
@@ -455,7 +458,9 @@ export async function writeHostResult(
     res.off?.("error", onStop);
     streamOptions?.abortSignal?.removeEventListener("abort", onStop);
   }
-  res.end();
+  if (!res.writableEnded && !res.destroyed) {
+    res.end();
+  }
 }
 
 /** A refusal that never reaches a handler: status, reason code and fixed text, plus Retry-After. */
@@ -780,7 +785,12 @@ export async function handleNodeRequest(
   }
   // Single-use action nonce minting endpoint (SEC-04/SEC-11). Handled here after Origin + session
   // CSRF checks so callers obtain a 2-minute nonce bound to `bindingSessionId` without touching router.
+  // In serverMode, every nonce-guarded route requires an authenticated session, so unauthenticated
+  // callers (no Portal session cookie) are rejected with 401 before touching the nonce store.
   if (method === "POST" && path === CSRF_NONCE_PATH) {
+    if (serverMode && !presentedSessionId) {
+      return respondRejection(res, { status: 401, code: "auth_required", message: "Sign in required" }, context);
+    }
     const { nonce, expiresAt } = mintActionNonce(bindingSessionId);
     await writeHostResult(res, { type: "json", status: 200, body: { nonce, expiresAt } });
     return true;
@@ -864,6 +874,18 @@ export async function handleNodeRequest(
     );
     if (issued) {
       res.setHeader(CSRF_RESPONSE_HEADER, mintCsrfTokenFor(issued.value));
+    } else {
+      const cleared = result.cookies.find(
+        (cookie) => cookie.name === sessionKey && (cookie.maxAge === 0 || cookie.value.length === 0),
+      );
+      if (cleared) {
+        let nextSid = previewSession?.id ?? existingCsrfSid;
+        if (!nextSid) {
+          nextSid = mintCsrfSessionId();
+          mintedCookies.push(csrfSidSetCookie(nextSid, csrfMode));
+        }
+        res.setHeader(CSRF_RESPONSE_HEADER, mintCsrfTokenFor(nextSid));
+      }
     }
   }
   await writeHostResult(res, result, mintedCookies, { req, abortSignal: abort.signal });
@@ -938,6 +960,9 @@ const CSRF_EXEMPT_PATHS: ReadonlySet<string> = new Set([
   EMAIL_WEBHOOK_PATH,
 ]);
 
+/** Provider credential fields accepted by `POST /api/v1/settings` (kept in sync with `handlers/settings.ts`). */
+const PROVIDER_KEY_FIELDS = ["openaiApiKey", "googleApiKey", "anthropicApiKey", "volcengineApiKey"] as const;
+
 /**
  * True when a mutation modifies high-impact credentials, policy, or destructive desk state and
  * therefore requires a single-use `x-agentforge-action-nonce` in addition to session CSRF.
@@ -952,16 +977,19 @@ export function requiresActionNonce(method: string, path: string, body: unknown)
   if (method === "PUT" && path === "/api/v1/settings/policy") {
     return true;
   }
-  if (method === "POST" && path === "/api/v1/api-keys") {
-    return true;
-  }
-  if (method === "DELETE" && path.startsWith("/api/v1/api-keys/")) {
+  if (
+    (method === "POST" || method === "DELETE") &&
+    (path === "/api/v1/api-keys" || path.startsWith("/api/v1/api-keys/"))
+  ) {
     return true;
   }
   if (method === "POST" && path === "/api/v1/settings") {
     if (body && typeof body === "object" && !Array.isArray(body)) {
-      const key = (body as { openaiApiKey?: unknown }).openaiApiKey;
-      return typeof key === "string" && key.trim().length > 0;
+      const record = body as Record<string, unknown>;
+      return PROVIDER_KEY_FIELDS.some((field) => {
+        const value = record[field];
+        return typeof value === "string" && value.trim().length > 0;
+      });
     }
   }
   return false;

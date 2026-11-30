@@ -27,6 +27,10 @@ const CSRF_HEADER = "x-agentforge-csrf";
 const CSRF_RESPONSE_HEADER = "X-CSRF-Token";
 const CSRF_ACTION_NONCE_HEADER = "x-agentforge-action-nonce";
 const CSRF_NONCE_PATH = "/api/v1/csrf/nonce";
+const AUTH_LOGOUT_PATH = "/api/v1/auth/logout";
+
+/** Provider credential fields accepted by `POST /api/v1/settings`. */
+const PROVIDER_KEY_FIELDS = ["openaiApiKey", "googleApiKey", "anthropicApiKey", "volcengineApiKey"] as const;
 
 /** The cheapest GET on the API. The host delivers a fresh `X-CSRF-Token` header on `/api` GETs. */
 const CSRF_PRIME_PATH = "/api/v1/ping";
@@ -44,12 +48,31 @@ export function resetCsrfTokenForTests(): void {
   cachedCsrfToken = null;
 }
 
-function captureCsrfToken(response: Response): void {
+async function captureCsrfToken(response: Response, input?: string, method?: string): Promise<void> {
   const token = response.headers.get(CSRF_RESPONSE_HEADER)?.trim();
   if (token) {
     cachedCsrfToken = token;
-  } else if (response.status === 401) {
+    return;
+  }
+  if (response.status === 401) {
     cachedCsrfToken = null;
+    return;
+  }
+  if (method === "POST" && input !== undefined && normaliseClientPath(input) === AUTH_LOGOUT_PATH) {
+    cachedCsrfToken = null;
+    return;
+  }
+  if (response.status !== 403 || isEventStream(response)) {
+    return;
+  }
+  try {
+    const payload = (await response.clone().json()) as { error?: { code?: unknown } } | null;
+    const code = payload?.error?.code;
+    if (code === "csrf_invalid" || code === "csrf_missing") {
+      cachedCsrfToken = null;
+    }
+  } catch {
+    // Ignore non-JSON 403 responses.
   }
 }
 
@@ -58,19 +81,19 @@ function normaliseClientPath(input: string): string {
   return withoutQuery.replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/";
 }
 
-function bodyHasOpenaiApiKey(body: RequestInit["body"]): boolean {
+function bodyHasProviderApiKey(body: RequestInit["body"]): boolean {
   if (typeof body !== "string" || body.trim().length === 0) {
     return false;
   }
   try {
-    const parsed = JSON.parse(body) as { openaiApiKey?: unknown } | null;
-    return Boolean(
-      parsed &&
-        typeof parsed === "object" &&
-        !Array.isArray(parsed) &&
-        typeof parsed.openaiApiKey === "string" &&
-        parsed.openaiApiKey.trim().length > 0,
-    );
+    const parsed = JSON.parse(body) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return false;
+    }
+    return PROVIDER_KEY_FIELDS.some((field) => {
+      const value = parsed[field];
+      return typeof value === "string" && value.trim().length > 0;
+    });
   } catch {
     return false;
   }
@@ -88,14 +111,14 @@ export function isSensitiveActionRequest(input: string, method: string, body?: R
   if (method === "PUT" && path === "/api/v1/settings/policy") {
     return true;
   }
-  if (method === "POST" && path === "/api/v1/api-keys") {
-    return true;
-  }
-  if (method === "DELETE" && path.startsWith("/api/v1/api-keys/")) {
+  if (
+    (method === "POST" || method === "DELETE") &&
+    (path === "/api/v1/api-keys" || path.startsWith("/api/v1/api-keys/"))
+  ) {
     return true;
   }
   if (method === "POST" && path === "/api/v1/settings") {
-    return bodyHasOpenaiApiKey(body);
+    return bodyHasProviderApiKey(body);
   }
   return false;
 }
@@ -118,7 +141,7 @@ async function csrfTokenForMutation(init: Pick<RequestInit, "credentials" | "sig
       credentials: init.credentials,
       signal: init.signal,
     });
-    captureCsrfToken(response);
+    await captureCsrfToken(response, CSRF_PRIME_PATH, "GET");
   } catch {
     return null;
   }
@@ -127,7 +150,7 @@ async function csrfTokenForMutation(init: Pick<RequestInit, "credentials" | "sig
 
 /**
  * Requests a single-use 2-minute action nonce from `POST /api/v1/csrf/nonce` for sensitive
- * mutations (key writes/resets/rollbacks, policy updates, API key creation/deletion).
+ * mutations (key writes/resets/rollbacks, policy updates, API key creation/revocation/rotation).
  */
 export async function fetchActionNonce(
   init: Pick<RequestInit, "credentials" | "signal"> = {},
@@ -145,7 +168,7 @@ export async function fetchActionNonce(
       credentials: init.credentials,
       signal: init.signal,
     });
-    captureCsrfToken(response);
+    await captureCsrfToken(response, CSRF_NONCE_PATH, "POST");
     if (!response.ok) {
       return null;
     }
@@ -194,7 +217,7 @@ async function withMutatingHeaders(input: string, init: RequestInit, method: str
 
 async function transportFetch(input: string, init: RequestInit, method: string): Promise<Response> {
   const response = await fetch(input, await withMutatingHeaders(input, init, method));
-  captureCsrfToken(response);
+  await captureCsrfToken(response, input, method);
   noteApiResponse(response);
   notePlanResponse(response);
   noteGatewayResponse(response);

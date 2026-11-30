@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   ACTION_NONCE_MAX_ENTRIES,
+  ACTION_NONCE_MAX_PER_SESSION,
   ACTION_NONCE_TTL_MS,
   checkCsrfToken,
   consumeActionNonce,
@@ -178,11 +179,23 @@ describe("single-use action nonces (mintActionNonce / consumeActionNonce)", () =
     expect(consumeActionNonce(nonce, "sid-1", baseNow + ACTION_NONCE_TTL_MS).code).toBe("csrf_nonce_invalid");
   });
 
-  it("bounds in-memory nonces to ACTION_NONCE_MAX_ENTRIES by evicting the oldest entry", () => {
-    const first = mintActionNonce("sid-1", baseNow);
-    for (let i = 0; i < ACTION_NONCE_MAX_ENTRIES; i += 1) {
-      mintActionNonce("sid-1", baseNow);
+  it("caps live nonces per session to ACTION_NONCE_MAX_PER_SESSION without evicting other sessions", () => {
+    const victim = mintActionNonce("victim-sid", baseNow);
+    const attackerFirst = mintActionNonce("attacker-sid", baseNow);
+    for (let i = 0; i < ACTION_NONCE_MAX_PER_SESSION * 5; i += 1) {
+      mintActionNonce("attacker-sid", baseNow);
     }
-    expect(consumeActionNonce(first.nonce, "sid-1", baseNow + 1000).code).toBe("csrf_nonce_invalid");
+    // Attacker's oldest nonce was evicted by its own per-session cap.
+    expect(consumeActionNonce(attackerFirst.nonce, "attacker-sid", baseNow + 1000).code).toBe("csrf_nonce_invalid");
+    // Victim's live nonce remains untouched.
+    expect(consumeActionNonce(victim.nonce, "victim-sid", baseNow + 1000)).toEqual({ ok: true });
+  });
+
+  it("bounds global in-memory nonces to ACTION_NONCE_MAX_ENTRIES across sessions by evicting the oldest entry", () => {
+    const first = mintActionNonce("sid-0", baseNow);
+    for (let i = 1; i <= ACTION_NONCE_MAX_ENTRIES; i += 1) {
+      mintActionNonce(`sid-${i}`, baseNow);
+    }
+    expect(consumeActionNonce(first.nonce, "sid-0", baseNow + 1000).code).toBe("csrf_nonce_invalid");
   });
 });

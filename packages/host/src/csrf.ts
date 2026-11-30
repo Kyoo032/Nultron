@@ -53,6 +53,9 @@ export const ACTION_NONCE_TTL_MS = 2 * 60 * 1000;
 /** Hard cap on live in-memory action nonces to prevent memory exhaustion. */
 export const ACTION_NONCE_MAX_ENTRIES = 2000;
 
+/** Per-session cap on live action nonces so one caller cannot evict another tenant's nonces. */
+export const ACTION_NONCE_MAX_PER_SESSION = 20;
+
 /** Salt in the synchronizer token, so two tokens for one session still differ. */
 const SALT_BYTES = 16;
 
@@ -215,7 +218,8 @@ export function resetActionNoncesForTests(): void {
 
 /**
  * Mints a single-use 2-minute action nonce bound to `sessionId` for sensitive mutations.
- * Stored in a bounded in-memory Map (`ACTION_NONCE_MAX_ENTRIES = 2000`).
+ * Stored in a bounded in-memory Map (`ACTION_NONCE_MAX_PER_SESSION = 20`,
+ * `ACTION_NONCE_MAX_ENTRIES = 2000`).
  */
 export function mintActionNonce(
   sessionId: string | null | undefined,
@@ -226,6 +230,19 @@ export function mintActionNonce(
       actionNonces.delete(key);
     }
   }
+  const sid = sessionId ?? "";
+  const sessionKeys: string[] = [];
+  for (const [key, entry] of actionNonces) {
+    if (entry.sessionId === sid) {
+      sessionKeys.push(key);
+    }
+  }
+  while (sessionKeys.length >= ACTION_NONCE_MAX_PER_SESSION) {
+    const oldestForSession = sessionKeys.shift();
+    if (oldestForSession !== undefined) {
+      actionNonces.delete(oldestForSession);
+    }
+  }
   if (actionNonces.size >= ACTION_NONCE_MAX_ENTRIES) {
     const oldest = actionNonces.keys().next().value;
     if (oldest !== undefined) {
@@ -234,7 +251,7 @@ export function mintActionNonce(
   }
   const nonce = randomBytes(ACTION_NONCE_BYTES).toString("base64url");
   const expiresAt = now + ACTION_NONCE_TTL_MS;
-  actionNonces.set(nonce, { sessionId: sessionId ?? "", expiresAt });
+  actionNonces.set(nonce, { sessionId: sid, expiresAt });
   return { nonce, expiresAt };
 }
 

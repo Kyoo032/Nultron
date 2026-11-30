@@ -80,6 +80,24 @@ vi.mock("./router", () => ({
         body: { error: { code: UNAUTHORIZED_CODE, message: "Sign in to continue" } },
       };
     }
+    if (request.method === "POST" && request.path === "/api/v1/auth/logout") {
+      return {
+        type: "json" as const,
+        status: 200,
+        body: { ok: true },
+        cookies: [
+          {
+            name: SESSION_COOKIE_SECURE,
+            value: "",
+            maxAge: 0,
+            httpOnly: true,
+            sameSite: "Lax" as const,
+            path: "/",
+            secure: true,
+          },
+        ],
+      };
+    }
     if (request.path.endsWith("/stream")) {
       return {
         type: "stream" as const,
@@ -2555,14 +2573,52 @@ describe("SEC-04/SEC-11: single-use action nonces (POST /api/v1/csrf/nonce + sen
     expect(dispatched).toHaveLength(0);
   });
 
+  it("refuses unauthenticated POST /api/v1/csrf/nonce in serverMode with 401 auth_required", async () => {
+    useServerMode();
+    // Unauthenticated caller primes via GET /api/v1/ping and receives __Host-nultron_csrf_sid + X-CSRF-Token.
+    const ping = fakeResponse();
+    await handleNodeRequest(fakeRequest({ method: "GET", url: "/api/v1/ping", headers: { host: WEB_HOST } }), ping.res);
+    const csrfSidCookie = ping.headerValues("set-cookie").find((c) => c.startsWith(`${CSRF_SID_COOKIE_SECURE}=`));
+    const sidPair = csrfSidCookie?.split(";")[0] ?? "";
+    const csrfToken = ping.header(CSRF_RESPONSE_HEADER) ?? "";
+    expect(sidPair).toContain(`${CSRF_SID_COOKIE_SECURE}=`);
+    expect(csrfToken).toBeTruthy();
+
+    // Even with a valid Origin + CSRF token for nultron_csrf_sid, no Portal session -> 401 auth_required.
+    const unauth = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({
+        method: "POST",
+        url: CSRF_NONCE_PATH,
+        headers: {
+          host: WEB_HOST,
+          origin: WEB_ORIGIN,
+          cookie: sidPair,
+          [CSRF_HEADER]: csrfToken,
+          ...TRANSPORT,
+        },
+      }),
+      unauth.res,
+    );
+    expect(unauth.status()).toBe(401);
+    expect(unauth.json().error?.code).toBe("auth_required");
+    expect(unauth.header("cache-control")).toBe(API_NO_STORE);
+    expect(unauth.header("pragma")).toBe("no-cache");
+  });
+
   it.each([
     ["POST", "/api/v1/settings/reset", JSON.stringify({ scope: "key" })],
     ["DELETE", "/api/v1/settings/reset", undefined],
     ["POST", "/api/v1/settings/gateway/rollback", JSON.stringify({})],
     ["PUT", "/api/v1/settings/policy", JSON.stringify({ editTurnCapUsd: 5 })],
     ["POST", "/api/v1/api-keys", JSON.stringify({ name: "ci" })],
+    ["POST", "/api/v1/api-keys/key-1/revoke", JSON.stringify({})],
+    ["POST", "/api/v1/api-keys/key-1/rotate", JSON.stringify({})],
     ["DELETE", "/api/v1/api-keys/key-1", undefined],
     ["POST", "/api/v1/settings", JSON.stringify({ openaiApiKey: "sk-sensitive-key" })],
+    ["POST", "/api/v1/settings", JSON.stringify({ googleApiKey: "AIza-sensitive-key" })],
+    ["POST", "/api/v1/settings", JSON.stringify({ anthropicApiKey: "sk-ant-sensitive-key" })],
+    ["POST", "/api/v1/settings", JSON.stringify({ volcengineApiKey: "volc-sensitive-key" })],
   ])("requires a single-use action nonce on %s %s and rejects replay or cross-session use", async (method, url, body) => {
     useServerMode();
 
@@ -2622,13 +2678,14 @@ describe("SEC-04/SEC-11: single-use action nonces (POST /api/v1/csrf/nonce + sen
     expect(replay.json().error?.code).toBe("csrf_nonce_invalid");
   });
 
-  it("does NOT block non-key POST /api/v1/settings (e.g. locale or guide changes) without an action nonce", async () => {
+  it("does NOT block non-key POST /api/v1/settings (e.g. locale or blank provider keys) without an action nonce", async () => {
     useServerMode();
-    for (const body of [
+    const bodies = [
       JSON.stringify({ locale: "id" }),
       JSON.stringify({ guide: { dismissed: true } }),
-      JSON.stringify({ openaiApiKey: "   " }),
-    ]) {
+      JSON.stringify({ openaiApiKey: "   ", googleApiKey: "", anthropicApiKey: "  ", volcengineApiKey: "" }),
+    ];
+    for (const body of bodies) {
       const captured = fakeResponse();
       await handleNodeRequest(
         fakeRequest({ method: "POST", url: "/api/v1/settings", headers: baseHeaders, body }),
@@ -2636,7 +2693,80 @@ describe("SEC-04/SEC-11: single-use action nonces (POST /api/v1/csrf/nonce + sen
       );
       expect(captured.status(), body).toBe(200);
     }
-    expect(dispatched).toHaveLength(3);
+    expect(dispatched).toHaveLength(bodies.length);
+  });
+
+  it("emits a fresh X-CSRF-Token bound to a fallback HttpOnly CSRF sid when POST /api/v1/auth/logout clears the session cookie", async () => {
+    useServerMode();
+    // Case A: no pre-existing nultron_csrf_sid -> mints a fresh __Host-nultron_csrf_sid + X-CSRF-Token.
+    const logoutFresh = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({ method: "POST", url: "/api/v1/auth/logout", headers: baseHeaders }),
+      logoutFresh.res,
+    );
+    expect(logoutFresh.status()).toBe(200);
+    const setCookies = logoutFresh.headerValues("set-cookie");
+    expect(setCookies.some((c) => c.startsWith(`${SESSION_COOKIE_SECURE}=;`) && c.includes("Max-Age=0"))).toBe(true);
+    const mintedSidHeader = setCookies.find((c) => c.startsWith(`${CSRF_SID_COOKIE_SECURE}=`));
+    expect(mintedSidHeader).toBeDefined();
+    expect(mintedSidHeader).toContain("HttpOnly");
+    expect(mintedSidHeader).toContain("Secure");
+    const nextToken = logoutFresh.header(CSRF_RESPONSE_HEADER) ?? "";
+    expect(nextToken).toBeTruthy();
+
+    // Immediate re-login using the minted nultron_csrf_sid + replacement X-CSRF-Token succeeds.
+    const relogin = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({
+        method: "POST",
+        url: "/api/v1/auth/login",
+        headers: {
+          host: WEB_HOST,
+          origin: WEB_ORIGIN,
+          cookie: mintedSidHeader?.split(";")[0] ?? "",
+          [CSRF_HEADER]: nextToken,
+          ...TRANSPORT,
+        },
+      }),
+      relogin.res,
+    );
+    expect(relogin.status()).toBe(200);
+
+    // Case B: pre-existing nultron_csrf_sid is reused without minting a duplicate cookie.
+    const existingSid = mintCsrfSessionId();
+    const logoutReuse = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({
+        method: "POST",
+        url: "/api/v1/auth/logout",
+        headers: {
+          ...baseHeaders,
+          cookie: `${SESSION_COOKIE_SECURE}=${WEB_SESSION_ID}; ${CSRF_SID_COOKIE_SECURE}=${existingSid}`,
+        },
+      }),
+      logoutReuse.res,
+    );
+    expect(logoutReuse.status()).toBe(200);
+    expect(logoutReuse.headerValues("set-cookie").some((c) => c.startsWith(`${CSRF_SID_COOKIE_SECURE}=`))).toBe(false);
+    const reusedToken = logoutReuse.header(CSRF_RESPONSE_HEADER) ?? "";
+    expect(reusedToken).toBeTruthy();
+
+    const reloginReuse = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({
+        method: "POST",
+        url: "/api/v1/auth/login",
+        headers: {
+          host: WEB_HOST,
+          origin: WEB_ORIGIN,
+          cookie: `${CSRF_SID_COOKIE_SECURE}=${existingSid}`,
+          [CSRF_HEADER]: reusedToken,
+          ...TRANSPORT,
+        },
+      }),
+      reloginReuse.res,
+    );
+    expect(reloginReuse.status()).toBe(200);
   });
 });
 
@@ -2774,6 +2904,50 @@ describe("D3: SSE keepalive pings and zero socket timeout", () => {
     const countAtEnd = chunks.length;
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(chunks.length).toBe(countAtEnd);
+  });
+
+  it("stops writing and skips res.end when the client socket closes mid-stream", async () => {
+    const chunks: string[] = [];
+    let endCalls = 0;
+    const sink = {
+      statusCode: 200,
+      writableEnded: false,
+      destroyed: false,
+      setTimeout() {},
+      setHeader() {},
+      flushHeaders() {},
+      once() {},
+      off() {},
+      write(chunk: unknown) {
+        chunks.push(String(chunk));
+        if (chunks.length === 1) {
+          sink.destroyed = true;
+        }
+        return true;
+      },
+      end() {
+        endCalls += 1;
+        sink.writableEnded = true;
+      },
+    };
+    const res = sink as unknown as ServerResponse;
+
+    await writeHostResult(
+      res,
+      {
+        type: "stream",
+        status: 200,
+        events: (async function* () {
+          yield "data: first\n\n";
+          yield "data: should-not-write\n\n";
+        })(),
+      },
+      [],
+      { keepaliveIntervalMs: 15 },
+    );
+
+    expect(chunks).toEqual(["data: first\n\n"]);
+    expect(endCalls).toBe(0);
   });
 });
 

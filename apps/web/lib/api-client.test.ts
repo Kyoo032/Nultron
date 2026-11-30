@@ -89,6 +89,94 @@ describe("Synchronizer CSRF token memory (no document.cookie)", () => {
     await apiFetch("/api/v1/settings");
     expect(getCsrfToken()).toBeNull();
   });
+
+  it("clears stale cachedCsrfToken on 403 csrf_invalid/csrf_missing in apiFetch and re-primes on next mutation", async () => {
+    for (const code of ["csrf_invalid", "csrf_missing"] as const) {
+      await seedCsrfToken("stale-tok");
+      const calls: FetchCall[] = [];
+      vi.stubGlobal("fetch", async (input: string, init: RequestInit = {}) => {
+        calls.push({ input, init });
+        if (input === PING_PATH) {
+          return new Response("{}", {
+            status: 200,
+            headers: { "Content-Type": "application/json", [CSRF_RESPONSE_HEADER]: "fresh-tok" },
+          });
+        }
+        if (calls.length === 1) {
+          return new Response(JSON.stringify({ error: { code, message: "bad csrf" } }), {
+            status: 403,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      });
+
+      const failed = await apiFetch("/api/v1/settings/gateway/check", { method: "POST" });
+      expect(failed.status).toBe(403);
+      // Caller can still read the 403 JSON body (captureCsrfToken used response.clone()).
+      expect(await failed.json()).toEqual({ error: { code, message: "bad csrf" } });
+      expect(getCsrfToken()).toBeNull();
+
+      // Next mutation re-primes via GET /api/v1/ping and succeeds with the fresh token.
+      const recovered = await apiFetch("/api/v1/settings/gateway/check", { method: "POST" });
+      expect(recovered.status).toBe(200);
+      expect(calls.map((c) => c.input)).toEqual([
+        "/api/v1/settings/gateway/check",
+        PING_PATH,
+        "/api/v1/settings/gateway/check",
+      ]);
+      expect(headerOf(calls[2], CSRF_HEADER)).toBe("fresh-tok");
+    }
+  });
+
+  it("clears stale cachedCsrfToken on 403 csrf_invalid inside fetchActionNonce and preserves token on non-CSRF 403", async () => {
+    await seedCsrfToken("stale-tok");
+    vi.stubGlobal(
+      "fetch",
+      async () =>
+        new Response(JSON.stringify({ error: { code: "csrf_invalid", message: "expired" } }), {
+          status: 403,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    expect(await fetchActionNonce()).toBeNull();
+    expect(getCsrfToken()).toBeNull();
+
+    // Non-CSRF 403 (e.g. gateway_blocked) keeps the valid in-memory CSRF token intact.
+    await seedCsrfToken("valid-tok");
+    vi.stubGlobal(
+      "fetch",
+      async () =>
+        new Response(JSON.stringify({ error: { code: "gateway_blocked", message: "blocked" } }), {
+          status: 403,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    await apiFetch("/api/v1/settings/gateway/check", { method: "POST" });
+    expect(getCsrfToken()).toBe("valid-tok");
+  });
+
+  it("clears cachedCsrfToken on POST /api/v1/auth/logout without a replacement header and updates it when returned", async () => {
+    await seedCsrfToken("signed-in-tok");
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    await apiFetch("/api/v1/auth/logout", { method: "POST" });
+    expect(getCsrfToken()).toBeNull();
+
+    await seedCsrfToken("signed-in-tok-2");
+    vi.stubGlobal(
+      "fetch",
+      async () =>
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { [CSRF_RESPONSE_HEADER]: "post-logout-tok" },
+        }),
+    );
+    await apiFetch("/api/v1/auth/logout", { method: "POST" });
+    expect(getCsrfToken()).toBe("post-logout-tok");
+  });
 });
 
 describe("apiFetch CSRF header", () => {
@@ -207,29 +295,57 @@ describe("sensitive action nonces (SEC-04/SEC-11)", () => {
     expect(isSensitiveActionRequest("/api/v1/settings/gateway/rollback", "POST")).toBe(true);
     expect(isSensitiveActionRequest("/api/v1/settings/policy", "PUT")).toBe(true);
     expect(isSensitiveActionRequest("/api/v1/api-keys", "POST")).toBe(true);
+    expect(isSensitiveActionRequest("/api/v1/api-keys/key-123/revoke", "POST")).toBe(true);
+    expect(isSensitiveActionRequest("/api/v1/api-keys/key-123/rotate", "POST")).toBe(true);
     expect(isSensitiveActionRequest("/api/v1/api-keys/key-123", "DELETE")).toBe(true);
     expect(
       isSensitiveActionRequest("/api/v1/settings", "POST", JSON.stringify({ openaiApiKey: "sk-test-123" })),
     ).toBe(true);
+    expect(
+      isSensitiveActionRequest("/api/v1/settings", "POST", JSON.stringify({ googleApiKey: "AIza-test-123" })),
+    ).toBe(true);
+    expect(
+      isSensitiveActionRequest("/api/v1/settings", "POST", JSON.stringify({ anthropicApiKey: "sk-ant-test-123" })),
+    ).toBe(true);
+    expect(
+      isSensitiveActionRequest("/api/v1/settings", "POST", JSON.stringify({ volcengineApiKey: "volc-test-123" })),
+    ).toBe(true);
 
     // Non-key settings updates and other routes must NOT require an action nonce.
     expect(isSensitiveActionRequest("/api/v1/settings", "POST", JSON.stringify({ locale: "id" }))).toBe(false);
-    expect(isSensitiveActionRequest("/api/v1/settings", "POST", JSON.stringify({ openaiApiKey: "   " }))).toBe(false);
+    expect(
+      isSensitiveActionRequest(
+        "/api/v1/settings",
+        "POST",
+        JSON.stringify({ openaiApiKey: "   ", googleApiKey: "", anthropicApiKey: " ", volcengineApiKey: "" }),
+      ),
+    ).toBe(false);
     expect(isSensitiveActionRequest("/api/v1/settings", "POST", "{}")).toBe(false);
     expect(isSensitiveActionRequest("/api/v1/settings/gateway/check", "POST")).toBe(false);
     expect(isSensitiveActionRequest("/api/v1/threads", "POST", "{}")).toBe(false);
   });
 
-  it("automatically fetches and attaches x-agentforge-action-nonce for key-bearing POST /api/v1/settings", async () => {
+  it("automatically fetches and attaches x-agentforge-action-nonce for multi-provider keys and API key revoke/rotate", async () => {
     await seedCsrfToken("tok-123");
     const calls = stubFetch({ nonce: "one-time-nonce" });
     await apiFetch("/api/v1/settings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ openaiApiKey: "sk-new-key" }),
+      body: JSON.stringify({ anthropicApiKey: "sk-ant-new-key" }),
     });
-    expect(calls.map((c) => c.input)).toEqual([NONCE_PATH, "/api/v1/settings"]);
+    await apiFetch("/api/v1/api-keys/k1/revoke", { method: "POST" });
+    await apiFetch("/api/v1/api-keys/k1/rotate", { method: "POST" });
+    expect(calls.map((c) => c.input)).toEqual([
+      NONCE_PATH,
+      "/api/v1/settings",
+      NONCE_PATH,
+      "/api/v1/api-keys/k1/revoke",
+      NONCE_PATH,
+      "/api/v1/api-keys/k1/rotate",
+    ]);
     expect(headerOf(calls[1], ACTION_NONCE_HEADER)).toBe("one-time-nonce");
+    expect(headerOf(calls[3], ACTION_NONCE_HEADER)).toBe("one-time-nonce");
+    expect(headerOf(calls[5], ACTION_NONCE_HEADER)).toBe("one-time-nonce");
   });
 
   it("does NOT fetch an action nonce for locale-only POST /api/v1/settings", async () => {
