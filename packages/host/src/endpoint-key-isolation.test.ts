@@ -21,6 +21,7 @@ delete process.env.OPENAI_API_KEY;
 
 const modelCache = await import("./model-cache");
 const gate = await import("./gateway-gate");
+const scope = await import("./gateway-endpoint-scope");
 const stateStore = await import("./tenant-state-store");
 
 const PARTNER = "partner-keys";
@@ -110,5 +111,92 @@ describe("one endpoint, two issued keys", () => {
 
     gate.clearGateState(one);
     expect(gate.loadGateState(PARTNER, ORG, ENDPOINT, fingerprint)).toBeNull();
+  });
+});
+
+describe("DFIND-155 server-mode isolation vs isolated preview desks (pusat01..05)", () => {
+  it("keeps server mode closed (needs_key, zero probes) when assigned endpoint has no issued key", async () => {
+    const fetchMock = vi.fn();
+    const tenant = {
+      tenantId: PARTNER,
+      organizationId: ORG,
+      workspaceId: "desk-server-no-key",
+      gatewayEndpoint: ENDPOINT,
+    };
+    const verdict = await scope.withAssignedGatewayEndpoint(ENDPOINT, () =>
+      gate.runGatewayCheck(
+        { openaiApiKey: "sk-company-key-must-never-leak" },
+        { tenant, env: { AGENTFORGE_SERVER: "1" }, fetchImpl: fetchMock as unknown as typeof fetch },
+      ),
+    );
+    expect(verdict.status).toBe("needs_key");
+    expect(verdict.allowed).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("allows an isolated preview desk (!serverMode, no issued key) to validate its own saved key against the assigned endpoint", async () => {
+    const seen: Array<{ url: string; auth: string | null }> = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      seen.push({ url, auth: new Headers(init?.headers).get("authorization") });
+      return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    });
+    const prevServer = process.env.AGENTFORGE_SERVER;
+    delete process.env.AGENTFORGE_SERVER;
+    try {
+      const verdict = await scope.withAssignedGatewayEndpoint(ENDPOINT, () =>
+        gate.runGatewayCheck(
+          { openaiApiKey: "sk-pusat-desk-saved-key" },
+          {
+            tenant: { tenantId: LOCAL_TENANT_ID, organizationId: LOCAL_TENANT_ID, workspaceId: "home" },
+            env: {},
+            envRuntime: "ai",
+            fetchImpl: fetchMock as unknown as typeof fetch,
+          },
+        ),
+      );
+      expect(verdict.status).toBe("ok");
+      expect(verdict.allowed).toBe(true);
+      expect(verdict.endpoint).toBe(ENDPOINT);
+      expect(seen).toEqual([{ url: `${ENDPOINT}/models`, auth: "Bearer sk-pusat-desk-saved-key" }]);
+    } finally {
+      if (prevServer !== undefined) {
+        process.env.AGENTFORGE_SERVER = prevServer;
+      }
+    }
+  });
+
+  it("still prefers an explicit issued key over settings.openaiApiKey even off server mode", async () => {
+    const seen: Array<{ url: string; auth: string | null }> = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      seen.push({ url, auth: new Headers(init?.headers).get("authorization") });
+      return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    });
+    const prevServer = process.env.AGENTFORGE_SERVER;
+    delete process.env.AGENTFORGE_SERVER;
+    try {
+      const verdict = await scope.withAssignedGatewayEndpoint(
+        ENDPOINT,
+        () =>
+          gate.runGatewayCheck(
+            { openaiApiKey: "sk-desk-should-not-be-sent" },
+            {
+              tenant: { tenantId: LOCAL_TENANT_ID, organizationId: LOCAL_TENANT_ID, workspaceId: "home" },
+              env: {},
+              envRuntime: "ai",
+              fetchImpl: fetchMock as unknown as typeof fetch,
+            },
+          ),
+        KEY_ONE,
+      );
+      expect(verdict.status).toBe("ok");
+      expect(verdict.allowed).toBe(true);
+      expect(seen).toEqual([{ url: `${ENDPOINT}/models`, auth: `Bearer ${KEY_ONE}` }]);
+    } finally {
+      if (prevServer !== undefined) {
+        process.env.AGENTFORGE_SERVER = prevServer;
+      }
+    }
   });
 });

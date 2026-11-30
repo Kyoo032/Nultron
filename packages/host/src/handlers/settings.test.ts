@@ -1006,4 +1006,52 @@ describe("SEC-02 rollback, PreviewGate re-auth, SEC-03/D8 policy, SEC-07/13 trim
 
     await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
   });
+
+  it("supports save, read, replace, and rollback on an isolated preview desk bound to an assigned endpoint (!serverMode)", async () => {
+    delete process.env.AGENTFORGE_RUNTIME;
+    const { withAssignedGatewayEndpoint } = await import("../gateway-endpoint-scope");
+    const PUSAT = "https://www.pusattokenai.com/v1";
+    const probes: Array<{ url: string; auth: string | null }> = [];
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/models")) {
+        probes.push({ url, auth: new Headers(init?.headers).get("authorization") });
+        return new Response(JSON.stringify({ data: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response("{}", { status: 404 });
+    }) as typeof fetch;
+
+    await withAssignedGatewayEndpoint(PUSAT, async () => {
+      // First save probes Pusat Token and opens the gate (reusing the pre-save probe).
+      const savedA = await json("POST", "/api/v1/settings", { openaiApiKey: KEY_A });
+      expect(savedA.status).toBe(200);
+      expect(gatewayOf(savedA.body)).toMatchObject({ status: "ok", allowed: true, endpoint: PUSAT });
+      expect(savedA.body.runtime).toBe("ai");
+      expect(probes.some((p) => p.url === `${PUSAT}/models` && p.auth === `Bearer ${KEY_A}`)).toBe(true);
+
+      // Subsequent GET /api/v1/settings reads status=ok, allowed=true on the assigned endpoint.
+      const read = await json("GET", "/api/v1/settings");
+      expect(read.status).toBe(200);
+      expect(gatewayOf(read.body)).toMatchObject({ status: "ok", allowed: true, endpoint: PUSAT });
+
+      // Replace KEY_A -> KEY_B probes Pusat Token with KEY_B.
+      probes.length = 0;
+      const savedB = await json("POST", "/api/v1/settings", { openaiApiKey: KEY_B, confirmKeyReplace: true });
+      expect(savedB.status).toBe(200);
+      expect(gatewayOf(savedB.body)).toMatchObject({ status: "ok", allowed: true, endpoint: PUSAT });
+      expect(probes.some((p) => p.url === `${PUSAT}/models` && p.auth === `Bearer ${KEY_B}`)).toBe(true);
+
+      // Rollback KEY_B -> KEY_A probes Pusat Token with KEY_A and re-opens the gate cleanly.
+      probes.length = 0;
+      const rolled = await json("POST", "/api/v1/settings/gateway/rollback", {});
+      expect(rolled.status).toBe(200);
+      expect(gatewayOf(rolled.body)).toMatchObject({ status: "ok", allowed: true, endpoint: PUSAT });
+      expect(probes.some((p) => p.url === `${PUSAT}/models` && p.auth === `Bearer ${KEY_A}`)).toBe(true);
+
+      await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
+    });
+  });
 });

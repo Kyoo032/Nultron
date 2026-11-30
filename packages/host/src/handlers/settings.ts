@@ -605,7 +605,7 @@ export async function handlePostSettings(request: HostRequest, deps: ServerModeD
     let gateRefreshFailed = false;
     let freshGate: GatewayGatePayload | null = null;
     try {
-      const canReuseProbe = Boolean(probeResult && !assignedGatewayEndpoint());
+      const canReuseProbe = Boolean(probeResult && (!assignedGatewayEndpoint() || (!serverMode && !assignedGatewayKey())));
       freshGate = await refreshGatewayGateAfterSave(
         body,
         saved,
@@ -895,7 +895,7 @@ export async function handleGatewayRollback(request: HostRequest, deps: ServerMo
     let gateRefreshFailed = false;
     let freshGate: GatewayGatePayload | null = null;
     try {
-      const canReuseProbe = Boolean(probeResult && !assignedGatewayEndpoint());
+      const canReuseProbe = Boolean(probeResult && (!assignedGatewayEndpoint() || (!serverMode && !assignedGatewayKey())));
       freshGate = await runGatewayCheck(saved, {
         tenant,
         ...(canReuseProbe && probeResult ? { prechecked: probeResult } : {}),

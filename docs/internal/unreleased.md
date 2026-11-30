@@ -50,6 +50,12 @@ Copied as they stood at `de95267`; the evidence is under `.cursor/skills/verify-
 
 Append below, newest first.
 
+## Hotfix: allow isolated preview desks (`pusat01`–`pusat05`) to use their own saved key on an assigned endpoint, 2026-11-30 (target `nultron-enterprise`, `SR-216`)
+
+Lanes: enterprise, tester
+
+- Scoped DFIND-155's refusal to fall back to `settings.openaiApiKey` on assigned gateway endpoints (`packages/core/src/secrets.ts`, `packages/host/src/gateway-gate.ts`, `packages/host/src/handlers/settings.ts`) to `isServerMode(env) || Boolean(assignedGatewayKey())`. Multi-tenant server mode and portal-issued keys remain strictly isolated (`needs_key` with zero probes when no issued key is bound), while isolated single-desk preview containers (`!isServerMode(env) && !assignedGatewayKey()`, such as `pusat01`–`pusat05` using `PREVIEW_ASSIGNED_GATEWAY_ENDPOINT`) validate, save, replace, and roll back their own saved desk key cleanly.
+
 ## Security review hardening (`SEC-01`–`SEC-13`) and PRD v2.1 / defect fixes (`D1`–`D8`, `PRD-1`–`PRD-3`), 2026-11-30 (target `nultron-enterprise`, `SR-236`–`SR-248`)
 
 Lanes: enterprise, tester
