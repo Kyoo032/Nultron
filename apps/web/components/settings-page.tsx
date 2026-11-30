@@ -346,88 +346,11 @@ export function SettingsPage() {
     };
   }, []);
 
-  async function persistSettings(confirmedKeyReplace: boolean) {
-    setError(null);
-    setMessage(null);
-    setBusy(true);
-    try {
-      const keyBody = settingsSaveBody({
-        mayChangeKey,
-        openaiApiKey,
-        confirmKeyReplace: confirmedKeyReplace,
-      });
-      const wantsKeyWrite = Boolean(keyBody.openaiApiKey);
-      const wantsPolicyWrite = mayChangePolicy && hasOpenai && editTurnCapUsd !== savedEditTurnCapUsd;
-      let latestPayload: SettingsPayload | null = null;
-
-      if (wantsKeyWrite) {
-        const answer = await readSettingsAnswer(
-          () =>
-            apiFetch("/api/v1/settings", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(keyBody),
-            }),
-          "settings.saveFailed",
-        );
-        if (answer.kind !== "ok") {
-          if (answer.kind === "failed" && answer.code === "reauth_required") {
-            setReauthOpen(!sessions);
-            setError(t("settings.reauthRequired"));
-            return;
-          }
-          setError(answerError(answer));
-          return;
-        }
-        latestPayload = answer.payload;
-        setOpenaiApiKey("");
-        setGoogleApiKey("");
-        setAnthropicApiKey("");
-        setVolcengineApiKey("");
-        setTavilyKey("");
-        setBraveKey("");
-        setFalKey("");
-        setConfirmReplaceOpen(false);
-        setReauthOpen(false);
-        setKeyChangedNotice(confirmedKeyReplace);
-      }
-
-      if (wantsPolicyWrite) {
-        const policyAnswer = await readSettingsAnswer(
-          () =>
-            apiFetch("/api/v1/settings/policy", {
-              method: "PUT",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(settingsPolicyBody({ mayChangePolicy, editTurnCapUsd })),
-            }),
-          "settings.policySaveFailed",
-        );
-        if (policyAnswer.kind !== "ok") {
-          setError(answerError(policyAnswer));
-          if (latestPayload) {
-            applyPayload(latestPayload);
-          }
-          return;
-        }
-        latestPayload = policyAnswer.payload;
-      }
-
-      if (latestPayload) {
-        applyPayload(latestPayload);
-        setLoadError(null);
-        setMessage(t("settings.saved"));
-      } else {
-        setMessage(t("settings.saved"));
-      }
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function onSubmit(event: React.FormEvent) {
-    event.preventDefault();
+  async function onSubmit(event?: React.FormEvent, confirmedOverride?: boolean) {
+    event?.preventDefault();
     const typingKey = mayChangeKey && openaiApiKey.trim().length > 0;
-    if (typingKey && hasOpenai && !confirmReplaceOpen) {
+    const confirmed = confirmedOverride ?? confirmReplaceOpen;
+    if (typingKey && hasOpenai && !confirmed) {
       setError(null);
       setMessage(null);
       setConfirmReplaceOpen(true);
@@ -526,7 +449,7 @@ export function SettingsPage() {
       }
       setReauthPassword("");
       setReauthOpen(false);
-      await persistSettings(hasOpenai && openaiApiKey.trim().length > 0);
+      await onSubmit(undefined, hasOpenai && openaiApiKey.trim().length > 0);
     } catch {
       setError(t("settings.reauthFailed"));
     } finally {
@@ -762,7 +685,7 @@ export function SettingsPage() {
                   className="btn btn-primary disabled:opacity-50"
                   disabled={busy}
                   data-testid="settings-key-replace-submit"
-                  onClick={() => void persistSettings(true)}
+                  onClick={() => void onSubmit(undefined, true)}
                 >
                   {t("settings.keyReplaceConfirmSubmit")}
                 </button>

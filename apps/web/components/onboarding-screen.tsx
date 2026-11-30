@@ -18,6 +18,7 @@ import {
   type GatewayGatePayload,
 } from "@/lib/gateway-gate";
 import { isHostedBuild } from "@/lib/hosted-build";
+import { useHostCapabilities } from "@/lib/host-capabilities";
 import { t } from "@/lib/i18n";
 import { fetchOtherDesks, openDesk, type OnboardingDesk } from "@/lib/onboarding-desks";
 import { useProductBrand, usesBundledMark } from "@/lib/product-brand";
@@ -62,16 +63,39 @@ function OnboardingMark({
   );
 }
 
+/**
+ * Request body for `POST /api/v1/settings` from OnboardingScreen.
+ * First-time setup (`gate === null` or `status === "needs_key"`) omits `confirmKeyReplace`;
+ * replacing a revoked/expired/unreachable key on the closed-gate screen carries explicit
+ * `confirmKeyReplace: true` so SEC-02 does not lock out recovery.
+ */
+export function onboardingSaveBody(input: {
+  openaiApiKey: string;
+  gate: GatewayGatePayload | null;
+  confirmReplace?: boolean;
+}): { openaiApiKey: string; confirmKeyReplace?: boolean } {
+  const replacing = input.confirmReplace === true || Boolean(input.gate && input.gate.status !== "needs_key");
+  return {
+    openaiApiKey: input.openaiApiKey,
+    ...(replacing ? { confirmKeyReplace: true } : {}),
+  };
+}
+
 export function OnboardingScreen({ onDone, gateway, onLater }: Props) {
   const navigate = useNavigate();
   const brand = useProductBrand();
   const { productName, gatewayName } = brand;
+  const { sessions } = useHostCapabilities();
   // Hosted only (M4): a member cannot add the company's key (the host answers 403), so the screen
   // tells them who can and lets them wait or look around. A desk has no session and always passes.
   const mayChangeKey = useMayChangeCompanyKey();
   const [openaiApiKey, setOpenaiApiKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirmReplaceOpen, setConfirmReplaceOpen] = useState(false);
+  const [reauthOpen, setReauthOpen] = useState(false);
+  const [reauthPassword, setReauthPassword] = useState("");
+  const [reauthBusy, setReauthBusy] = useState(false);
   const [gate, setGate] = useState<GatewayGatePayload | null>(gateway ?? null);
   const autoRecheckedRef = useRef(false);
   const [doctor, setDoctor] = useState<EditDoctor | null>(null);
@@ -158,27 +182,37 @@ export function OnboardingScreen({ onDone, gateway, onLater }: Props) {
     return false;
   }
 
-  async function onSubmit(event: React.FormEvent) {
-    event.preventDefault();
+  async function saveKey(confirmReplace = false) {
     setError(null);
     setBusy(true);
     try {
       const res = await apiFetch("/api/v1/settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ openaiApiKey }),
+        body: JSON.stringify(onboardingSaveBody({ openaiApiKey, gate, confirmReplace })),
       });
       const saved = (await res.json().catch(() => null)) as Record<string, unknown> | null;
       const blocked = parseGatewayBlocked(saved);
       if (blocked) {
-        setGate(null);
         setError(t(gatewayReasonKey(blocked.status) ?? "onboarding.gate.error", { gatewayName }));
         return;
       }
       const failed = saved?.error as { code?: string; message?: string } | undefined;
       if (failed) {
         // Catalog copy only. The host message can name the endpoint, and this screen does not.
-        setGate(null);
+        // Keep `gate` intact so retries continue to know whether an existing key is being replaced.
+        if (failed.code === "confirmation_required") {
+          setConfirmReplaceOpen(true);
+          setError(t("settings.keyReplaceConfirmTitle"));
+          return;
+        }
+        if (failed.code === "reauth_required") {
+          setReauthOpen(!sessions);
+          setError(t("settings.reauthRequired"));
+          return;
+        }
+        setConfirmReplaceOpen(false);
+        setReauthOpen(false);
         if (failed.code === "gateway_key_invalid") {
           setError(t("onboarding.gate.invalidKey", { gatewayName }));
         } else if (failed.code === "gateway_unreachable") {
@@ -188,12 +222,44 @@ export function OnboardingScreen({ onDone, gateway, onLater }: Props) {
         }
         return;
       }
+      setConfirmReplaceOpen(false);
+      setReauthOpen(false);
       applyGate(parseGatewayGate(saved?.gateway));
     } catch {
-      setGate(null);
       setError(t("onboarding.gate.unreachable", { gatewayName }));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function onSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    await saveKey(confirmReplaceOpen);
+  }
+
+  async function onPreviewReauth() {
+    if (!reauthPassword) {
+      return;
+    }
+    setError(null);
+    setReauthBusy(true);
+    try {
+      const res = await fetch("/login/reauth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: reauthPassword }),
+      });
+      if (!res.ok) {
+        setError(t("settings.reauthFailed"));
+        return;
+      }
+      setReauthPassword("");
+      setReauthOpen(false);
+      await saveKey(true);
+    } catch {
+      setError(t("settings.reauthFailed"));
+    } finally {
+      setReauthBusy(false);
     }
   }
 
@@ -303,7 +369,12 @@ export function OnboardingScreen({ onDone, gateway, onLater }: Props) {
                   autoComplete="off"
                   placeholder={t("onboarding.keyPlaceholder")}
                   value={openaiApiKey}
-                  onChange={(event) => setOpenaiApiKey(event.target.value)}
+                  onChange={(event) => {
+                    setOpenaiApiKey(event.target.value);
+                    if (confirmReplaceOpen) {
+                      setConfirmReplaceOpen(false);
+                    }
+                  }}
                   data-testid="onboarding-key"
                 />
               </label>
@@ -312,6 +383,67 @@ export function OnboardingScreen({ onDone, gateway, onLater }: Props) {
                 {t("onboarding.keyRestricted", { gatewayName })}
               </p>
             )}
+
+            {confirmReplaceOpen ? (
+              <div
+                className="space-y-2.5 rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/5 p-3.5"
+                data-testid="onboarding-key-replace-confirm"
+              >
+                <p className="text-xs font-medium text-[var(--text)]">{t("settings.keyReplaceConfirmTitle")}</p>
+                <p className="text-xs text-[var(--text-2)]">
+                  {t("settings.keyReplaceConfirmBody", { gatewayName })}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    className="btn btn-primary rounded-xl text-xs disabled:opacity-50"
+                    disabled={busy}
+                    data-testid="onboarding-key-replace-submit"
+                    onClick={() => void saveKey(true)}
+                  >
+                    {t("settings.keyReplaceConfirmSubmit")}
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded-md px-2.5 py-1.5 text-xs text-[var(--text-2)] underline disabled:opacity-50"
+                    disabled={busy}
+                    data-testid="onboarding-key-replace-cancel"
+                    onClick={() => setConfirmReplaceOpen(false)}
+                  >
+                    {t("settings.keyReplaceCancel")}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            {reauthOpen ? (
+              <div
+                className="space-y-2.5 rounded-xl border border-[var(--line)] bg-[var(--surface-2)]/60 p-3.5"
+                data-testid="onboarding-reauth-panel"
+              >
+                <label className="block text-xs font-medium text-[var(--text-2)]">
+                  {t("settings.reauthPasswordLabel")}
+                  <input
+                    className={fieldClass}
+                    type="password"
+                    autoComplete="current-password"
+                    placeholder={t("settings.reauthPasswordPlaceholder")}
+                    value={reauthPassword}
+                    onChange={(event) => setReauthPassword(event.target.value)}
+                    data-testid="onboarding-reauth-password"
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="btn btn-primary w-full justify-center rounded-xl text-xs disabled:opacity-50"
+                  disabled={reauthBusy || !reauthPassword}
+                  data-testid="onboarding-reauth-submit"
+                  onClick={() => void onPreviewReauth()}
+                >
+                  {t("settings.reauthSubmit")}
+                </button>
+              </div>
+            ) : null}
 
             <div className="flex flex-col gap-2.5 pt-1">
               {mayChangeKey ? (
