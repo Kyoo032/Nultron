@@ -6,14 +6,13 @@ import {
   MCP_CONNECTOR_IDS,
   MCP_CONNECTOR_SPECS,
   assertMcpEndpointSafe,
-  keyFingerprintOrNull,
   normalizeMcpPolicy,
   type McpConnectorId,
   type McpConnectorPolicy,
   type TenantContext,
 } from "@agentforge/core";
 import { localDataDir } from "@agentforge/db/vault-key";
-import { loadSettings, saveSettings } from "../settings-store";
+import { loadSettings, saveSettings, wireKeyFingerprint } from "../settings-store";
 import { tenantScopedRoot } from "../tenant-paths";
 
 export type StoredMcpConnector = {
@@ -104,7 +103,7 @@ export class McpStore {
         endpointUrl: stored?.endpointUrl ?? null,
         endpointHost,
         defaultEndpointHint: spec.defaultEndpointHint,
-        fingerprint: token ? keyFingerprintOrNull(token) : null,
+        fingerprint: token ? wireKeyFingerprint(token, tenant.organizationId) : null,
         policy: normalizeMcpPolicy(stored?.policy ?? DEFAULT_MCP_POLICY),
         allowedActions: spec.allowedActions,
         discoveredTools: stored?.discoveredTools ?? [],

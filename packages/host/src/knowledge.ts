@@ -634,7 +634,7 @@ export async function addUrlSource(tenant: TenantContext, url: string): Promise<
   // Redirects are followed by hand so every hop stays public HTTPS (no loopback / private ranges).
   const res = await fetchPublicHttps(trimmed);
   if (res.status < 200 || res.status >= 300) {
-    throw new ApiError("invalid_request", `Could not fetch URL (${res.status})`, 400);
+    throw new ApiError("invalid_request", "Could not fetch this URL", 400);
   }
   const raw = res.body.toString("utf8");
   const page = isHtmlContent(res.contentType, raw)

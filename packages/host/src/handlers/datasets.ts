@@ -1,4 +1,4 @@
-import { ApiError } from "@agentforge/core";
+import { ApiError, reportAuditEvent } from "@agentforge/core";
 import type { HostRequest, HostResult } from "../types";
 import { jsonError, jsonOk } from "../errors";
 import { getTenant } from "../tenant";
@@ -80,6 +80,16 @@ export async function handleDeleteDataset(request: HostRequest): Promise<HostRes
     if (!datasetStore().remove(tenant, request.params.datasetId)) {
       throw new ApiError("not_found", "Dataset not found", 404);
     }
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "resource.delete",
+      actorKind: "user",
+      actorId: request.session?.userId ?? tenant.userId ?? null,
+      targetKind: "dataset",
+      targetId: request.params.datasetId,
+      outcome: "ok",
+    });
     return jsonOk({ ok: true });
   } catch (error) {
     return jsonError(error);

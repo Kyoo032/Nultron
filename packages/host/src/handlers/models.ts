@@ -1,3 +1,4 @@
+import { canAdminister, isServerMode } from "@agentforge/core";
 import type { HostRequest, HostResult } from "../types";
 import { jsonError, jsonOk } from "../errors";
 import { getTenant } from "../tenant";
@@ -8,12 +9,20 @@ import { loadSettings } from "../settings-store";
 import { tenantAllowedModelIds } from "../model-allowance";
 import { withTierFields } from "../tier-resolve";
 
+function availabilityForRole(tenant: Awaited<ReturnType<typeof getTenant>>) {
+  const raw = modelAvailabilityBody(tenant);
+  if (isServerMode() && !canAdminister(tenant.role)) {
+    return { ...raw, unavailable: [] };
+  }
+  return raw;
+}
+
 export async function handleGetModels(request: HostRequest): Promise<HostResult> {
   try {
     const tenant = await getTenant(request);
     return jsonOk({
       ...withTierFields(modelCatalogBody(tenant, tenantAllowedModelIds(tenant) ?? undefined), tenant),
-      availability: modelAvailabilityBody(tenant),
+      availability: availabilityForRole(tenant),
     });
   } catch (error) {
     return jsonError(error);
@@ -31,10 +40,11 @@ export async function handlePostModels(request: HostRequest): Promise<HostResult
       scope: tenant,
       forgetLessons: true,
     });
+    const rawProbe = probeSummary(probe, tenant);
     return jsonOk({
       ...withTierFields(modelCatalogBody(tenant, tenantAllowedModelIds(tenant) ?? undefined), tenant),
-      probe: probeSummary(probe, tenant),
-      availability: modelAvailabilityBody(tenant),
+      probe: rawProbe.detectedDialect ? { detectedDialect: rawProbe.detectedDialect } : {},
+      availability: availabilityForRole(tenant),
     });
   } catch (error) {
     return jsonError(error);

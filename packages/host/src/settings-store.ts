@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { existsSync, readFileSync, renameSync, unlinkSync } from "node:fs";
 import { resolve } from "node:path";
 import type { AppLocale, GuideOutcome, GuideRecord, SecretPatch, StoredSecrets, TenantContext } from "@agentforge/core";
@@ -8,6 +9,7 @@ import {
   assertAllowedEndpointUrl,
   decryptJson,
   encryptJson,
+  hasValidPreviousOpenaiKey,
   isAppLocale,
   isEnvelope,
   isGatewayBaseUrl,
@@ -16,10 +18,11 @@ import {
   mergeSecrets,
   parseAppLocale,
   parseGuideRecord,
+  saltedKeyFingerprintOrNull,
 } from "@agentforge/core";
 import { getLocalVaultKey } from "@agentforge/db/vault-key";
 import { withCodeRunPolicy } from "./code-runner/enabled";
-import { carriesStoredBypass, setInjectionGuardBypass, withInjectionGuardBypass } from "./injection-guard-bypass";
+import { carriesStoredBypass, withInjectionGuardBypass } from "./injection-guard-bypass";
 import { parseKeyLaterRecord, type KeyLaterRecord } from "./key-later";
 import { readSelectedWorkspaceId } from "./workspace";
 import { assertTenantId, tenantDataDir } from "./tenant-paths";
@@ -27,6 +30,19 @@ import { tenantStateBackend, type TenantStateBackend } from "./tenant-state-stor
 import { log } from "./log";
 
 export { getLocalVaultKey, localDataDir } from "@agentforge/db/vault-key";
+
+/**
+ * Per-organisation HMAC key for wire key fingerprints (SEC-13):
+ * `HMAC-SHA256(getLocalVaultKey(), "key-fingerprint-v1:" + organizationId)`.
+ */
+export function tenantFingerprintKey(organizationId: string): Buffer {
+  return createHmac("sha256", getLocalVaultKey()).update(`key-fingerprint-v1:${organizationId}`, "utf8").digest();
+}
+
+/** Salted wire fingerprint `key:<8 hex>` scoped to one organisation, or `null` when missing/blank. */
+export function wireKeyFingerprint(secret: string | undefined, organizationId: string): string | null {
+  return saltedKeyFingerprintOrNull(secret, tenantFingerprintKey(organizationId));
+}
 
 /** Machine-wide v1 payload, claimed onto Default on first boot after upgrade. */
 export const LEGACY_SETTINGS_WORKSPACE = "__legacy__";
@@ -115,8 +131,15 @@ function normalizeSecrets(parsed: StoredSecrets): StoredSecrets {
         .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
         .map((item) => item.trim())
     : undefined;
+  const hasPrevious = hasValidPreviousOpenaiKey(parsed);
   return {
     openaiApiKey: readString(parsed.openaiApiKey),
+    ...(hasPrevious
+      ? {
+          previousOpenaiApiKey: readString(parsed.previousOpenaiApiKey),
+          previousOpenaiKeyReplacedAt: parsed.previousOpenaiKeyReplacedAt,
+        }
+      : {}),
     googleApiKey: readString(parsed.googleApiKey),
     anthropicApiKey: readString(parsed.anthropicApiKey),
     volcengineApiKey: readString(parsed.volcengineApiKey),
@@ -535,16 +558,18 @@ export function saveSettings(patch: SecretPatch, scope?: SettingsScope): StoredS
     workspaces: { ...file.workspaces, [workspaceId]: next },
   });
   tryDeleteLegacyPlaintext(tenantId);
-  if (typeof patch.injectionGuardBypass === "boolean") {
-    setInjectionGuardBypass(tenantId, workspaceId, patch.injectionGuardBypass);
-  }
   return withInjectionGuardBypass(next, tenantId, workspaceId);
 }
 
 /** The provider key fields a hosted save carries to a company's other desks (SR-163). Nothing else travels. */
 export type CompanyKeyPatch = Pick<
   SecretPatch,
-  "openaiApiKey" | "googleApiKey" | "anthropicApiKey" | "volcengineApiKey"
+  | "openaiApiKey"
+  | "previousOpenaiApiKey"
+  | "previousOpenaiKeyReplacedAt"
+  | "googleApiKey"
+  | "anthropicApiKey"
+  | "volcengineApiKey"
 >;
 
 /**
@@ -568,6 +593,8 @@ export function saveKeysToDesks(
   const { tenantId } = resolveSettingsScope(scope);
   const patch: CompanyKeyPatch = {
     openaiApiKey: keys.openaiApiKey,
+    previousOpenaiApiKey: keys.previousOpenaiApiKey,
+    previousOpenaiKeyReplacedAt: keys.previousOpenaiKeyReplacedAt,
     googleApiKey: keys.googleApiKey,
     anthropicApiKey: keys.anthropicApiKey,
     volcengineApiKey: keys.volcengineApiKey,
@@ -662,7 +689,6 @@ export function dropWorkspaceSettings(workspaceId: string, scope?: SettingsScope
     return;
   }
   const { tenantId } = resolveSettingsScope(scope ?? workspaceId);
-  setInjectionGuardBypass(tenantId, id, false);
   const file = loadSettingsFile(tenantId);
   if (!file.workspaces[id]) {
     return;

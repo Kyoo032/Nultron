@@ -1,4 +1,4 @@
-import { ApiError, type TenantContext } from "@agentforge/core";
+import { ApiError, reportAuditEvent, type TenantContext } from "@agentforge/core";
 import { BUILTIN_PLAYBOOKS, findPlaybook } from "@agentforge/core/legal";
 import type { HostRequest, HostResult } from "../types";
 import { jsonError, jsonOk } from "../errors";
@@ -79,6 +79,16 @@ export function handleDeleteLegalMatter(request: HostRequest): Promise<HostResul
     if (!legalStore().remove(tenant, request.params.matterId)) {
       throw new ApiError("not_found", "Matter not found", 404);
     }
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "resource.delete",
+      actorKind: "user",
+      actorId: request.session?.userId ?? tenant.userId ?? null,
+      targetKind: "legal_matter",
+      targetId: request.params.matterId,
+      outcome: "ok",
+    });
     return jsonOk({ ok: true });
   });
 }
@@ -102,9 +112,20 @@ export function handlePostLegalMatterFile(request: HostRequest): Promise<HostRes
 }
 
 export function handleDeleteLegalMatterFile(request: HostRequest): Promise<HostResult> {
-  return withTenant(request, (tenant) =>
-    jsonOk(legalStore().removeFile(tenant, request.params.matterId, request.params.docId)),
-  );
+  return withTenant(request, (tenant) => {
+    const result = legalStore().removeFile(tenant, request.params.matterId, request.params.docId);
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "resource.delete",
+      actorKind: "user",
+      actorId: request.session?.userId ?? tenant.userId ?? null,
+      targetKind: "legal_file",
+      targetId: request.params.docId,
+      outcome: "ok",
+    });
+    return jsonOk(result);
+  });
 }
 
 /** classify -> diff -> review -> missing -> interactions -> draft -> verify -> edit -> package, as job.* SSE events. */

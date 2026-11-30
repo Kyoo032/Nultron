@@ -12,12 +12,13 @@ import {
 import { t } from "@/lib/i18n";
 import { ModeHeader } from "@/components/mode-header";
 
-const EVENT_OPTIONS = [
+export const EVENT_OPTIONS = [
   "auth.sign_in",
   "auth.sign_out",
   "role.change",
   "delegation.change",
   "api_key.create",
+  "api_key.request",
   "api_key.revoke",
   "data_source.add",
   "data_source.change",
@@ -27,7 +28,15 @@ const EVENT_OPTIONS = [
   "guardrail.decision",
   "limit.hit",
   "channel.trigger",
+  "channel.connect",
+  "channel.disconnect",
   "settings.change",
+  "settings.reset",
+  "gateway.key_rollback",
+  "thread.delete",
+  "knowledge.delete",
+  "workspace.delete",
+  "resource.delete",
   "audit.read",
   "audit.export",
   "audit.purge",
@@ -175,7 +184,7 @@ export function ActivityLogPage() {
             <option value="">{t("settings.activity.filters.all")}</option>
             {EVENT_OPTIONS.map((event) => (
               <option key={event} value={event}>
-                {event}
+                {t(`settings.activity.events.${event}`)}
               </option>
             ))}
           </select>

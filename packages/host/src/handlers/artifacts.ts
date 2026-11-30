@@ -1,4 +1,4 @@
-import { ApiError } from "@agentforge/core";
+import { ApiError, reportAuditEvent } from "@agentforge/core";
 import { ARTIFACT_MIMES, artifactFilename, isArtifactMode, isBinaryArtifactMime } from "@agentforge/core/artifacts";
 import type { HostRequest, HostResult } from "../types";
 import { jsonError, jsonOk } from "../errors";
@@ -46,6 +46,16 @@ export async function handleDeleteArtifact(request: HostRequest): Promise<HostRe
         detail: error instanceof Error ? error.message : "unknown",
       });
     }
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "resource.delete",
+      actorKind: "user",
+      actorId: request.session?.userId ?? tenant.userId ?? null,
+      targetKind: "artifact",
+      targetId: request.params.artifactId,
+      outcome: "ok",
+    });
     return jsonOk({ ok: true });
   } catch (error) {
     return jsonError(error);
@@ -88,6 +98,8 @@ export function artifactFileDelivery(
       "Content-Disposition": contentDispositionAttachment(filename),
       "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy": ARTIFACT_FILE_CSP,
+      "Cache-Control": "no-store, no-cache, must-revalidate, private",
+      Pragma: "no-cache",
     },
   };
 }

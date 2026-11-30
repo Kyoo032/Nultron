@@ -202,7 +202,7 @@ describe("what leaves it alone", () => {
 
   it("is not wiped by signing out of the gateway: forgetting a key is not a fresh start", async () => {
     await chooseLater(HOSTED);
-    const signedOut = await viaRouter("POST", "/api/v1/settings/reset", { scope: "key" });
+    const signedOut = await viaRouter("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
 
     expect(signedOut.status).toBe(200);
     expect((await keyLater())?.chosen).toBe(true);

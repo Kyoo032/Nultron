@@ -71,7 +71,7 @@ afterEach(() => {
 afterAll(async () => {
   const { sql } = await import("@agentforge/db");
   sql.close();
-  rmSync(dataDir, { recursive: true, force: true });
+  rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 describe("GET /api/v1/settings gateway gate", () => {
@@ -116,7 +116,7 @@ describe("GET /api/v1/settings gateway gate", () => {
     // in afterEach writes the default slice, not this tenant's. A blank save keeps a key, so this is
     // the explicit "forget my key".
     stubFetch(200);
-    await json("POST", "/api/v1/settings/reset", { scope: "key" });
+    await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
   });
 
   it("reports whether a wipe is queued", async () => {
@@ -208,7 +208,7 @@ describe("the job-model breaker follows the key", () => {
     expect(core.learnedEffortLimit(DOWN)).toBeUndefined();
 
     core.rememberEffortLimit(DOWN, { kind: "drop" });
-    expect((await json("POST", "/api/v1/settings/reset", { scope: "key" })).status).toBe(200);
+    expect((await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true })).status).toBe(200);
     expect(core.learnedEffortLimit(DOWN)).toBeUndefined();
   });
 
@@ -224,7 +224,7 @@ describe("the job-model breaker follows the key", () => {
 
     circuit.markJobModelDown(DOWN);
     expect(circuit.isJobModelDown(DOWN)).toBe(true);
-    expect((await json("POST", "/api/v1/settings/reset", { scope: "key" })).status).toBe(200);
+    expect((await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true })).status).toBe(200);
     expect(circuit.isJobModelDown(DOWN)).toBe(false);
   });
 });
@@ -248,22 +248,42 @@ describe("POST /api/v1/settings", () => {
     expect(JSON.parse(saved).status).toBe("ok");
   });
 
-  it("reports invalid_key when the gateway rejects the key", async () => {
+  it("rejects an invalid key before saving (422), retains existing key, and emits denied audit event (SEC-02)", async () => {
     delete process.env.AGENTFORGE_RUNTIME;
-    stubFetch(401);
+    stubFetch(200);
+    expect((await json("POST", "/api/v1/settings", { openaiApiKey: KEY })).status).toBe(200);
 
-    const response = await json("POST", "/api/v1/settings", { openaiApiKey: KEY });
+    stubFetch(401);
+    const response = await json("POST", "/api/v1/settings", {
+      openaiApiKey: "sk-bad-candidate-0000000000",
+      confirmKeyReplace: true,
+    });
+    expect(response.status).toBe(422);
+    expect(errorCode(response.body)).toBe("gateway_key_invalid");
     const gateway = gatewayOf(response.body);
     expect(gateway.status).toBe("invalid_key");
     expect(gateway.allowed).toBe(false);
+
+    const after = await json("GET", "/api/v1/settings");
+    expect(after.body.hasOpenai).toBe(true);
+    expect(gatewayOf(after.body).status).toBe("ok");
+    expect(gatewayOf(after.body).allowed).toBe(true);
+
+    const { sql } = await import("@agentforge/db");
+    const auditRow = sql
+      .prepare(
+        `SELECT outcome, rule FROM audit_events
+         WHERE event = 'settings.change' AND target_id = 'openaiApiKey' AND outcome = 'denied'
+         ORDER BY seq DESC LIMIT 1`,
+      )
+      .get() as { outcome: string; rule: string } | undefined;
+    expect(auditRow).toEqual({ outcome: "denied", rule: "pre_save_probe_failed" });
+
+    stubFetch(200);
+    await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
   });
 
   it("saves the key even when the verdict file cannot be written", async () => {
-    // A directory standing where `gateway-gate.json` goes is this test's stand-in for EACCES or
-    // ENOSPC: `saveGateState` renames its temp file onto that path and fails. The key itself is
-    // already on disk at that point, so the owner must not be told the save failed — they would go
-    // and paste a key that is in fact saved. The verdict is reported as `error`, and the desk stays
-    // open, because an unwritable state file is not a rejected key.
     delete process.env.AGENTFORGE_RUNTIME;
     stubFetch(200);
     mkdirSync(GATE_FILE, { recursive: true });
@@ -282,9 +302,8 @@ describe("POST /api/v1/settings", () => {
       rmSync(GATE_FILE, { force: true, recursive: true });
     }
 
-    // Saved through the host, so it has to be cleared through the host.
     stubFetch(200);
-    await json("POST", "/api/v1/settings/reset", { scope: "key" });
+    await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
   });
 
   it("keeps the key and its verdict when Settings is saved with the key field blank", async () => {
@@ -293,14 +312,13 @@ describe("POST /api/v1/settings", () => {
     await json("POST", "/api/v1/settings", { openaiApiKey: KEY });
     expect(existsSync(GATE_FILE)).toBe(true);
 
-    // Exactly what the Settings page used to post when only the Edit turn cap changed.
-    const response = await json("POST", "/api/v1/settings", { openaiApiKey: "", editTurnCapUsd: 5 });
+    const response = await json("POST", "/api/v1/settings", { openaiApiKey: "", imageGenModel: "gpt-image-2" });
     expect(response.status).toBe(200);
     expect(response.body.hasOpenai).toBe(true);
     expect(existsSync(GATE_FILE)).toBe(true);
     expect(gatewayOf(response.body).status).toBe("ok");
 
-    await json("POST", "/api/v1/settings/reset", { scope: "key" });
+    await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
   });
 
   it("clears the saved verdict when the key is forgotten through Start over", async () => {
@@ -309,7 +327,7 @@ describe("POST /api/v1/settings", () => {
     await json("POST", "/api/v1/settings", { openaiApiKey: KEY });
     expect(existsSync(GATE_FILE)).toBe(true);
 
-    expect((await json("POST", "/api/v1/settings/reset", { scope: "key" })).status).toBe(200);
+    expect((await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true })).status).toBe(200);
     expect(existsSync(GATE_FILE)).toBe(false);
     const after = await json("GET", "/api/v1/settings");
     expect(after.body.hasOpenai).toBe(false);
@@ -361,9 +379,27 @@ describe("POST /api/v1/settings in server mode", () => {
   const HOSTED = { isServerMode: () => true };
   const DESK = { isServerMode: () => false };
 
+  async function freshHostedSession(): Promise<HostRequest["session"]> {
+    const { getTenant } = await import("../tenant");
+    const local = await getTenant({});
+    return {
+      id: "sess-fresh",
+      tenantId: local.tenantId,
+      orgId: local.organizationId,
+      userId: local.userId,
+      createdAt: Date.now(),
+    } as HostRequest["session"];
+  }
+
   async function save(body: Record<string, unknown>, deps: { isServerMode: () => boolean }): Promise<JsonResponse> {
     const { handlePostSettings } = await import("./settings");
-    const result = await handlePostSettings(request("POST", "/api/v1/settings", { body }), deps);
+    const result = await handlePostSettings(
+      request("POST", "/api/v1/settings", {
+        body,
+        ...(deps.isServerMode() ? { session: await freshHostedSession() } : {}),
+      }),
+      deps,
+    );
     if (result.type !== "json") {
       throw new Error(`expected json, got ${result.type}`);
     }
@@ -379,56 +415,66 @@ describe("POST /api/v1/settings in server mode", () => {
     const response = await save({ openaiApiKey: KEY }, HOSTED);
     expect(response.status).toBe(200);
     expect(response.body.hasOpenai).toBe(true);
+    await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
   });
 
   it("ignores a blank key instead of deleting the one every tenant shares", async () => {
     await save({ openaiApiKey: KEY }, HOSTED);
-    // Exactly what the Settings page posts when someone saves a spend cap without touching the key
-    // field. Before this, `mergeSecrets` read the empty string as "forget my key".
-    const response = await save({ openaiApiKey: "", editTurnCapUsd: 5 }, HOSTED);
+    const response = await save({ openaiApiKey: "", imageGenModel: "gpt-image-2" }, HOSTED);
     expect(response.status).toBe(200);
     expect(response.body.hasOpenai).toBe(true);
+    await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
   });
 
   it("ignores a whitespace-only key too", async () => {
     await save({ openaiApiKey: KEY }, HOSTED);
     const response = await save({ openaiApiKey: "   " }, HOSTED);
     expect(response.body.hasOpenai).toBe(true);
+    await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
   });
 
   it("keeps a desk owner's key on a blank save off server mode too", async () => {
     await save({ openaiApiKey: KEY }, DESK);
-    // A blank field is "keep the current key" on both products; forgetting is `scope: "key"`.
     expect((await save({ openaiApiKey: "" }, DESK)).body.hasOpenai).toBe(true);
-    expect((await save({ openaiApiKey: "   ", editTurnCapUsd: 5 }, DESK)).body.hasOpenai).toBe(true);
+    expect((await save({ openaiApiKey: "   ", imageGenModel: "gpt-image-2" }, DESK)).body.hasOpenai).toBe(true);
+    await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
   });
 
-  it("refuses tool credentials, tool backends and the injection-guard bypass", async () => {
+  it("refuses tool credentials, tool backends and the injection-guard bypass in server mode, and refuses bypass in desk mode too (SEC-03)", async () => {
     for (const body of [
       { toolKeys: { tavily: "tvly-whatever" } },
       { toolBackends: { search: "https://attacker.example" } },
       { injectionGuardBypass: true },
+      { injectionGuardBypass: false },
     ]) {
       const response = await save(body, HOSTED);
       expect(response.status, JSON.stringify(body)).toBe(403);
       expect(errorCode(response.body)).toBe("settings_operator_only");
     }
-  });
-
-  it("lets an empty tool map and a false bypass through, since neither changes anything", async () => {
-    const response = await save({ toolKeys: {}, toolBackends: {}, injectionGuardBypass: false }, HOSTED);
-    expect(response.status).toBe(200);
-  });
-
-  it("does not refuse any of it off server mode", async () => {
-    const response = await save({ toolKeys: { tavily: "tvly-desk" } }, DESK);
-    expect(response.status).toBe(200);
+    // injectionGuardBypass is banned over HTTP in ALL modes.
+    for (const value of [true, false]) {
+      const deskBypass = await save({ injectionGuardBypass: value }, DESK);
+      expect(deskBypass.status, `desk ${String(value)}`).toBe(403);
+      expect(errorCode(deskBypass.body)).toBe("settings_operator_only");
+    }
+    // Policy fields on POST /settings are refused with settings_policy_only in both modes.
+    for (const body of [
+      { editTurnCapUsd: 5 },
+      { disabledTools: ["run_code"] },
+      { modelAllowlist: ["gpt-6-luna"] },
+      { toolKeys: { tavily: "tvly-desk" } },
+      { toolBackends: { search: "tavily" } },
+    ]) {
+      const deskPolicy = await save(body, DESK);
+      expect(deskPolicy.status, `desk ${JSON.stringify(body)}`).toBe(403);
+      expect(errorCode(deskPolicy.body)).toBe("settings_policy_only");
+    }
   });
 
   // SH-002. A field this handler does not read is not applied, and the 200 says so by name instead of
   // hiding a typo. Each case starts with no saved key, because the cases above leave one behind.
   it("names a field it does not read, and applies nothing for it", async () => {
-    await json("POST", "/api/v1/settings/reset", { scope: "key" });
+    await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
     const response = await save({ openaiKey: "sk-test" }, DESK);
     expect(response.status).toBe(200);
     expect(response.body.hasOpenai).toBe(false);
@@ -436,17 +482,17 @@ describe("POST /api/v1/settings in server mode", () => {
   });
 
   it("still applies the known fields in a body that also carries an unknown one", async () => {
-    await json("POST", "/api/v1/settings/reset", { scope: "key" });
+    await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
     const response = await save({ openaiApiKey: KEY, openaiKey: "sk-typo" }, DESK);
     expect(response.status).toBe(200);
     expect(response.body.hasOpenai).toBe(true);
     expect(response.body.ignoredFields).toEqual(["openaiKey"]);
-    await json("POST", "/api/v1/settings/reset", { scope: "key" });
+    await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
   });
 
   it("gives the same unknown-field answer on the desk and on the hosted service", async () => {
     for (const deps of [HOSTED, DESK]) {
-      await json("POST", "/api/v1/settings/reset", { scope: "key" });
+      await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
       const response = await save({ openaiKey: "sk-test" }, deps);
       expect(response.status).toBe(200);
       expect(response.body.hasOpenai).toBe(false);
@@ -456,10 +502,10 @@ describe("POST /api/v1/settings in server mode", () => {
 
   it("has no ignoredFields property when every field is one it reads, on either product", async () => {
     for (const deps of [HOSTED, DESK]) {
-      const response = await save({ openaiApiKey: KEY, editTurnCapUsd: 5, locale: "en" }, deps);
+      const response = await save({ openaiApiKey: KEY, imageGenModel: "gpt-image-2", locale: "en" }, deps);
       expect(response.status).toBe(200);
       expect(response.body).not.toHaveProperty("ignoredFields");
-      await json("POST", "/api/v1/settings/reset", { scope: "key" });
+      await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
     }
   });
 });
@@ -468,7 +514,7 @@ describe("unknownSettingsFields (SH-002)", () => {
   it("lists the names the handler does not read, in the order sent, and no name it reads", async () => {
     const { unknownSettingsFields } = await import("./settings");
     expect(
-      unknownSettingsFields({ locale: "en", openaiApiKey: "x", openaiKey: "y", editTurnCapUsd: 5, typo: 1 }),
+      unknownSettingsFields({ locale: "en", openaiApiKey: "x", openaiKey: "y", imageGenModel: "m", typo: 1 }),
     ).toEqual(["openaiKey", "typo"]);
     expect(unknownSettingsFields({})).toEqual([]);
   });
@@ -562,7 +608,7 @@ describe("POST /api/v1/settings/reset", () => {
     store.saveSettings({ openaiApiKey: `${KEY}-other` }, "other-desk");
     expect(store.loadSettings("other-desk").openaiApiKey).toBe(`${KEY}-other`);
 
-    const response = await json("POST", "/api/v1/settings/reset", { scope: "key" });
+    const response = await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
     expect(response.status).toBe(200);
     expect(response.body).toMatchObject({ ok: true, scope: "key", relaunch: false, resetPending: false });
     expect(gatewayOf(response.body).status).toBe("needs_key");
@@ -634,7 +680,25 @@ describe("POST /api/v1/settings/reset in server mode", () => {
 
   async function reset(body: Record<string, unknown>, deps?: { isServerMode: () => boolean }): Promise<JsonResponse> {
     const { handleResetApp } = await import("./settings");
-    const result = await handleResetApp(request("POST", "/api/v1/settings/reset", { body }), deps);
+    const { getTenant } = await import("../tenant");
+    const local = deps?.isServerMode?.() ? await getTenant({}) : null;
+    const result = await handleResetApp(
+      request("POST", "/api/v1/settings/reset", {
+        body,
+        ...(local
+          ? {
+              session: {
+                id: "sess-reset",
+                tenantId: local.tenantId,
+                orgId: local.organizationId,
+                userId: local.userId,
+                createdAt: Date.now(),
+              } as HostRequest["session"],
+            }
+          : {}),
+      }),
+      deps,
+    );
     if (result.type !== "json") {
       throw new Error(`expected json, got ${result.type}`);
     }
@@ -698,7 +762,7 @@ describe("POST /api/v1/settings/reset in server mode", () => {
     await json("POST", "/api/v1/settings", { openaiApiKey: KEY });
     expect((await json("GET", "/api/v1/settings")).body.hasOpenai).toBe(true);
 
-    const response = await reset({ scope: "key" }, HOSTED);
+    const response = await reset({ scope: "key", confirmKeyReplace: true }, HOSTED);
 
     expect(response.status).toBe(200);
     expect(response.body).toMatchObject({ ok: true, scope: "key", relaunch: false });
@@ -708,23 +772,35 @@ describe("POST /api/v1/settings/reset in server mode", () => {
   it("is the only way a hosted tenant can clear its key, because a blank save is dropped", async () => {
     stubFetch(200);
     const { handlePostSettings } = await import("./settings");
+    const { getTenant } = await import("../tenant");
+    const local = await getTenant({});
     const hostedSave = (body: Record<string, unknown>) =>
-      handlePostSettings(request("POST", "/api/v1/settings", { body }), HOSTED);
+      handlePostSettings(
+        request("POST", "/api/v1/settings", {
+          body,
+          session: {
+            id: "sess-hosted",
+            tenantId: local.tenantId,
+            orgId: local.organizationId,
+            userId: local.userId,
+            createdAt: Date.now(),
+          } as HostRequest["session"],
+        }),
+        HOSTED,
+      );
 
     await hostedSave({ openaiApiKey: KEY });
-    // The SPA posts `openaiApiKey` from state on every save; in server mode a blank is dropped
-    // rather than forwarded (`keyFieldValue`), so this must NOT be a way to wipe the key.
-    await hostedSave({ openaiApiKey: "", editTurnCapUsd: 5 });
+    await hostedSave({ openaiApiKey: "", imageGenModel: "gpt-image-2" });
     expect((await json("GET", "/api/v1/settings")).body.hasOpenai).toBe(true);
 
-    await reset({ scope: "key" }, HOSTED);
+    await reset({ scope: "key", confirmKeyReplace: true }, HOSTED);
     expect((await json("GET", "/api/v1/settings")).body.hasOpenai).toBe(false);
   });
 
   it("keeps scope key working when server mode is off", async () => {
     stubFetch(200);
     await json("POST", "/api/v1/settings", { openaiApiKey: KEY });
-    const response = await reset({ scope: "key" }, { isServerMode: () => false });
+    const response = await reset({ scope: "key", confirmKeyReplace: true }, { isServerMode: () => false });
     expect(response.status).toBe(200);
     expect(response.body).toMatchObject({ ok: true, scope: "key", relaunch: false });
     expect((await json("GET", "/api/v1/settings")).body.hasOpenai).toBe(false);
@@ -741,5 +817,193 @@ describe("POST /api/v1/settings/reset in server mode", () => {
     const response = await reset({ scope: "all", confirm: "RESET" });
     expect(response.status).toBe(200);
     expect(response.body).toMatchObject({ ok: true, scope: "all" });
+  });
+});
+
+describe("SEC-02 rollback, PreviewGate re-auth, SEC-03/D8 policy, SEC-07/13 trim, and D2 gate sync", () => {
+  const KEY_A = "sk-rollback-aaaaaaaaaaaaaaaaaaaa";
+  const KEY_B = "sk-rollback-bbbbbbbbbbbbbbbbbbbb";
+
+  it("retains the previous key for 7 days and restores it via POST /api/v1/settings/gateway/rollback", async () => {
+    delete process.env.AGENTFORGE_RUNTIME;
+    stubFetch(200);
+    const { getTenant } = await import("../tenant");
+    store.saveSettings({ openaiApiKey: "", previousOpenaiApiKey: "" }, await getTenant({}));
+
+    // First-time save needs no confirmation.
+    const first = await json("POST", "/api/v1/settings", { openaiApiKey: KEY_A });
+    expect(first.status).toBe(200);
+    expect(first.body.hasPreviousOpenaiKey).toBe(false);
+    expect(first.body.openaiKeyFingerprint).toMatch(/^key:[0-9a-f]{8}$/);
+    const fpA = first.body.openaiKeyFingerprint as string;
+
+    // Replacing existing key without confirmation fails 400.
+    const noConfirm = await json("POST", "/api/v1/settings", { openaiApiKey: KEY_B });
+    expect(noConfirm.status).toBe(400);
+    expect(errorCode(noConfirm.body)).toBe("confirmation_required");
+
+    // Replacing with confirmation succeeds and retains KEY_A as previous key (never raw key on wire).
+    const replaced = await json("POST", "/api/v1/settings", { openaiApiKey: KEY_B, confirmKeyReplace: true });
+    expect(replaced.status).toBe(200);
+    expect(replaced.body.hasPreviousOpenaiKey).toBe(true);
+    expect(replaced.body.previousOpenaiKeyFingerprint).toBe(fpA);
+    expect(typeof replaced.body.previousOpenaiKeyReplacedAt).toBe("number");
+    expect(JSON.stringify(replaced.body)).not.toContain(KEY_A);
+    expect(JSON.stringify(replaced.body)).not.toContain(KEY_B);
+    const fpB = replaced.body.openaiKeyFingerprint as string;
+    expect(fpB).not.toBe(fpA);
+
+    // If gateway rejects the previous key during rollback, returns 422 and keeps KEY_B intact.
+    stubFetch(401);
+    const badRollback = await json("POST", "/api/v1/settings/gateway/rollback", {});
+    expect(badRollback.status).toBe(422);
+    expect(errorCode(badRollback.body)).toBe("gateway_key_invalid");
+    expect((await json("GET", "/api/v1/settings")).body.openaiKeyFingerprint).toBe(fpB);
+
+    // When gateway accepts KEY_A, rollback swaps back, refreshes gate, and emits gateway.key_rollback audit event.
+    stubFetch(200);
+    const restored = await json("POST", "/api/v1/settings/gateway/rollback", {});
+    expect(restored.status).toBe(200);
+    expect(restored.body.openaiKeyFingerprint).toBe(fpA);
+    expect(restored.body.previousOpenaiKeyFingerprint).toBe(fpB);
+    expect(gatewayOf(restored.body).status).toBe("ok");
+
+    const { sql } = await import("@agentforge/db");
+    const rbAudit = sql
+      .prepare("SELECT outcome FROM audit_events WHERE event = 'gateway.key_rollback' ORDER BY seq DESC LIMIT 1")
+      .get() as { outcome: string } | undefined;
+    expect(rbAudit).toEqual({ outcome: "ok" });
+
+    // Clearing the key via scope:"key" retains the cleared key for 7-day rollback too.
+    expect((await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true })).status).toBe(200);
+    const afterClear = await json("GET", "/api/v1/settings");
+    expect(afterClear.body.hasOpenai).toBe(false);
+    expect(afterClear.body.hasPreviousOpenaiKey).toBe(true);
+    expect(afterClear.body.previousOpenaiKeyFingerprint).toBe(fpA);
+
+    // Rollback after clear restores KEY_A!
+    const restoredAfterClear = await json("POST", "/api/v1/settings/gateway/rollback", {});
+    expect(restoredAfterClear.status).toBe(200);
+    expect(restoredAfterClear.body.hasOpenai).toBe(true);
+    expect(restoredAfterClear.body.openaiKeyFingerprint).toBe(fpA);
+
+    // Clean up.
+    await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
+  });
+
+  it("enforces PreviewGate 5-minute previewReauthAt when mounted and skips when absent (SEC-02)", async () => {
+    delete process.env.AGENTFORGE_RUNTIME;
+    stubFetch(200);
+    await json("POST", "/api/v1/settings", { openaiApiKey: KEY_A });
+
+    const { handlePostSettings } = await import("./settings");
+    // previewReauthAt: null (mounted PreviewGate, not yet reauthed) -> 403 reauth_required.
+    const noReauth = await handlePostSettings(
+      request("POST", "/api/v1/settings", {
+        body: { openaiApiKey: KEY_B, confirmKeyReplace: true },
+        previewReauthAt: null,
+      } as Partial<HostRequest>),
+      { isServerMode: () => false },
+    );
+    expect(noReauth.type === "json" && noReauth.status).toBe(403);
+    expect(noReauth.type === "json" && errorCode(noReauth.body)).toBe("reauth_required");
+
+    // previewReauthAt older than 5 minutes -> 403 reauth_required.
+    const staleReauth = await handlePostSettings(
+      request("POST", "/api/v1/settings", {
+        body: { openaiApiKey: KEY_B, confirmKeyReplace: true },
+        previewReauthAt: Date.now() - 6 * 60_000,
+      } as Partial<HostRequest>),
+      { isServerMode: () => false },
+    );
+    expect(staleReauth.type === "json" && staleReauth.status).toBe(403);
+
+    // Fresh previewReauthAt within 5 minutes -> 200.
+    const freshReauth = await handlePostSettings(
+      request("POST", "/api/v1/settings", {
+        body: { openaiApiKey: KEY_B, confirmKeyReplace: true },
+        previewReauthAt: Date.now() - 30_000,
+      } as Partial<HostRequest>),
+      { isServerMode: () => false },
+    );
+    expect(freshReauth.type === "json" && freshReauth.status).toBe(200);
+
+    await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
+  });
+
+  it("enforces strict editTurnCapUsd [0.5, 50] with no clamping (D8) and strict disabledTools registry validation (SEC-03)", async () => {
+    // Out-of-range editTurnCapUsd -> 400 invalid_request (NO silent clamping).
+    for (const badCap of [0, 0.49, 50.01, 999, -5, "5", null]) {
+      const res = await json("PUT", "/api/v1/settings/policy", { editTurnCapUsd: badCap });
+      expect(res.status, String(badCap)).toBe(400);
+      expect(errorCode(res.body)).toBe("invalid_request");
+    }
+    const goodCap = await json("PUT", "/api/v1/settings/policy", { editTurnCapUsd: 12.5 });
+    expect(goodCap.status).toBe(200);
+    expect(goodCap.body.editTurnCapUsd).toBe(12.5);
+
+    // Unknown tool ID -> 400 invalid_request.
+    const badTools = await json("PUT", "/api/v1/settings/policy", { disabledTools: ["nonexistent_tool_xyz"] });
+    expect(badTools.status).toBe(400);
+    expect(errorCode(badTools.body)).toBe("invalid_request");
+
+    // In hosted mode without AGENTFORGE_CODE_RUNS=on, `run_code` stays locked in disabledTools.
+    const { handlePutSettingsPolicy } = await import("./settings");
+    const prevCodeRuns = process.env.AGENTFORGE_CODE_RUNS;
+    delete process.env.AGENTFORGE_CODE_RUNS;
+    try {
+      const hostedPolicy = await handlePutSettingsPolicy(
+        request("PUT", "/api/v1/settings/policy", { body: { disabledTools: [] } }),
+        { isServerMode: () => true },
+      );
+      expect(hostedPolicy.type === "json" && hostedPolicy.status).toBe(200);
+      expect(hostedPolicy.type === "json" && (hostedPolicy.body as { disabledTools: string[] }).disabledTools).toContain(
+        "run_code",
+      );
+    } finally {
+      if (prevCodeRuns === undefined) delete process.env.AGENTFORGE_CODE_RUNS;
+      else process.env.AGENTFORGE_CODE_RUNS = prevCodeRuns;
+    }
+  });
+
+  it("trims unused provider fingerprints and internal inventory from GET /api/v1/settings (SEC-07/SEC-13)", async () => {
+    const res = await json("GET", "/api/v1/settings");
+    expect(res.status).toBe(200);
+    for (const omitted of [
+      "workspaceId",
+      "toolRoutes",
+      "toolCatalog",
+      "googleKeyFingerprint",
+      "anthropicKeyFingerprint",
+      "volcengineKeyFingerprint",
+      "telegramBotFingerprint",
+    ]) {
+      expect(res.body, omitted).not.toHaveProperty(omitted);
+    }
+  });
+
+  it("awaits a coalesced bounded refresh on GET /api/v1/settings when cached gate is closed & unreachable (D2)", async () => {
+    delete process.env.AGENTFORGE_RUNTIME;
+    const { saveGateState } = await import("../gateway-gate");
+    const { getTenant } = await import("../tenant");
+    const { wireKeyFingerprint } = await import("../settings-store");
+    const tenant = await getTenant({});
+    store.saveSettings({ openaiApiKey: KEY_A }, tenant);
+    saveGateState(tenant.tenantId, {
+      version: 1,
+      fingerprint: wireKeyFingerprint(KEY_A, tenant.organizationId),
+      status: "unreachable",
+      checkedAt: new Date().toISOString(),
+      lastOkAt: null,
+      message: "network error",
+    });
+
+    // Gateway has now recovered: GET /api/v1/settings refreshes synchronously within budget and returns ok!
+    stubFetch(200);
+    const res = await json("GET", "/api/v1/settings");
+    expect(res.status).toBe(200);
+    expect(gatewayOf(res.body)).toMatchObject({ status: "ok", allowed: true });
+
+    await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
   });
 });

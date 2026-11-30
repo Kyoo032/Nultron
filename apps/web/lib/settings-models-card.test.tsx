@@ -57,9 +57,14 @@ const WIRE: ModelAvailabilityWire = {
   },
 };
 
-function html(availability: ModelAvailabilityWire | null, hasKey = true): string {
+function html(availability: ModelAvailabilityWire | null, hasKey = true, mayChangeKey = true): string {
   return renderToStaticMarkup(
-    <SettingsModelsCard availability={availability} onRefreshed={() => undefined} hasKey={hasKey} />,
+    <SettingsModelsCard
+      availability={availability}
+      onRefreshed={() => undefined}
+      hasKey={hasKey}
+      mayChangeKey={mayChangeKey}
+    />,
   );
 }
 
@@ -135,5 +140,14 @@ describe("SettingsModelsCard", () => {
     applyLocale("en");
     expect(html(WIRE, false)).toBe("");
     expect(html(null)).toBe("");
+  });
+
+  it("hides the unavailable models list for non-admin users (SEC-07)", () => {
+    applyLocale("en");
+    const markup = html(WIRE, true, false);
+    expect(markup).toContain('data-testid="settings-models"');
+    expect(markup).toMatch(/Video: 3 available/);
+    expect(markup).not.toContain('data-testid="settings-models-unavailable"');
+    expect(markup).not.toContain("grok-imagine-video");
   });
 });

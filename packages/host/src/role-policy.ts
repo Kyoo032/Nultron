@@ -28,7 +28,26 @@ import { canAdminister, canAudit, canUseAgents, type MembershipRole } from "@age
  *   knowledge, media), which the auditor must never see.
  * - `auditor-read`: the auditor's narrow read surface, open to every role.
  */
-export type RouteGate = "audit" | "administer" | "agents" | "read" | "auditor-read";
+export type RouteGate = "owner" | "audit" | "administer" | "agents" | "read" | "auditor-read";
+
+/**
+ * Owner-only routes (SEC-03): workspace security & spend policy mutations.
+ * Strictly owner-only in server mode, and API-key actors (`apikey-*`) are always refused.
+ */
+export const OWNER_ONLY_ROUTES: ReadonlySet<string> = new Set([
+  "PUT /api/v1/settings/policy",
+]);
+
+/** Routes that API-key service identities (`apikey-*`) are never permitted to call. */
+export const API_KEY_FORBIDDEN_ROUTES: ReadonlySet<string> = new Set([
+  ...OWNER_ONLY_ROUTES,
+  "POST /api/v1/settings/gateway/rollback",
+]);
+
+/** True when a userId represents a service API key rather than a human session. */
+export function isApiKeyActor(userId: string | null | undefined): boolean {
+  return typeof userId === "string" && userId.startsWith("apikey-");
+}
 
 /**
  * The auditor's whole surface, `METHOD path` exactly as `routeRegistrations()` prints it.
@@ -63,6 +82,7 @@ export const ADMINISTER_ROUTES: ReadonlySet<string> = new Set([
   // settings/reset keeps its own refusal (`tenant_reset_forbidden`, handlers/settings.ts): the gate
   // lets member and builder reach it so that code is the answer, and the auditor never gets there
   // because the route is a mutation — `agents`.
+  "POST /api/v1/settings/gateway/rollback",
   // Billing and components.
   "POST /api/v1/billing/top-up",
   // F5a desk API keys: mint/revoke/rotate is administer (Owner, or Admin when delegated).
@@ -142,6 +162,9 @@ export const AUDIT_ROUTES: ReadonlySet<string> = new Set([
  */
 export function routeGate(method: string, routePath: string): RouteGate {
   const key = `${method.toUpperCase()} ${routePath}`;
+  if (OWNER_ONLY_ROUTES.has(key)) {
+    return "owner";
+  }
   if (AUDIT_ROUTES.has(key)) {
     return "audit";
   }
@@ -161,6 +184,8 @@ export function routeGate(method: string, routePath: string): RouteGate {
 /** What denying a route's gate costs the caller, when the membership role does not carry it. */
 export function roleDenied(role: MembershipRole, gate: RouteGate): string | null {
   switch (gate) {
+    case "owner":
+      return role === "owner" ? null : "Only an owner can change this.";
     case "audit":
       return canAudit(role) ? null : "Your role cannot read the audit surface.";
     case "administer":

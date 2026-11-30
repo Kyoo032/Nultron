@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { cancelReset, resetApp } from "@/lib/api-client";
+import { apiFetch, cancelReset } from "@/lib/api-client";
 import { useHostCapabilities } from "@/lib/host-capabilities";
 import { useMayChangeCompanyKey } from "@/lib/company-key-access";
 import { announceGate } from "@/lib/gateway-gate";
@@ -10,7 +10,7 @@ import { t } from "@/lib/i18n";
 import { useProductBrand } from "@/lib/product-brand";
 import { useSession } from "@/lib/session";
 // The host owns the word (`@agentforge/core` once it exports it); this copy is the same literal.
-import { RESET_CONFIRM_WORD } from "@/lib/reset-app";
+import { parseResetResult, RESET_CONFIRM_WORD } from "@/lib/reset-app";
 import { SettingsEraseAccount } from "./settings-erase-account";
 
 /**
@@ -72,6 +72,8 @@ export function SettingsResetCard({ resetPending = false }: SettingsResetCardPro
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reauthAction, setReauthAction] = useState<"key" | "all" | null>(null);
+  const [reauthPassword, setReauthPassword] = useState("");
   const [outcome, setOutcome] = useState<Outcome>("none");
   const [restartReason, setRestartReason] = useState<string | null>(null);
   const [pending, setPending] = useState(resetPending);
@@ -109,6 +111,8 @@ export function SettingsResetCard({ resetPending = false }: SettingsResetCardPro
   function closePanel() {
     setPanel("none");
     setTyped("");
+    setReauthAction(null);
+    setReauthPassword("");
   }
 
   function openPanel(next: Panel) {
@@ -116,14 +120,34 @@ export function SettingsResetCard({ resetPending = false }: SettingsResetCardPro
     setOutcome("none");
     setRestartReason(null);
     setTyped("");
+    setReauthAction(null);
+    setReauthPassword("");
     setPanel(next);
+  }
+
+  function isReauthCode(body: unknown): boolean {
+    const err = body && typeof body === "object" ? (body as { error?: unknown }).error : undefined;
+    return Boolean(err && typeof err === "object" && (err as { code?: unknown }).code === "reauth_required");
   }
 
   async function onSignOut() {
     setError(null);
     setBusy(true);
     try {
-      const result = await resetApp("key");
+      const res = await apiFetch("/api/v1/settings/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scope: "key", confirmKeyReplace: true }),
+      });
+      const body = await res.json().catch(() => null);
+      if (res.status === 403 && isReauthCode(body)) {
+        if (!capabilities.sessions) {
+          setReauthAction("key");
+        }
+        setError(t("settings.reauthRequired"));
+        return;
+      }
+      const result = parseResetResult(res.status, body, "key");
       if (!result.ok) {
         setError(result.error ?? t("settings.reset.failed"));
         return;
@@ -145,7 +169,20 @@ export function SettingsResetCard({ resetPending = false }: SettingsResetCardPro
     try {
       // Send what the owner actually typed: the host compares it, and a constant would let a
       // mismatched confirm box through on its say-so instead of theirs.
-      const result = await resetApp("all", typed.trim());
+      const res = await apiFetch("/api/v1/settings/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scope: "all", confirm: typed.trim() }),
+      });
+      const body = await res.json().catch(() => null);
+      if (res.status === 403 && isReauthCode(body)) {
+        if (!capabilities.sessions) {
+          setReauthAction("all");
+        }
+        setError(t("settings.reauthRequired"));
+        return;
+      }
+      const result = parseResetResult(res.status, body, "all");
       if (!result.ok) {
         setError(result.error ?? t("settings.reset.failed"));
         return;
@@ -160,6 +197,37 @@ export function SettingsResetCard({ resetPending = false }: SettingsResetCardPro
       await requestRestart();
     } catch {
       setError(t("settings.reset.failed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onPreviewReauth() {
+    if (!reauthAction || !reauthPassword) {
+      return;
+    }
+    const target = reauthAction;
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await fetch("/login/reauth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: reauthPassword }),
+      });
+      if (!res.ok) {
+        setError(t("settings.reauthFailed"));
+        return;
+      }
+      setReauthPassword("");
+      setReauthAction(null);
+      if (target === "key") {
+        await onSignOut();
+      } else {
+        await onFreshInstall();
+      }
+    } catch {
+      setError(t("settings.reauthFailed"));
     } finally {
       setBusy(false);
     }
@@ -308,6 +376,34 @@ export function SettingsResetCard({ resetPending = false }: SettingsResetCardPro
         a desk, where "Reset to a fresh install" is the one that works.
       */}
       {showErase ? <SettingsEraseAccount /> : null}
+
+      {reauthAction ? (
+        <div className={panelClass} data-testid="settings-reset-reauth">
+          <label className="block text-xs font-medium text-[var(--text-2)]">
+            {t("settings.reauthPasswordLabel")}
+            <input
+              className="mt-1.5 w-full rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)]"
+              type="password"
+              autoComplete="current-password"
+              value={reauthPassword}
+              onChange={(event) => setReauthPassword(event.target.value)}
+              placeholder={t("settings.reauthPasswordPlaceholder")}
+              data-testid="settings-reset-reauth-password"
+            />
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className={dangerButtonClass}
+              disabled={busy || !reauthPassword}
+              data-testid="settings-reset-reauth-submit"
+              onClick={() => void onPreviewReauth()}
+            >
+              {t("settings.reauthSubmit")}
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {error ? (
         <p className="text-sm text-[var(--danger)]" data-testid="settings-reset-error">

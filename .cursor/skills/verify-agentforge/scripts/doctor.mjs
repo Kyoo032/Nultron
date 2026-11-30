@@ -101,7 +101,9 @@ async function doctorWebdev() {
   const openaiKeyFingerprint =
     typeof payload.openaiKeyFingerprint === "string" ? payload.openaiKeyFingerprint.trim() : "";
   const keyFingerprint = Boolean(
-    hasOpenai && openaiKeyFingerprint.startsWith("sha256:") && openaiKeyFingerprint.length > "sha256:".length,
+    hasOpenai &&
+      ((openaiKeyFingerprint.startsWith("key:") && openaiKeyFingerprint.length > "key:".length) ||
+        (openaiKeyFingerprint.startsWith("sha256:") && openaiKeyFingerprint.length > "sha256:".length)),
   );
 
   let models;

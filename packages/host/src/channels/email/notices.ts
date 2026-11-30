@@ -7,6 +7,7 @@
  * the channel's workspace — a notice is never addressed by a caller-supplied address.
  */
 import type Database from "better-sqlite3";
+import { maskPii, redactSecrets } from "@agentforge/core";
 import { sql } from "@agentforge/db";
 import { log } from "../../log";
 import { createMailer, type Mailer } from "./outbound";
@@ -28,12 +29,37 @@ function ownerAddress(sqlite: Sql, workspaceId: string): string | null {
   return row?.email ?? null;
 }
 
-export type OwnerNoticeKind = "approval_waiting" | "quota_warning";
+export type OwnerNoticeKind = "approval_waiting" | "quota_warning" | "gateway_key_changed" | "spend_spike";
 
 const NOTICE_SUBJECT: Record<OwnerNoticeKind, string> = {
   approval_waiting: "An approval is waiting",
   quota_warning: "Usage is nearing the quota",
+  gateway_key_changed: "Gateway API key changed",
+  spend_spike: "Unusual spend activity detected",
 };
+
+const MAX_NOTICE_DETAIL_CHARS = 1_500;
+
+function stripControlChars(input: string): string {
+  let out = "";
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    if ((code >= 0x20 && code !== 0x7f) || code === 0x09 || code === 0x0a || code === 0x0d) {
+      out += input[i];
+    }
+  }
+  return out;
+}
+
+/**
+ * Scrub secrets, PII, and control characters from an outbound owner notice and truncate safely.
+ * Notices carry metadata only — never raw keys, tokens, or personal identifiers.
+ */
+export function sanitizeNoticeDetail(text: string, maxChars: number = MAX_NOTICE_DETAIL_CHARS): string {
+  const cleaned = stripControlChars(maskPii(redactSecrets(String(text ?? "")))).trim();
+  const limit = Math.max(1, Math.trunc(maxChars));
+  return cleaned.length > limit ? `${cleaned.slice(0, limit - 1)}…` : cleaned;
+}
 
 /**
  * Mail the desk's owner a notice through the channel. No-op (false) when outbound is not
@@ -61,7 +87,7 @@ export async function notifyOwner(input: {
     await mailer.send({
       to,
       subject: `[${input.channel.address}] ${NOTICE_SUBJECT[input.kind]}`,
-      text: input.detail.slice(0, 4_000),
+      text: sanitizeNoticeDetail(input.detail, 4_000),
       fromAddress: input.channel.address,
     });
     return true;
@@ -74,4 +100,35 @@ export async function notifyOwner(input: {
 /** Convenience: the desk's first active email channel, when it has one. */
 export function ownerNoticeChannel(workspaceId: string, store: EmailStore = emailStore()): EmailChannelRow | null {
   return store.listChannels(workspaceId).find((channel) => channel.status === "active") ?? null;
+}
+
+/**
+ * Resolve the desk's active email channel and mail the owner a sanitized notice.
+ * No-op (`false`) when no email channel or mailer is configured; never throws.
+ */
+export async function notifyWorkspaceOwner(input: {
+  workspaceId: string;
+  kind: OwnerNoticeKind;
+  detail: string;
+  env?: NodeJS.ProcessEnv;
+  mailer?: Mailer | null;
+  store?: EmailStore;
+}): Promise<boolean> {
+  try {
+    const channel = ownerNoticeChannel(input.workspaceId, input.store);
+    if (!channel) {
+      return false;
+    }
+    return await notifyOwner({
+      channel,
+      kind: input.kind,
+      detail: sanitizeNoticeDetail(input.detail),
+      env: input.env,
+      mailer: input.mailer,
+      store: input.store,
+    });
+  } catch {
+    log.warn("email_workspace_notice_failed", { workspaceId: input.workspaceId, kind: input.kind });
+    return false;
+  }
 }
