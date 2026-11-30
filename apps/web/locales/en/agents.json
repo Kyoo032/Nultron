@@ -211,5 +211,15 @@
     "skillsCountOne": "1 skill",
     "converses": "Chat + Dashboard",
     "studio": "Extra Dashboard"
+  },
+  "notOnDesk": {
+    "title": "{name} is not active on your desk",
+    "body": "Activate {name} to add it to your desk rail and open its full workspace here, or open it from the Dashboard.",
+    "activate": "Activate",
+    "activating": "Activating…",
+    "openAgents": "Open Agents",
+    "openDashboard": "Open in Dashboard",
+    "adminOnly": "Only a workspace owner or admin can activate specialists on this desk.",
+    "error": "Could not activate this specialist."
   }
 }

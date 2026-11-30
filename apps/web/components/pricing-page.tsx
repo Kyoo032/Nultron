@@ -41,7 +41,7 @@ function previewCode(search: URLSearchParams, local: boolean): PlanBlockCode | n
   return isPlanBlockCode(value) ? value : null;
 }
 
-/** A null cap is not a seat count. Personal is the desktop app, so it has no seats line. */
+/** A null cap is not a seat count. Personal is a single-owner desk, so it has no seats line. */
 function seatsLine(tier: PlanTier): string | null {
   return tier.seatCap === null ? null : t("plans.seats.capped", { count: tier.seatCap });
 }
@@ -59,7 +59,7 @@ function checkoutHrefForTier(tier: PlanTier, checkout: CheckoutOffer | undefined
 }
 
 function askLabel(tier: PlanTier): string {
-  return tier.kind === "enterprise" ? t("plans.cta.contact") : t("plans.cta.personalApp");
+  return tier.kind === "enterprise" ? t("plans.cta.contact") : t("plans.cta.personalDesk");
 }
 
 const CARD_BASE = "flex flex-col gap-4 rounded-xl border bg-[var(--surface)] p-5 text-[var(--text)] transition-shadow";

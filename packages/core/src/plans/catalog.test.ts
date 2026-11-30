@@ -49,7 +49,7 @@ describe("plan catalog shape", () => {
   it("points Personal at the owner's own desk and Enterprise at the web contact offer", () => {
     const personal = findTier("personal") as PlanTier;
     const enterprise = findTier("enterprise") as PlanTier;
-    expect(personal.featureKeys).toEqual(["plans.feature.macWindowsApp", "plans.feature.tokenComplement"]);
+    expect(personal.featureKeys).toEqual(["plans.feature.singleOwnerDesk", "plans.feature.tokenComplement"]);
     expect(enterprise.featureKeys).toEqual([
       "plans.feature.webProduct",
       "plans.feature.contactDps",

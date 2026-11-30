@@ -7,6 +7,7 @@ import { defineTool } from "../define-tool";
 import { gatewayGenerateModel } from "../media-model-choice";
 import { imageInputSchema, mediaReferenceId, resolveImageInput } from "../media-reference";
 import { reportModelOutcome } from "../../models/outcome-sink";
+import { classifyGatewayRefusal, GatewayRefusalError } from "../../models/availability";
 import { publishedMediaParamsFor } from "../../models/media-params-source";
 import type { ImageChoice } from "../../models/media-params";
 import { missingToolRouteMessage, resolveToolBackend } from "../credentials";
@@ -200,7 +201,21 @@ export const imageGenerateTool = defineTool({
       if (route.backend === "gateway") {
         reportModelOutcome({ tenant, model: gatewayModel, kind: "image", ok: false, error });
       }
-      return { success: false, error: error instanceof Error ? error.message : "Image generation failed" };
+      const status =
+        error instanceof GatewayRefusalError
+          ? error.status
+          : error instanceof ApiError
+            ? error.status
+            : undefined;
+      const refusal = error instanceof GatewayRefusalError ? classifyGatewayRefusal(error.refusal) : null;
+      const refusalClass = refusal?.status;
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : "Image generation failed",
+        ...(status !== undefined ? { status } : {}),
+        ...(refusalClass ? { refusalClass } : {}),
+        ...(refusalClass === "no_channel" ? { code: "supply_pool_unavailable" } : {}),
+      };
     }
   },
 });

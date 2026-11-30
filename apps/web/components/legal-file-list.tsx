@@ -68,7 +68,7 @@ export function LegalFileList({ docs, pending, locked, uploadReady, onFiles, onC
         {t("legal.files.drop")}
         <br />
         <span className={`text-xs ${DIM}`}>
-          {t("legal.files.docxOnly", {
+          {t("legal.files.acceptedFormats", {
             count: docs.length,
             filesWord: t(docs.length === 1 ? "legal.files.file" : "legal.files.files"),
           })}

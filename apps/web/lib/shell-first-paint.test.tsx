@@ -8,8 +8,10 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import { RailModesSkeleton } from "@/components/rail-modes-skeleton";
+import { NotOnDeskCard } from "@/components/work-mode-keep-alive";
 
 const webRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (relative: string) => readFileSync(join(webRoot, relative), "utf8").replace(/\r\n/g, "\n");
@@ -18,6 +20,7 @@ const app = read("src/App.tsx");
 const rail = read("components/app-rail.tsx");
 const shell = read("components/app-shell.tsx");
 const redirect = read("components/mode-redirect.tsx");
+const keepAlive = read("components/work-mode-keep-alive.tsx");
 const skeleton = read("components/rail-modes-skeleton.tsx");
 
 describe("Shell no longer starts from every mode", () => {
@@ -58,6 +61,37 @@ describe("only the host's answer may redirect", () => {
     expect(shell).toContain('modesSource = "host"');
     expect(redirect).toContain("const target = settled ? redirectIfHiddenMode(pathname, visibleModes) : null;");
     expect(redirect).toContain("settled = true");
+  });
+
+  it("gates WorkModeKeepAlive on visibleModes, settled, and canAdminister from AppShell", () => {
+    expect(shell).toContain("<WorkModeGateProvider visibleModes={visibleModes} settled={settled} canAdminister={canAdminister}>");
+    expect(keepAlive).toContain("isModeAllowed(pathname, visibleModes)");
+    expect(keepAlive).toContain("NotOnDeskCard");
+  });
+});
+
+describe("NotOnDeskCard", () => {
+  it("offers Activate, Open Agents, and Open in Dashboard links when canAdminister is true", () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={["/images"]}>
+        <NotOnDeskCard mode="images" canAdminister />
+      </MemoryRouter>,
+    );
+    expect(html).toContain('data-testid="mode-not-on-desk"');
+    expect(html).toContain('data-testid="mode-not-on-desk-activate"');
+    expect(html).toContain('href="/workspaces"');
+    expect(html).toContain('href="/dashboard/images"');
+  });
+
+  it("hides Activate and shows the admin-only note when canAdminister is false", () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={["/finance"]}>
+        <NotOnDeskCard mode="finance" canAdminister={false} />
+      </MemoryRouter>,
+    );
+    expect(html).not.toContain('data-testid="mode-not-on-desk-activate"');
+    expect(html).toContain('data-testid="mode-not-on-desk-admin-only"');
+    expect(html).toContain('href="/dashboard/finance"');
   });
 });
 

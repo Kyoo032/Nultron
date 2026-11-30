@@ -70,6 +70,7 @@ export function createJobRunner<T>(sink: JobRunSink, stream: StreamFn = runJobSt
     sink.dispatch({ type: "reset" });
     sink.setError(null);
     sink.setBusy(true);
+    let sawErrorEvent = false;
     try {
       const result = (await stream({
         url,
@@ -77,6 +78,9 @@ export function createJobRunner<T>(sink: JobRunSink, stream: StreamFn = runJobSt
         signal: abort.signal,
         onEvent: (event) => {
           if (current()) {
+            if (event.type === "job.error") {
+              sawErrorEvent = true;
+            }
             sink.dispatch({ type: "event", event });
           }
         },
@@ -95,6 +99,12 @@ export function createJobRunner<T>(sink: JobRunSink, stream: StreamFn = runJobSt
         err instanceof JobStreamError
           ? err
           : new JobStreamError("request_failed", err instanceof Error ? err.message : "Request failed", 0);
+      if (!sawErrorEvent) {
+        sink.dispatch({
+          type: "event",
+          event: { type: "job.error", code: failure.code, message: failure.message, status: failure.status },
+        });
+      }
       sink.setError(failure);
       return null;
     } finally {

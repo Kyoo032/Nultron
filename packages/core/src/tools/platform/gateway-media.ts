@@ -463,7 +463,7 @@ export async function generateGatewayImage(options: GatewayMediaOptions): Promis
   }
   if (!response.ok) {
     const detail = readGatewayError(body, `Gateway images returned HTTP ${response.status}`);
-    throw new GatewayRefusalError("tool_failed", detail, 502, {
+    throw new GatewayRefusalError("tool_failed", detail, httpStatusForGatewayFailure(response.status), {
       status: response.status,
       code: gatewayErrorCode(body),
       message: detail,

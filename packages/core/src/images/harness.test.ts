@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ImageModelRejectedError,
+  ImageSupplyPoolError,
   chooseImageFrame,
   imageMissMayRetry,
   runImageSkills,
@@ -81,5 +82,64 @@ describe("image harness skills", () => {
       }),
     ).rejects.toBeInstanceOf(ImageModelRejectedError);
     expect(calls).toBe(0);
+  });
+
+  it("auto-falls back across IMAGE_PREF candidates on supply-pool 503 when modelExplicit is false", async () => {
+    const tried: string[] = [];
+    const result = await runImageSkills({
+      prompt: "a lantern",
+      model: "gpt-image-2.5-flare",
+      modelExplicit: false,
+      fallbackModels: ["seedream-5.0-pro", "gpt-image-2.5-sunburst", "gpt-image-2", "gpt-image-2.5-flare"],
+      execute: async (attempt) => {
+        tried.push(attempt.model);
+        if (attempt.model === "gpt-image-2.5-flare") {
+          return { url: null, error: "Supply pool unavailable", status: 503, refusalClass: "no_channel" };
+        }
+        return { url: STUB_URL, extra: attempt.model };
+      },
+    });
+    expect(tried).toEqual(["gpt-image-2.5-flare", "gpt-image-2.5-sunburst"]);
+    expect(result).toMatchObject({ url: STUB_URL, attempts: 2, model: "gpt-image-2.5-sunburst", extra: "gpt-image-2.5-sunburst" });
+  });
+
+  it("caps auto-fallback retries and throws ImageSupplyPoolError with suggestModel when exhausted", async () => {
+    const tried: string[] = [];
+    await expect(
+      runImageSkills({
+        prompt: "a lantern",
+        model: "gpt-image-2.5-flare",
+        modelExplicit: false,
+        maxFallbacks: 2,
+        fallbackModels: ["gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2", "seedream-5.0-pro"],
+        execute: async (attempt) => {
+          tried.push(attempt.model);
+          return { url: null, error: "Supply pool unavailable", status: 503, refusalClass: "no_channel" };
+        },
+      }),
+    ).rejects.toMatchObject({
+      name: "ImageSupplyPoolError",
+      code: "supply_pool_unavailable",
+      status: 503,
+      suggestModel: "seedream-5.0-pro",
+    });
+    expect(tried).toEqual(["gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2"]);
+  });
+
+  it("does not silently swap models when modelExplicit is true and returns suggestModel", async () => {
+    const tried: string[] = [];
+    const err = await runImageSkills({
+      prompt: "a lantern",
+      model: "gpt-image-2.5-flare",
+      modelExplicit: true,
+      fallbackModels: ["gpt-image-2.5-flare", "seedream-5.0-pro", "gpt-image-2.5-sunburst"],
+      execute: async (attempt) => {
+        tried.push(attempt.model);
+        return { url: null, error: "Supply pool unavailable", status: 503, refusalClass: "no_channel" };
+      },
+    }).catch((caught: unknown) => caught);
+    expect(tried).toEqual(["gpt-image-2.5-flare"]);
+    expect(err).toBeInstanceOf(ImageSupplyPoolError);
+    expect(err).toMatchObject({ code: "supply_pool_unavailable", status: 503, suggestModel: "gpt-image-2.5-sunburst" });
   });
 });

@@ -7,8 +7,8 @@
     "toIndonesian": "Switch language to Bahasa Indonesia",
     "toEnglish": "Switch language to English"
   },
-  "restartApp": "Restart Nultron",
-  "restartHint": "Restart Nultron to apply this language.",
+  "restartApp": "Reload to apply",
+  "restartHint": "Reload the page to apply this language.",
   "loading": "Loading…",
   "mediaMissing": {
     "title": "File missing",

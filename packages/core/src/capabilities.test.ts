@@ -22,6 +22,9 @@ const HOSTED_ONLY: ReadonlyArray<keyof HostCapabilities> = [
   "tenantReset",
 ];
 
+/** Flags that are permanently off after the DFIND-139 desktop retirement. */
+const RETIRED_DESKTOP_FLAGS: ReadonlyArray<keyof HostCapabilities> = ["relaunch", "updater", "nativeFilePicker"];
+
 describe("hostCapabilities", () => {
   it("turns the hosted flags on for a server and off for a desk", () => {
     const hosted = hostCapabilities(HOSTED);
@@ -32,15 +35,19 @@ describe("hostCapabilities", () => {
     }
   });
 
-  it("is an exact mirror: every flag is true on exactly one of the two targets", () => {
+  it("keeps retired desktop-shell flags unconditionally false and mirrors all active flags", () => {
     const hosted = hostCapabilities(HOSTED);
     const desk = hostCapabilities(DESK);
+    const retired = new Set<keyof HostCapabilities>(RETIRED_DESKTOP_FLAGS);
     const keys = Object.keys(hosted) as Array<keyof HostCapabilities>;
     expect(keys.length).toBeGreaterThan(0);
     for (const key of keys) {
-      // A flag true on both, or false on both, is a flag whose meaning nobody decided. That is the
-      // failure this catches — not a wrong value, an undecided one.
-      expect(hosted[key], `${key} must differ between the two targets`).not.toBe(desk[key]);
+      if (retired.has(key)) {
+        expect(hosted[key], `${key} on a server`).toBe(false);
+        expect(desk[key], `${key} on a desk`).toBe(false);
+      } else {
+        expect(hosted[key], `${key} must differ between the two targets`).not.toBe(desk[key]);
+      }
     }
   });
 
@@ -52,18 +59,24 @@ describe("hostCapabilities", () => {
     expect(hostCapabilities({ AGENTFORGE_SERVER: "" }).sessions).toBe(false);
   });
 
-  it("keeps the desktop's own surfaces on, off the hosted server", () => {
+  it("keeps local dev surfaces on off-server, disables retired desktop flags, and turns localPaths off in production", () => {
     const desk = hostCapabilities(DESK);
     expect(desk.startOver).toBe(true);
-    expect(desk.relaunch).toBe(true);
-    expect(desk.updater).toBe(true);
-    expect(desk.nativeFilePicker).toBe(true);
+    expect(desk.relaunch).toBe(false);
+    expect(desk.updater).toBe(false);
+    expect(desk.nativeFilePicker).toBe(false);
     expect(desk.localPaths).toBe(true);
     expect(desk.componentInstall).toBe(true);
     expect(desk.singleOwner).toBe(true);
+
+    const previewProd = hostCapabilities({ NODE_ENV: "production" });
+    expect(previewProd.localPaths).toBe(false);
+    expect(previewProd.relaunch).toBe(false);
+    expect(previewProd.updater).toBe(false);
+    expect(previewProd.nativeFilePicker).toBe(false);
   });
 
-  it("refuses the desktop's own surfaces on a server", () => {
+  it("refuses local surfaces on a server", () => {
     const hosted = hostCapabilities(HOSTED);
     expect(hosted.startOver).toBe(false);
     expect(hosted.relaunch).toBe(false);

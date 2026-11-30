@@ -22,7 +22,7 @@
     }
   },
   "feature": {
-    "macWindowsApp": "Your own Nultron desk, for one owner",
+    "singleOwnerDesk": "Your own Nultron desk, for one owner",
     "tokenComplement": "A complement from DPS when you are buying a lot of tokens",
     "webProduct": "Nultron on the web",
     "contactDps": "Contact DPS to activate. There is no checkout.",
@@ -34,7 +34,7 @@
   "cta": {
     "current": "This is your plan",
     "contact": "Contact DPS",
-    "personalApp": "Your own desk",
+    "personalDesk": "Your own desk",
     "contactHelp": "There is no checkout for Enterprise. Contact DPS to subscribe per user.",
     "checkoutFailed": "That link could not be opened. Contact whoever runs this deployment."
   },

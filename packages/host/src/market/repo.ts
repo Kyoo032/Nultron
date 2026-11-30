@@ -240,6 +240,33 @@ export function isFresh(row: Pick<CachedRow, "observedAt" | "kind">, nowIso: str
   return !computeStaleness(row.observedAt, nowIso, CACHE_TTL_SECONDS[row.kind]).isStale;
 }
 
+/** Latest row for the key + kind along with its freshness flag against `nowIso`. */
+export function readCachedWithStaleness<K extends MarketCacheKind>(
+  db: Database.Database,
+  key: string,
+  kind: K,
+  nowIso: string,
+): { row: CachedRow<K>; stale: boolean } | null {
+  const row = readCached(db, key, kind);
+  if (!row) {
+    return null;
+  }
+  return { row, stale: !isFresh(row, nowIso) };
+}
+
+/** Stale (or cached) quote fallback for `key` when live quote providers are unreachable. */
+export function readStaleQuote(
+  db: Database.Database,
+  key: string,
+  nowIso: string,
+): { quote: Quote; observedAt: string; stale: boolean } | null {
+  const cached = readCachedWithStaleness(db, key, "quote", nowIso);
+  if (!cached) {
+    return null;
+  }
+  return { quote: cached.row.payload, observedAt: cached.row.observedAt, stale: cached.stale };
+}
+
 /** The row only when it is within its TTL. */
 export function readFresh<K extends MarketCacheKind>(
   db: Database.Database,

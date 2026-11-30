@@ -9,6 +9,13 @@
   "settingsLink": "Pengaturan",
   "loadError": "Dasbor gambar gagal dimuat",
   "generateError": "Pembuatan gambar gagal",
+  "switchAndRetry": "Pindah ke {model} & coba lagi",
+  "costConfirm": {
+    "title": "Konfirmasi perkiraan biaya",
+    "body": "Pembuatan gambar ini diperkirakan sekitar {cost}. Konfirmasi untuk melanjutkan.",
+    "confirm": "Konfirmasi & buat",
+    "cancel": "Batal"
+  },
   "modelRejected": "Model itu tidak bisa membuat gambar.",
   "aspect": {
     "square": "Persegi",

@@ -99,7 +99,7 @@ const TIERS: readonly PlanTier[] = [
     period: "month",
     // §D2: a seat cap is meaningless here. Never 1 — a defaulted 1 is a lockout waiting to happen.
     seatCap: null,
-    featureKeys: ["plans.feature.macWindowsApp", "plans.feature.tokenComplement"],
+    featureKeys: ["plans.feature.singleOwnerDesk", "plans.feature.tokenComplement"],
     placeholder: true,
   },
   {

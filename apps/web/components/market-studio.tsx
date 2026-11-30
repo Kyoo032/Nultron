@@ -169,14 +169,13 @@ export function MarketStudio() {
     navigate(`${basePath}?specialist=${encodeURIComponent(next)}`);
   }
 
-  async function onGenerate(event: FormEvent) {
-    event.preventDefault();
+  async function runBriefing(options?: { allowDegraded?: boolean }) {
     if (locked || tickers.length === 0 || keyMissing) {
       return;
     }
     setLocalError(null);
     setErrorStale(false);
-    const body: MarketWatchRequest = {
+    const body: MarketWatchRequest & { allowDegraded?: true } = {
       prompt: (prompt.trim() || defaultWatchPrompt(specialist, language)).trim(),
       tickers,
       positionContext: position.trim(),
@@ -185,12 +184,18 @@ export function MarketStudio() {
       depth: requestDepth,
       maxChars: clampMaxChars(maxChars),
       ...modelPickBody(studioModelPick(model, modelPinned)),
+      ...(options?.allowDegraded ? { allowDegraded: true as const } : {}),
     };
     const next = await job.run("/api/v1/market/stream", body);
     if (next) {
       setResult(next);
       setLanded((count) => count + 1);
     }
+  }
+
+  async function onGenerate(event: FormEvent) {
+    event.preventDefault();
+    await runBriefing();
   }
 
   async function onRegenerate(index: number, payload: JobRegenSubmit) {
@@ -307,19 +312,32 @@ export function MarketStudio() {
       </header>
 
       {error && !isGatewayBlockedText(error) ? (
-        <p
-          className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-sm text-[var(--danger)]"
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-sm text-[var(--danger)]"
           role="alert"
           data-testid="market-error"
         >
-          {error}
-          {needsKey(rawError ?? "") ? (
-            <>
-              {" "}
-              <SettingsLinkHint i18nKey="market.studio.openSettings" testId="market-error-settings" />
-            </>
+          <div className="min-w-0 flex-1">
+            {error}
+            {needsKey(rawError ?? "") ? (
+              <>
+                {" "}
+                <SettingsLinkHint i18nKey="market.studio.openSettings" testId="market-error-settings" />
+              </>
+            ) : null}
+          </div>
+          {job.error?.code === "market_unavailable" && tickers.length > 0 && !keyMissing ? (
+            <button
+              type="button"
+              className="btn shrink-0 text-xs"
+              disabled={locked}
+              onClick={() => void runBriefing({ allowDegraded: true })}
+              data-testid="market-error-degraded-run"
+            >
+              {t("market.board.runDegraded")}
+            </button>
           ) : null}
-        </p>
+        </div>
       ) : null}
 
       {keyMissing ? (
@@ -532,6 +550,8 @@ export function MarketStudio() {
             error={board.error}
             tickers={tickers}
             onRefresh={board.refresh}
+            onRunDegraded={!keyMissing ? () => void runBriefing({ allowDegraded: true }) : undefined}
+            degradedDisabled={locked || !ready || keyMissing}
           />
         ) : null}
       </form>

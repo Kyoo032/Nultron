@@ -255,15 +255,64 @@ describe("buildMarketWatchPacket", () => {
     expect(failures).toEqual(["ZZZZ: unknown symbol (Yahoo Finance returned no quote for ZZZZ)"]);
   });
 
-  it("serves stale quotes and notes it when the batch is down", async () => {
+  it("serves stale quotes and notes it when all live quote providers are down", async () => {
     await build();
     db.prepare("UPDATE market_cache SET observed_at = ?").run("2026-09-09T00:00:00.000Z");
     log.length = 0;
-    const { packet, failures } = await build({ quote: new Error("ECONNRESET") });
+    const { packet, failures } = await build({ quote: new Error("ECONNRESET"), tradingview: 500 });
     expect(packet.tickers[0]?.quote?.price).toBe(1000.26);
     expect(packet.tickers[0]?.failures).toContain("quote: stale (ECONNRESET)");
     expect(failures).toEqual(["macro: ECONNRESET (serving cached levels)"]);
     expect(packet.macro.quotes).toHaveLength(3);
+  });
+
+  it("falls back to TradingView for equities and CoinGecko for crypto when Yahoo quotes fail on a cold cache", async () => {
+    const cgFetch = (async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const { hostname, pathname } = new URL(url);
+      if (hostname === "api.coingecko.com") {
+        log.push("coingecko");
+        return new Response(
+          JSON.stringify([
+            {
+              id: "bitcoin",
+              symbol: "btc",
+              name: "Bitcoin",
+              current_price: 104231.5,
+              price_change_percentage_24h: 2.5,
+              market_cap: 2067890123456,
+              total_volume: 48213456789,
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (hostname === "scanner.tradingview.com") {
+        const market = pathname.split("/")[1] as "america" | "indonesia";
+        log.push(`tv:${market}`);
+        return new Response(JSON.stringify(tvFixture[market]), { status: 200 });
+      }
+      return new Response("{}", { status: 404 });
+    }) as typeof fetch;
+
+    const { packet } = await buildMarketWatchPacket(
+      db,
+      request({ tickers: ["MU", "BTC-USD"] }),
+      {
+        now,
+        include: { news: false, macro: false },
+        clients: {
+          yahoo: yahooClient({ quote: new Error("HTTP 429"), chart: new Error("HTTP 429") }, log),
+          fetchImpl: cgFetch,
+          delay: noDelay,
+        },
+      },
+    );
+    expect(packet.tickers.map((ticker) => ticker.symbol.yahoo)).toEqual(["MU", "BTC-USD"]);
+    expect(packet.tickers[0]?.quote).toMatchObject({ symbol: "MU", price: 1000.26, ref: { source: "tradingview" } });
+    expect(packet.tickers[0]?.failures).toEqual(expect.arrayContaining([expect.stringContaining("fallback via tradingview")]));
+    expect(packet.tickers[1]?.quote).toMatchObject({ symbol: "BTC-USD", price: 104231.5, ref: { source: "web" } });
+    expect(packet.tickers[1]?.failures).toEqual(expect.arrayContaining([expect.stringContaining("fallback via coingecko")]));
   });
 
   it("stops at the caller's abort signal", async () => {

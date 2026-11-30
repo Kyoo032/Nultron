@@ -12,7 +12,7 @@ import {
   type Technical,
   type TickerPacket,
 } from "@/lib/market-client";
-import type { BoardFailure } from "@/lib/market-board-error";
+import { boardDegradedState, type BoardFailure } from "@/lib/market-board-error";
 import { t } from "@/lib/i18n";
 
 type Props = {
@@ -21,6 +21,8 @@ type Props = {
   error: BoardFailure | null;
   tickers: ReadonlyArray<string>;
   onRefresh: () => void;
+  onRunDegraded?: () => void;
+  degradedDisabled?: boolean;
   testIdPrefix?: string;
 };
 
@@ -127,10 +129,14 @@ function LoadingCards({ tickers, testIdPrefix }: { tickers: ReadonlyArray<string
 function BoardNotice({
   failure,
   onRetry,
+  onRunDegraded,
+  degradedDisabled,
   testIdPrefix,
 }: {
   failure: BoardFailure;
   onRetry: () => void;
+  onRunDegraded?: () => void;
+  degradedDisabled?: boolean;
   testIdPrefix: string;
 }) {
   if (failure.kind === "message") {
@@ -146,19 +152,45 @@ function BoardNotice({
       role="alert"
       data-testid={`${testIdPrefix}-board-unavailable`}
     >
-      <p>{t("market.board.unavailable")}</p>
-      <button type="button" className="btn text-xs" onClick={onRetry} data-testid={`${testIdPrefix}-board-retry`}>
-        {t("market.board.retry")}
-      </button>
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <p>{t("market.board.unavailable")}</p>
+        {onRunDegraded ? <p className="text-[var(--text-2)]">{t("market.board.degradedHint")}</p> : null}
+      </div>
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <button type="button" className="btn text-xs" onClick={onRetry} data-testid={`${testIdPrefix}-board-retry`}>
+          {t("market.board.retry")}
+        </button>
+        {onRunDegraded ? (
+          <button
+            type="button"
+            className="btn text-xs"
+            onClick={onRunDegraded}
+            disabled={degradedDisabled}
+            data-testid={`${testIdPrefix}-board-degraded-run`}
+          >
+            {t("market.board.runDegraded")}
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }
 
 /** Quote and chart per ticker as soon as chips exist; works without an API key. */
-export function MarketBoard({ board, loading, error, tickers, onRefresh, testIdPrefix = "market" }: Props) {
+export function MarketBoard({
+  board,
+  loading,
+  error,
+  tickers,
+  onRefresh,
+  onRunDegraded,
+  degradedDisabled,
+  testIdPrefix = "market",
+}: Props) {
   if (tickers.length === 0) {
     return null;
   }
+  const degraded = boardDegradedState(board);
   return (
     <div className="space-y-3" data-testid={`${testIdPrefix}-board`} aria-busy={loading}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -182,7 +214,20 @@ export function MarketBoard({ board, loading, error, tickers, onRefresh, testIdP
           {t("market.board.refresh")}
         </button>
       </div>
-      {error ? <BoardNotice failure={error} onRetry={onRefresh} testIdPrefix={testIdPrefix} /> : null}
+      {error ? (
+        <BoardNotice
+          failure={error}
+          onRetry={onRefresh}
+          onRunDegraded={onRunDegraded}
+          degradedDisabled={degradedDisabled}
+          testIdPrefix={testIdPrefix}
+        />
+      ) : null}
+      {degraded.degraded ? (
+        <p className={NOTE} role="status" data-testid={`${testIdPrefix}-board-degraded`}>
+          {degraded.stale ? t("market.board.staleBanner") : t("market.board.fallbackBanner")}
+        </p>
+      ) : null}
       {board && board.failures.length > 0 ? (
         <p className={NOTE} data-testid={`${testIdPrefix}-board-failures`}>
           {board.failures.join("; ")}
