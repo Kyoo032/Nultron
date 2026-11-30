@@ -76,7 +76,7 @@ describe("MCP connectors (Gmail, Google Drive, OneDrive, Notion) and sandbox bou
         discoveredTools: safeTools,
       });
       expect(view.connected).toBe(true);
-      expect(view.fingerprint).toMatch(/^sha256:/);
+      expect(view.fingerprint).toMatch(/^key:[0-9a-f]{8}$/);
       // Token must never appear in the view.
       expect(JSON.stringify(view)).not.toContain(server.token);
 

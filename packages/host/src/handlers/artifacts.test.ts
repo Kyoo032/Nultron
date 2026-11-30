@@ -65,11 +65,13 @@ describe("artifactFileDelivery", () => {
     }
   });
 
-  it("always answers as an attachment, never sniffed, and sandboxed", () => {
+  it("always answers as an attachment, never sniffed, sandboxed, and non-cacheable (SEC-06)", () => {
     const { headers } = artifactFileDelivery("text/markdown", "notes.md");
     expect(headers["Content-Disposition"]).toBe('attachment; filename="notes.md"');
     expect(headers["X-Content-Type-Options"]).toBe("nosniff");
     expect(headers["Content-Security-Policy"]).toBe(ARTIFACT_FILE_CSP);
+    expect(headers["Cache-Control"]).toBe("no-store, no-cache, must-revalidate, private");
+    expect(headers.Pragma).toBe("no-cache");
     expect(ARTIFACT_FILE_CSP).toContain("sandbox");
   });
 
@@ -92,6 +94,8 @@ describe("handleGetArtifactFile", () => {
       "Content-Disposition": 'attachment; filename="cash-runway.md"',
       "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy": ARTIFACT_FILE_CSP,
+      "Cache-Control": "no-store, no-cache, must-revalidate, private",
+      Pragma: "no-cache",
     });
     expect(Buffer.from(result.bytes).toString("utf8")).toBe("# Hi\n");
   });

@@ -98,7 +98,7 @@ afterEach(async () => {
   const home = await homeDesk();
   await json("POST", `/api/v1/workspaces/${home.id}/select`);
   // A blank save keeps a key, so the explicit "forget my key" (every desk) is the cleanup.
-  await json("POST", "/api/v1/settings/reset", { scope: "key" });
+  await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
   globalThis.fetch = realFetch;
 });
 
@@ -137,7 +137,7 @@ describe("POST /api/v1/workspaces on an install with a gateway key", () => {
     const desk = await createDesk("verify-desk-own-key");
 
     // Keys stay per desk: replacing the copy on the new desk does not touch Default's.
-    await json("POST", "/api/v1/settings", { openaiApiKey: OTHER_KEY });
+    await json("POST", "/api/v1/settings", { openaiApiKey: OTHER_KEY, confirmKeyReplace: true });
     const replaced = (await currentSettings()).fingerprint;
     expect(replaced).not.toBe(original);
 

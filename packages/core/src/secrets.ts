@@ -1,12 +1,19 @@
 import { guessDialectFromKey } from "./models/probe";
 import { assignedGatewayEndpoint, assignedGatewayKey, resolvedGatewayBaseUrl } from "./gateway";
-import { keyFingerprintOrNull } from "./security/fingerprint";
+import { keyFingerprintOrNull, saltedKeyFingerprintOrNull } from "./security/fingerprint";
 import { maskToolKeys } from "./tools/credentials";
 import { providerBaseUrl } from "./providers/registry";
 import { isServerMode, providerEnv, type EnvLike } from "./server-mode";
 
+/** Retention window for a displaced gateway key so an owner can roll back a bad swap (SEC-02). */
+export const PREVIOUS_OPENAI_KEY_TTL_MS = 7 * 86_400_000;
+
 export type StoredSecrets = {
   openaiApiKey?: string;
+  /** Sealed previous gateway key retained for 7 days on replace or key-only reset (SEC-02). */
+  previousOpenaiApiKey?: string;
+  /** Epoch milliseconds when `previousOpenaiApiKey` was displaced. */
+  previousOpenaiKeyReplacedAt?: number;
   googleApiKey?: string;
   anthropicApiKey?: string;
   volcengineApiKey?: string;
@@ -97,8 +104,11 @@ export type MaskedSecrets = {
   hasAnthropic: boolean;
   hasVolcengine: boolean;
   hasTelegramBot: boolean;
-  /** SHA-256 prefix of the saved gateway key, or null when none. Never the raw secret. */
+  /** Non-secret handle of the saved gateway key, or null when none. Never the raw secret. */
   openaiKeyFingerprint: string | null;
+  hasPreviousOpenaiKey: boolean;
+  previousOpenaiKeyReplacedAt: number | null;
+  previousOpenaiKeyFingerprint: string | null;
   googleKeyFingerprint: string | null;
   anthropicKeyFingerprint: string | null;
   volcengineKeyFingerprint: string | null;
@@ -147,8 +157,33 @@ const MODEL_FIELDS = [
   "presentationGenModel",
 ] as const;
 
-export function mergeSecrets(current: StoredSecrets, patch: SecretPatch): StoredSecrets {
+/** True when a retained previous gateway key is non-empty and within the 7-day rollback window. */
+export function hasValidPreviousOpenaiKey(
+  current: Pick<StoredSecrets, "previousOpenaiApiKey" | "previousOpenaiKeyReplacedAt">,
+  now: number = Date.now(),
+): boolean {
+  if (typeof current.previousOpenaiApiKey !== "string" || current.previousOpenaiApiKey.trim().length === 0) {
+    return false;
+  }
+  const replacedAt = current.previousOpenaiKeyReplacedAt;
+  if (typeof replacedAt !== "number" || !Number.isFinite(replacedAt) || replacedAt <= 0) {
+    return false;
+  }
+  return Math.max(0, now - replacedAt) <= PREVIOUS_OPENAI_KEY_TTL_MS;
+}
+
+export function mergeSecrets(
+  current: StoredSecrets,
+  patch: SecretPatch,
+  options: { now?: number } = {},
+): StoredSecrets {
+  const now = options.now ?? Date.now();
   const next: StoredSecrets = { ...current };
+  const priorOpenaiKey = current.openaiApiKey?.trim();
+  if (!hasValidPreviousOpenaiKey(next, now)) {
+    delete next.previousOpenaiApiKey;
+    delete next.previousOpenaiKeyReplacedAt;
+  }
   for (const field of KEY_FIELDS) {
     const value = patch[field];
     if (typeof value !== "string") {
@@ -159,6 +194,27 @@ export function mergeSecrets(current: StoredSecrets, patch: SecretPatch): Stored
       delete next[field];
     } else {
       next[field] = trimmed;
+    }
+  }
+  if (patch.previousOpenaiApiKey !== undefined) {
+    const trimmed = typeof patch.previousOpenaiApiKey === "string" ? patch.previousOpenaiApiKey.trim() : "";
+    if (trimmed.length === 0) {
+      delete next.previousOpenaiApiKey;
+      delete next.previousOpenaiKeyReplacedAt;
+    } else {
+      next.previousOpenaiApiKey = trimmed;
+      next.previousOpenaiKeyReplacedAt =
+        typeof patch.previousOpenaiKeyReplacedAt === "number" &&
+        Number.isFinite(patch.previousOpenaiKeyReplacedAt) &&
+        patch.previousOpenaiKeyReplacedAt > 0
+          ? patch.previousOpenaiKeyReplacedAt
+          : now;
+    }
+  } else if (typeof patch.openaiApiKey === "string") {
+    const nextOpenaiKey = next.openaiApiKey?.trim();
+    if (priorOpenaiKey && nextOpenaiKey !== priorOpenaiKey) {
+      next.previousOpenaiApiKey = priorOpenaiKey;
+      next.previousOpenaiKeyReplacedAt = now;
     }
   }
   for (const field of URL_FIELDS) {
@@ -293,19 +349,32 @@ export function mergeSecrets(current: StoredSecrets, patch: SecretPatch): Stored
  * Volcengine) are reported only off the hosted server: on it they are never honoured (see
  * `resolveProviderKeys`), so a stored value from an older build is not echoed as if it were in force.
  */
-export function maskSecrets(current: StoredSecrets, env: EnvLike = process.env): MaskedSecrets {
+export function maskSecrets(
+  current: StoredSecrets,
+  env: EnvLike = process.env,
+  options: { now?: number; fingerprintKey?: Buffer | Uint8Array | string } = {},
+): MaskedSecrets {
   const honoursBaseUrls = !isServerMode(env);
+  const now = options.now ?? Date.now();
+  const fp = (secret: string | undefined): string | null =>
+    options.fingerprintKey !== undefined
+      ? saltedKeyFingerprintOrNull(secret, options.fingerprintKey)
+      : keyFingerprintOrNull(secret);
+  const hasPrev = hasValidPreviousOpenaiKey(current, now);
   return {
     hasOpenai: Boolean(current.openaiApiKey),
     hasGoogle: Boolean(current.googleApiKey),
     hasAnthropic: Boolean(current.anthropicApiKey),
     hasVolcengine: Boolean(current.volcengineApiKey),
     hasTelegramBot: Boolean(current.telegramBotToken),
-    openaiKeyFingerprint: keyFingerprintOrNull(current.openaiApiKey),
-    googleKeyFingerprint: keyFingerprintOrNull(current.googleApiKey),
-    anthropicKeyFingerprint: keyFingerprintOrNull(current.anthropicApiKey),
-    volcengineKeyFingerprint: keyFingerprintOrNull(current.volcengineApiKey),
-    telegramBotFingerprint: keyFingerprintOrNull(current.telegramBotToken),
+    openaiKeyFingerprint: fp(current.openaiApiKey),
+    hasPreviousOpenaiKey: hasPrev,
+    previousOpenaiKeyReplacedAt: hasPrev ? (current.previousOpenaiKeyReplacedAt ?? null) : null,
+    previousOpenaiKeyFingerprint: hasPrev ? fp(current.previousOpenaiApiKey) : null,
+    googleKeyFingerprint: fp(current.googleApiKey),
+    anthropicKeyFingerprint: fp(current.anthropicApiKey),
+    volcengineKeyFingerprint: fp(current.volcengineApiKey),
+    telegramBotFingerprint: fp(current.telegramBotToken),
     // Pinned: a value stored by an older build is tolerated on read but never reported back.
     openaiBaseUrl: resolvedGatewayBaseUrl(),
     googleBaseUrl: honoursBaseUrls ? current.googleBaseUrl : undefined,

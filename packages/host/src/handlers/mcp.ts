@@ -7,6 +7,7 @@ import {
   isMcpConnectorId,
   isServerMode,
   normalizeMcpPolicy,
+  reportAuditEvent,
   type McpConnectorId,
   type McpConnectorPolicy,
 } from "@agentforge/core";
@@ -102,6 +103,17 @@ export async function handlePostMcpConnector(
       policy,
       ...(discoveredTools !== undefined ? { discoveredTools } : {}),
     });
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "channel.connect",
+      actorKind: "user",
+      actorId: request.session?.userId ?? tenant.userId ?? null,
+      channel: "mcp",
+      targetKind: "mcp_connector",
+      targetId: connectorId,
+      outcome: "ok",
+    });
     return jsonOk({ connector, boundaries: MCP_BOUNDARY_RULES });
   } catch (error) {
     return jsonError(error);
@@ -114,6 +126,17 @@ export async function handleDeleteMcpConnector(request: HostRequest): Promise<Ho
     assertMayManageMcp(tenant.role);
     const connectorId = parseConnectorId(request.params.connectorId);
     const connector = mcpStore().disconnect(tenant, connectorId);
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "channel.disconnect",
+      actorKind: "user",
+      actorId: request.session?.userId ?? tenant.userId ?? null,
+      channel: "mcp",
+      targetKind: "mcp_connector",
+      targetId: connectorId,
+      outcome: "ok",
+    });
     return jsonOk({ connector, boundaries: MCP_BOUNDARY_RULES });
   } catch (error) {
     return jsonError(error);

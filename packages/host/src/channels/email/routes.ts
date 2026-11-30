@@ -5,7 +5,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
-import { ApiError, type TenantContext } from "@agentforge/core";
+import { ApiError, reportAuditEvent, type TenantContext } from "@agentforge/core";
 import type { HostRequest, HostResult } from "../../types";
 import { jsonError, jsonOk } from "../../errors";
 import { getTenant } from "../../tenant";
@@ -85,10 +85,24 @@ export function handleCreateEmailChannel(request: HostRequest, deps: EmailRouteD
     if (store.findChannelByAddress(address)) {
       throw new ApiError("address_taken", "That address already belongs to a channel.", 409);
     }
-    return jsonOk(
-      store.createChannel({ workspaceId: tenant.workspaceId, agentId, address, unknownSenderPolicy: policy }),
-      201,
-    );
+    const created = store.createChannel({
+      workspaceId: tenant.workspaceId,
+      agentId,
+      address,
+      unknownSenderPolicy: policy,
+    });
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "channel.connect",
+      actorKind: "user",
+      actorId: request.session?.userId ?? tenant.userId ?? null,
+      channel: "email",
+      targetKind: "email_channel",
+      targetId: created.id,
+      outcome: "ok",
+    });
+    return jsonOk(created, 201);
   });
 }
 
@@ -99,6 +113,17 @@ export function handleDeleteEmailChannel(request: HostRequest, deps: EmailRouteD
     if (!store.removeChannel(tenant.workspaceId, request.params.channelId)) {
       throw new ApiError("channel_not_found", "No email channel with that id on this desk.", 404);
     }
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "channel.disconnect",
+      actorKind: "user",
+      actorId: request.session?.userId ?? tenant.userId ?? null,
+      channel: "email",
+      targetKind: "email_channel",
+      targetId: request.params.channelId,
+      outcome: "ok",
+    });
     return jsonOk({ ok: true });
   });
 }
@@ -139,7 +164,19 @@ export function handleAddEmailAllowlist(request: HostRequest, deps: EmailRouteDe
         throw new ApiError("user_not_member", "The allowlist maps senders to members of this desk.", 400);
       }
     }
-    return jsonOk(store.addAllowlistEntry(channel.id, pattern, userId), 201);
+    const entry = store.addAllowlistEntry(channel.id, pattern, userId);
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "channel.connect",
+      actorKind: "user",
+      actorId: request.session?.userId ?? tenant.userId ?? null,
+      channel: "email",
+      targetKind: "email_allowlist",
+      targetId: entry.id,
+      outcome: "ok",
+    });
+    return jsonOk(entry, 201);
   });
 }
 
@@ -150,6 +187,17 @@ export function handleRemoveEmailAllowlist(request: HostRequest, deps: EmailRout
     if (!channel || !store.removeAllowlistEntry(channel.id, request.params.entryId)) {
       throw new ApiError("allowlist_not_found", "No allowlist entry with that id on this channel.", 404);
     }
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "channel.disconnect",
+      actorKind: "user",
+      actorId: request.session?.userId ?? tenant.userId ?? null,
+      channel: "email",
+      targetKind: "email_allowlist",
+      targetId: request.params.entryId,
+      outcome: "ok",
+    });
     return jsonOk({ ok: true });
   });
 }

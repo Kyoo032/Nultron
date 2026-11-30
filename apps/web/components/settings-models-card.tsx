@@ -88,8 +88,10 @@ export function SettingsModelsCard(props: {
   /** Called with the fresh answer after "Check again". */
   onRefreshed: (next: ModelAvailabilityWire | null) => void;
   hasKey: boolean;
+  /** SEC-07: hide the unavailable-models breakdown for non-admins in hosted mode. */
+  mayChangeKey?: boolean;
 }) {
-  const { availability, onRefreshed, hasKey } = props;
+  const { availability, onRefreshed, hasKey, mayChangeKey = true } = props;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -142,32 +144,34 @@ export function SettingsModelsCard(props: {
         })}
       </ul>
 
-      <details className="text-sm text-[var(--text-2)]" data-testid="settings-models-unavailable">
-        <summary className="cursor-pointer text-[var(--text)]">
-          {t("settings.models.unavailableSummary", { count: availability.unavailable.length })}
-        </summary>
-        {availability.unavailable.length === 0 ? (
-          <p className="mt-2 text-xs text-[var(--text-3)]">{t("settings.models.unavailableEmpty")}</p>
-        ) : (
-          <div className="mt-2 space-y-3">
-            {[...grouped.entries()].map(([kind, rows]) => (
-              <div key={kind}>
-                <h3 className="text-xs font-medium uppercase tracking-wide text-[var(--text-3)]">
-                  {t(kindLabelKey(kind))}
-                </h3>
-                <ul className="mt-1 space-y-1">
-                  {rows.map((row) => (
-                    <li key={row.id} data-testid={`settings-models-row-${row.id}`}>
-                      <span className="font-mono text-xs text-[var(--text)]">{row.id}</span>
-                      <span className="text-xs text-[var(--text-3)]"> — {t(reasonKey(row))}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </div>
-        )}
-      </details>
+      {mayChangeKey ? (
+        <details className="text-sm text-[var(--text-2)]" data-testid="settings-models-unavailable">
+          <summary className="cursor-pointer text-[var(--text)]">
+            {t("settings.models.unavailableSummary", { count: availability.unavailable.length })}
+          </summary>
+          {availability.unavailable.length === 0 ? (
+            <p className="mt-2 text-xs text-[var(--text-3)]">{t("settings.models.unavailableEmpty")}</p>
+          ) : (
+            <div className="mt-2 space-y-3">
+              {[...grouped.entries()].map(([kind, rows]) => (
+                <div key={kind}>
+                  <h3 className="text-xs font-medium uppercase tracking-wide text-[var(--text-3)]">
+                    {t(kindLabelKey(kind))}
+                  </h3>
+                  <ul className="mt-1 space-y-1">
+                    {rows.map((row) => (
+                      <li key={row.id} data-testid={`settings-models-row-${row.id}`}>
+                        <span className="font-mono text-xs text-[var(--text)]">{row.id}</span>
+                        <span className="text-xs text-[var(--text-3)]"> — {t(reasonKey(row))}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          )}
+        </details>
+      ) : null}
 
       <div className="flex items-center gap-3">
         <button

@@ -58,7 +58,13 @@ function stubFetch(status: number): void {
   globalThis.fetch = (async () => new Response("{}", { status })) as unknown as typeof fetch;
 }
 
-function as(person: Person, method: string, path: string, body?: unknown): HostRequest {
+function as(
+  person: Person,
+  method: string,
+  path: string,
+  body?: unknown,
+  sessionOver: { createdAt?: number; userId?: string } = {},
+): HostRequest {
   const tenant = people.get(person);
   if (!tenant) {
     throw new Error(`${person} was not provisioned`);
@@ -74,8 +80,9 @@ function as(person: Person, method: string, path: string, body?: unknown): HostR
       id: `session-${person}`,
       tenantId: tenant.tenantId,
       orgId: tenant.organizationId,
-      userId: tenant.userId,
-    },
+      userId: sessionOver.userId ?? tenant.userId,
+      createdAt: sessionOver.createdAt ?? Date.now(),
+    } as HostRequest["session"],
   };
 }
 
@@ -86,12 +93,33 @@ function answer(result: HostResult): Answer {
   return { status: result.status, body: (result.body ?? {}) as Record<string, unknown> };
 }
 
-async function save(person: Person, body: Record<string, unknown>, deps: Deps = HOSTED): Promise<Answer> {
-  return answer(await handlers.handlePostSettings(as(person, "POST", "/api/v1/settings", body), deps));
+async function save(
+  person: Person,
+  body: Record<string, unknown>,
+  deps: Deps = HOSTED,
+  sessionOver: { createdAt?: number; userId?: string } = {},
+): Promise<Answer> {
+  return answer(await handlers.handlePostSettings(as(person, "POST", "/api/v1/settings", body, sessionOver), deps));
 }
 
-async function reset(person: Person, body: Record<string, unknown>, deps: Deps = HOSTED): Promise<Answer> {
-  return answer(await handlers.handleResetApp(as(person, "POST", "/api/v1/settings/reset", body), deps));
+async function savePolicy(
+  person: Person,
+  body: Record<string, unknown>,
+  deps: Deps = HOSTED,
+  sessionOver: { createdAt?: number; userId?: string } = {},
+): Promise<Answer> {
+  return answer(
+    await handlers.handlePutSettingsPolicy(as(person, "PUT", "/api/v1/settings/policy", body, sessionOver), deps),
+  );
+}
+
+async function reset(
+  person: Person,
+  body: Record<string, unknown>,
+  deps: Deps = HOSTED,
+  sessionOver: { createdAt?: number; userId?: string } = {},
+): Promise<Answer> {
+  return answer(await handlers.handleResetApp(as(person, "POST", "/api/v1/settings/reset", body, sessionOver), deps));
 }
 
 function errorOf(response: Answer): { code?: string; message?: string } {
@@ -156,7 +184,7 @@ afterEach(async () => {
   stubFetch(200);
   // Start every case without a key and without anyone's language, whoever wrote them.
   if (people.has("owner")) {
-    await reset("owner", { scope: "key" }, DESK);
+    await reset("owner", { scope: "key", confirmKeyReplace: true }, DESK);
   }
   for (const tenant of people.values()) {
     store.saveUserLocale(tenant, "en");
@@ -243,13 +271,40 @@ describe("saving a key, hosted", () => {
     expect(companyKey()).toBe(KEY);
   });
 
-  it("lets an owner save the key, and replace it", async () => {
+  it("lets an owner save the key, and replace it with explicit confirmation + fresh session", async () => {
     await ownerHasSaved();
     stubFetch(200);
-    const replaced = await save("owner", { openaiApiKey: OTHER_KEY });
+    // Missing confirmation -> 400 confirmation_required.
+    const unconfirmed = await save("owner", { openaiApiKey: OTHER_KEY });
+    expect(unconfirmed.status).toBe(400);
+    expect(errorOf(unconfirmed).code).toBe("confirmation_required");
+    expect(companyKey()).toBe(KEY);
 
+    // Stale session (> 15 min) -> 403 reauth_required.
+    const stale = await save(
+      "owner",
+      { openaiApiKey: OTHER_KEY, confirmKeyReplace: true },
+      HOSTED,
+      { createdAt: Date.now() - 16 * 60_000 },
+    );
+    expect(stale.status).toBe(403);
+    expect(errorOf(stale).code).toBe("reauth_required");
+    expect(companyKey()).toBe(KEY);
+
+    // Fresh session + explicit confirmation -> 200.
+    const replaced = await save("owner", { openaiApiKey: OTHER_KEY, confirmKeyReplace: true });
     expect(replaced.status).toBe(200);
     expect(companyKey()).toBe(OTHER_KEY);
+  });
+
+  it("refuses apikey-* callers on key writes, policy writes, and key reset (SEC-02/SEC-03)", async () => {
+    stubFetch(200);
+    const keyWrite = await save("owner", { openaiApiKey: KEY }, HOSTED, { userId: "apikey-bot" });
+    expect(keyWrite.status).toBe(403);
+    expect(companyKey()).toBeUndefined();
+
+    const policyWrite = await savePolicy("owner", { editTurnCapUsd: 4 }, HOSTED, { userId: "apikey-bot" });
+    expect(policyWrite.status).toBe(403);
   });
 });
 
@@ -261,20 +316,22 @@ describe("what a member can still change", () => {
     expect(response.body.savedLocale).toBe("id");
   });
 
-  it("is refused a setting that is shared, not personal", async () => {
-    // `editTurnCapUsd` is the company's cap: on the hosted server only an owner or admin writes it,
-    // and the refusal is whole — a `locale` riding along in the same request is not saved either.
-    const response = await save("member", { editTurnCapUsd: 4, locale: "id" });
+  it("is refused a shared setting on POST /settings and policy fields route to PUT /settings/policy", async () => {
+    // Shared non-policy field -> settings_key_forbidden.
+    const shared = await save("member", { imageGenModel: "gpt-image-2", locale: "id" });
+    expect(shared.status).toBe(403);
+    expect(errorOf(shared).code).toBe(FORBIDDEN_CODE);
+    expect(store.loadUserLocale(people.get("member") as TenantContext)).not.toBe("id");
 
-    expect(response.status).toBe(403);
-    expect(errorOf(response).code).toBe(FORBIDDEN_CODE);
+    // Policy field on POST /settings -> 403 settings_policy_only.
+    const policyOnPost = await save("member", { editTurnCapUsd: 4, locale: "id" });
+    expect(policyOnPost.status).toBe(403);
+    expect(errorOf(policyOnPost).code).toBe(handlers.POLICY_ONLY_CODE);
     expect(store.loadUserLocale(people.get("member") as TenantContext)).not.toBe("id");
     expect(store.loadSettings(people.get("owner") as TenantContext).editTurnCapUsd).not.toBe(4);
   });
 
   it("is not refused for the blank key the Settings page echoes on every save", async () => {
-    // `settings-page.tsx` posts `openaiApiKey` from state. A blank is dropped by the host in server mode
-    // (`keyFieldValue`), so it writes nothing and a member's ordinary save must not turn into a 403.
     await ownerHasSaved();
     for (const blank of ["", "   "]) {
       const response = await save("member", { openaiApiKey: blank, locale: "id" });
@@ -291,44 +348,58 @@ describe("what a member can still change", () => {
     expect(companyKey()).toBe(KEY);
   });
 
-  it("still sees the company's settings: the read is open", async () => {
+  it("still sees the company's settings, but hides key fingerprint and unavailable models for non-admins (SEC-07/SEC-13)", async () => {
     await ownerHasSaved();
-    const response = answer(await handlers.handleGetSettings(as("member", "GET", "/api/v1/settings"), HOSTED));
+    const memberRes = answer(await handlers.handleGetSettings(as("member", "GET", "/api/v1/settings"), HOSTED));
+    expect(memberRes.status).toBe(200);
+    expect(memberRes.body.hasOpenai).toBe(true);
+    expect(memberRes.body.openaiKeyFingerprint).toBeNull();
+    expect((memberRes.body.modelAvailability as { unavailable: unknown[] }).unavailable).toEqual([]);
+    expect(JSON.stringify(memberRes.body)).not.toContain(KEY);
 
-    expect(response.status).toBe(200);
-    expect(response.body.hasOpenai).toBe(true);
-    // The key itself never travels: a fingerprint at most.
-    expect(JSON.stringify(response.body)).not.toContain(KEY);
+    const ownerRes = answer(await handlers.handleGetSettings(as("owner", "GET", "/api/v1/settings"), HOSTED));
+    expect(ownerRes.status).toBe(200);
+    expect(ownerRes.body.openaiKeyFingerprint).toMatch(/^key:[0-9a-f]{8}$/);
   });
 });
 
-describe("the desk modelAllowlist setting", () => {
-  it("persists off-portal and refuses a member's hosted write", async () => {
+describe("the desk modelAllowlist and policy endpoint (SEC-03)", () => {
+  it("persists via PUT /api/v1/settings/policy (owner-only hosted; open on desk) and refuses POST /settings", async () => {
     const member = people.get("member") as TenantContext;
     const owner = people.get("owner") as TenantContext;
     const { clearTenantModelAllowlist, tenantModelAllowlist } = await import("../model-allowance");
     clearTenantModelAllowlist(member.tenantId, { persisted: true });
     store.saveSettings({ modelAllowlist: [] }, owner);
 
-    const desk = await save("member", { modelAllowlist: ["gpt-6-luna"] }, DESK);
+    // POST /settings rejects modelAllowlist in all modes.
+    expect((await save("owner", { modelAllowlist: ["gpt-6-luna"] }, DESK)).status).toBe(403);
+    expect((await save("member", { modelAllowlist: ["gpt-6-luna"] }, HOSTED)).status).toBe(403);
+
+    // PUT /settings/policy works off-portal.
+    const desk = await savePolicy("member", { modelAllowlist: ["gpt-6-luna"] }, DESK);
     expect(desk.status).toBe(200);
-    expect(desk.body.ignoredFields).toBeUndefined();
     expect(store.loadSettings(owner).modelAllowlist).toEqual(["gpt-6-luna"]);
     expect(tenantModelAllowlist(owner)).toEqual(["gpt-6-luna"]);
 
+    // Hosted: owner-only (refuses member, builder, AND admin!).
     store.saveSettings({ modelAllowlist: [] }, owner);
     clearTenantModelAllowlist(member.tenantId, { persisted: true });
-    const hosted = await save("member", { modelAllowlist: ["gpt-6-luna"] }, HOSTED);
-    expect(hosted.status).toBe(403);
-    expect(errorOf(hosted).code).toBe(FORBIDDEN_CODE);
+    expect((await savePolicy("member", { modelAllowlist: ["gpt-6-luna"] }, HOSTED)).status).toBe(403);
+    expect((await savePolicy("builder", { modelAllowlist: ["gpt-6-luna"] }, HOSTED)).status).toBe(403);
+    expect((await savePolicy("admin", { modelAllowlist: ["gpt-6-luna"] }, HOSTED)).status).toBe(403);
     expect(store.loadSettings(owner).modelAllowlist).toEqual([]);
+
+    const ownerWrite = await savePolicy("owner", { modelAllowlist: ["gpt-6-luna"], editTurnCapUsd: 4 }, HOSTED);
+    expect(ownerWrite.status).toBe(200);
+    expect(store.loadSettings(owner).modelAllowlist).toEqual(["gpt-6-luna"]);
+    expect(store.loadSettings(owner).editTurnCapUsd).toBe(4);
   });
 });
 
 describe("forgetting the key, hosted", () => {
   it("refuses a member and leaves the key where it was", async () => {
     await ownerHasSaved();
-    const response = await reset("member", { scope: "key" });
+    const response = await reset("member", { scope: "key", confirmKeyReplace: true });
 
     expect(response.status).toBe(403);
     expect(errorOf(response).code).toBe(FORBIDDEN_CODE);
@@ -338,33 +409,39 @@ describe("forgetting the key, hosted", () => {
 
   it("refuses a builder", async () => {
     await ownerHasSaved();
-    const response = await reset("builder", { scope: "key" });
+    const response = await reset("builder", { scope: "key", confirmKeyReplace: true });
 
     expect(response.status).toBe(403);
     expect(companyKey()).toBe(KEY);
   });
 
-  it("lets an admin forget it", async () => {
+  it("lets an admin forget it with confirmation + fresh session", async () => {
     await ownerHasSaved();
-    const response = await reset("admin", { scope: "key" });
+    const response = await reset("admin", { scope: "key", confirmKeyReplace: true });
 
     expect(response.status).toBe(200);
     expect(response.body).toMatchObject({ ok: true, scope: "key" });
     expect(companyKey()).toBeUndefined();
   });
 
-  it("lets an owner forget it", async () => {
+  it("lets an owner forget it with confirmation + fresh session and refuses stale sessions", async () => {
     await ownerHasSaved();
-    const response = await reset("owner", { scope: "key" });
+    const stale = await reset(
+      "owner",
+      { scope: "key", confirmKeyReplace: true },
+      HOSTED,
+      { createdAt: Date.now() - 20 * 60_000 },
+    );
+    expect(stale.status).toBe(403);
+    expect(errorOf(stale).code).toBe("reauth_required");
+    expect(companyKey()).toBe(KEY);
 
+    const response = await reset("owner", { scope: "key", confirmKeyReplace: true });
     expect(response.status).toBe(200);
     expect(companyKey()).toBeUndefined();
   });
 
   it("leaves scope all to the rule it already had", async () => {
-    // Start over is off on the hosted service for everybody, so a member meets reset_disabled and never
-    // the new code. (The company erase, scope tenant, reads the process environment for server mode and
-    // is driven end to end in portal-roles.test.ts, where a member gets tenant_reset_forbidden.)
     const all = await reset("member", { scope: "all", confirm: "RESET" });
     expect(all.status).toBe(403);
     expect(errorOf(all).code).toBe("reset_disabled");
@@ -383,7 +460,7 @@ describe("the Personal app is untouched: no role is read off server mode", () =>
 
   it("forgets a key for that same member when the switch says desk", async () => {
     await ownerHasSaved();
-    const response = await reset("member", { scope: "key" }, DESK);
+    const response = await reset("member", { scope: "key", confirmKeyReplace: true }, DESK);
 
     expect(response.status).toBe(200);
     expect(companyKey()).toBeUndefined();

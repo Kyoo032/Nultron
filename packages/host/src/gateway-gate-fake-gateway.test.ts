@@ -233,7 +233,7 @@ beforeEach(() => {
 afterEach(async () => {
   releaseHeld();
   // Forgets the key on every desk and the verdict with it, so no case starts from another case's state.
-  await call("POST", "/api/v1/settings/reset", { scope: "key" });
+  await call("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
   rmSync(join(dataDir, gate.GATEWAY_GATE_FILE), { force: true });
 });
 
@@ -252,9 +252,29 @@ afterAll(async () => {
 
 describe("a gateway that rejects the saved key", () => {
   for (const status of [401, 403] as const) {
-    it(`closes the desk on a ${status} as invalid_key, and a gated route answers the flat 403`, async () => {
+    it(`refuses a ${status} key before saving (422) and closes an already-saved revoked key on check`, async () => {
       rejectStatus = status;
-      const gateway = await saveKey(KEY_BAD);
+      // SEC-02: pre-save live probe rejects a bad key with 422 before writing settings or verdict.
+      const rejectedSave = await call("POST", "/api/v1/settings", { openaiApiKey: KEY_BAD });
+      expect(rejectedSave.status).toBe(422);
+      expect((rejectedSave.body.error as { code?: string }).code).toBe("gateway_key_invalid");
+      expect(gateOf(rejectedSave)).toMatchObject({
+        status: "invalid_key",
+        allowed: false,
+        grace: false,
+        endpoint: fakeBase,
+        lastOkAt: null,
+        message: `HTTP ${status}`,
+      });
+      expect(modelCalls(KEY_BAD).length).toBeGreaterThan(0);
+      expect(keyLeaks(JSON.stringify(rejectedSave.body))).toBe(false);
+
+      // Now simulate an already-stored key that was subsequently revoked on the gateway.
+      const { saveSettings } = await import("./settings-store");
+      saveSettings({ openaiApiKey: KEY_BAD });
+      const checked = await call("POST", "/api/v1/settings/gateway/check", {});
+      expect(checked.status).toBe(200);
+      const gateway = gateOf(checked);
       expect(gateway).toMatchObject({
         status: "invalid_key",
         allowed: false,
@@ -263,8 +283,6 @@ describe("a gateway that rejects the saved key", () => {
         lastOkAt: null,
       });
       expect(gateway.message).toBe(`HTTP ${status}`);
-      // The hook routed the check: the fake gateway was asked with the key, on /v1/models.
-      expect(modelCalls(KEY_BAD).length).toBeGreaterThan(0);
 
       const blocked = await call("GET", GATED);
       expect(blocked.status).toBe(403);
@@ -279,9 +297,17 @@ describe("a gateway that rejects the saved key", () => {
 });
 
 describe("a gateway that cannot be reached", () => {
-  it("closes a key it has never validated, with no grace, and the gated route says why", async () => {
+  it("refuses an unreachable save (422) and closes a stored never-validated key with no grace", async () => {
     process.env.AGENTFORGE_GATEWAY_URL = await closedGatewayBase();
-    const gateway = await saveKey(KEY_GOOD);
+    const rejectedSave = await call("POST", "/api/v1/settings", { openaiApiKey: KEY_GOOD });
+    expect(rejectedSave.status).toBe(422);
+    expect((rejectedSave.body.error as { code?: string }).code).toBe("gateway_unreachable");
+    expect(gateOf(rejectedSave)).toMatchObject({ status: "unreachable", allowed: false, grace: false, lastOkAt: null });
+
+    const { saveSettings } = await import("./settings-store");
+    saveSettings({ openaiApiKey: KEY_GOOD });
+    const checked = await call("POST", "/api/v1/settings/gateway/check", {});
+    const gateway = gateOf(checked);
     expect(gateway).toMatchObject({ status: "unreachable", allowed: false, grace: false, lastOkAt: null });
     expect(gateway.endpoint).toBe(process.env.AGENTFORGE_GATEWAY_URL);
 
@@ -336,10 +362,17 @@ describe("a gateway that cannot be reached", () => {
 });
 
 describe("a gateway that fails on the first check", () => {
-  it("answers a 500 as error with no grace, and the gated route refuses with that status", async () => {
+  it("refuses a 500 during save (422) and answers error with no grace on an already-saved key check", async () => {
     behaviour = "server_error";
-    const gateway = await saveKey(KEY_GOOD);
-    expect(gateway).toMatchObject({ status: "error", allowed: false, grace: false, message: "HTTP 500" });
+    const rejectedSave = await call("POST", "/api/v1/settings", { openaiApiKey: KEY_GOOD });
+    expect(rejectedSave.status).toBe(422);
+    expect((rejectedSave.body.error as { code?: string }).code).toBe("gateway_unreachable");
+    expect(gateOf(rejectedSave)).toMatchObject({ status: "error", allowed: false, grace: false, message: "HTTP 500" });
+
+    const { saveSettings } = await import("./settings-store");
+    saveSettings({ openaiApiKey: KEY_GOOD });
+    const checked = await call("POST", "/api/v1/settings/gateway/check", {});
+    expect(gateOf(checked)).toMatchObject({ status: "error", allowed: false, grace: false, message: "HTTP 500" });
 
     const blocked = await call("GET", GATED);
     expect(blocked.status).toBe(403);

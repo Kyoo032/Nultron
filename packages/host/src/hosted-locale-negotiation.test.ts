@@ -194,7 +194,7 @@ describe("hosted: a person who never chose a language", () => {
 
   it("also answers the negotiated language when it saves some other setting", async () => {
     const answer = await run(
-      hostedRequest("fresh", "/api/v1/settings", ID_BROWSER, { method: "POST", body: { editTurnCapUsd: 3 } }),
+      hostedRequest("fresh", "/api/v1/settings", ID_BROWSER, { method: "POST", body: { imageGenModel: "gpt-image-2" } }),
     );
     expect(answer.status).toBe(200);
     expect(answer.body).toMatchObject({ locale: "id", savedLocale: "id" });

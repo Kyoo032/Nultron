@@ -145,8 +145,19 @@ async function settingsGate(company: Company): Promise<GateBody> {
   return (await json<{ gateway: GateBody }>(company, "GET", "/api/v1/settings")).gateway;
 }
 
-async function saveKey(company: Company, key: string): Promise<GateBody> {
-  return (await json<{ gateway: GateBody }>(company, "POST", "/api/v1/settings", { openaiApiKey: key })).gateway;
+async function saveKey(company: Company, key: string, confirmKeyReplace = false): Promise<GateBody> {
+  return (
+    await json<{ gateway: GateBody }>(company, "POST", "/api/v1/settings", {
+      openaiApiKey: key,
+      ...(confirmKeyReplace ? { confirmKeyReplace: true } : {}),
+    })
+  ).gateway;
+}
+
+/** Save a key that the gateway later revokes (simulating post-save revocation under SEC-02 pre-save probing). */
+async function saveRevokedKey(company: Company, key: string): Promise<GateBody> {
+  settingsStore.saveSettings({ openaiApiKey: key }, company.tenant);
+  return (await json<{ gateway: GateBody }>(company, "POST", "/api/v1/settings/gateway/check", {})).gateway;
 }
 
 /** One Chat turn. `blocked` is the flat `403 gateway_blocked` body; otherwise the run reached the runtime. */
@@ -258,7 +269,7 @@ describe("two companies under one partner: each gate follows its own key", () =>
     gatewayAnswers.set(keyFor("b"), 401);
 
     expect(await saveKey(a, keyFor("a"))).toMatchObject({ status: "ok", allowed: true });
-    expect(await saveKey(b, keyFor("b"))).toMatchObject({ status: "invalid_key", allowed: false });
+    expect(await saveRevokedKey(b, keyFor("b"))).toMatchObject({ status: "invalid_key", allowed: false });
 
     expect(await chatTurn(a)).toEqual({ ran: true });
     expect(await chatTurn(b)).toMatchObject({
@@ -277,7 +288,7 @@ describe("two companies under one partner: each gate follows its own key", () =>
     gatewayAnswers.set(keyFor("b"), 401);
 
     await saveKey(a, keyFor("a"));
-    await saveKey(b, keyFor("b"));
+    await saveRevokedKey(b, keyFor("b"));
 
     expect(await settingsGate(a)).toMatchObject({ status: "ok", allowed: true, grace: false });
     expect(await settingsGate(b)).toMatchObject({ status: "invalid_key", allowed: false });
@@ -329,7 +340,10 @@ describe("two companies under one partner: each gate follows its own key", () =>
     await saveKey(a, keyFor("a"));
     await saveKey(b, keyFor("b"));
 
-    const out = await json<{ gateway: GateBody }>(b, "POST", "/api/v1/settings/reset", { scope: "key" });
+    const out = await json<{ gateway: GateBody }>(b, "POST", "/api/v1/settings/reset", {
+      scope: "key",
+      confirmKeyReplace: true,
+    });
     expect(out.gateway).toMatchObject({ status: "needs_key", allowed: false });
 
     expect(settingsStore.loadSettings(b.tenant).openaiApiKey).toBeFalsy();
@@ -410,7 +424,7 @@ describe("two partners with one company each: the topology every earlier test us
     gatewayAnswers.set(keyFor("b"), 401);
 
     await saveKey(a, keyFor("a"));
-    await saveKey(b, keyFor("b"));
+    await saveRevokedKey(b, keyFor("b"));
 
     expect(await chatTurn(a)).toEqual({ ran: true });
     expect(await chatTurn(b)).toMatchObject({ ran: false, status: 403, gateStatus: "invalid_key" });
@@ -453,7 +467,7 @@ describe("two desks in one company: the company's key reaches every desk", () =>
     expect(deskSettings(d2).openaiApiKey).toBe(keyFor("k0"));
     expect(await chatTurn(d2)).toEqual({ ran: true });
 
-    expect(await saveKey(d1, keyFor("k1"))).toMatchObject({ status: "ok", allowed: true });
+    expect(await saveKey(d1, keyFor("k1"), true)).toMatchObject({ status: "ok", allowed: true });
 
     // Both desks hold the company's new key, and both are open on its verdict.
     expect(deskSettings(d1).openaiApiKey).toBe(keyFor("k1"));
@@ -475,14 +489,14 @@ describe("two desks in one company: the company's key reaches every desk", () =>
     await saveKey(d1, keyFor("k0"));
     const d2 = await addDesk(d1, "Second");
 
-    await saveKey(d2, keyFor("k1"));
+    await saveKey(d2, keyFor("k1"), true);
 
     expect(deskSettings(d1).openaiApiKey).toBe(keyFor("k1"));
     expect(await chatTurn(d1)).toEqual({ ran: true });
     expect(await chatTurn(d2)).toEqual({ ran: true });
   });
 
-  it("closes every desk of the company together when the gateway rejects the new key", async () => {
+  it("keeps every desk open on the existing key when a rotated candidate key is rejected (SEC-02), and closes all desks if the active key is revoked", async () => {
     const partner = freshPartner();
     const d1 = await provision(partner, "a");
     gatewayAnswers.set(keyFor("k0"), 200);
@@ -490,8 +504,17 @@ describe("two desks in one company: the company's key reaches every desk", () =>
     await saveKey(d1, keyFor("k0"));
     const d2 = await addDesk(d1, "Second");
 
-    expect(await saveKey(d1, keyFor("bad"))).toMatchObject({ status: "invalid_key", allowed: false });
+    // SEC-02: pre-save probe refuses bad replacement and keeps the working key intact on both desks.
+    expect(await saveKey(d1, keyFor("bad"), true)).toMatchObject({ status: "invalid_key", allowed: false });
+    expect(deskSettings(d1).openaiApiKey).toBe(keyFor("k0"));
+    expect(deskSettings(d2).openaiApiKey).toBe(keyFor("k0"));
+    expect(await chatTurn(d1)).toEqual({ ran: true });
+    expect(await chatTurn(d2)).toEqual({ ran: true });
 
+    // If the active key itself is later revoked, re-checking closes every desk of the company together.
+    gatewayAnswers.set(keyFor("k0"), 401);
+    const rechecked = await json<{ gateway: GateBody }>(d1, "POST", "/api/v1/settings/gateway/check", {});
+    expect(rechecked.gateway).toMatchObject({ status: "invalid_key", allowed: false });
     expect(await chatTurn(d1)).toMatchObject({ ran: false, status: 403, gateStatus: "invalid_key" });
     expect(await chatTurn(d2)).toMatchObject({ ran: false, status: 403, gateStatus: "invalid_key" });
   });
@@ -509,7 +532,7 @@ describe("two desks in one company: the company's key reaches every desk", () =>
     const a2 = await addDesk(a, "A second");
     const verdictOfB = await settingsGate(b1);
 
-    await saveKey(a, keyFor("a1"));
+    await saveKey(a, keyFor("a1"), true);
 
     expect(deskSettings(a).openaiApiKey).toBe(keyFor("a1"));
     expect(deskSettings(a2).openaiApiKey).toBe(keyFor("a1"));
@@ -530,8 +553,8 @@ describe("two desks in one company: the company's key reaches every desk", () =>
     await json(d1, "POST", "/api/v1/settings", {
       googleApiKey: "g-key-from-first-desk",
       imageGenModel: "image-model-of-first-desk",
-      editTurnCapUsd: 3,
     });
+    await json(d1, "PUT", "/api/v1/settings/policy", { editTurnCapUsd: 3 });
 
     expect(deskSettings(d2).googleApiKey).toBe("g-key-from-first-desk");
     // A desk's own choices stay its own: only the company's credentials are the company's.
@@ -752,9 +775,7 @@ describe("the company id is used exactly as it is", () => {
  * route-level proof, through the real Settings and Models routes.
  */
 describe("two companies under one partner: each Settings shows its own probe and models", () => {
-  type ProbeBody = { openaiCount: number; totalCount: number; openaiError?: string };
-
-  it("shows company A its own catalogue and no probe error while company B's key is rejected", async () => {
+  it("shows company A its own catalogue while company B's key is rejected (SEC-07 narrowed probe)", async () => {
     const partner = freshPartner();
     const a = await provision(partner, "a");
     const b = await provision(partner, "b");
@@ -763,14 +784,18 @@ describe("two companies under one partner: each Settings shows its own probe and
     gatewayModels.set(keyFor("a"), ["a-only-chat-model"]);
 
     await saveKey(a, keyFor("a"));
-    await saveKey(b, keyFor("b")); // the last save, which used to overwrite the partner's one cache
+    await saveKey(b, keyFor("b")); // refused by SEC-02 pre-save probe (422); never overwrites A's cache
 
-    const probeA = (await json<{ probe: ProbeBody }>(a, "GET", "/api/v1/settings")).probe;
-    const probeB = (await json<{ probe: ProbeBody }>(b, "GET", "/api/v1/settings")).probe;
+    const probeA = (
+      await json<{ probe: { detectedDialect?: string; openaiError?: string } }>(a, "GET", "/api/v1/settings")
+    ).probe;
+    const probeB = (
+      await json<{ probe: { detectedDialect?: string; openaiError?: string } }>(b, "GET", "/api/v1/settings")
+    ).probe;
+    expect(probeA.detectedDialect).toBe("openai");
     expect(probeA.openaiError).toBeUndefined();
-    expect(probeA.openaiCount).toBeGreaterThan(0);
-    expect(probeB.openaiError).toBeTruthy();
-    expect(probeB.openaiCount).toBe(0);
+    expect(probeB.detectedDialect).toBeUndefined();
+    expect(probeB.openaiError).toBeUndefined();
 
     const modelsOf = async (company: Company) =>
       (await json<{ models: Array<{ id: string }> }>(company, "GET", "/api/v1/models")).models.map((m) => m.id);
@@ -817,7 +842,7 @@ describe("Personal: server mode off, a key saved on one desk stays on that desk"
     // The new desk took the key at creation, exactly as before.
     expect(settingsStore.loadSettings({ tenantId: LOCAL, workspaceId: second }).openaiApiKey).toBe(keyFor("p0"));
 
-    await desk("POST", "/api/v1/settings", { openaiApiKey: keyFor("p1") }, second);
+    await desk("POST", "/api/v1/settings", { openaiApiKey: keyFor("p1"), confirmKeyReplace: true }, second);
 
     expect(settingsStore.loadSettings({ tenantId: LOCAL, workspaceId: second }).openaiApiKey).toBe(keyFor("p1"));
     // The first desk is still on the key it had: a desk saves for itself.
@@ -846,7 +871,7 @@ describe("Personal: server mode off, the verdict is the file it always was", () 
     vi.setSystemTime(new Date("2026-10-07T09:00:00.000Z"));
     const settings = { openaiApiKey: keyFor("desk"), openaiBaseUrl: "https://gateway.example/v1" };
     gatewayAnswers.set(keyFor("desk"), 200);
-    const fingerprint = (await import("@agentforge/core")).keyFingerprintOrNull(keyFor("desk"));
+    const fingerprint = settingsStore.wireKeyFingerprint(keyFor("desk"), LOCAL);
     const path = join(dataDir, "gateway-gate.json");
     const expected = `${JSON.stringify(
       {
@@ -871,6 +896,7 @@ describe("Personal: server mode off, the verdict is the file it always was", () 
       expect(readFileSync(path, "utf8")).toBe(expected);
     }
     expect(gateModule.loadGateState(LOCAL)).toMatchObject({ version: 1, status: "ok", fingerprint });
+    expect(fingerprint).toMatch(/^key:[0-9a-f]{8}$/);
   });
 
   it("keeps a non-local desk's verdict in its own file under tenants/, with no company in it", async () => {

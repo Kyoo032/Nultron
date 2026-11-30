@@ -129,10 +129,10 @@ describe("the first-run guide record over the wire", () => {
 
   it("is not wiped by saving a gateway key setting or by signing out of the gateway", async () => {
     await json("POST", "/api/v1/settings/guide", { outcome: "closed" });
-    await json("POST", "/api/v1/settings", { editTurnCapUsd: 3 });
+    await json("PUT", "/api/v1/settings/policy", { editTurnCapUsd: 3 });
     expect((await guide()).outcome).toBe("closed");
 
-    const signedOut = await json("POST", "/api/v1/settings/reset", { scope: "key" });
+    const signedOut = await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
     expect(signedOut.status).toBe(200);
     // Forgetting the key is not a fresh install: the person has still seen the tour.
     expect((await guide()).outcome).toBe("closed");

@@ -159,6 +159,19 @@ describe("fetchPublicHttps", () => {
       code: "aborted",
     });
   });
+
+  it("does not reflect upstream redirect status codes when Location header is missing (SEC-12)", async () => {
+    await expect(
+      fetchPublicHttps("https://a.test/noloc", {
+        lookupImpl: publicLookup,
+        fetchImpl: fakeFetch({ "https://a.test/noloc": { status: 302 } }, []),
+      }),
+    ).rejects.toMatchObject({
+      code: "invalid_request",
+      status: 400,
+      message: "URL redirect had no destination",
+    });
+  });
 });
 
 /**

@@ -21,7 +21,7 @@
  * Nothing here reaches the model gateway. In Phase 1 every outbound message is written by the owner.
  */
 
-import { ApiError, keyFingerprintOrNull, type TenantContext } from "@agentforge/core";
+import { ApiError, reportAuditEvent, type TenantContext } from "@agentforge/core";
 import {
   INBOX_KINDS,
   assertAccessToken,
@@ -36,7 +36,7 @@ import { inboxStore } from "../inbox/db";
 import type { DeskScope, EndpointRow, InboxStore } from "../inbox/store";
 import { WHATSAPP_APP_SECRET_ENV, WHATSAPP_VERIFY_TOKEN_ENV } from "../inbox/webhook-path";
 import { WhatsAppClient } from "../inbox/whatsapp";
-import { loadSettings, saveSettings } from "../settings-store";
+import { loadSettings, saveSettings, wireKeyFingerprint } from "../settings-store";
 import { getTenant } from "../tenant";
 import type { HostRequest, HostResult } from "../types";
 
@@ -101,8 +101,8 @@ function connectionPayload(
     displayPhone: connected ? (endpoint?.displayPhone ?? null) : null,
     verifiedName: connected ? (endpoint?.verifiedName ?? null) : null,
     connectedAt: connected ? (endpoint?.createdAt ?? null) : null,
-    // The same non-secret handle Settings shows for the gateway key.
-    fingerprint: connected ? keyFingerprintOrNull(token) : null,
+    // The same salted non-secret handle Settings shows for the gateway key (SEC-13).
+    fingerprint: connected ? wireKeyFingerprint(token, tenant.organizationId) : null,
     /** False only on a developer machine pointed at a mock; the page says so out loud. */
     pinnedOrigin: isPinnedWhatsAppOrigin(resolvedWhatsAppApiOrigin()),
   };
@@ -140,6 +140,17 @@ export function handlePostWhatsApp(request: HostRequest, deps: CustomersDeps = {
       nowOf(deps),
     );
     saveSettings({ whatsappAccessToken: token }, tenant);
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "channel.connect",
+      actorKind: "user",
+      actorId: request.session?.userId ?? tenant.userId ?? null,
+      channel: "whatsapp",
+      targetKind: "whatsapp",
+      targetId: endpoint.id,
+      outcome: "ok",
+    });
     return jsonOk(connectionPayload(tenant, endpoint, deps));
   });
 }
@@ -153,6 +164,16 @@ export function handleDeleteWhatsApp(request: HostRequest, deps: CustomersDeps =
     requireOwner(tenant);
     storeOf(deps).disconnectEndpoint(scopeOf(tenant), "whatsapp", nowOf(deps));
     saveSettings({ whatsappAccessToken: "" }, tenant);
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "channel.disconnect",
+      actorKind: "user",
+      actorId: request.session?.userId ?? tenant.userId ?? null,
+      channel: "whatsapp",
+      targetKind: "whatsapp",
+      outcome: "ok",
+    });
     return jsonOk(connectionPayload(tenant, null, deps));
   });
 }
@@ -271,6 +292,17 @@ export function handleDeleteConversation(request: HostRequest, deps: CustomersDe
     if (!storeOf(deps).eraseConversation(scopeOf(tenant), request.params.conversationId)) {
       throw notFound();
     }
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "resource.delete",
+      actorKind: "user",
+      actorId: request.session?.userId ?? tenant.userId ?? null,
+      channel: "whatsapp",
+      targetKind: "conversation",
+      targetId: request.params.conversationId,
+      outcome: "ok",
+    });
     return jsonOk({ ok: true });
   });
 }

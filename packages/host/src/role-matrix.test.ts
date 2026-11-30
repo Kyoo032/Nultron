@@ -30,7 +30,7 @@ delete process.env.AGENTFORGE_SERVER;
 import type { MembershipRole, PortalRole } from "@agentforge/core";
 import { dispatch, routeRegistrations } from "./router";
 import { isSessionExemptPath } from "./auth";
-import { AUDITOR_READ_ROUTES, routeGate, roleDenied, type RouteGate } from "./role-policy";
+import { AUDITOR_READ_ROUTES, OWNER_ONLY_ROUTES, routeGate, roleDenied, type RouteGate } from "./role-policy";
 import { createSession } from "./auth/session";
 import { createMemorySessionStore } from "./auth/session-store";
 import type { HostRequest, HostResult } from "./types";
@@ -53,7 +53,7 @@ describe("the role gate's coverage of the route table", () => {
   it("classifies every registered route", () => {
     for (const route of routeRegistrations()) {
       const gate = routeGate(route.method, route.path);
-      expect(gate, `${route.method} ${route.path}`).toMatch(/^(audit|administer|agents|read|auditor-read)$/);
+      expect(gate, `${route.method} ${route.path}`).toMatch(/^(owner|audit|administer|agents|read|auditor-read)$/);
     }
   });
 
@@ -62,10 +62,13 @@ describe("the role gate's coverage of the route table", () => {
     for (const key of AUDITOR_READ_ROUTES) {
       expect(registered.has(key), `auditor-read ${key}`).toBe(true);
     }
+    for (const key of OWNER_ONLY_ROUTES) {
+      expect(registered.has(key), `owner-only ${key}`).toBe(true);
+    }
   });
 
   it("leaves no role an undefined answer", () => {
-    const gates: readonly RouteGate[] = ["audit", "administer", "agents", "read", "auditor-read"];
+    const gates: readonly RouteGate[] = ["owner", "audit", "administer", "agents", "read", "auditor-read"];
     for (const role of ROLES) {
       for (const gate of gates) {
         expect(typeof roleDenied(role, gate), `${role} × ${gate}`).not.toBe("undefined");
@@ -288,6 +291,16 @@ describe("the role × action matrix", () => {
       { role: "member", method: "POST", path: "/api/v1/billing/top-up", denied: true },
       { role: "admin", method: "POST", path: "/api/v1/settings", denied: false },
       { role: "owner", method: "GET", path: "/api/v1/threads", denied: false },
+      // SEC-03: PUT /api/v1/settings/policy is owner-only.
+      { role: "owner", method: "PUT", path: "/api/v1/settings/policy", denied: false },
+      { role: "admin", method: "PUT", path: "/api/v1/settings/policy", denied: true },
+      { role: "member", method: "PUT", path: "/api/v1/settings/policy", denied: true },
+      { role: "auditor", method: "PUT", path: "/api/v1/settings/policy", denied: true },
+      // SEC-02: POST /api/v1/settings/gateway/rollback is owner/admin only.
+      { role: "owner", method: "POST", path: "/api/v1/settings/gateway/rollback", denied: false },
+      { role: "admin", method: "POST", path: "/api/v1/settings/gateway/rollback", denied: false },
+      { role: "member", method: "POST", path: "/api/v1/settings/gateway/rollback", denied: true },
+      { role: "auditor", method: "POST", path: "/api/v1/settings/gateway/rollback", denied: true },
     ];
     for (const entry of cases) {
       const result = await dispatch(
@@ -301,9 +314,51 @@ describe("the role × action matrix", () => {
       ).toBe(entry.denied);
       // An "allowed" cell is proven by the handler answering, not by any absence of the gate's 403:
       // a 404 would mean the route never resolved, which proves nothing about the gate.
-      if (!entry.denied) {
+      // Exception: rollback legitimately answers 404 `no_previous_key` when no prior key is stored.
+      if (!entry.denied && entry.path !== "/api/v1/settings/gateway/rollback") {
         expect(result.status, `${entry.role} ${entry.method} ${entry.path} resolved`).not.toBe(404);
       }
+      if (!entry.denied && entry.path === "/api/v1/settings/gateway/rollback") {
+        expect(errorEnvelope(result)?.code).toBe("no_previous_key");
+      }
+    }
+  });
+
+  it("refuses apikey-* actors on PUT /api/v1/settings/policy and POST /api/v1/settings/gateway/rollback (SEC-02/SEC-03)", async () => {
+    const apiSession = createSession({
+      tenantId: "matrix-tenant-owner",
+      orgId: "matrix-org-owner",
+      userId: "apikey-service-1",
+      now: T0,
+    });
+    await store.create(apiSession);
+    const { db, ensurePortalOwner } = await import("@agentforge/db");
+    await ensurePortalOwner(db, {
+      tenantId: "matrix-tenant-owner",
+      orgId: "matrix-org-owner",
+      userId: "apikey-service-1",
+      role: "owner",
+    });
+
+    for (const [method, path, body] of [
+      ["PUT", "/api/v1/settings/policy", { editTurnCapUsd: 3 }],
+      ["POST", "/api/v1/settings/gateway/rollback", {}],
+    ] as const) {
+      const result = await dispatch(
+        {
+          method,
+          path,
+          query: {},
+          params: {},
+          headers: {
+            cookie: `agentforge_session=${apiSession.id}; __Host-agentforge_session=${apiSession.id}`,
+          },
+          body,
+        } as unknown as HostRequest,
+        { serverMode: true, sessionStore: store },
+      );
+      expect(result.status, `${method} ${path}`).toBe(403);
+      expect(errorEnvelope(result)?.code).toBe("forbidden");
     }
   });
 });

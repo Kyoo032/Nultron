@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { productMonogram } from "@/components/app-shell";
 import { BrandMark } from "@/components/brand-mark";
@@ -73,6 +73,7 @@ export function OnboardingScreen({ onDone, gateway, onLater }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [gate, setGate] = useState<GatewayGatePayload | null>(gateway ?? null);
+  const autoRecheckedRef = useRef(false);
   const [doctor, setDoctor] = useState<EditDoctor | null>(null);
   // The other desks on this install, so a desk with no key of its own is never a dead end.
   const [desks, setDesks] = useState<OnboardingDesk[]>([]);
@@ -82,6 +83,48 @@ export function OnboardingScreen({ onDone, gateway, onLater }: Props) {
   const needsFfmpeg = !isHostedBuild() && doctor?.ffmpeg?.found === false;
   const reasonKey = gatewayReasonKey(gate?.status);
   const reasonText = error ?? (reasonKey ? t(reasonKey, { gatewayName }) : null);
+
+  // D2: keep local gate state synced with prop updates and clear stale errors once ok.
+  useEffect(() => {
+    if (gateway === undefined) {
+      return;
+    }
+    setGate(gateway ?? null);
+    if (gateway?.status === "ok" && gateway.allowed) {
+      setError(null);
+    }
+  }, [gateway]);
+
+  // D2: when mounted with a closed `unreachable` verdict, run one bounded auto-recheck (<= 3.5s)
+  // so a transient outage does not leave the user stuck on onboarding once the gateway recovers.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: bounded single auto-recheck on unreachable mount only
+  useEffect(() => {
+    if (autoRecheckedRef.current || gateway?.status !== "unreachable" || gateway.allowed) {
+      return;
+    }
+    autoRecheckedRef.current = true;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3_500);
+    let cancelled = false;
+    void checkGateway(controller.signal)
+      .then((next) => {
+        if (cancelled || !next) {
+          return;
+        }
+        applyGate(next);
+      })
+      .catch(() => {
+        // Bounded auto-recheck failed or timed out; keep existing state for manual retry.
+      })
+      .finally(() => {
+        clearTimeout(timer);
+      });
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [gateway?.status, gateway?.allowed]);
 
   useEffect(() => {
     void fetchOtherDesks().then(setDesks);
@@ -132,11 +175,17 @@ export function OnboardingScreen({ onDone, gateway, onLater }: Props) {
         setError(t(gatewayReasonKey(blocked.status) ?? "onboarding.gate.error", { gatewayName }));
         return;
       }
-      const failed = saved?.error as { message?: string } | undefined;
+      const failed = saved?.error as { code?: string; message?: string } | undefined;
       if (failed) {
         // Catalog copy only. The host message can name the endpoint, and this screen does not.
         setGate(null);
-        setError(t("onboarding.gate.error"));
+        if (failed.code === "gateway_key_invalid") {
+          setError(t("onboarding.gate.invalidKey", { gatewayName }));
+        } else if (failed.code === "gateway_unreachable") {
+          setError(t("onboarding.gate.unreachable", { gatewayName }));
+        } else {
+          setError(t("onboarding.gate.error"));
+        }
         return;
       }
       applyGate(parseGatewayGate(saved?.gateway));

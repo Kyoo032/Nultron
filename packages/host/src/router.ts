@@ -33,7 +33,7 @@ import { withRequestLocale } from "./run-context";
 import { withAssignedGatewayEndpoint } from "./gateway-endpoint-scope";
 import { withRequestSession } from "./tenant-scope";
 import { clearedWorkspaceCookie } from "./workspace";
-import { roleDenied, routeGate } from "./role-policy";
+import { API_KEY_FORBIDDEN_ROUTES, isApiKeyActor, roleDenied, routeGate } from "./role-policy";
 import { getTenant } from "./tenant";
 import {
   handleGetAgent,
@@ -260,8 +260,10 @@ import {
   handleApplyLocale,
   handleCancelReset,
   handleGatewayCheck,
+  handleGatewayRollback,
   handleGetSettings,
   handlePostSettings,
+  handlePutSettingsPolicy,
   handleResetApp,
 } from "./handlers/settings";
 import {
@@ -375,6 +377,8 @@ const routes: Route[] = [
   compile("POST", "/api/v1/edit/projects/:projectId/parity", handlePostEditParity),
   compile("GET", "/api/v1/settings", handleGetSettings),
   compile("POST", "/api/v1/settings", handlePostSettings),
+  // SEC-03: dedicated owner-only security & spend policy endpoint (refuses apikey-*).
+  compile("PUT", "/api/v1/settings/policy", handlePutSettingsPolicy),
   // F5a: desk API-key management. Owner/Admin only — see role-policy.ts ADMINISTER_ROUTES.
   compile("GET", "/api/v1/api-keys", handleGetApiKeys),
   compile("POST", "/api/v1/api-keys", handlePostApiKeys),
@@ -382,6 +386,8 @@ const routes: Route[] = [
   compile("POST", "/api/v1/api-keys/:id/rotate", handlePostApiKeyRotate),
   compile("POST", "/api/v1/settings/apply-locale", handleApplyLocale),
   compile("POST", "/api/v1/settings/gateway/check", handleGatewayCheck),
+  // SEC-02: restore retained previous gateway key within 7-day window (administer, refuses apikey-*).
+  compile("POST", "/api/v1/settings/gateway/rollback", handleGatewayRollback),
   compile("POST", "/api/v1/settings/guide", handlePostGuide),
   // Enterprise only: 404 off server mode. A preference about the screen, never a gate decision.
   compile("POST", "/api/v1/settings/key-later", handlePostKeyLater),
@@ -677,6 +683,7 @@ async function gate(
     const gatewayEndpointKey = session.gatewayEndpoint
       ? await store.readEndpointKey(session.id, session.gatewayEndpoint)
       : null;
+    const verifiedAt = options.now ? options.now() : Date.now();
     return {
       ok: true,
       session: {
@@ -684,10 +691,12 @@ async function gate(
         tenantId: session.tenantId,
         orgId: session.orgId,
         userId: session.userId,
+        createdAt: session.createdAt,
+        verifiedAt,
         ...(session.gatewayEndpoint
           ? { gatewayEndpoint: session.gatewayEndpoint, gatewayEndpointKey }
           : {}),
-      },
+      } as HostSession,
     };
   } catch (error) {
     // Answered before the route table is consulted: an unauthenticated caller learns nothing about
@@ -741,6 +750,10 @@ export async function dispatch(request: HostRequest, options: DispatchOptions = 
     // read, and a member's administer change, are refused here with one 403 shape. Fails closed
     // whenever a session exists and membership/tenant cannot be resolved.
     try {
+      const routeKey = `${method} ${route.path}`;
+      if (isApiKeyActor(session.userId) && API_KEY_FORBIDDEN_ROUTES.has(routeKey)) {
+        return jsonError(new ApiError("forbidden", "API keys cannot access this route.", 403));
+      }
       const denial = roleDenied((await getTenant({ session })).role, routeGate(method, route.path));
       if (denial) {
         return jsonError(new ApiError("forbidden", denial, 403));

@@ -156,6 +156,24 @@ describe("deriveGatewayGate", () => {
     expect(pastBoundary).toMatchObject({ allowed: false, grace: false });
   });
 
+  it("dual-matches legacy sha256: verdicts alongside salted key: fingerprints and preserves grace (SEC-13)", () => {
+    const payload = gate.deriveGatewayGate({
+      envRuntime: undefined,
+      hasKey: true,
+      fingerprint: "key:01234567",
+      legacyFingerprint: "sha256:abcdef123456",
+      endpoint: ENDPOINT,
+      state: state({
+        fingerprint: "sha256:abcdef123456",
+        status: "unreachable",
+        checkedAt: iso(0),
+        lastOkAt: iso(DAY_MS),
+      }),
+      now: NOW,
+    });
+    expect(payload).toMatchObject({ status: "unreachable", allowed: true, grace: true, lastOkAt: iso(DAY_MS) });
+  });
+
   it("denies an unreachable gateway that never validated", () => {
     const payload = derive({
       state: state({ status: "unreachable", checkedAt: iso(0), lastOkAt: null }),

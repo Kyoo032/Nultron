@@ -1,4 +1,4 @@
-import { ApiError } from "@agentforge/core";
+import { ApiError, reportAuditEvent } from "@agentforge/core";
 import type { HostRequest, HostResult } from "../types";
 import { jsonError, jsonOk } from "../errors";
 import { requireGatewayAllowedFor } from "../gateway-gate";
@@ -365,10 +365,57 @@ export async function handlePostKnowledgeMemory(request: HostRequest): Promise<H
   }
 }
 
+/** SEC-12: per-tenant/user URL-fetch rate limit (10 rpm, burst 5), active in both server and preview modes. */
+const URL_FETCH_RPM = 10;
+const URL_FETCH_BURST = 5;
+const URL_FETCH_REFILL_PER_MS = URL_FETCH_RPM / 60_000;
+const URL_FETCH_BUCKET_CAP = 5_000;
+
+type UrlFetchBucket = { tokens: number; updatedAt: number };
+const urlFetchBuckets = new Map<string, UrlFetchBucket>();
+
+export function resetKnowledgeUrlRateLimitForTests(): void {
+  urlFetchBuckets.clear();
+}
+
+function takeKnowledgeUrlToken(key: string, now: number = Date.now()): { ok: true } | { ok: false; retryAfter: number } {
+  let bucket = urlFetchBuckets.get(key);
+  if (!bucket) {
+    if (urlFetchBuckets.size >= URL_FETCH_BUCKET_CAP) {
+      const oldest = urlFetchBuckets.keys().next().value;
+      if (oldest !== undefined) {
+        urlFetchBuckets.delete(oldest);
+      }
+    }
+    bucket = { tokens: URL_FETCH_BURST, updatedAt: now };
+    urlFetchBuckets.set(key, bucket);
+  }
+  const elapsed = Math.max(0, now - bucket.updatedAt);
+  bucket.tokens = Math.min(URL_FETCH_BURST, bucket.tokens + elapsed * URL_FETCH_REFILL_PER_MS);
+  bucket.updatedAt = now;
+  if (bucket.tokens < 1) {
+    const needed = 1 - bucket.tokens;
+    const retryAfter = Math.max(1, Math.ceil(needed / URL_FETCH_REFILL_PER_MS / 1_000));
+    return { ok: false, retryAfter };
+  }
+  bucket.tokens -= 1;
+  return { ok: true };
+}
+
 export async function handleDeleteKnowledgeMemory(request: HostRequest): Promise<HostResult> {
   try {
     const tenant = await getTenant(request);
     deleteMemory(tenant, request.params.memoryId);
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "knowledge.delete",
+      actorKind: "user",
+      actorId: request.session?.userId ?? tenant.userId ?? null,
+      targetKind: "knowledge_memory",
+      targetId: request.params.memoryId,
+      outcome: "ok",
+    });
     return jsonOk({ ok: true });
   } catch (error) {
     return jsonError(error);
@@ -413,6 +460,16 @@ export async function handlePostKnowledgeSourceUrl(request: HostRequest): Promis
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
+    const rateKey = `${tenant.tenantId}:${tenant.organizationId}:${request.session?.userId ?? tenant.userId ?? "local"}`;
+    const limit = takeKnowledgeUrlToken(rateKey);
+    if (!limit.ok) {
+      return jsonOk(
+        { error: { code: "rate_limited", message: "Too many URL fetches. Try again in a moment." } },
+        429,
+        undefined,
+        { "Retry-After": String(limit.retryAfter) },
+      );
+    }
     const url = request.body && typeof request.body === "object" ? (request.body as { url?: unknown }).url : undefined;
     if (typeof url !== "string") {
       throw new ApiError("invalid_request", "url is required", 400);
@@ -430,6 +487,16 @@ export async function handleDeleteKnowledgeSource(request: HostRequest): Promise
     // delete of something already gone (the same `ok`), so the answer does not say the card exists.
     if (!sourceIsHidden(tenant, request.params.sourceId)) {
       deleteSource(tenant, request.params.sourceId);
+      reportAuditEvent({
+        tenantId: tenant.tenantId,
+        orgId: tenant.organizationId,
+        event: "knowledge.delete",
+        actorKind: "user",
+        actorId: request.session?.userId ?? tenant.userId ?? null,
+        targetKind: "knowledge_source",
+        targetId: request.params.sourceId,
+        outcome: "ok",
+      });
     }
     return jsonOk({ ok: true });
   } catch (error) {

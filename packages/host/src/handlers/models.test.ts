@@ -126,6 +126,72 @@ describe("GET /api/v1/models sends the catalogue once", () => {
     }
     expect((body.models as unknown[]).length).toBeGreaterThanOrEqual(CHAT_COUNT);
   });
+
+  it("hides availability.unavailable for non-admin roles in server mode (SEC-07)", async () => {
+    const { emptyAvailabilityStore, withAvailabilityOutcome } = await import("@agentforge/core");
+    const { db, ensurePortalOwner } = await import("@agentforge/db");
+    const { handleGetModels } = await import("./models");
+    const { saveModelCache } = await import("../model-cache");
+    const orgId = "models-role-org";
+    const tenantId = "models-role-tenant";
+    const owner = await ensurePortalOwner(db, { tenantId, orgId, userId: "usr-m-owner", role: "owner" });
+    const member = await ensurePortalOwner(db, { tenantId, orgId, userId: "usr-m-member", role: "member" });
+    const prevServer = process.env.AGENTFORGE_SERVER;
+    process.env.AGENTFORGE_SERVER = "1";
+    try {
+      const availability = withAvailabilityOutcome(
+        emptyAvailabilityStore("salt-test"),
+        "key-test",
+        "kling-v3",
+        { status: "no_channel", reason: "no available channel" },
+        Date.now(),
+      );
+      saveModelCache(
+        {
+          openai: [
+            { id: "acme-chat-000", label: "Acme Chat 0", provider: "openai", inputModalities: ["text"] },
+            { id: "kling-v3", label: "Kling v3", provider: "openai", inputModalities: ["text"] },
+          ],
+          keyId: "key-test",
+          availability,
+        },
+        owner,
+      );
+      const ownerRes = await handleGetModels({
+        method: "GET",
+        path: "/api/v1/models",
+        query: {},
+        params: {},
+        headers: {},
+        session: { id: "s-o", tenantId, orgId, userId: owner.userId },
+      });
+      const memberRes = await handleGetModels({
+        method: "GET",
+        path: "/api/v1/models",
+        query: {},
+        params: {},
+        headers: {},
+        session: { id: "s-m", tenantId, orgId, userId: member.userId },
+      });
+      expect(ownerRes.type === "json" && ownerRes.status).toBe(200);
+      expect(memberRes.type === "json" && memberRes.status).toBe(200);
+      const ownerUnavail = (
+        ownerRes.type === "json"
+          ? (ownerRes.body as { availability?: { unavailable?: unknown[] } }).availability?.unavailable
+          : []
+      ) as unknown[];
+      const memberUnavail = (
+        memberRes.type === "json"
+          ? (memberRes.body as { availability?: { unavailable?: unknown[] } }).availability?.unavailable
+          : []
+      ) as unknown[];
+      expect(ownerUnavail.length).toBeGreaterThan(0);
+      expect(memberUnavail).toEqual([]);
+    } finally {
+      if (prevServer === undefined) delete process.env.AGENTFORGE_SERVER;
+      else process.env.AGENTFORGE_SERVER = prevServer;
+    }
+  });
 });
 
 describe("GET /api/v1/settings does not carry the catalogue", () => {

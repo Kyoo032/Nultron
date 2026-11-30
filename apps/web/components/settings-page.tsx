@@ -16,8 +16,10 @@ import {
   type GatewayGatePayload,
   type GatewayGateStatus,
 } from "@/lib/gateway-gate";
+import { useHostCapabilities } from "@/lib/host-capabilities";
 import { applyLocale, getLocale, LOCALE_RESTART_EVENT, t } from "@/lib/i18n";
 import { gatewayHostLabel, useProductBrand } from "@/lib/product-brand";
+import { useSession } from "@/lib/session";
 import { useWorkspaceScope } from "@/lib/workspace-scope";
 import { AccountPlanPanel } from "./account-plan-panel";
 import { AccountSessionRow } from "./account-session-row";
@@ -30,14 +32,6 @@ import { SettingsApiKeysCard } from "./settings-api-keys";
 import { UsagePanel, type AccountUsage } from "./usage-panel";
 
 type Probe = {
-  openaiCount?: number;
-  anthropicCount?: number;
-  googleCount?: number;
-  volcengineCount?: number;
-  totalCount?: number;
-  chatCount?: number;
-  imageCount?: number;
-  videoCount?: number;
   detectedDialect?: string;
 };
 
@@ -52,13 +46,16 @@ export function runtimeStatusLabel(mode: "ai" | "stub", mayChangeKey: boolean): 
   return mayChangeKey ? t("settings.runtimeStub") : t("settings.runtimeStubRestricted");
 }
 
-/** What `/api/v1/settings` (and `apply-locale`) answer with. Every field is optional on the wire. */
+/** What `/api/v1/settings` (and `apply-locale` / `policy` / `rollback`) answer with. */
 export type SettingsPayload = {
   hasOpenai?: boolean;
   hasGoogle?: boolean;
   hasAnthropic?: boolean;
   hasVolcengine?: boolean;
   openaiKeyFingerprint?: string | null;
+  hasPreviousOpenaiKey?: boolean;
+  previousOpenaiKeyReplacedAt?: number | null;
+  previousOpenaiKeyFingerprint?: string | null;
   runtime?: string;
   gateway?: unknown;
   googleBaseUrl?: string;
@@ -92,9 +89,14 @@ export type SettingsPayload = {
 export type SettingsAnswer =
   | { kind: "ok"; payload: SettingsPayload }
   | { kind: "blocked"; status: GatewayGateStatus }
-  | { kind: "failed"; message: string };
+  | { kind: "failed"; message: string; code?: string };
 
-type SettingsFailureKey = "settings.loadFailed" | "settings.saveFailed" | "settings.localeFailed";
+type SettingsFailureKey =
+  | "settings.loadFailed"
+  | "settings.saveFailed"
+  | "settings.localeFailed"
+  | "settings.policySaveFailed"
+  | "settings.keyRollbackFailed";
 
 function hostErrorMessage(body: unknown): string | null {
   const error = body && typeof body === "object" ? (body as { error?: unknown }).error : undefined;
@@ -102,22 +104,41 @@ function hostErrorMessage(body: unknown): string | null {
   return typeof message === "string" && message.trim() ? message.trim() : null;
 }
 
+function hostErrorCode(body: unknown): string | undefined {
+  const error = body && typeof body === "object" ? (body as { error?: unknown }).error : undefined;
+  const code = error && typeof error === "object" ? (error as { code?: unknown }).code : undefined;
+  return typeof code === "string" && code.trim() ? code.trim() : undefined;
+}
+
 /**
- * The body of a Settings save. The key field is sent only when someone typed a key into it: a blank
- * field means "keep the key I have", never "forget it" (the host drops a blank too). A member never
- * types one, so their save leaves it out. Forgetting a key is the Start over card's `scope: "key"`.
+ * The body of a `POST /api/v1/settings` key save.
+ * The key field is sent only when someone typed a key into it; replacing an existing key carries
+ * explicit `confirmKeyReplace: true` (SEC-02). Spend/policy fields go to `PUT /api/v1/settings/policy`
+ * via `settingsPolicyBody` (SEC-03).
  */
-export function settingsSaveBody(input: { mayChangeKey: boolean; openaiApiKey: string; editTurnCapUsd: number }): {
+export function settingsSaveBody(input: {
+  mayChangeKey: boolean;
+  openaiApiKey: string;
+  confirmKeyReplace?: boolean;
+}): {
   openaiApiKey?: string;
-  editTurnCapUsd?: number;
+  confirmKeyReplace?: boolean;
 } {
   const typed = input.mayChangeKey && input.openaiApiKey.trim().length > 0;
+  if (!typed) {
+    return {};
+  }
   return {
-    ...(typed ? { openaiApiKey: input.openaiApiKey } : {}),
-    // The cap is a shared company setting: only an owner or admin's body carries it, so a member's
-    // save is not refused for a field it never asked to change (review round 3).
-    ...(input.mayChangeKey ? { editTurnCapUsd: input.editTurnCapUsd } : {}),
+    openaiApiKey: input.openaiApiKey,
+    ...(input.confirmKeyReplace ? { confirmKeyReplace: true } : {}),
   };
+}
+
+/** The body of a `PUT /api/v1/settings/policy` save (SEC-03 + D8). */
+export function settingsPolicyBody(input: { mayChangePolicy: boolean; editTurnCapUsd: number }): {
+  editTurnCapUsd?: number;
+} {
+  return input.mayChangePolicy ? { editTurnCapUsd: input.editTurnCapUsd } : {};
 }
 
 /**
@@ -141,7 +162,12 @@ export async function readSettingsAnswer(
     return { kind: "blocked", status: blocked.status };
   }
   if (!res.ok || !body || typeof body !== "object" || Array.isArray(body) || (body as { error?: unknown }).error) {
-    return { kind: "failed", message: hostErrorMessage(body) ?? t(fallbackKey) };
+    const code = hostErrorCode(body);
+    return {
+      kind: "failed",
+      message: hostErrorMessage(body) ?? t(fallbackKey),
+      ...(code === "reauth_required" ? { code } : {}),
+    };
   }
   return { kind: "ok", payload: body as SettingsPayload };
 }
@@ -149,14 +175,21 @@ export async function readSettingsAnswer(
 export function SettingsPage() {
   const { productName, gatewayName, gatewayBaseUrl } = useProductBrand();
   const { name: workspaceName } = useWorkspaceScope();
+  const { sessions } = useHostCapabilities();
+  const session = useSession();
   // Hosted only: the key is the company's, and the host refuses a member's write (M4). On a desk there
   // is no session, so this is always true and nothing below changes.
   const mayChangeKey = useMayChangeCompanyKey();
+  // SEC-03: policy writes (`PUT /api/v1/settings/policy`) are owner-only on hosted servers, open on desks.
+  const mayChangePolicy = !sessions || session.status !== "signed-in" || session.identity?.role === "owner";
   const [hasOpenai, setHasOpenai] = useState(false);
   const [hasGoogle, setHasGoogle] = useState(false);
   const [hasAnthropic, setHasAnthropic] = useState(false);
   const [hasVolcengine, setHasVolcengine] = useState(false);
   const [openaiKeyFingerprint, setOpenaiKeyFingerprint] = useState<string | null>(null);
+  const [hasPreviousOpenaiKey, setHasPreviousOpenaiKey] = useState(false);
+  const [previousOpenaiKeyReplacedAt, setPreviousOpenaiKeyReplacedAt] = useState<number | null>(null);
+  const [previousOpenaiKeyFingerprint, setPreviousOpenaiKeyFingerprint] = useState<string | null>(null);
   const [runtime, setRuntime] = useState<"ai" | "stub">("stub");
   const [loaded, setLoaded] = useState(false);
   const [openaiApiKey, setOpenaiApiKey] = useState("");
@@ -165,6 +198,12 @@ export function SettingsPage() {
   const [, setVolcengineApiKey] = useState("");
   const [gateway, setGateway] = useState<GatewayGatePayload | null>(null);
   const [gatewayBusy, setGatewayBusy] = useState(false);
+  const [rollbackBusy, setRollbackBusy] = useState(false);
+  const [confirmReplaceOpen, setConfirmReplaceOpen] = useState(false);
+  const [reauthOpen, setReauthOpen] = useState(false);
+  const [reauthPassword, setReauthPassword] = useState("");
+  const [reauthBusy, setReauthBusy] = useState(false);
+  const [keyChangedNotice, setKeyChangedNotice] = useState(false);
   const [, setGoogleBaseUrl] = useState("");
   const [, setAnthropicBaseUrl] = useState("");
   const [, setVolcengineBaseUrl] = useState("");
@@ -179,6 +218,7 @@ export function SettingsPage() {
   const [, setResearchGenModel] = useState("");
   const [, setPresentationGenModel] = useState("");
   const [editTurnCapUsd, setEditTurnCapUsd] = useState(2);
+  const [savedEditTurnCapUsd, setSavedEditTurnCapUsd] = useState(2);
   const [probe, setProbe] = useState<Probe | null>(null);
   const [modelAvailability, setModelAvailability] = useState<ModelAvailabilityWire | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -200,6 +240,10 @@ export function SettingsPage() {
   const gatewayEndpoint = gateway?.endpoint ?? gatewayBaseUrl;
   const gatewayCheckedAt = formatGateTimestamp(gateway?.checkedAt, getLocale(), true);
   const gatewayLastOkAt = formatGateTimestamp(gateway?.lastOkAt, getLocale());
+  const previousReplacedDate = formatGateTimestamp(
+    previousOpenaiKeyReplacedAt ? new Date(previousOpenaiKeyReplacedAt).toISOString() : null,
+    getLocale(),
+  );
   const gatewayReason = gatewayReasonKey(gateway?.status);
 
   function applyPayload(payload: SettingsPayload) {
@@ -210,6 +254,17 @@ export function SettingsPage() {
     setOpenaiKeyFingerprint(
       typeof payload.openaiKeyFingerprint === "string" && payload.openaiKeyFingerprint.trim()
         ? payload.openaiKeyFingerprint.trim()
+        : null,
+    );
+    setHasPreviousOpenaiKey(payload.hasPreviousOpenaiKey === true);
+    setPreviousOpenaiKeyReplacedAt(
+      typeof payload.previousOpenaiKeyReplacedAt === "number" && Number.isFinite(payload.previousOpenaiKeyReplacedAt)
+        ? payload.previousOpenaiKeyReplacedAt
+        : null,
+    );
+    setPreviousOpenaiKeyFingerprint(
+      typeof payload.previousOpenaiKeyFingerprint === "string" && payload.previousOpenaiKeyFingerprint.trim()
+        ? payload.previousOpenaiKeyFingerprint.trim()
         : null,
     );
     setRuntime(payload.runtime === "ai" ? "ai" : "stub");
@@ -246,11 +301,12 @@ export function SettingsPage() {
         ? payload.presentationGenModel.trim()
         : payload.defaults?.presentations || "",
     );
-    setEditTurnCapUsd(
+    const nextCap =
       typeof payload.editTurnCapUsd === "number" && Number.isFinite(payload.editTurnCapUsd)
         ? Math.min(50, Math.max(0.5, payload.editTurnCapUsd))
-        : 2,
-    );
+        : 2;
+    setEditTurnCapUsd(nextCap);
+    setSavedEditTurnCapUsd(nextCap);
     if (payload.probe) {
       setProbe(payload.probe);
     }
@@ -290,37 +346,212 @@ export function SettingsPage() {
     };
   }, []);
 
-  async function onSubmit(event: React.FormEvent) {
-    event.preventDefault();
+  async function persistSettings(confirmedKeyReplace: boolean) {
     setError(null);
     setMessage(null);
     setBusy(true);
     try {
+      const keyBody = settingsSaveBody({
+        mayChangeKey,
+        openaiApiKey,
+        confirmKeyReplace: confirmedKeyReplace,
+      });
+      const wantsKeyWrite = Boolean(keyBody.openaiApiKey);
+      const wantsPolicyWrite = mayChangePolicy && hasOpenai && editTurnCapUsd !== savedEditTurnCapUsd;
+      let latestPayload: SettingsPayload | null = null;
+
+      if (wantsKeyWrite) {
+        const answer = await readSettingsAnswer(
+          () =>
+            apiFetch("/api/v1/settings", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(keyBody),
+            }),
+          "settings.saveFailed",
+        );
+        if (answer.kind !== "ok") {
+          if (answer.kind === "failed" && answer.code === "reauth_required") {
+            setReauthOpen(!sessions);
+            setError(t("settings.reauthRequired"));
+            return;
+          }
+          setError(answerError(answer));
+          return;
+        }
+        latestPayload = answer.payload;
+        setOpenaiApiKey("");
+        setGoogleApiKey("");
+        setAnthropicApiKey("");
+        setVolcengineApiKey("");
+        setTavilyKey("");
+        setBraveKey("");
+        setFalKey("");
+        setConfirmReplaceOpen(false);
+        setReauthOpen(false);
+        setKeyChangedNotice(confirmedKeyReplace);
+      }
+
+      if (wantsPolicyWrite) {
+        const policyAnswer = await readSettingsAnswer(
+          () =>
+            apiFetch("/api/v1/settings/policy", {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(settingsPolicyBody({ mayChangePolicy, editTurnCapUsd })),
+            }),
+          "settings.policySaveFailed",
+        );
+        if (policyAnswer.kind !== "ok") {
+          setError(answerError(policyAnswer));
+          if (latestPayload) {
+            applyPayload(latestPayload);
+          }
+          return;
+        }
+        latestPayload = policyAnswer.payload;
+      }
+
+      if (latestPayload) {
+        applyPayload(latestPayload);
+        setLoadError(null);
+        setMessage(t("settings.saved"));
+      } else {
+        setMessage(t("settings.saved"));
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    const typingKey = mayChangeKey && openaiApiKey.trim().length > 0;
+    if (typingKey && hasOpenai && !confirmReplaceOpen) {
+      setError(null);
+      setMessage(null);
+      setConfirmReplaceOpen(true);
+      return;
+    }
+    setError(null);
+    setMessage(null);
+    setBusy(true);
+    try {
+      const keyBody = settingsSaveBody({
+        mayChangeKey,
+        openaiApiKey,
+        confirmKeyReplace: typingKey && hasOpenai,
+      });
+      const wantsKeyWrite = Boolean(keyBody.openaiApiKey);
+      const wantsPolicyWrite = mayChangePolicy && hasOpenai && editTurnCapUsd !== savedEditTurnCapUsd;
+      let latestPayload: SettingsPayload | null = null;
+
+      if (wantsKeyWrite) {
+        const answer = await readSettingsAnswer(
+          () =>
+            apiFetch("/api/v1/settings", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(keyBody),
+            }),
+          "settings.saveFailed",
+        );
+        if (answer.kind !== "ok") {
+          if (answer.kind === "failed" && answer.code === "reauth_required") {
+            setReauthOpen(!sessions);
+            setError(t("settings.reauthRequired"));
+            return;
+          }
+          setError(answerError(answer));
+          return;
+        }
+        latestPayload = answer.payload;
+        setOpenaiApiKey("");
+        setGoogleApiKey("");
+        setAnthropicApiKey("");
+        setVolcengineApiKey("");
+        setTavilyKey("");
+        setBraveKey("");
+        setFalKey("");
+        setConfirmReplaceOpen(false);
+        setReauthOpen(false);
+        setKeyChangedNotice(typingKey && hasOpenai);
+      }
+
+      if (wantsPolicyWrite) {
+        const policyAnswer = await readSettingsAnswer(
+          () =>
+            apiFetch("/api/v1/settings/policy", {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(settingsPolicyBody({ mayChangePolicy, editTurnCapUsd })),
+            }),
+          "settings.policySaveFailed",
+        );
+        if (policyAnswer.kind !== "ok") {
+          setError(answerError(policyAnswer));
+          if (latestPayload) {
+            applyPayload(latestPayload);
+          }
+          return;
+        }
+        latestPayload = policyAnswer.payload;
+      }
+
+      if (latestPayload) {
+        applyPayload(latestPayload);
+        setLoadError(null);
+      }
+      setMessage(t("settings.saved"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onPreviewReauth() {
+    if (!reauthPassword) {
+      return;
+    }
+    setError(null);
+    setReauthBusy(true);
+    try {
+      const res = await fetch("/login/reauth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: reauthPassword }),
+      });
+      if (!res.ok) {
+        setError(t("settings.reauthFailed"));
+        return;
+      }
+      setReauthPassword("");
+      setReauthOpen(false);
+      await persistSettings(hasOpenai && openaiApiKey.trim().length > 0);
+    } catch {
+      setError(t("settings.reauthFailed"));
+    } finally {
+      setReauthBusy(false);
+    }
+  }
+
+  async function onRollbackKey() {
+    setError(null);
+    setMessage(null);
+    setRollbackBusy(true);
+    try {
       const answer = await readSettingsAnswer(
-        () =>
-          apiFetch("/api/v1/settings", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(settingsSaveBody({ mayChangeKey, openaiApiKey, editTurnCapUsd })),
-          }),
-        "settings.saveFailed",
+        () => apiFetch("/api/v1/settings/gateway/rollback", { method: "POST" }),
+        "settings.keyRollbackFailed",
       );
       if (answer.kind !== "ok") {
         setError(answerError(answer));
         return;
       }
-      setOpenaiApiKey("");
-      setGoogleApiKey("");
-      setAnthropicApiKey("");
-      setVolcengineApiKey("");
-      setTavilyKey("");
-      setBraveKey("");
-      setFalKey("");
       applyPayload(answer.payload);
-      setLoadError(null);
-      setMessage(t("settings.saved"));
+      setKeyChangedNotice(true);
+      setMessage(t("settings.keyRollbackDone"));
     } finally {
-      setBusy(false);
+      setRollbackBusy(false);
     }
   }
 
@@ -501,7 +732,12 @@ export function SettingsPage() {
                 autoComplete="off"
                 placeholder={hasOpenai ? t("settings.keyPlaceholderSaved") : t("settings.keyPlaceholderEmpty")}
                 value={openaiApiKey}
-                onChange={(event) => setOpenaiApiKey(event.target.value)}
+                onChange={(event) => {
+                  setOpenaiApiKey(event.target.value);
+                  if (!event.target.value.trim()) {
+                    setConfirmReplaceOpen(false);
+                  }
+                }}
                 data-testid="openai-key"
               />
             </label>
@@ -511,7 +747,68 @@ export function SettingsPage() {
             </p>
           )}
 
-          {hasOpenai && mayChangeKey ? (
+          {confirmReplaceOpen ? (
+            <div
+              className="space-y-2.5 rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/5 p-3.5"
+              data-testid="settings-key-replace-confirm"
+            >
+              <p className="text-sm font-medium text-[var(--text)]">{t("settings.keyReplaceConfirmTitle")}</p>
+              <p className="text-xs text-[var(--text-2)]">
+                {t("settings.keyReplaceConfirmBody", { gatewayName })}
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="btn btn-primary disabled:opacity-50"
+                  disabled={busy}
+                  data-testid="settings-key-replace-submit"
+                  onClick={() => void persistSettings(true)}
+                >
+                  {t("settings.keyReplaceConfirmSubmit")}
+                </button>
+                <button
+                  type="button"
+                  className="rounded-md px-3 py-1.5 text-sm text-[var(--text-2)] underline disabled:opacity-50"
+                  disabled={busy}
+                  data-testid="settings-key-replace-cancel"
+                  onClick={() => setConfirmReplaceOpen(false)}
+                >
+                  {t("settings.keyReplaceCancel")}
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {reauthOpen ? (
+            <div
+              className="space-y-2.5 rounded-xl border border-[var(--line)] bg-[var(--surface-2)]/60 p-3.5"
+              data-testid="settings-reauth-panel"
+            >
+              <label className="block text-xs font-medium text-[var(--text-2)]">
+                {t("settings.reauthPasswordLabel")}
+                <input
+                  className={fieldClass}
+                  type="password"
+                  autoComplete="current-password"
+                  placeholder={t("settings.reauthPasswordPlaceholder")}
+                  value={reauthPassword}
+                  onChange={(event) => setReauthPassword(event.target.value)}
+                  data-testid="settings-reauth-password"
+                />
+              </label>
+              <button
+                type="button"
+                className="btn btn-primary disabled:opacity-50"
+                disabled={reauthBusy || !reauthPassword}
+                data-testid="settings-reauth-submit"
+                onClick={() => void onPreviewReauth()}
+              >
+                {t("settings.reauthSubmit")}
+              </button>
+            </div>
+          ) : null}
+
+          {hasOpenai && mayChangePolicy ? (
             <label className="block text-xs font-medium text-[var(--text-2)]">
               {t("settings.editCapLabel")}
               <input
@@ -532,7 +829,7 @@ export function SettingsPage() {
               />
             </label>
           ) : null}
-          {hasOpenai && !mayChangeKey ? (
+          {hasOpenai && !mayChangePolicy ? (
             <p className="text-xs text-[var(--text-2)]" data-testid="settings-edit-turn-cap-readonly">
               {t("settings.editCapLabel")}: ${editTurnCapUsd}
             </p>
@@ -541,6 +838,37 @@ export function SettingsPage() {
           {hasOpenai && openaiKeyFingerprint ? (
             <p className="text-xs text-[var(--text-3)]" data-testid="key-fingerprint">
               {t("settings.fingerprint", { fingerprint: openaiKeyFingerprint })}
+            </p>
+          ) : null}
+
+          {mayChangeKey && hasPreviousOpenaiKey ? (
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface-2)]/40 px-3.5 py-2.5"
+              data-testid="settings-gateway-rollback-card"
+            >
+              <p className="text-xs text-[var(--text-2)]">
+                {previousOpenaiKeyFingerprint
+                  ? t("settings.keyRollbackHint", {
+                      fingerprint: previousOpenaiKeyFingerprint,
+                      date: previousReplacedDate ?? "",
+                    })
+                  : t("settings.keyRollbackHintNoFp", { date: previousReplacedDate ?? "" })}
+              </p>
+              <button
+                type="button"
+                className="rounded-md border border-[var(--line)] px-3 py-1 text-xs font-medium text-[var(--text)] hover:bg-[var(--surface-2)] disabled:opacity-50"
+                disabled={rollbackBusy || busy}
+                data-testid="settings-gateway-rollback"
+                onClick={() => void onRollbackKey()}
+              >
+                {rollbackBusy ? t("settings.keyRollbackBusy") : t("settings.keyRollbackButton")}
+              </button>
+            </div>
+          ) : null}
+
+          {keyChangedNotice ? (
+            <p className="text-xs text-[var(--text-2)]" data-testid="settings-key-changed-notice">
+              {t("settings.keyChangedNotice")}
             </p>
           ) : null}
           {error ? (
@@ -623,7 +951,12 @@ export function SettingsPage() {
             {t("settings.advancedHeading")}
           </summary>
           <div className="mt-2 space-y-4">
-            <SettingsModelsCard availability={modelAvailability} onRefreshed={setModelAvailability} hasKey={hasOpenai} />
+            <SettingsModelsCard
+              availability={modelAvailability}
+              onRefreshed={setModelAvailability}
+              hasKey={hasOpenai}
+              mayChangeKey={mayChangeKey}
+            />
             <SettingsStorageCard />
             <SettingsApiKeysCard />
           </div>

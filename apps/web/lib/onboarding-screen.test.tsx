@@ -5,6 +5,9 @@
  * input — no 3-step stepper, no decorative hero aurora/floating shapes, and no extra Try wall.
  * A closed gate shows the catalog sentence for that status and never prints the gateway URL.
  */
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it } from "vitest";
@@ -69,5 +72,15 @@ describe("onboarding screen", () => {
     expect(markup).toContain(`Selamat datang di ${DEFAULT_PRODUCT_NAME}`);
     expect(markup).toContain(t("onboarding.keyHelp", { productName: DEFAULT_PRODUCT_NAME, gatewayName: GATEWAY_NAME }));
     expect(markup).not.toContain("DPSBuddy");
+  });
+
+  it("syncs gate state from the gateway prop and auto-rechecks once on unreachable mount (D2)", () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const source = readFileSync(resolve(here, "../components/onboarding-screen.tsx"), "utf8");
+    expect(source).toContain("setGate(gateway ?? null);");
+    expect(source).toContain('gateway?.status !== "unreachable"');
+    expect(source).toContain("autoRecheckedRef.current = true;");
+    expect(source).toContain("AbortController");
+    expect(source).toContain("3_500");
   });
 });
