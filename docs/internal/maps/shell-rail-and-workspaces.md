@@ -2,7 +2,7 @@
 
 Product: both · Instance: main :3000
 
-Last verified: 2026-11-25 on working tree over `d9131193` for `packages/core/src/agents/product-modes.ts` (`redirectIfHiddenMode` now keeps `/dashboard` and `/dashboard/*` always reachable alongside `/chat*`, `/settings*`, `/workspaces*`, `/usage*`, and `/knowledge*`; `FIRST_RUN_MODES` and `HOSTED_FIRST_DESK_MODES` remain `["chat"]`).
+Last verified: 2026-11-30 on `nultron-enterprise` integration (D6, D7, SEC-10): `packages/core/src/agents/product-modes.ts` keeps `FIRST_RUN_MODES` / `HOSTED_FIRST_DESK_MODES` as `["chat"]` and parked `/studio/*` + `/agents/*` redirects while stopping silent `/chat` redirects for valid non-hired studios (rendered as `NotOnDeskCard` by `WorkModeKeepAlive`); adds strict `validateProductModes` (`400 invalid_request` on unknown modes) wrapped in SQLite `BEGIN IMMEDIATE` transactions in `packages/host/src/handlers/team.ts` and `workspaces.ts`; `handleDeleteWorkspace` emits `workspace.delete` audit events. Before that: 2026-11-25 on working tree over `d9131193` for `packages/core/src/agents/product-modes.ts` (`redirectIfHiddenMode` now keeps `/dashboard` and `/dashboard/*` always reachable alongside `/chat*`, `/settings*`, `/workspaces*`, `/usage*`, and `/knowledge*`; `FIRST_RUN_MODES` and `HOSTED_FIRST_DESK_MODES` remain `["chat"]`).
 
 Last verified: 2026-11-24 on `chore/dfind-139-retire-desktop` (DFIND-139) for `packages/core/src/agents/product-modes.ts` wording only ("fresh Personal install" -> "fresh OPC desk"; `FIRST_RUN_MODES` and `HOSTED_FIRST_DESK_MODES` unchanged). Nothing else on this page was re-read.
 

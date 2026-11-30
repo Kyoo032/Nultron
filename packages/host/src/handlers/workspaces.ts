@@ -6,6 +6,7 @@ import {
   productModesForTemplate,
   resolveWorkspaceModes,
   HOME_WORKSPACE_SLUG,
+  reportAuditEvent,
   type ProductMode,
   type TenantContext,
 } from "@agentforge/core";
@@ -226,6 +227,17 @@ export async function handleDeleteWorkspace(request: HostRequest, deps: Workspac
     }
     const serverMode = deps.isServerMode ? deps.isServerMode() : isServerMode();
     if (serverMode && !canAdminister(tenant.role)) {
+      reportAuditEvent({
+        tenantId: tenant.tenantId,
+        orgId: tenant.organizationId,
+        event: "workspace.delete",
+        actorKind: "user",
+        actorId: request.session?.userId ?? tenant.userId ?? null,
+        targetKind: "workspace",
+        targetId: workspaceId,
+        outcome: "denied",
+        rule: WORKSPACE_DELETE_FORBIDDEN_CODE,
+      });
       throw new ApiError(WORKSPACE_DELETE_FORBIDDEN_CODE, WORKSPACE_DELETE_FORBIDDEN_MESSAGE, 403);
     }
     if (found.slug === HOME_WORKSPACE_SLUG) {
@@ -259,6 +271,16 @@ export async function handleDeleteWorkspace(request: HostRequest, deps: Workspac
     forgetFolderMount(workspaceId);
     // Its folder proposals keep a sealed copy of the text the agent wanted to write.
     await purgeFolderProposals(workspaceId);
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "workspace.delete",
+      actorKind: "user",
+      actorId: request.session?.userId ?? tenant.userId ?? null,
+      targetKind: "workspace",
+      targetId: workspaceId,
+      outcome: "ok",
+    });
     if (tenant.workspaceId !== workspaceId) {
       return jsonOk({ ok: true });
     }

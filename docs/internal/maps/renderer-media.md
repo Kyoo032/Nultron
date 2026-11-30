@@ -82,7 +82,7 @@ The other side of the same seam is the fallback at `apps/web/components/chat-ses
 
 ### CSP — the second wall
 
-`apps/desktop/renderer-csp.cjs:32-43`, the two directives that matter here:
+`apps/desktop/renderer-csp.cjs`, the two directives that matter here:
 
 ```
 img-src 'self' data: blob: agentforge:;

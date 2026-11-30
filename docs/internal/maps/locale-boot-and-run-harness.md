@@ -295,7 +295,7 @@ while the screen reads "That key didn't work. Check it at Toko Token and paste i
   gained a second catalog test), and those files hold ~40 `it()` cases; more locale tests live outside the glob
   in `packages/core` and `packages/host`.
 - **Electron relaunch avoids `taskkill /T`** because Electron's relauncher is a detached child
-  (`apps/desktop/lifecycle.cjs:55-59`).
+  (`apps/desktop/lifecycle.cjs`).
 
 ## Verify
 

@@ -9,7 +9,6 @@ import {
   type TenantContext,
 } from "@agentforge/core";
 import { ensureSchema } from "@agentforge/db/ensure-schema";
-import type { EmailChannelRow } from "./channels/email/store";
 import { createUsageStore, setUsageStoreForTests, type UsageStore } from "./tenant-usage";
 import {
   COST_CONFIRMATION_REQUIRED_CODE,
@@ -293,15 +292,6 @@ describe("spend-guard (SEC-05)", () => {
   describe("(c) spend-spike alert", () => {
     const T0 = Date.UTC(2026, 10, 30, 12, 0, 0);
     const MS_DAY = 86_400_000;
-    const channel: EmailChannelRow = {
-      id: "ch-1",
-      workspaceId: tenant.workspaceId,
-      agentId: "agent-1",
-      address: "desk@example.com",
-      unknownSenderPolicy: "ignore",
-      status: "active",
-      createdAt: T0,
-    };
 
     function totalsFromDays(last24hUsd: number, prior7DaysUsd: readonly number[]) {
       return (_t: TenantContext, query: { from?: number; to?: number }) => {
@@ -333,7 +323,6 @@ describe("spend-guard (SEC-05)", () => {
       const res = await checkSpendSpike(tenant, {
         nowMs: T0,
         totalsFor: totalsFromDays(0.05, [0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01]),
-        resolveChannel: () => channel,
         sendNotice,
       });
       expect(res.alerted).toBe(false);
@@ -342,20 +331,19 @@ describe("spend-guard (SEC-05)", () => {
       expect(auditEvents).toHaveLength(0);
     });
 
-    it("alerts once per 24h when last24h > 3 * median7d and notifies owner with quota_warning", async () => {
+    it("alerts once per 24h when last24h > 3 * median7d and notifies owner with spend_spike", async () => {
       const sendNotice = vi.fn(async () => true);
       // Median of [0.5, 0.8, 1.0, 1.0, 1.0, 1.2, 2.0] is $1.00; $3.50 > 3 * $1.00 triggers spike!
       const totalsFor = totalsFromDays(3.5, [0.5, 0.8, 1.0, 1.0, 1.0, 1.2, 2.0]);
       const first = await checkSpendSpike(tenant, {
         nowMs: T0,
         totalsFor,
-        resolveChannel: () => channel,
         sendNotice,
       });
       expect(first).toEqual({ alerted: true, reason: "spike", last24hUsd: 3.5, median7dUsd: 1 });
       expect(sendNotice).toHaveBeenCalledTimes(1);
       expect(sendNotice).toHaveBeenCalledWith(
-        expect.objectContaining({ channel, kind: "quota_warning" }),
+        expect.objectContaining({ workspaceId: tenant.workspaceId, kind: "spend_spike" }),
       );
       expect(auditEvents).toContainEqual(
         expect.objectContaining({
@@ -370,7 +358,6 @@ describe("spend-guard (SEC-05)", () => {
       const second = await checkSpendSpike(tenant, {
         nowMs: T0 + 3600_000,
         totalsFor,
-        resolveChannel: () => channel,
         sendNotice,
       });
       expect(second.alerted).toBe(false);
@@ -383,7 +370,6 @@ describe("spend-guard (SEC-05)", () => {
       const res = await checkSpendSpike(tenant, {
         nowMs: T0,
         totalsFor: totalsFromDays(2.5, [1, 1, 1, 1, 1, 1, 1]),
-        resolveChannel: () => channel,
         sendNotice,
       });
       expect(res.alerted).toBe(false);

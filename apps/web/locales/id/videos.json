@@ -9,6 +9,12 @@
   "settingsLink": "Pengaturan",
   "loadError": "Dasbor video gagal dimuat",
   "generateError": "Pembuatan video gagal",
+  "costConfirm": {
+    "title": "Konfirmasi perkiraan biaya",
+    "body": "Pembuatan video ini diperkirakan sekitar {cost}. Konfirmasi untuk melanjutkan.",
+    "confirm": "Konfirmasi & buat",
+    "cancel": "Batal"
+  },
   "clipRejected": "Hasil render tidak berisi file video.",
   "modelNotOnKey": "{model} tidak tersedia di kunci ini. Coba {suggestion}.",
   "modelNotOnKeyNoAlt": "{model} tidak tersedia di kunci ini. Segarkan daftar model di Pengaturan, lalu pilih salah satu yang tercantum untuk kunci ini.",

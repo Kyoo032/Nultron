@@ -205,5 +205,18 @@ describe("PATCH /api/v1/workspaces/:id strict productModes validation", () => {
 
     await json("POST", `/api/v1/workspaces/${(await homeDesk()).id}/select`);
     await deleteDesk(desk);
+
+    const { sql } = await import("@agentforge/db");
+    const auditRow = sql
+      .prepare(
+        "SELECT event, target_kind, target_id, outcome FROM audit_events WHERE event = 'workspace.delete' AND target_id = ? ORDER BY seq DESC LIMIT 1",
+      )
+      .get(desk.id) as { event: string; target_kind: string; target_id: string; outcome: string } | undefined;
+    expect(auditRow).toEqual({
+      event: "workspace.delete",
+      target_kind: "workspace",
+      target_id: desk.id,
+      outcome: "ok",
+    });
   });
 });

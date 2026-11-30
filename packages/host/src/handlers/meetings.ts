@@ -1,4 +1,4 @@
-import { ApiError, isAppLocale, parseAppLocale, type AppLocale } from "@agentforge/core";
+import { ApiError, isAppLocale, parseAppLocale, reportAuditEvent, type AppLocale } from "@agentforge/core";
 import { TRANSCRIPT_MAX_CHARS, meetingTranscriptSchema } from "@agentforge/core/meeting";
 import type { HostRequest, HostResult } from "../types";
 import { jsonError, jsonOk } from "../errors";
@@ -79,10 +79,21 @@ export async function handleGetMeeting(request: HostRequest): Promise<HostResult
 export async function handleDeleteMeeting(request: HostRequest): Promise<HostResult> {
   try {
     const tenant = await getTenant(request);
-    const removed = meetingStore().remove(tenant, request.params.meetingId ?? "");
+    const meetingId = request.params.meetingId ?? "";
+    const removed = meetingStore().remove(tenant, meetingId);
     if (!removed) {
       throw new ApiError("not_found", "Meeting not found", 404);
     }
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "resource.delete",
+      actorKind: "user",
+      actorId: request.session?.userId ?? tenant.userId ?? null,
+      targetKind: "meeting",
+      targetId: meetingId,
+      outcome: "ok",
+    });
     return jsonOk({ ok: true });
   } catch (error) {
     return jsonError(error);

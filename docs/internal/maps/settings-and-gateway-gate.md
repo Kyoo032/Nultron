@@ -2,7 +2,7 @@
 
 Product: both · Instance: main :3000
 
-Last verified: 2026-11-26 on `devin/1795703635-f5a-versioned-api` (F5a, DFIND-174): `SettingsApiKeysCard` (`apps/web/components/settings-api-keys.tsx`) joins the Advanced panel — create (name, allowed agents, expiry days, rpm), list (prefix + last4, last used), revoke, rotate against `/api/v1/api-keys*`; the raw `nk_live_` key renders exactly once in a shown-once banner, stored hash-only (en + id locales in `settings.json`).
+Last verified: 2026-11-30 on `nultron-enterprise` integration (SEC-02, SEC-03, SEC-07, SEC-10, SEC-13, D1, D2, D8, PRD-2): `handlePostSettings` (`packages/host/src/handlers/settings.ts:451`) probes candidate gateway keys live via `checkGatewayLive` before saving (`422` preserves existing key/verdict + denied audit), retains sealed `previousOpenaiApiKey` for 7 days with `POST /api/v1/settings/gateway/rollback` (`handleGatewayRollback`, `:791`), enforces `confirmKeyReplace` + 15m session / 5m PreviewGate re-auth (wired in `settings-page.tsx` and `onboarding-screen.tsx`), and notifies owners via `notifyWorkspaceOwner`; `injectionGuardBypass` is refused over HTTP in all modes (`403 settings_operator_only`, dev-only env var) and policy fields (`disabledTools`, `editTurnCapUsd` strict `[0.5, 50]` with no clamping, `modelAllowlist`, `toolKeys`, `toolBackends`) move to `OWNER_ONLY_ROUTES` `PUT /api/v1/settings/policy` (`handlePutSettingsPolicy`, `:716`); `GET /api/v1/settings` trims `toolRoutes`/`toolCatalog`/`workspaceId`/unused fingerprints, narrows `probe`, role-gates `modelAvailability.unavailable` & salted HMAC `openaiKeyFingerprint` (`saltedKeyFingerprint`, legacy `sha256:` dual-match in `gateway-gate.ts`) to `canAdminister`, and awaits coalesced `refreshGatewayBounded` on closed `unreachable` reads (D2, paired with `OnboardingScreen` prop sync & bounded recheck). Before that: 2026-11-26 on `devin/1795703635-f5a-versioned-api` (F5a, DFIND-174): `SettingsApiKeysCard` (`apps/web/components/settings-api-keys.tsx`) joins the Advanced panel — create (name, allowed agents, expiry days, rpm), list (prefix + last4, last used), revoke, rotate against `/api/v1/api-keys*`; the raw `nk_live_` key renders exactly once in a shown-once banner, stored hash-only (en + id locales in `settings.json`).
 
 Last verified: 2026-11-26 on `devin/1795694018-audit-log` (F2, branch head `5fd2adfe`): `SettingsShell` gains an Activity Log tab at `/settings/activity` (`settings-shell.tsx`, `apps/web/components/activity-log-page.tsx`, `apps/web/lib/audit-client.ts`) with filters, a Verify integrity button, and CSV/JSONL export; `handlePostSettings` (`packages/host/src/handlers/settings.ts`) emits a per-field `settings.change` audit event whose `refHash` is keyed `sha256(before)/sha256(after)` digests — `locale` hashes `loadUserLocale(tenant)`/`body.locale` since it lives outside the `loadSettings` snapshot.
 
@@ -238,7 +238,7 @@ call, `resolveRuntimeMode({ settingsHasKey, envRuntime })` (`packages/core/src/s
 (`packages/core/src/gateway/pinned.ts:8`), with a SHA-256 of the literal checked by
 `packages/core/src/gateway/pinned.test.ts`. The gateway can move only through `gatewayUrlOverride()`
 (`packages/core/src/gateway/pinned.ts:72`). A packaged build (`AGENTFORGE_PACKAGED=1`, set by `main.cjs`
-`bootstrapPackaged`, `apps/desktop/main.cjs:653-667`) reads only the brand gateway `AGENTFORGE_BRAND_GATEWAY_URL`,
+`bootstrapPackaged`, `apps/desktop/main.cjs`) reads only the brand gateway `AGENTFORGE_BRAND_GATEWAY_URL`,
 which `main.cjs` assigns for a Kemenkeu AI or AIHub Metranet flavor and never for the public build. Anything else
 reads the dev hook `AGENTFORGE_GATEWAY_URL` only when `gatewayUrlOverrideAllowed()` (`:38`): not packaged **and**
 `NODE_ENV !== "production"`. The **gateway-pin test** (`packages/host/src/gateway-pin.test.ts`) enforces this by
@@ -569,14 +569,14 @@ app opens a fresh database on this same boot, and a retry must not delete that o
 this change the marker was dropped whatever happened, so a locked `.master-key` or `settings.enc` simply stayed
 behind after the owner had confirmed the erase ([SR-77](../security-register.md#sr-77),
 [SR-78](../security-register.md#sr-78)). That env flag is set in exactly two places:
-`apps/web/server-env.ts:54` (webdev) and `apps/desktop/main.cjs:652` inside `bootstrapPackaged()`, before
+`apps/web/server-env.ts:54` (webdev) and `apps/desktop/main.cjs` inside `bootstrapPackaged()`, before
 `require("./host.cjs")` — so a test or script that imports `@agentforge/db` can never trigger a wipe as a side
 effect.
 
 **Relaunch.** `relaunchDesktopApp({reset:true})` → preload `relaunch` → `ipcMain.handle("app:relaunch", …)`
-(`apps/desktop/main.cjs:554`), which first checks `isTrustedSender(event, mainWindow)`
-(`apps/desktop/navigation.cjs:109`) and refuses a non-main-frame sender with `{ok:false, reason:"forbidden"}`.
-`relaunchApp(true)` (`apps/desktop/main.cjs:212-241`) consults `lifecycle.relaunchPlan()` (refuses while
+(`apps/desktop/main.cjs`), which first checks `isTrustedSender(event, mainWindow)`
+(`apps/desktop/navigation.cjs`) and refuses a non-main-frame sender with `{ok:false, reason:"forbidden"}`.
+`relaunchApp(true)` (`apps/desktop/main.cjs`) consults `lifecycle.relaunchPlan()` (refuses while
 installing an update or already exiting), races `clearRendererState()` — `clearStorageData` + `clearCache` +
 `clearAuthCache` + `clearCodeCaches` (`:181-193`) — against `CLEAR_STORAGE_TIMEOUT_MS = 3000`, then
 `app.relaunch()` and `app.exit(0)`.
@@ -702,12 +702,12 @@ installing an update or already exiting), races `clearRendererState()` — `clea
   key form and the status row ("No key saved"), and every pane says a key is missing instead of failing. A signed-in
   person who has not chosen yet still gets the welcome first.
 - **The legacy-migration marker must survive a reset.** `legacy-migrated.json` is not in `HOST_RESET_ENTRIES`
-  and this is load-bearing: `migrateLegacyUserData` (`apps/desktop/main.cjs:780-810`) treats "userData has no
+  and this is load-bearing: `migrateLegacyUserData` (`apps/desktop/main.cjs`) treats "userData has no
   `agentforge.sqlite`" as a signal to copy an older install forward — exactly the state a fresh-install reset
   produces. Without the marker, the boot after "reset to a fresh install" would silently restore the forgotten
   key, every thread and all media.
 - **`app.relaunch()` / `app.exit(0)`, not the Windows `taskkill /T` path**, because Electron's relauncher is a
-  detached child that the tree-walk would kill (`apps/desktop/main.cjs:203-207`).
+  detached child that the tree-walk would kill (`apps/desktop/main.cjs`).
 - **`POST /api/v1/settings/reset` also requires the transport header.** It is in `TRANSPORT_REQUIRED_PATHS`
   (`packages/host/src/http-adapter.ts:36`) on top of the loopback `Host` and `Origin` checks, so a cross-site
   HTML form POST cannot reach it. The IPC-only transport and the loopback-only `Host` / `Origin` allowlist are

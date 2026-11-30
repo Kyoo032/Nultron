@@ -96,7 +96,13 @@
     "generate": "Generate",
     "generating": "Generating…",
     "seconds": "{value}s",
-    "failed": "Generation failed"
+    "failed": "Generation failed",
+    "costConfirm": {
+      "title": "Confirm estimated cost",
+      "body": "This generation is estimated at {cost}. Confirm to continue.",
+      "confirm": "Confirm & generate",
+      "cancel": "Cancel"
+    }
   },
   "templates": {
     "heading": "Start from a prompt template",

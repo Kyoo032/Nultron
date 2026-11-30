@@ -2,7 +2,13 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { readFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { fileURLToPath } from "node:url";
-import { isServerMode, localeFromAcceptLanguage, type AppLocale, type EnvLike } from "@agentforge/core";
+import {
+  isServerMode,
+  localeFromAcceptLanguage,
+  type AppLocale,
+  type AuditEventInput,
+  type EnvLike,
+} from "@agentforge/core";
 import type { Request, RequestHandler, Response } from "express";
 import { createRateLimiter, type RateLimiter } from "../../../packages/host/src/rate-limit";
 
@@ -46,6 +52,39 @@ const previewSessions = new WeakMap<IncomingMessage, PreviewSessionInfo>();
 /** Returns the verified preview session attached to this request by `PreviewGate`, or null. */
 export function getPreviewSession(req: IncomingMessage): PreviewSessionInfo | null {
   return previewSessions.get(req) ?? null;
+}
+
+/**
+ * Maps a structured `PreviewAuthEvent` onto the strict F2 `AuditEventInput` schema (SEC-10).
+ * Uses `usernameHash` (truncated HMAC-SHA256) as `actorId` so no raw credential or PII enters the log.
+ */
+export function previewAuthAuditEvent(
+  event: PreviewAuthEvent,
+  scope: { readonly tenantId: string; readonly orgId?: string | null },
+): AuditEventInput {
+  const base = {
+    tenantId: scope.tenantId,
+    orgId: scope.orgId ?? null,
+    actorKind: "user" as const,
+    actorId: event.usernameHash,
+    channel: "preview_gate",
+  };
+  switch (event.outcome) {
+    case "success":
+      return { ...base, event: "auth.sign_in", outcome: "ok" };
+    case "reauth_ok":
+      return { ...base, event: "auth.sign_in", outcome: "ok", rule: "reauth" };
+    case "logout":
+      return { ...base, event: "auth.sign_out", outcome: "ok" };
+    case "failed":
+      return { ...base, event: "auth.sign_in", outcome: "failed" };
+    case "reauth_failed":
+      return { ...base, event: "auth.sign_in", outcome: "failed", rule: "reauth" };
+    case "rate_limited":
+      return { ...base, event: "auth.sign_in", outcome: "denied", rule: "rate_limited" };
+    case "locked":
+      return { ...base, event: "auth.sign_in", outcome: "denied", rule: "locked" };
+  }
 }
 
 const THEME_STORAGE_KEY = "agentforge-theme";

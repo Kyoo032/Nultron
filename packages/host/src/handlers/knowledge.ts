@@ -3,6 +3,7 @@ import type { HostRequest, HostResult } from "../types";
 import { jsonError, jsonOk } from "../errors";
 import { requireGatewayAllowedFor } from "../gateway-gate";
 import { withRunSlot } from "../run-limits";
+import { enforceGenerativeRouteGuard, spendGuardErrorResult, withGenerativeGuardScope } from "../spend-guard";
 import { getTenant } from "../tenant";
 import {
   addFileSource,
@@ -171,13 +172,21 @@ export async function handlePutKnowledgeBackend(request: HostRequest): Promise<H
  * later reads of `GET /api/v1/knowledge`.
  */
 export async function handlePostKnowledgeBackendReindex(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
-    return jsonOk(await reindexWorkspace(tenant));
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    releaseSpend = guard.release;
+    return jsonOk(await withGenerativeGuardScope(tenant, "text", () => reindexWorkspace(tenant)));
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 
@@ -188,29 +197,49 @@ export async function handlePostKnowledgeBackendReindex(request: HostRequest): P
  * `404` only when the id is not this workspace's (or was deleted mid-call).
  */
 export async function handlePostKnowledgeSourceReindex(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
-    const outcome = await reindexSource(tenant, request.params.sourceId);
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    releaseSpend = guard.release;
+    const outcome = await withGenerativeGuardScope(tenant, "text", () =>
+      reindexSource(tenant, request.params.sourceId),
+    );
     if (outcome.status === "missing") {
       throw new ApiError("not_found", "Source not found", 404);
     }
     return jsonOk(outcome);
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 
 /** Re-index every `Indexed` source of one workspace; answers with the per-source outcomes. */
 export async function handlePostKnowledgeReindex(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
-    return jsonOk(await withRunSlot(tenant, () => reindexWorkspace(tenant)));
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    releaseSpend = guard.release;
+    return jsonOk(
+      await withGenerativeGuardScope(tenant, "text", () => withRunSlot(tenant, () => reindexWorkspace(tenant))),
+    );
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 
@@ -250,19 +279,29 @@ export function throttledSelfCheck(recent: KnowledgeVerifyRecord | null, now: nu
  * and so is a throttled one — the caller gets the last real result, flagged as not freshly run.
  */
 export async function handlePostKnowledgeVerify(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
-    return await withRunSlot(tenant, async () => {
-      const recent = throttledSelfCheck(getKnowledgeVerify(tenant), Date.now());
-      if (recent) {
-        return jsonOk({ ...recent, throttled: true });
-      }
-      return jsonOk({ ...(await runKnowledgeSelfCheck(tenant)), throttled: false });
-    });
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    releaseSpend = guard.release;
+    return await withGenerativeGuardScope(tenant, "text", () =>
+      withRunSlot(tenant, async () => {
+        const recent = throttledSelfCheck(getKnowledgeVerify(tenant), Date.now());
+        if (recent) {
+          return jsonOk({ ...recent, throttled: true });
+        }
+        return jsonOk({ ...(await runKnowledgeSelfCheck(tenant)), throttled: false });
+      }),
+    );
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 
@@ -287,26 +326,36 @@ export async function handlePutKnowledgeModels(request: HostRequest): Promise<Ho
 }
 
 export async function handlePostKnowledgeMap(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    releaseSpend = guard.release;
     const body = (request.body ?? {}) as {
       embeddingModel?: unknown;
       brainModel?: unknown;
       verifierModel?: unknown;
     };
     return jsonOk(
-      await withRunSlot(tenant, () =>
-        mapKnowledge(tenant, {
-          embeddingModel: typeof body.embeddingModel === "string" ? body.embeddingModel : undefined,
-          brainModel: typeof body.brainModel === "string" ? body.brainModel : undefined,
-          verifierModel: typeof body.verifierModel === "string" ? body.verifierModel : undefined,
-        }),
+      await withGenerativeGuardScope(tenant, "text", () =>
+        withRunSlot(tenant, () =>
+          mapKnowledge(tenant, {
+            embeddingModel: typeof body.embeddingModel === "string" ? body.embeddingModel : undefined,
+            brainModel: typeof body.brainModel === "string" ? body.brainModel : undefined,
+            verifierModel: typeof body.verifierModel === "string" ? body.verifierModel : undefined,
+          }),
+        ),
       ),
     );
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 
@@ -423,39 +472,54 @@ export async function handleDeleteKnowledgeMemory(request: HostRequest): Promise
 }
 
 export async function handlePostKnowledgeSource(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    releaseSpend = guard.release;
     const file = request.files?.find((item) => item.field === "file") ?? request.files?.[0];
     if (file) {
-      return jsonOk(await addFileSource(tenant, file), 201);
+      return jsonOk(await withGenerativeGuardScope(tenant, "text", () => addFileSource(tenant, file)), 201);
     }
     const body = (request.body ?? {}) as { name?: unknown; text?: unknown; type?: unknown; artifactId?: unknown };
     if (typeof body.artifactId === "string" && body.artifactId.trim()) {
-      return await sendArtifactToKnowledge(tenant, body.artifactId.trim(), pastedSourceType(body.type));
+      const artifactId = body.artifactId.trim();
+      return await withGenerativeGuardScope(tenant, "text", () =>
+        sendArtifactToKnowledge(tenant, artifactId, pastedSourceType(body.type)),
+      );
     }
     if (typeof body.text === "string") {
       if (!body.text.trim()) {
         throw new ApiError("invalid_request", "text is empty", 400);
       }
+      const text = body.text;
       return jsonOk(
-        await addPastedSource(
-          tenant,
-          typeof body.name === "string" ? body.name : "Pasted notes",
-          body.text,
-          pastedSourceType(body.type),
+        await withGenerativeGuardScope(tenant, "text", () =>
+          addPastedSource(
+            tenant,
+            typeof body.name === "string" ? body.name : "Pasted notes",
+            text,
+            pastedSourceType(body.type),
+          ),
         ),
         201,
       );
     }
     throw new ApiError("invalid_request", "file or text is required", 400);
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 
 export async function handlePostKnowledgeSourceUrl(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
@@ -470,13 +534,20 @@ export async function handlePostKnowledgeSourceUrl(request: HostRequest): Promis
         { "Retry-After": String(limit.retryAfter) },
       );
     }
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    releaseSpend = guard.release;
     const url = request.body && typeof request.body === "object" ? (request.body as { url?: unknown }).url : undefined;
     if (typeof url !== "string") {
       throw new ApiError("invalid_request", "url is required", 400);
     }
-    return jsonOk(await addUrlSource(tenant, url), 201);
+    return jsonOk(await withGenerativeGuardScope(tenant, "text", () => addUrlSource(tenant, url)), 201);
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 

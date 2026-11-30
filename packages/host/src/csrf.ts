@@ -35,12 +35,6 @@ export const CSRF_SID_COOKIE_SECURE = "__Host-nultron_csrf_sid";
 /** HttpOnly cookie binding synchronizer CSRF tokens on plain HTTP loopback dev. */
 export const CSRF_SID_COOKIE = "nultron_csrf_sid";
 
-/**
- * @deprecated Retired JS-readable double-submit cookie name; never minted, set, or read on the wire.
- * Retained only so unmigrated external test imports continue compiling until cleaned up.
- */
-export const CSRF_COOKIE_SECURE = "__Host-agentforge_csrf";
-
 /** Synchronizer token lifetime (12 hours, matching hosted session idle lifetime). */
 export const CSRF_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 

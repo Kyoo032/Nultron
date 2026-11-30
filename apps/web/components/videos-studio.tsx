@@ -70,6 +70,13 @@ type GalleryResponse = {
   ready: boolean;
 };
 
+type CostConfirmPrompt = {
+  message: string;
+  estimatedUsd?: number;
+  thresholdUsd?: number;
+  model?: string;
+};
+
 export function VideosStudio() {
   const { gatewayName } = useProductBrand();
   const [items, setItems] = useState<GalleryItem[]>([]);
@@ -91,6 +98,7 @@ export function VideosStudio() {
   const [generating, setGenerating] = useState(false);
   const [landed, setLanded] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [costConfirm, setCostConfirm] = useState<CostConfirmPrompt | null>(null);
 
   const locale = useLocale();
   const starters = useMemo(() => localizedLibrary("videos", locale), [locale]);
@@ -202,13 +210,13 @@ export function VideosStudio() {
     setTemplateId(null);
   }
 
-  async function onSubmit(event: FormEvent) {
-    event.preventDefault();
+  async function submitVideo(options?: { confirmCost?: boolean }) {
     if (!prompt.trim() || generating || !keyReady || noModels) {
       return;
     }
     setGenerating(true);
     setError(null);
+    setCostConfirm(null);
     setMade(null);
     try {
       const response = await apiFetch("/api/v1/videos", {
@@ -219,14 +227,35 @@ export function VideosStudio() {
           model: model || undefined,
           imageUrl: stillSource(savedPicture, stillUrl, imageToVideo),
           ...videoRequestFields(spec, pick),
+          ...(options?.confirmCost ? { confirmCost: true } : {}),
         }),
       });
       const data = (await response.json().catch(() => ({}))) as GalleryItem & {
         sent?: VideoSent;
         adjusted?: MediaAdjustment[];
-        error?: { message?: string; code?: string; suggestModel?: string };
+        error?: {
+          message?: string;
+          code?: string;
+          suggestModel?: string;
+          estimatedUsd?: number;
+          thresholdUsd?: number;
+          model?: string;
+        };
       };
       if (!response.ok) {
+        if (response.status === 409 && data.error?.code === "cost_confirmation_required") {
+          const estimatedUsd = typeof data.error.estimatedUsd === "number" ? data.error.estimatedUsd : undefined;
+          const costLabel = estimatedUsd !== undefined ? `$${estimatedUsd.toFixed(2)}` : "";
+          setCostConfirm({
+            message:
+              data.error.message ??
+              (costLabel ? t("videos.costConfirm.body", { cost: costLabel }) : t("videos.costConfirm.title")),
+            estimatedUsd,
+            thresholdUsd: typeof data.error.thresholdUsd === "number" ? data.error.thresholdUsd : undefined,
+            model: typeof data.error.model === "string" ? data.error.model : model || undefined,
+          });
+          return;
+        }
         const rejected = model;
         const suggestion = data.error?.suggestModel;
         if (data.error?.code === "model_not_on_key") {
@@ -267,6 +296,11 @@ export function VideosStudio() {
     }
   }
 
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    await submitVideo();
+  }
+
   const hasReference = Boolean(savedPicture || stillUrl.trim());
   const hasNotes = Boolean(
     noModels || (model && spec.unverified.length > 0) || note || made || keyMissing || (!ready && !loading),
@@ -294,6 +328,39 @@ export function VideosStudio() {
           <span>{t("videos.templatesToggle")}</span>
         </button>
       </header>
+
+      {costConfirm ? (
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-sm text-[var(--text)]"
+          role="alert"
+          data-testid="videos-studio-cost-confirm"
+        >
+          <div className="min-w-0 flex-1">
+            <p className="font-medium text-[var(--text)]">{t("videos.costConfirm.title")}</p>
+            <p className="mt-0.5 text-xs text-[var(--text-2)]">{costConfirm.message}</p>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="btn btn-primary h-8 rounded-pill px-3 text-xs"
+              disabled={generating}
+              onClick={() => void submitVideo({ confirmCost: true })}
+              data-testid="videos-studio-cost-confirm-submit"
+            >
+              {t("videos.costConfirm.confirm")}
+            </button>
+            <button
+              type="button"
+              className="studio-pill-toggle"
+              disabled={generating}
+              onClick={() => setCostConfirm(null)}
+              data-testid="videos-studio-cost-confirm-cancel"
+            >
+              {t("videos.costConfirm.cancel")}
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {error && !isGatewayBlockedText(error) ? (
         <div
@@ -346,7 +413,10 @@ export function VideosStudio() {
             <ModelSelect
               models={modelOptions}
               value={model}
-              onChange={setModel}
+              onChange={(next) => {
+                setModel(next);
+                setCostConfirm(null);
+              }}
               disabled={generating || models.length === 0}
               testId="videos-studio-model"
               variant="pill"

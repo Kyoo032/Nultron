@@ -5,6 +5,12 @@
   "settingsLink": "Settings",
   "loadError": "Could not load music dashboard",
   "generateError": "Music generation failed",
+  "costConfirm": {
+    "title": "Confirm estimated cost",
+    "body": "This music run is estimated at {cost}. Confirm to continue.",
+    "confirm": "Confirm & generate",
+    "cancel": "Cancel"
+  },
   "lyricsError": "Lyrics generation failed",
   "modeLabel": "How to write it",
   "modeDescribe": "Describe it",

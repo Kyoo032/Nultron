@@ -195,4 +195,26 @@ describe("SEC-12 POST /api/v1/knowledge/sources/url SSRF, error genericization, 
       outcome: "ok",
     });
   });
+
+  it("enforces SEC-05 generative route guard on knowledge generative endpoints", async () => {
+    const { resetSpendGuardState } = await import("../spend-guard");
+    resetSpendGuardState();
+    process.env.AGENTFORGE_GENERATIVE_RATE_LIMIT = "on";
+    process.env.AGENTFORGE_GEN_TEXT_RPM = "1";
+    process.env.AGENTFORGE_GEN_TEXT_BURST = "1";
+    try {
+      const first = await call("POST", "/api/v1/knowledge/sources", { name: "Note 1", text: "alpha content" });
+      expect(first.status).toBe(201);
+      const second = await call("POST", "/api/v1/knowledge/reindex");
+      expect(second.status).toBe(429);
+      expect((second.body.error as { code?: string }).code).toBe("rate_limited");
+      expect(second.headers["RateLimit-Limit"]).toBe("1");
+      expect(Number(second.headers["Retry-After"])).toBeGreaterThanOrEqual(1);
+    } finally {
+      delete process.env.AGENTFORGE_GENERATIVE_RATE_LIMIT;
+      delete process.env.AGENTFORGE_GEN_TEXT_RPM;
+      delete process.env.AGENTFORGE_GEN_TEXT_BURST;
+      resetSpendGuardState();
+    }
+  });
 });

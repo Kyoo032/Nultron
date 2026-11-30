@@ -5,6 +5,12 @@
   "settingsLink": "Pengaturan",
   "loadError": "Dasbor musik gagal dimuat",
   "generateError": "Pembuatan musik gagal",
+  "costConfirm": {
+    "title": "Konfirmasi perkiraan biaya",
+    "body": "Pembuatan musik ini diperkirakan sekitar {cost}. Konfirmasi untuk melanjutkan.",
+    "confirm": "Konfirmasi & buat",
+    "cancel": "Batal"
+  },
   "lyricsError": "Pembuatan lirik gagal",
   "modeLabel": "Cara menulis lirik",
   "modeDescribe": "Deskripsikan",

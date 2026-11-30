@@ -2,7 +2,7 @@
 
 Product: both · Instance: main :3000
 
-Last verified: 2026-11-26, working tree on top of `devin/1795703647-email-channel` (F5b), for the Email section below and the routes/UI cites in it. The Telegram parts as of 2026-10-01, working tree on top of 0b61a29, for the first line below only (the rail row, the route and the page component: each cite re-read against the file). The rest as of 2026-09-20 at a053245 + the Phase 4 branch `feat/web-phase4-tenant-secrets-rcbu9c` (through e37b3a1)
+Last verified: 2026-11-30 on `nultron-enterprise` integration (SEC-02, SEC-05, SEC-10): `packages/host/src/channels/email/notices.ts:58-134` adds `gateway_key_changed` and `spend_spike` owner notice kinds, `sanitizeNoticeDetail` (scrubbing secrets, PII, and control chars), and `notifyWorkspaceOwner` (used by `handlers/settings.ts` and `spend-guard.ts`); `packages/host/src/channels/email/routes.ts` and `packages/host/src/handlers/channels.ts` emit `channel.connect` / `channel.disconnect` audit events. Before that: 2026-11-26, working tree on top of `devin/1795703647-email-channel` (F5b), for the Email section below and the routes/UI cites in it. The Telegram parts as of 2026-10-01, working tree on top of 0b61a29, for the first line below only (the rail row, the route and the page component: each cite re-read against the file). The rest as of 2026-09-20 at a053245 + the Phase 4 branch `feat/web-phase4-tenant-secrets-rcbu9c` (through e37b3a1)
 
 ## Overview
 

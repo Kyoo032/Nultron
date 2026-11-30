@@ -28,8 +28,7 @@ import {
   type PricingCatalog,
   type TenantContext,
 } from "@agentforge/core";
-import { notifyOwner, ownerNoticeChannel } from "./channels/email/notices";
-import type { EmailChannelRow } from "./channels/email/store";
+import { notifyWorkspaceOwner } from "./channels/email/notices";
 import { log } from "./log";
 import { gatewayFlatPrice } from "./media-price";
 import {
@@ -515,10 +514,9 @@ export interface SpendSpikeOptions {
   readonly minFloorUsd?: number;
   readonly multiplier?: number;
   readonly totalsFor?: (tenant: TenantContext, query: UsageQuery) => UsageTotals;
-  readonly resolveChannel?: (workspaceId: string) => EmailChannelRow | null;
   readonly sendNotice?: (input: {
-    channel: EmailChannelRow;
-    kind: "quota_warning";
+    workspaceId: string;
+    kind: "spend_spike";
     detail: string;
   }) => Promise<boolean>;
 }
@@ -558,7 +556,7 @@ function recordSpikeDedupe(key: string, nowMs: number): void {
  *
  * Requires at least `$1.00` spent in the last 24h (floor), dedupes once per 24h per tenant,
  * emits `limit.hit` audit event (`rule: "spend_spike"`), and sends an owner notice via
- * `ownerNoticeChannel` / `notifyOwner` (`kind: "quota_warning"`). Never throws.
+ * `notifyWorkspaceOwner` (`kind: "spend_spike"`). Never throws.
  */
 export async function checkSpendSpike(
   tenant: TenantContext,
@@ -616,16 +614,11 @@ export async function checkSpendSpike(
   });
 
   try {
-    const channel = options.resolveChannel
-      ? options.resolveChannel(tenant.workspaceId)
-      : ownerNoticeChannel(tenant.workspaceId);
-    if (channel) {
-      const detail = `Desk spend in the last 24 hours (${formatUsd(last24hUsd)}) exceeded ${multiplier}x the trailing 7-day daily median (${formatUsd(median7dUsd)}).`;
-      if (options.sendNotice) {
-        await options.sendNotice({ channel, kind: "quota_warning", detail });
-      } else {
-        await notifyOwner({ channel, kind: "quota_warning", detail });
-      }
+    const detail = `Desk spend in the last 24 hours (${formatUsd(last24hUsd)}) exceeded ${multiplier}x the trailing 7-day daily median (${formatUsd(median7dUsd)}).`;
+    if (options.sendNotice) {
+      await options.sendNotice({ workspaceId: tenant.workspaceId, kind: "spend_spike", detail });
+    } else {
+      await notifyWorkspaceOwner({ workspaceId: tenant.workspaceId, kind: "spend_spike", detail });
     }
   } catch {
     // Owner notice failures must never disrupt metering.

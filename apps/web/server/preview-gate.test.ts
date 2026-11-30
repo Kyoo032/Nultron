@@ -682,7 +682,7 @@ describe("PreviewGate.clientKey", () => {
 describe("server.ts installs the gate before the API", () => {
   it("reads the preview variables before handleNodeRequest", () => {
     const source = readFileSync(fileURLToPath(new URL("../server.ts", import.meta.url)), "utf8");
-    const installed = source.indexOf("PreviewGate.fromEnv(process.env)");
+    const installed = source.indexOf("PreviewGate.fromEnv(process.env");
     const api = source.indexOf("void handleNodeRequest");
     expect(installed).toBeGreaterThan(-1);
     expect(installed).toBeLessThan(api);
@@ -943,5 +943,37 @@ describe("SEC-09: PreviewGate login page uses static SHA-256 CSP hashes with zer
     expect(res.body).toContain(`data-label-show="${copy.show}"`);
     expect(res.body).toContain(`data-label-hide="${copy.hide}"`);
     expect(res.body).toContain(`data-label-busy="${copy.busy}"`);
+  });
+});
+
+describe("SEC-10: previewAuthAuditEvent maps PreviewGate auth outcomes to strict F2 audit events", () => {
+  it("maps every PreviewAuthOutcome cleanly without leaking credentials", async () => {
+    const { auditEventInput } = await import("@agentforge/core");
+    const { previewAuthAuditEvent } = await import("./preview-gate");
+    const base = {
+      event: "preview_auth" as const,
+      ts: "2026-11-30T00:00:00.000Z",
+      ip: "203.0.113.10",
+      ua: "Mozilla/5.0",
+      usernameHash: "sha256:0123456789abcdef",
+    };
+    const cases = [
+      { outcome: "success" as const, event: "auth.sign_in", auditOutcome: "ok", rule: undefined },
+      { outcome: "reauth_ok" as const, event: "auth.sign_in", auditOutcome: "ok", rule: "reauth" },
+      { outcome: "logout" as const, event: "auth.sign_out", auditOutcome: "ok", rule: undefined },
+      { outcome: "failed" as const, event: "auth.sign_in", auditOutcome: "failed", rule: undefined },
+      { outcome: "reauth_failed" as const, event: "auth.sign_in", auditOutcome: "failed", rule: "reauth" },
+      { outcome: "rate_limited" as const, event: "auth.sign_in", auditOutcome: "denied", rule: "rate_limited" },
+      { outcome: "locked" as const, event: "auth.sign_in", auditOutcome: "denied", rule: "locked" },
+    ];
+    for (const c of cases) {
+      const mapped = previewAuthAuditEvent({ ...base, outcome: c.outcome }, { tenantId: "local", orgId: "org-1" });
+      expect(() => auditEventInput.parse(mapped)).not.toThrow();
+      expect(mapped.event).toBe(c.event);
+      expect(mapped.outcome).toBe(c.auditOutcome);
+      expect(mapped.rule).toBe(c.rule);
+      expect(mapped.channel).toBe("preview_gate");
+      expect(mapped.actorId).toBe(base.usernameHash);
+    }
   });
 });

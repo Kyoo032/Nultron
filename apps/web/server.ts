@@ -8,13 +8,13 @@ import { readFile } from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isServerMode } from "@agentforge/core";
+import { isServerMode, LOCAL_TENANT_ID, reportAuditEvent } from "@agentforge/core";
 import express from "express";
-import { attachVoiceUpgrade } from "@agentforge/host";
+import { attachVoiceUpgrade, getTenant } from "@agentforge/host";
 import { handleNodeRequest } from "@agentforge/host/http";
 import { resolveBindHost } from "./lib/bind-host";
 import { assertHostedEnvComplete, assertHostedModeCoherent, warnWeakDeskVaultKey } from "./server/hosted-mode-guard";
-import { getPreviewSession, PreviewGate } from "./server/preview-gate";
+import { getPreviewSession, previewAuthAuditEvent, PreviewGate } from "./server/preview-gate";
 import { injectHostedMarker, rootRelativeAssets } from "./lib/hosted-build";
 import { isAllowedSpaPath } from "./lib/spa-routes";
 
@@ -85,8 +85,26 @@ async function main() {
 
   // Ahead of the API and of every static file. Null on a hosted server and on a desk that did
   // not set the preview credentials, so those processes keep the middleware stack they had.
-  const previewGate = PreviewGate.fromEnv(process.env);
+  const previewAuditScope: { tenantId: string; orgId: string | null } = {
+    tenantId: LOCAL_TENANT_ID,
+    orgId: null,
+  };
+  const previewGate = PreviewGate.fromEnv(process.env, {
+    onAuthEvent: (event) => {
+      try {
+        reportAuditEvent(previewAuthAuditEvent(event, previewAuditScope));
+      } catch {
+        // Fail-soft: audit failures must never break preview login, logout, or lockout responses.
+      }
+    },
+  });
   if (previewGate) {
+    void getTenant()
+      .then((tenant) => {
+        previewAuditScope.tenantId = tenant.tenantId;
+        previewAuditScope.orgId = tenant.organizationId;
+      })
+      .catch(() => undefined);
     app.use(previewGate.middleware());
   }
 
@@ -142,7 +160,7 @@ async function main() {
         sendAppShell(res, marked);
         return;
       }
-      res.sendFile(indexFile);
+      res.sendFile("index.html", { root: dist });
     });
     // Terminal 404 for every path outside static assets and the SPA route allowlist (SEC-08).
     app.use((_req, res) => {
