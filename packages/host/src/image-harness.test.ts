@@ -83,4 +83,22 @@ describe("generateStudioImage harness", () => {
     await expect(generateStudioImage(tenant, { prompt: "a lantern", model: "gpt-image-2" })).rejects.toThrow(/billed/);
     expect(spy).toHaveBeenCalledTimes(1);
   });
+
+  it("returns HTTP 503 supply_pool_unavailable when an explicitly pinned model has no channel", async () => {
+    process.env.AGENTFORGE_RUNTIME = "ai";
+    const spy = vi.spyOn(imageGenerateTool, "execute").mockResolvedValue({
+      success: false,
+      error: "Supply pool unavailable",
+      status: 503,
+      refusalClass: "no_channel",
+      code: "supply_pool_unavailable",
+    });
+    await expect(
+      generateStudioImage(tenant, { prompt: "a lantern", model: "gpt-image-2.5-flare", modelPinned: true }),
+    ).rejects.toMatchObject({
+      code: "supply_pool_unavailable",
+      status: 503,
+    });
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
 });

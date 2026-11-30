@@ -330,7 +330,7 @@ describe("generateGatewayImage", () => {
         prompt: "a lantern",
         fetchImpl: fetchMock as unknown as typeof fetch,
       }),
-    ).rejects.toMatchObject({ message: "No available channel for model gpt-image-2" });
+    ).rejects.toMatchObject({ message: "No available channel for model gpt-image-2", status: 503 });
   });
 });
 

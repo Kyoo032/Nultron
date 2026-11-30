@@ -22,7 +22,8 @@ import type { ProposalSummary } from "./folder-api";
 import { folderReducer, INITIAL_FOLDER_STATE, type FolderAction, type FolderState } from "./folder-state";
 import { applyLocale, resetLocaleForTests } from "./i18n";
 
-const DESKTOP = hostCapabilities({});
+const DESKTOP = { ...hostCapabilities({}), nativeFilePicker: true };
+const WEB_DESK = hostCapabilities({});
 const HOSTED = hostCapabilities({ AGENTFORGE_SERVER: "1" });
 
 const CONTROLLER: FolderController = {
@@ -79,6 +80,7 @@ describe("where the surface is absent", () => {
   it("renders nothing on webdev: the host allows a folder but there is no shell to pick one", () => {
     const state = stateFrom([{ type: "status", status: { available: true, mounted: false, name: null } }]);
     expect(render(state, DESKTOP, false)).toBe("");
+    expect(render(state, WEB_DESK, true)).toBe("");
   });
 
   it("renders nothing for a packaged shell pointed at a host that does not allow folders", () => {

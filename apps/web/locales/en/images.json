@@ -9,6 +9,13 @@
   "settingsLink": "Settings",
   "loadError": "Could not load images dashboard",
   "generateError": "Image generation failed",
+  "switchAndRetry": "Switch to {model} & retry",
+  "costConfirm": {
+    "title": "Confirm estimated cost",
+    "body": "This image run is estimated at {cost}. Confirm to continue.",
+    "confirm": "Confirm & generate",
+    "cancel": "Cancel"
+  },
   "modelRejected": "That model does not make images.",
   "aspect": {
     "square": "Square",

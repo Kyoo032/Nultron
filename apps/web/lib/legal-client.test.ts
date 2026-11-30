@@ -225,8 +225,14 @@ describe("uploads", () => {
     expect(result.matter.docs).toHaveLength(1);
   });
 
-  it("rejects non-docx files before the network with the host's message", async () => {
-    await expect(uploadLegalFile("m1", new File(["x"], "scan.pdf"))).rejects.toThrow(LEGAL_DOCX_ONLY_MESSAGE);
+  it("accepts .pdf uploads alongside .docx and rejects unsupported file extensions before the network", async () => {
+    apiFetch.mockResolvedValueOnce(json({ matter: { ...MATTER, docs: [CARD] }, card: CARD }));
+    const pdfResult = await uploadLegalFile("m1", new File(["%PDF-1.7"], "scan.pdf", { type: "application/pdf" }));
+    expect(pdfResult.card.id).toBe("S1");
+    expect(apiFetch).toHaveBeenCalledTimes(1);
+
+    apiFetch.mockClear();
+    await expect(uploadLegalFile("m1", new File(["x"], "notes.txt"))).rejects.toThrow(LEGAL_DOCX_ONLY_MESSAGE);
     expect(apiFetch).not.toHaveBeenCalled();
   });
 

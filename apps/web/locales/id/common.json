@@ -7,8 +7,8 @@
     "toIndonesian": "Ganti bahasa ke Bahasa Indonesia",
     "toEnglish": "Ganti bahasa ke Bahasa Inggris"
   },
-  "restartApp": "Mulai ulang Nultron",
-  "restartHint": "Mulai ulang Nultron untuk menerapkan bahasa ini.",
+  "restartApp": "Muat ulang untuk menerapkan",
+  "restartHint": "Muat ulang halaman untuk menerapkan bahasa ini.",
   "loading": "Memuat…",
   "mediaMissing": {
     "title": "File hilang",

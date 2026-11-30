@@ -63,6 +63,23 @@ describe("streamJob", () => {
     const events = await collectJobEvents(result);
     expect(events).toEqual([{ type: "job.done", result: "real" }]);
   });
+
+  it("emits periodic SSE heartbeat comments while waiting on a quiet phase and ignores them in collectJobEvents", async () => {
+    const frames: string[] = [];
+    const result = streamJob(
+      async (emit) => {
+        emit({ type: "job.phase", phase: "planning", label: "Planning sub-queries" });
+        await new Promise((resolve) => setTimeout(resolve, 45));
+        return { ok: true };
+      },
+      { heartbeatMs: 12 },
+    );
+    for await (const frame of result.events) {
+      frames.push(frame);
+    }
+    expect(frames.some((frame) => frame === ": ping\n\n")).toBe(true);
+    expect(frames.at(-1)).toContain("event: job.done");
+  });
 });
 
 /**

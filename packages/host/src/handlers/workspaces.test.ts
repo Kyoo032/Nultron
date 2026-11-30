@@ -184,3 +184,26 @@ describe("POST /api/v1/workspaces on an install with no gateway key", () => {
     await deleteDesk(desk);
   });
 });
+
+describe("PATCH /api/v1/workspaces/:id strict productModes validation", () => {
+  it("rejects unknown mode ids with 400 invalid_request naming the invalid ids", async () => {
+    const desk = await createDesk("strict-modes-desk");
+    const bad = await json("PATCH", `/api/v1/workspaces/${desk.id}`, {
+      productModes: ["chat", "video", "document"],
+    });
+    expect(bad.status).toBe(400);
+    const err = bad.body.error as { code?: string; message?: string };
+    expect(err.code).toBe("invalid_request");
+    expect(err.message).toContain("video");
+    expect(err.message).toContain("document");
+
+    const ok = await json("PATCH", `/api/v1/workspaces/${desk.id}`, {
+      productModes: ["chat", "videos", "documents"],
+    });
+    expect(ok.status).toBe(200);
+    expect((ok.body.workspace as { productModes: string[] }).productModes).toEqual(["chat", "documents", "videos"]);
+
+    await json("POST", `/api/v1/workspaces/${(await homeDesk()).id}/select`);
+    await deleteDesk(desk);
+  });
+});

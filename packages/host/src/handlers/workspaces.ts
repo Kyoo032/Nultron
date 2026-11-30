@@ -4,17 +4,18 @@ import {
   isServerMode,
   isWorkspaceTemplateId,
   productModesForTemplate,
-  requireProductModes,
   resolveWorkspaceModes,
   HOME_WORKSPACE_SLUG,
+  type ProductMode,
   type TenantContext,
 } from "@agentforge/core";
+import { validateProductModes } from "@agentforge/core/product-modes";
 import {
   createLocalWorkspace,
   db,
   deleteLocalWorkspace,
   listLocalWorkspaces,
-  updateLocalWorkspace,
+  sql,
 } from "@agentforge/db";
 import type { HostRequest, HostResult } from "../types";
 import { jsonError, jsonOk } from "../errors";
@@ -77,6 +78,17 @@ export async function handleGetWorkspaces(request: HostRequest): Promise<HostRes
   }
 }
 
+function requireValidProductModes(raw: unknown): ProductMode[] {
+  const checked = validateProductModes(raw);
+  if (!checked.ok) {
+    throw new ApiError("invalid_request", `Unknown product mode(s): ${checked.invalid.join(", ")}`, 400);
+  }
+  if (checked.modes.length === 0) {
+    throw new ApiError("invalid_request", "Select at least one product surface", 400);
+  }
+  return checked.modes;
+}
+
 export async function handlePostWorkspaces(request: HostRequest): Promise<HostResult> {
   try {
     const tenant = await getTenant(request);
@@ -91,7 +103,7 @@ export async function handlePostWorkspaces(request: HostRequest): Promise<HostRe
     }
     const productModes =
       body.productModes != null
-        ? requireProductModes(body.productModes)
+        ? requireValidProductModes(body.productModes)
         : productModesForTemplate(templatePack || null);
     // `tenant.userId`, not `createLocalWorkspace`'s `local-owner` default: on the hosted server that
     // row does not exist, so the desk-membership insert inside it failed its foreign key and this
@@ -135,28 +147,47 @@ export async function handlePatchWorkspace(request: HostRequest): Promise<HostRe
   try {
     const tenant = await getTenant(request);
     const workspaceId = request.params.workspaceId;
-    const rows = await listLocalWorkspaces(db, tenant.organizationId);
-    const found = rows.find((row) => row.id === workspaceId);
-    if (!found) {
+    const body = (request.body ?? {}) as { name?: string; productModes?: unknown };
+    const productModes = body.productModes != null ? requireValidProductModes(body.productModes) : undefined;
+    const updated = sql
+      .transaction(() => {
+        const existing = sql
+          .prepare(
+            "SELECT id, name, slug, template_pack, product_modes FROM workspaces WHERE id = ? AND organization_id = ? LIMIT 1",
+          )
+          .get(workspaceId, tenant.organizationId) as
+          | { id: string; name: string; slug: string; template_pack: string | null; product_modes: string | null }
+          | undefined;
+        if (!existing) {
+          return null;
+        }
+        const nextName = typeof body.name === "string" && body.name.trim() ? body.name.trim() : existing.name;
+        const storedModes = productModes ? JSON.stringify(productModes) : existing.product_modes;
+        sql
+          .prepare("UPDATE workspaces SET name = ?, product_modes = ? WHERE id = ? AND organization_id = ?")
+          .run(nextName, storedModes, workspaceId, tenant.organizationId);
+        let parsedModes: string[] | null = null;
+        if (storedModes) {
+          try {
+            parsedModes = JSON.parse(storedModes) as string[];
+          } catch {
+            parsedModes = null;
+          }
+        }
+        return {
+          id: existing.id,
+          name: nextName,
+          slug: existing.slug,
+          templatePack: existing.template_pack ?? null,
+          productModes: parsedModes,
+        };
+      })
+      .immediate();
+    if (!updated) {
       return jsonOk({ error: { code: "not_found", message: "Workspace not found" } }, 404);
     }
-    const body = (request.body ?? {}) as { name?: string; productModes?: unknown };
-    const productModes = body.productModes != null ? requireProductModes(body.productModes) : undefined;
-    const updated = await updateLocalWorkspace(db, tenant.organizationId, workspaceId, {
-      name: body.name,
-      productModes,
-    });
     return jsonOk({
-      workspace: updated
-        ? {
-            id: updated.id,
-            name: updated.name,
-            slug: updated.slug,
-            templatePack: updated.templatePack ?? null,
-            productModes: resolveWorkspaceModes(updated.productModes),
-            protected: updated.slug === HOME_WORKSPACE_SLUG,
-          }
-        : null,
+      workspace: serializeWorkspace(updated),
     });
   } catch (error) {
     return jsonError(error);

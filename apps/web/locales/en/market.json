@@ -161,7 +161,11 @@
     "belowAverage": "Below {days}-day average",
     "tradingView": "TradingView: {rating}",
     "unavailable": "Price data could not be reached right now. Your watchlist is kept, so try again in a moment.",
-    "retry": "Try again"
+    "retry": "Try again",
+    "staleBanner": "Showing cached quotes because live price feeds could not be reached. Figures may be outdated.",
+    "fallbackBanner": "Showing quotes from a fallback market feed while the primary price source is unavailable.",
+    "runDegraded": "Run briefing without live prices",
+    "degradedHint": "Live quotes are down, but you can still generate a briefing with a clear disclaimer."
   },
   "session": {
     "pre": "Pre-market",

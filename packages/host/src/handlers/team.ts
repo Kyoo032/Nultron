@@ -10,8 +10,10 @@ import {
   teamBotSlug,
   TEAM_BOT_SLUG_PREFIX,
   type ProductMode,
+  type TenantContext,
 } from "@agentforge/core";
-import { db, listLocalWorkspaces, updateLocalWorkspace } from "@agentforge/db";
+import { validateProductModes } from "@agentforge/core/product-modes";
+import { sql } from "@agentforge/db";
 import type { HostRequest, HostResult } from "../types";
 import { jsonError, jsonOk } from "../errors";
 import { getTenant } from "../tenant";
@@ -27,11 +29,45 @@ import { proposeTeam } from "../team-propose";
 
 const BRIEF_MAX = 2_000;
 
-/** The desk's current modes, read the same way `virtual-agents.ts` reads them. */
-async function deskModes(tenant: { organizationId: string; workspaceId: string }): Promise<ProductMode[]> {
-  const rows = await listLocalWorkspaces(db, tenant.organizationId);
-  const desk = rows.find((row) => row.id === tenant.workspaceId);
-  return resolveWorkspaceModes(desk?.productModes);
+function parseStoredModes(raw: string | null | undefined): unknown {
+  if (!raw) {
+    return null;
+  }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Atomically read-modify-write a workspace's `product_modes` under SQLite `BEGIN IMMEDIATE` so
+ * concurrent hires/releases/patches cannot overwrite each other's mode additions.
+ */
+function mutateDeskModesInTx(
+  tenant: Pick<TenantContext, "organizationId" | "workspaceId" | "role">,
+  computeNext: (current: ProductMode[]) => ProductMode[],
+): void {
+  const run = sql.transaction(() => {
+    const row = sql
+      .prepare("SELECT product_modes FROM workspaces WHERE id = ? AND organization_id = ? LIMIT 1")
+      .get(tenant.workspaceId, tenant.organizationId) as { product_modes: string | null } | undefined;
+    if (!row) {
+      return;
+    }
+    const current = resolveWorkspaceModes(parseStoredModes(row.product_modes));
+    const next = computeNext(current);
+    if (next.join(",") === current.join(",")) {
+      return;
+    }
+    if (isServerMode() && !canAdminister(tenant.role)) {
+      throw new ApiError("forbidden", "Only an owner or an admin can change this.", 403);
+    }
+    sql
+      .prepare("UPDATE workspaces SET product_modes = ? WHERE id = ? AND organization_id = ?")
+      .run(JSON.stringify(next), tenant.workspaceId, tenant.organizationId);
+  });
+  run.immediate();
 }
 
 export async function handleGetTeam(request: HostRequest): Promise<HostResult> {
@@ -64,15 +100,13 @@ export async function handlePostTeamHire(request: HostRequest): Promise<HostResu
 
     if (body.modes !== undefined) {
       // The team page always sends the array, even when the hire is bots-only. An empty array is a
-      // no-op mode selection, not the invalid empty workspace edit `requireProductModes` rejects.
-      const wanted = Array.isArray(body.modes) && body.modes.length === 0 ? [] : requireProductModes(body.modes);
-      const current = await deskModes(tenant);
-      const union = requireProductModes([...current, ...wanted]);
-      if (union.join(",") !== current.join(",")) {
-        if (isServerMode() && !canAdminister(tenant.role)) {
-          throw new ApiError("forbidden", "Only an owner or an admin can change this.", 403);
-        }
-        await updateLocalWorkspace(db, tenant.organizationId, tenant.workspaceId, { productModes: union });
+      // no-op mode selection, while unknown or non-string mode ids fail fast with 400.
+      const checked = validateProductModes(body.modes);
+      if (!checked.ok) {
+        throw new ApiError("invalid_request", `Unknown product mode(s): ${checked.invalid.join(", ")}`, 400);
+      }
+      if (checked.modes.length > 0) {
+        mutateDeskModesInTx(tenant, (current) => requireProductModes([...current, ...checked.modes]));
       }
     }
 
@@ -122,11 +156,7 @@ export async function handlePostTeamRelease(request: HostRequest): Promise<HostR
       if (mode === "chat") {
         throw new ApiError("invalid_request", "The generalist agent cannot be released", 400);
       }
-      const current = await deskModes(tenant);
-      const next = current.filter((entry) => entry !== mode);
-      if (next.length !== current.length) {
-        await updateLocalWorkspace(db, tenant.organizationId, tenant.workspaceId, { productModes: next });
-      }
+      mutateDeskModesInTx(tenant, (current) => current.filter((entry) => entry !== mode));
     } else if (bot) {
       const released = await releaseTeamBot(tenant, bot);
       if (!released) {

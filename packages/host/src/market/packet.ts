@@ -25,9 +25,11 @@ import {
   harnessFor,
   marketClock,
   marketWatchPacketSchema,
+  quoteSchema,
   swingPoints,
   technicalSchema,
   tickerSentimentSchema,
+  toTradingViewSymbol,
   tradingViewMarket,
   type GlobalNewsItem,
   type GlobalNewsLanguage,
@@ -51,6 +53,7 @@ import {
 } from "@agentforge/core/market";
 import { throwIfJobAborted } from "../job-stream";
 import {
+  CRYPTO_TIMEOUT_MS,
   coingeckoId,
   cryptoGlobalUrl,
   cryptoMarketsUrl,
@@ -61,6 +64,7 @@ import {
   type CryptoGlobal,
   type CryptoMarket,
 } from "./coingecko";
+import { withTimeout } from "./abort";
 import { fetchFundamentals } from "./fundamentals";
 import { GLOBAL_NEWS_PER_QUERY, fetchGlobalNews } from "./global-news";
 import { fetchMacro } from "./macro";
@@ -73,6 +77,7 @@ import {
   globalNewsCacheKey,
   historyCacheKey,
   readCached,
+  readCachedWithStaleness,
   readFresh,
   resolveCached,
   writeCached,
@@ -246,10 +251,194 @@ function failureFor(input: string, failures: readonly string[]): string {
   return failures.find((entry) => entry.startsWith(`${input}:`)) ?? `${input}: unknown symbol`;
 }
 
+const UNKNOWN_SYMBOL_RE = /\bunknown symbol\b|\bnot a ticker\b/i;
+
+const INDEX_TV_FALLBACKS: Readonly<Record<string, readonly string[]>> = {
+  "^IXIC": ["NASDAQ:IXIC"],
+  "^JKSE": ["IDX:COMPOSITE"],
+};
+
+const TV_EXCHANGE_TO_YAHOO: Readonly<Record<string, { exchange: string; currency: string }>> = {
+  NASDAQ: { exchange: "NMS", currency: "USD" },
+  NYSE: { exchange: "NYQ", currency: "USD" },
+  AMEX: { exchange: "ASE", currency: "USD" },
+  IDX: { exchange: "JKT", currency: "IDR" },
+  LSE: { exchange: "LSE", currency: "GBP" },
+  TSE: { exchange: "TYO", currency: "JPY" },
+  HKEX: { exchange: "HKG", currency: "HKD" },
+};
+
+function tvFallbackCandidates(yahooSymbol: string): string[] {
+  const upper = yahooSymbol.trim().toUpperCase();
+  if (!upper || coingeckoId(upper) !== null) {
+    return [];
+  }
+  const knownIndex = INDEX_TV_FALLBACKS[upper];
+  if (knownIndex) {
+    return [...knownIndex];
+  }
+  const mapped = toTradingViewSymbol(upper, "");
+  if (mapped) {
+    return [mapped];
+  }
+  if (upper.includes("=") || upper.startsWith("^") || upper.includes(".")) {
+    return [];
+  }
+  const base = upper.replace("-", ".");
+  return [`NASDAQ:${base}`, `NYSE:${base}`, `AMEX:${base}`];
+}
+
+function quoteFromTradingView(yahooSymbol: string, row: TradingViewIndicators): Quote | null {
+  if (row.close === null) {
+    return null;
+  }
+  const prefix = row.symbol.split(":")[0]?.toUpperCase() ?? "";
+  const venue = TV_EXCHANGE_TO_YAHOO[prefix] ?? { exchange: prefix, currency: "" };
+  const previousClose =
+    row.changePercent !== null && row.changePercent !== -100
+      ? Number((row.close / (1 + row.changePercent / 100)).toFixed(6))
+      : null;
+  return quoteSchema.parse({
+    symbol: yahooSymbol,
+    name: "",
+    price: row.close,
+    changePercent: row.changePercent,
+    previousClose,
+    preMarketPrice: null,
+    preMarketChangePercent: null,
+    postMarketPrice: null,
+    postMarketChangePercent: null,
+    volume: row.volume,
+    marketCap: null,
+    marketState: "UNKNOWN",
+    currency: venue.currency,
+    exchange: venue.exchange,
+    ref: row.ref,
+  });
+}
+
+async function fetchCoinGeckoQuoteFallbacks(entries: readonly Entry[], ctx: PacketContext): Promise<Map<string, Quote>> {
+  const byId = new Map<string, Entry>();
+  for (const entry of entries) {
+    const id = coingeckoId(entry.yahoo);
+    if (id && !byId.has(id)) {
+      byId.set(id, entry);
+    }
+  }
+  const out = new Map<string, Quote>();
+  if (byId.size === 0) {
+    return out;
+  }
+  const { signal, dispose } = withTimeout(ctx.signal, CRYPTO_TIMEOUT_MS);
+  try {
+    const response = await ctx.fetchImpl(cryptoMarketsUrl([...byId.keys()]), {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      signal,
+    });
+    if (!response.ok) {
+      return out;
+    }
+    const payload = (await response.json()) as unknown;
+    if (!Array.isArray(payload)) {
+      return out;
+    }
+    const observedAt = ctx.now().toISOString();
+    for (const raw of payload) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        continue;
+      }
+      const row = raw as Record<string, unknown>;
+      const id = typeof row.id === "string" ? row.id : "";
+      const entry = byId.get(id);
+      const price = typeof row.current_price === "number" && Number.isFinite(row.current_price) ? row.current_price : null;
+      if (!entry || price === null) {
+        continue;
+      }
+      const changePct =
+        typeof row.price_change_percentage_24h === "number" && Number.isFinite(row.price_change_percentage_24h)
+          ? row.price_change_percentage_24h
+          : null;
+      const previousClose =
+        changePct !== null && changePct !== -100 ? Number((price / (1 + changePct / 100)).toFixed(6)) : null;
+      const marketCap = typeof row.market_cap === "number" && Number.isFinite(row.market_cap) ? row.market_cap : null;
+      const volume = typeof row.total_volume === "number" && Number.isFinite(row.total_volume) ? row.total_volume : null;
+      const name = typeof row.name === "string" ? row.name.trim() : "";
+      out.set(
+        entry.yahoo,
+        quoteSchema.parse({
+          symbol: entry.yahoo,
+          name,
+          price,
+          changePercent: changePct,
+          previousClose,
+          preMarketPrice: null,
+          preMarketChangePercent: null,
+          postMarketPrice: null,
+          postMarketChangePercent: null,
+          volume,
+          marketCap,
+          marketState: "REGULAR",
+          currency: "USD",
+          exchange: "CCC",
+          ref: {
+            source: "web",
+            sourceUrl: `https://www.coingecko.com/en/coins/${encodeURIComponent(id)}`,
+            observedAt,
+          },
+        }),
+      );
+    }
+    return out;
+  } catch {
+    return out;
+  } finally {
+    dispose();
+  }
+}
+
+async function fetchTradingViewQuoteFallbacks(entries: readonly Entry[], ctx: PacketContext): Promise<Map<string, Quote>> {
+  const candidatesByEntry = new Map<Entry, string[]>();
+  const tvSymbols: string[] = [];
+  for (const entry of entries) {
+    const candidates = tvFallbackCandidates(entry.yahoo);
+    if (candidates.length > 0) {
+      candidatesByEntry.set(entry, candidates);
+      tvSymbols.push(...candidates);
+    }
+  }
+  const out = new Map<string, Quote>();
+  if (tvSymbols.length === 0) {
+    return out;
+  }
+  const { ratings } = await fetchTradingViewRatings(tvSymbols, {
+    fetchImpl: ctx.fetchImpl,
+    signal: ctx.signal,
+    now: ctx.now,
+    timeoutMs: ctx.yahoo.timeoutMs,
+  });
+  for (const [entry, candidates] of candidatesByEntry) {
+    for (const candidate of candidates) {
+      const row = ratings.get(candidate);
+      if (!row) {
+        continue;
+      }
+      const quote = quoteFromTradingView(entry.yahoo, row);
+      if (quote) {
+        out.set(entry.yahoo, quote);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
 /**
  * Fresh cached quotes are served as-is; the rest go through one `quote()`
- * batch that also validates the symbols. An input the batch could not resolve
- * falls back to its stale cache row (noted) or becomes a failure.
+ * batch that also validates the symbols. When Yahoo fails for equities/indices
+ * or crypto, falls back to TradingView scanner / CoinGecko, and if all live
+ * providers fail, serves stale cached quotes from `market_cache` (noted) or
+ * records a failure.
  */
 export async function loadQuotes(inputs: readonly string[], ctx: PacketContext): Promise<LoadedQuotes> {
   const { entries, failures } = entriesFor(inputs);
@@ -281,18 +470,62 @@ export async function loadQuotes(inputs: readonly string[], ctx: PacketContext):
         quotes.set(symbol.yahoo, quote);
       }
     }
+    const providerFailed: Array<{ entry: Entry; reason: string; detail: string }> = [];
     for (const entry of pending) {
       if (resolved.has(entry.yahoo)) {
         continue;
       }
       const reason = failureFor(entry.input, batch.failures);
-      const cached = readCached(ctx.db, entry.yahoo, "quote");
-      if (cached) {
-        quotes.set(entry.yahoo, cached.payload);
-        resolved.set(entry.yahoo, resolvedFromQuote(entry.input, cached.payload));
-        stale.set(entry.yahoo, `quote: stale (${reason.slice(entry.input.length + 2)})`);
-      } else {
-        failures.push(reason);
+      const detail = reason.startsWith(`${entry.input}: `) ? reason.slice(entry.input.length + 2) : reason;
+      if (UNKNOWN_SYMBOL_RE.test(detail)) {
+        const cached = readCachedWithStaleness(ctx.db, entry.yahoo, "quote", ctx.nowIso);
+        if (cached) {
+          quotes.set(entry.yahoo, cached.row.payload);
+          resolved.set(entry.yahoo, resolvedFromQuote(entry.input, cached.row.payload));
+          stale.set(entry.yahoo, `quote: stale (${detail})`);
+        } else {
+          failures.push(reason);
+        }
+        continue;
+      }
+      providerFailed.push({ entry, reason, detail });
+    }
+    if (providerFailed.length > 0) {
+      const [cgFallbacks, tvFallbacks] = await Promise.all([
+        fetchCoinGeckoQuoteFallbacks(
+          providerFailed.map((item) => item.entry),
+          ctx,
+        ),
+        fetchTradingViewQuoteFallbacks(
+          providerFailed.map((item) => item.entry),
+          ctx,
+        ),
+      ]);
+      for (const { entry, reason, detail } of providerFailed) {
+        const cgQuote = cgFallbacks.get(entry.yahoo);
+        if (cgQuote) {
+          writeCached(ctx.db, cgQuote.symbol, "quote", cgQuote, cgQuote.ref, cgQuote.ref.observedAt);
+          quotes.set(entry.yahoo, cgQuote);
+          resolved.set(entry.yahoo, resolvedFromQuote(entry.input, cgQuote));
+          stale.set(entry.yahoo, `quote: fallback via coingecko (${detail})`);
+          continue;
+        }
+        const tvQuote = tvFallbacks.get(entry.yahoo);
+        if (tvQuote) {
+          writeCached(ctx.db, tvQuote.symbol, "quote", tvQuote, tvQuote.ref, tvQuote.ref.observedAt);
+          quotes.set(entry.yahoo, tvQuote);
+          resolved.set(entry.yahoo, resolvedFromQuote(entry.input, tvQuote));
+          stale.set(entry.yahoo, `quote: fallback via tradingview (${detail})`);
+          continue;
+        }
+        const cached = readCachedWithStaleness(ctx.db, entry.yahoo, "quote", ctx.nowIso);
+        if (cached) {
+          quotes.set(entry.yahoo, cached.row.payload);
+          resolved.set(entry.yahoo, resolvedFromQuote(entry.input, cached.row.payload));
+          stale.set(entry.yahoo, `quote: stale (${detail})`);
+        } else {
+          failures.push(reason);
+        }
       }
     }
   }

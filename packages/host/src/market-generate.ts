@@ -36,6 +36,7 @@ import {
   packetToPromptBlock,
   quietSourceGapCount,
   teamAvailable,
+  toTradingViewSymbol,
   type MarketSpecialist,
   type MarketToolKey as HarnessToolKey,
   type MarketWatchPacket,
@@ -66,6 +67,7 @@ import {
 } from "./market-briefing-build";
 import { upsertWorkSource } from "./knowledge-ingest";
 import { buildMarketWatchPacket, type PacketClients, type PacketPhase } from "./market/packet";
+import { symbolCandidates } from "./market/yahoo";
 import { guardTeamNotes, runTeamPipeline, type TeamAsk } from "./market-team";
 import { ensureToolsRegistered } from "./register-tools";
 import { localeForRun } from "./run-context";
@@ -350,6 +352,8 @@ type WatchRun = {
   model: string;
   /** The person picked `model` (`modelPinned`): a failure is then the answer, never a stand-in. */
   modelExplicit: boolean;
+  /** True when the user opted into running a degraded briefing without live quotes. */
+  allowDegraded?: boolean;
   resolved: Resolved;
   emit: JobEmitter;
   abortSignal: AbortSignal | undefined;
@@ -412,6 +416,29 @@ function withTickerFailures(loaded: { packet: MarketWatchPacket; failures: strin
   return { ...loaded, tickerFailures };
 }
 
+function degradedPacketFor(packet: MarketWatchPacket, tickers: readonly string[]): MarketWatchPacket {
+  const { wanted } = symbolCandidates(tickers);
+  return {
+    ...packet,
+    tickers: wanted.map((entry) => ({
+      symbol: {
+        input: entry.input,
+        yahoo: entry.yahoo,
+        tradingview: toTradingViewSymbol(entry.yahoo, ""),
+        name: "",
+        exchange: "",
+        currency: "",
+      },
+      quote: null,
+      technical: null,
+      history: null,
+      chart: null,
+      news: [],
+      failures: ["quote: live price feeds unavailable — degraded briefing without live quotes"],
+    })),
+  };
+}
+
 /**
  * Gather the packet. When a source stayed quiet (not an unknown symbol), gather
  * once more and keep the attempt with fewer holes. Then the "no ticker" gate.
@@ -428,7 +455,22 @@ async function loadPacket(run: WatchRun): Promise<LoadedPacket> {
     loaded = { packet: chosen.packet, failures: [...chosen.failures] };
     emit({ type: "job.step", phase: "retrying", label: retryStepLabel(request.language, filled) });
   }
-  const full = withTickerFailures(loaded);
+  let full = withTickerFailures(loaded);
+  if (full.packet.tickers.length === 0 && run.allowDegraded) {
+    const unknownOnly = full.failures.length > 0 && full.failures.every((entry) => /unknown symbol|not a ticker/.test(entry));
+    if (!unknownOnly) {
+      const degradedPacket = degradedPacketFor(full.packet, request.tickers);
+      if (degradedPacket.tickers.length > 0) {
+        full = withTickerFailures({
+          packet: degradedPacket,
+          failures: [
+            ...full.failures,
+            "Degraded mode: live price providers could not be reached. No live quotes are included in this briefing.",
+          ],
+        });
+      }
+    }
+  }
   requireTickers(full.packet, full.failures);
   if (full.failures.length > 0 || full.tickerFailures.length > 0) {
     emit({
@@ -698,13 +740,16 @@ export async function generateMarketBriefing(
   deps: MarketGenerateDeps = {},
 ): Promise<MarketWatchResult> {
   // A malformed client payload is a 400 whatever the runtime; the gateway check comes once the body is sound.
-  const request = parseWatchRequest(body);
+  const rawBody = requireObject(body);
+  const request = parseWatchRequest(rawBody);
+  const allowDegraded = rawBody.allowDegraded === true;
   const settings = requireLive(tenant);
   const run: WatchRun = {
     tenant,
     request,
     model: resolveModel(request.model, settings, tenant),
     modelExplicit: readModelPinned(request),
+    allowDegraded,
     resolved: resolveDeps(deps),
     emit,
     abortSignal,

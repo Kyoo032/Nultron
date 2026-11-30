@@ -74,5 +74,15 @@ describe("job events", () => {
     });
     expect(failed.error?.code).toBe("tool_failed");
     expect(failed.done).toBe(true);
+    expect(failed.phases[0]?.status).toBe("failed");
+  });
+
+  it("marks only the active phase failed on job.error while keeping completed phases done", () => {
+    const mid = fold([
+      { type: "job.phase", phase: "planning", label: "Planning" },
+      { type: "job.phase", phase: "searching", label: "Searching" },
+      { type: "job.error", code: "stream_ended", message: "dropped", status: 502 },
+    ]);
+    expect(mid.phases.map((phase) => phase.status)).toEqual(["done", "failed"]);
   });
 });

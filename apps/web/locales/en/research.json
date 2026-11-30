@@ -10,6 +10,7 @@
   "promptPlaceholder": "What changed in IDX listing rules this year?",
   "promptAria": "Research question",
   "cancel": "Cancel",
+  "retry": "Retry",
   "generate": "Generate",
   "working": "Working…",
   "previewKicker": "Research",

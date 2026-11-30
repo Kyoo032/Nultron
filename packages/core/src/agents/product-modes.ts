@@ -91,6 +91,37 @@ export function isParkedAgentPath(path: string): boolean {
   return path === "/agents" || path.startsWith("/agents/") || path.startsWith("/studio");
 }
 
+export type ProductModeValidation = { ok: true; modes: ProductMode[] } | { ok: false; invalid: string[] };
+
+/**
+ * Strict validator for user- or API-submitted mode lists (`POST /api/v1/team/hire`,
+ * `PATCH /api/v1/workspaces/:id`). Rejects non-arrays, non-string elements, and any unrecognized
+ * mode id rather than silently dropping them. Legacy database reads keep `sanitizeProductModes`.
+ */
+export function validateProductModes(raw: unknown): ProductModeValidation {
+  if (!Array.isArray(raw)) {
+    return { ok: false, invalid: [typeof raw === "string" ? raw : String(raw)] };
+  }
+  const seen = new Set<ProductMode>();
+  const invalid: string[] = [];
+  const invalidSeen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item === "string" && isProductMode(item)) {
+      seen.add(item);
+      continue;
+    }
+    const label = typeof item === "string" ? item : JSON.stringify(item) ?? String(item);
+    if (!invalidSeen.has(label)) {
+      invalidSeen.add(label);
+      invalid.push(label);
+    }
+  }
+  if (invalid.length > 0) {
+    return { ok: false, invalid };
+  }
+  return { ok: true, modes: PRODUCT_MODE_IDS.filter((id) => seen.has(id)) };
+}
+
 /**
  * Normalize a stored or submitted list.
  * `null` / `undefined` → `undefined` (legacy).
@@ -148,32 +179,16 @@ export function resolveWorkspaceModes(stored: unknown): ProductMode[] {
 }
 
 /**
- * Core Chat plus Settings / Workspaces stay reachable.
  * Parked Agents / Studio URLs redirect to the first visible mode.
- * Optional generate / job modes stay fail-closed.
+ * Valid built-in product mode URLs no longer bounce silently to `/chat`: when a mode is not
+ * active on the desk, `WorkModeKeepAlive` renders an in-place Activate card instead of mounting
+ * the hidden studio.
  */
 export function redirectIfHiddenMode(path: string, visible: ProductMode[]): string | null {
-  if (
-    path === "/chat" ||
-    path.startsWith("/chat/") ||
-    path.startsWith("/chat?") ||
-    path === "/dashboard" ||
-    path.startsWith("/dashboard/") ||
-    path.startsWith("/settings") ||
-    path.startsWith("/workspaces") ||
-    path.startsWith("/usage") ||
-    path.startsWith("/knowledge")
-  ) {
-    return null;
-  }
   if (isParkedAgentPath(path)) {
     return firstVisibleHref(visible);
   }
-  const hit = PRODUCT_MODES.find((mode) => productModeMatches(mode.id, path));
-  if (!hit || visible.includes(hit.id)) {
-    return null;
-  }
-  return firstVisibleHref(visible);
+  return null;
 }
 
 /**

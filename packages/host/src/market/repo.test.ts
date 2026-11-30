@@ -27,7 +27,9 @@ import {
   historyCacheKey,
   isFresh,
   readCached,
+  readCachedWithStaleness,
   readFresh,
+  readStaleQuote,
   resolveCached,
   searchNews,
   writeCached,
@@ -266,6 +268,14 @@ describe("market repo (v2 kinds)", () => {
       writeCached(db, "MU", "news", [newsItem()], yahooRef("MU"), NOW_ISO);
       expect(readCached(db, "OLD", "news")).toBeNull();
       expect(searchNews(db, "HBM").map((hit) => hit.key)).toEqual(["MU"]);
+    });
+
+    it("reads stale quotes with explicit staleness metadata when TTL expired", () => {
+      writeCached(db, "MU", "quote", quote("MU"), yahooRef("MU"), iso(CACHE_TTL_SECONDS.quote + 60));
+      const stale = readStaleQuote(db, "MU", NOW_ISO);
+      expect(stale).toMatchObject({ stale: true, quote: { symbol: "MU" } });
+      expect(readCachedWithStaleness(db, "MU", "quote", NOW_ISO)?.stale).toBe(true);
+      expect(readStaleQuote(db, "MISSING", NOW_ISO)).toBeNull();
     });
   });
 });

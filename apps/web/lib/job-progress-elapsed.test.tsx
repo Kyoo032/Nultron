@@ -50,4 +50,19 @@ describe("JobProgressList elapsed line", () => {
     applyLocale("id");
     expect(render(true, true)).toContain("0:00 berjalan");
   });
+
+  it("renders a failed phase with an error indicator instead of an active dot", () => {
+    const failed: JobProgress = {
+      ...EMPTY_JOB_PROGRESS,
+      done: true,
+      error: { type: "job.error", code: "stream_ended", message: "Network error", status: 502 },
+      phases: [{ phase: "planning", label: "Planning sub-queries", status: "failed", steps: [] }],
+    };
+    const markup = renderToStaticMarkup(
+      <JobProgressList progress={failed} busy={false} mode="research" testId="research-progress" />,
+    );
+    expect(markup).toContain('data-status="failed"');
+    expect(markup).toContain("✕");
+    expect(markup).not.toContain("●");
+  });
 });

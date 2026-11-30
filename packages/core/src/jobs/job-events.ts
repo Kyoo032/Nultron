@@ -85,7 +85,7 @@ export type JobEmitter = (event: JobEvent) => void;
 export type JobPhaseState = {
   phase: string;
   label: string;
-  status: "active" | "done";
+  status: "active" | "done" | "failed";
   steps: Array<{ label: string; detail?: string; current?: number; total?: number }>;
 };
 
@@ -108,8 +108,8 @@ export const EMPTY_JOB_PROGRESS: JobProgress = {
   error: null,
 };
 
-function closeActive(phases: JobPhaseState[]): JobPhaseState[] {
-  return phases.map((phase) => (phase.status === "active" ? { ...phase, status: "done" } : phase));
+function closeActive(phases: JobPhaseState[], status: "done" | "failed" = "done"): JobPhaseState[] {
+  return phases.map((phase) => (phase.status === "active" ? { ...phase, status } : phase));
 }
 
 function appendStep(phases: JobPhaseState[], event: JobStepEvent): JobPhaseState[] {
@@ -148,7 +148,7 @@ export function reduceJobProgress(state: JobProgress, event: JobEvent): JobProgr
     case "job.done":
       return { ...state, phases: closeActive(state.phases), done: true };
     case "job.error":
-      return { ...state, phases: closeActive(state.phases), done: true, error: event };
+      return { ...state, phases: closeActive(state.phases, "failed"), done: true, error: event };
     default:
       return state;
   }
