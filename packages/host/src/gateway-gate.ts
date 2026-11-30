@@ -613,13 +613,19 @@ function keyFor(
   env: EnvLike = process.env,
   assignedEndpoint: string | null = null,
 ): string | undefined {
-  // DFIND-155: an assigned endpoint gets the bearer key issued for it — never the company key. The
-  // key is trusted only when the live request scope binds the same endpoint, so a stored endpoint
-  // cannot borrow another scope's key. No issued key means no key: the verdict reads needs_key.
+  // DFIND-155: in server mode, or whenever a portal-issued key is bound for the live scope's
+  // assigned endpoint, that endpoint gets ONLY its issued key — never the company key. No issued
+  // key means no key: the verdict reads needs_key. Off server mode with no issued key (isolated
+  // single-desk preview containers such as pusat01..05 where PREVIEW_ASSIGNED_GATEWAY_ENDPOINT
+  // pins only the gateway URL), fall through to the desk's own saved settings.openaiApiKey.
   if (assignedEndpoint) {
-    return assignedEndpoint === currentAssignedGatewayEndpoint()
-      ? currentAssignedGatewayKey() ?? undefined
-      : undefined;
+    const scopeKey =
+      assignedEndpoint === currentAssignedGatewayEndpoint()
+        ? currentAssignedGatewayKey() ?? undefined
+        : undefined;
+    if (isServerMode(env) || scopeKey) {
+      return scopeKey;
+    }
   }
   const saved = settings.openaiApiKey?.trim();
   if (saved) {

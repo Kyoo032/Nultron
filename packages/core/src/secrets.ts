@@ -442,19 +442,25 @@ export function resolveProviderKeys(
 } {
   // In server mode nothing here may come from the process environment; see the note above.
   const fallback = providerEnv(env);
-  // DFIND-155: inside a scope bound to an operator-assigned endpoint, the bearer is the sealed
-  // per-endpoint key the portal issued — never the company key. No key issued means `undefined`,
-  // which the gate reports as needs_key instead of falling back to settings.
-  const openai = assignedGatewayEndpoint()
-    ? assignedGatewayKey() || undefined
+  const assignedEndpoint = assignedGatewayEndpoint();
+  const assignedKey = assignedGatewayKey();
+  // DFIND-155: in server mode, or whenever a portal-issued endpoint key is bound, an assigned
+  // endpoint uses ONLY that issued key — never the company/desk key in settings. No key issued
+  // means `undefined`, which the gate reports as needs_key instead of falling back to settings.
+  // Off server mode with no issued key (isolated single-desk preview containers such as pusat01..05
+  // where PREVIEW_ASSIGNED_GATEWAY_ENDPOINT only binds the gateway URL), the desk's own saved
+  // settings.openaiApiKey is the bearer for that pinned endpoint.
+  const isolatedAssignedKey = Boolean(assignedEndpoint && (isServerMode(env) || assignedKey));
+  const openai = isolatedAssignedKey
+    ? assignedKey || undefined
     : settings.openaiApiKey || fallback.OPENAI_API_KEY || undefined;
   // Pinned endpoint: neither the stored value nor OPENAI_BASE_URL can re-point the gateway.
   const openaiBaseUrl = resolvedGatewayBaseUrl();
   const openaiKeyDialect = openai ? guessDialectFromKey(openai) : undefined;
-  // An issued endpoint key is sealed for its assigned gateway and is never borrowed for a
+  // An assigned endpoint key is bound to its assigned gateway and is never borrowed for a
   // different provider's host, however its string happens to be shaped (DFIND-155).
   const reuseOpenAI = (dialect: "anthropic" | "google" | "volcengine") =>
-    !assignedGatewayEndpoint() && openaiKeyDialect === dialect ? openai : undefined;
+    !assignedEndpoint && openaiKeyDialect === dialect ? openai : undefined;
 
   const google = settings.googleApiKey || fallback.GOOGLE_GENERATIVE_AI_API_KEY || reuseOpenAI("google");
   const anthropic = settings.anthropicApiKey || fallback.ANTHROPIC_API_KEY || reuseOpenAI("anthropic");

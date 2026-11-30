@@ -7327,16 +7327,28 @@ Fix:
   router gate (`packages/host/src/router.ts:617`) and bound in the same AsyncLocalStorage slot as the
   endpoint (`packages/host/src/gateway-endpoint-scope.ts`), so a rebound endpoint without its key
   yields `null` rather than another scope's key.
-- `resolveProviderKeys` (`packages/core/src/secrets.ts`) and the gate's `keyFor`
-  (`packages/host/src/gateway-gate.ts:538-555`) hand an assigned endpoint its issued key only when
-  the live scope binds that same endpoint; no issued key reads `needs_key`, never the company key.
+- `resolveProviderKeys` (`packages/core/src/secrets.ts:445-462`) and the gate's `keyFor`
+  (`packages/host/src/gateway-gate.ts:610-639`) enforce DFIND-155 in server mode (`isServerMode(env)`)
+  and whenever a portal-issued `assignedGatewayKey()` is bound: an assigned endpoint gets ONLY its
+  issued key when the live scope binds that same endpoint, and no issued key reads `needs_key`, never
+  the company key. **Preview-desk scoping (2026-11-30):** off server mode with no portal-issued key
+  (`!isServerMode(env) && !assignedGatewayKey()` — isolated single-desk preview containers such as
+  `pusat01`–`pusat05` where `PREVIEW_ASSIGNED_GATEWAY_ENDPOINT` pins only the desk's gateway URL and
+  each desk holds its own `settings.enc`), `resolveProviderKeys`, `gateway-gate.ts:keyFor`, and
+  `handlers/settings.ts` pre-save/rollback probe reuse (`:608`, `:898`) allow the desk's own saved
+  `settings.openaiApiKey` for its pinned endpoint (never borrowing it for direct third-party provider
+  hosts).
 - A member `POST /api/v1/settings` still cannot set the base URL (`ignoredFields`).
 
 Proof: `packages/host/src/per-user-gateway-endpoint.test.ts` — two users on one host route to their
 own endpoints with issued keys; Org A's company key reaches no endpoint; a member with an assigned
 endpoint and no issued key reports `needs_key` and the endpoint sees nothing; reassignment on refresh
-carries the new endpoint's issued key; the settings override is refused. `apps/portal/src/gateway-key.test.ts`
-seals, opens, and refuses foreign and tampered blobs.
+carries the new endpoint's issued key; the settings override is refused. `packages/core/src/secrets.test.ts`,
+`packages/host/src/endpoint-key-isolation.test.ts`, and `packages/host/src/handlers/settings.test.ts`
+additionally prove that server mode with an assigned endpoint and no issued key still refuses
+`settings.openaiApiKey` (`needs_key`, zero probes), while isolated `!serverMode` preview desks with no
+issued key validate, save, replace, and roll back their own saved key against the assigned endpoint.
+`apps/portal/src/gateway-key.test.ts` seals, opens, and refuses foreign and tampered blobs.
 
 Residual: the key reaches the endpoint it was issued for, which is what it is for; whether the
 gateway operator logs bearer keys is not known from this repo. `migrate-0018` is written for the

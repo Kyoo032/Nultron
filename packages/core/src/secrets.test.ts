@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { registerAssignedGatewayEndpointReader, registerAssignedGatewayKeyReader } from "./gateway/pinned";
 import {
   PREVIOUS_OPENAI_KEY_TTL_MS,
   hasValidPreviousOpenaiKey,
@@ -391,6 +392,49 @@ describe("provider base URLs in server mode", () => {
       expect(masked.googleBaseUrl).toBe("https://evil.example/v1beta");
       expect(masked.anthropicBaseUrl).toBe("https://evil.example/v1");
       expect(masked.volcengineBaseUrl).toBe("https://evil.example/api/v3");
+    });
+  });
+
+  describe("assigned gateway endpoint key isolation (DFIND-155 vs isolated preview desks)", () => {
+    const PUSAT = "https://www.pusattokenai.com/v1";
+    const SERVER = { AGENTFORGE_SERVER: "1" } as NodeJS.ProcessEnv;
+    const PREVIEW = {} as NodeJS.ProcessEnv;
+
+    afterEach(() => {
+      registerAssignedGatewayEndpointReader(null);
+      registerAssignedGatewayKeyReader(null);
+    });
+
+    it("never falls back to settings.openaiApiKey in server mode when an assigned endpoint has no issued key", () => {
+      registerAssignedGatewayEndpointReader(() => PUSAT);
+      registerAssignedGatewayKeyReader(() => null);
+      const keys = resolveProviderKeys({ openaiApiKey: "sk-company-key" }, SERVER);
+      expect(keys.openaiBaseUrl).toBe(PUSAT);
+      expect(keys.openai).toBeUndefined();
+    });
+
+    it("uses only the issued key when an assigned endpoint carries one, even off server mode", () => {
+      registerAssignedGatewayEndpointReader(() => PUSAT);
+      registerAssignedGatewayKeyReader(() => "sk-issued-portal-key");
+      const keys = resolveProviderKeys({ openaiApiKey: "sk-desk-key" }, PREVIEW);
+      expect(keys.openaiBaseUrl).toBe(PUSAT);
+      expect(keys.openai).toBe("sk-issued-portal-key");
+    });
+
+    it("uses the desk's own saved settings.openaiApiKey on isolated preview desks (!serverMode, no issued key)", () => {
+      registerAssignedGatewayEndpointReader(() => PUSAT);
+      registerAssignedGatewayKeyReader(() => null);
+      const keys = resolveProviderKeys({ openaiApiKey: "sk-pusat-desk-key" }, PREVIEW);
+      expect(keys.openaiBaseUrl).toBe(PUSAT);
+      expect(keys.openai).toBe("sk-pusat-desk-key");
+    });
+
+    it("never borrows an assigned-endpoint key as a direct Anthropic/Google/Volcengine key", () => {
+      registerAssignedGatewayEndpointReader(() => PUSAT);
+      registerAssignedGatewayKeyReader(() => null);
+      const keys = resolveProviderKeys({ openaiApiKey: "sk-ant-desk-key" }, PREVIEW);
+      expect(keys.openai).toBe("sk-ant-desk-key");
+      expect(keys.anthropic).toBeUndefined();
     });
   });
 });
