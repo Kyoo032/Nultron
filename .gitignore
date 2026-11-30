@@ -3,7 +3,12 @@ node_modules
 dist
 .turbo
 .env
-.env.local
+.env.*
+!.env.example
+!webapp-deploy/.env.example
+!webapp-deploy/portal.env.example
+!webapp-deploy/k8s/overlays/*/secrets.env.example
+webapp-deploy/*.env
 # The product's default data dir (localDataDir(): <package>/../../data, i.e. this folder). It holds
 # .master-key, settings.enc, session.enc (the portal refresh token), the SQLite desk, media, meeting
 # recordings and unpacked native components. Ignored as a whole, not as a list of names, so a file

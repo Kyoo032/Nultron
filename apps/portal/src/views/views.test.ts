@@ -160,6 +160,46 @@ describe("pages", () => {
     }
   });
 
+  it("renders the SSO divider and one styled provider button with Google and Microsoft marks", () => {
+    const page = signInPage({
+      ...base,
+      action: "/authorize/email",
+      csrfToken: "tok-1",
+      hidden: { state: "s1" },
+      sso: [
+        { provider: "google", href: "/auth/oidc/google/start?state=s1" },
+        { provider: "microsoft", href: "/auth/oidc/microsoft/start?state=s1" },
+      ],
+    });
+
+    expect(page).toContain('<div class="sso-divider"><span>Or continue with</span></div>');
+    expect(page).toContain('<a class="sso" href="/auth/oidc/google/start?state=s1">');
+    expect(page).toContain('<a class="sso" href="/auth/oidc/microsoft/start?state=s1">');
+    expect(page).toContain("<span>Sign in with Google</span>");
+    expect(page).toContain("<span>Sign in with Microsoft</span>");
+    expect(page).toContain('fill="#4285F4"');
+    expect(page).toContain('fill="#34A853"');
+    expect(page).toContain('fill="#F25022"');
+    expect(page).toContain('fill="#7FBA00"');
+    expect(page.match(/<svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18">/g)).toHaveLength(2);
+  });
+
+  it("HTML-escapes a malicious SSO href rather than letting it close the attribute", () => {
+    const payload = '"><svg onload=alert(1)>';
+    const page = signInPage({
+      ...base,
+      action: "/authorize/email",
+      csrfToken: "tok-1",
+      hidden: { state: "s1" },
+      sso: [{ provider: "google", href: payload }],
+    });
+
+    expect(page).not.toContain(`href="${payload}"`);
+    expect(page).toContain("href=\"&quot;&gt;&lt;svg onload=alert(1)&gt;");
+    expect(page.match(/<svg/g)).toHaveLength(1);
+    expect(page).not.toContain("onload=alert(1)><");
+  });
+
   const screens = {
     code: (email: string, lead = "We sent a code.") =>
       enterCodePage({

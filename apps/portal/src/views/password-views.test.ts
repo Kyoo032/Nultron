@@ -72,7 +72,7 @@ describe("the password sign-in page", () => {
   it("adds its own spacing to the shared stylesheet and does not replace it", () => {
     const markup = screen("en");
     expect(markup).toContain("label:not(:first-of-type){margin-top:1rem}");
-    expect(markup).toContain("footer{margin-top:1.5rem;font-size:.8rem;color:var(--muted)}label:not(");
+    expect(markup).toContain("footer{margin:20px 0 0;font-size:12px;line-height:1.5;color:var(--text-3);text-align:center}label:not(");
   });
 });
 

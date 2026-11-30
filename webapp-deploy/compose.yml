@@ -246,7 +246,7 @@ services:
     entrypoint:
       - sh
       - -c
-      - exec env -u PORTAL_SIGNING_KEY -u PORTAL_SMTP_USER -u PORTAL_SMTP_PASS -u PORTAL_APP_DB_PASSWORD POSTGRES_PASSWORD="$$PORTAL_POSTGRES_PASSWORD" docker-entrypoint.sh postgres
+      - exec env -u PORTAL_SIGNING_KEY -u PORTAL_SMTP_USER -u PORTAL_SMTP_PASS -u PORTAL_APP_DB_PASSWORD -u PORTAL_OIDC_GOOGLE_CLIENT_ID -u PORTAL_OIDC_GOOGLE_CLIENT_SECRET -u PORTAL_OIDC_MICROSOFT_CLIENT_ID -u PORTAL_OIDC_MICROSOFT_CLIENT_SECRET -u PORTAL_OIDC_MICROSOFT_TENANT POSTGRES_PASSWORD="$$PORTAL_POSTGRES_PASSWORD" docker-entrypoint.sh postgres
     volumes:
       - portal-pgdata:/var/lib/postgresql/data
     read_only: true

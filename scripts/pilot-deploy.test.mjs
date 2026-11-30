@@ -24,6 +24,7 @@ import {
   REQUIRED_PORTAL_ENV,
   caddyfileFrom,
   composeFile,
+  portalEnvExample,
 } from "./release-web.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -206,6 +207,42 @@ test("the portal runs as production with one trusted proxy hop, and no manual-OT
       assert.match(env, /PORTAL_TRUST_PROXY: "1"/);
       assert.match(normaliseInterpolation(env), /PORTAL_PUBLIC_URL: https:\/\/\$\{PORTAL_DOMAIN\}/, `${name}: the public URL is derived from PORTAL_DOMAIN`);
     }
+  }
+});
+
+const PORTAL_OIDC_ENV = [
+  "PORTAL_OIDC_GOOGLE_CLIENT_ID",
+  "PORTAL_OIDC_GOOGLE_CLIENT_SECRET",
+  "PORTAL_OIDC_MICROSOFT_CLIENT_ID",
+  "PORTAL_OIDC_MICROSOFT_CLIENT_SECRET",
+  "PORTAL_OIDC_MICROSOFT_TENANT",
+];
+
+test("portal-db strips the OIDC client config as well as the other portal secrets, in both compose files (SR-249)", () => {
+  for (const [label, services] of [
+    ["compose.yml", SOURCE],
+    ["the bundle", BUNDLE],
+  ]) {
+    const entrypoint = services["portal-db"].entrypoint.join("\n");
+    for (const name of PORTAL_OIDC_ENV) {
+      assert.match(entrypoint, new RegExp(`-u ${name}\\b`), `${label}: portal-db must strip ${name}`);
+    }
+    assert.match(entrypoint, /POSTGRES_PASSWORD="\$\$PORTAL_POSTGRES_PASSWORD"/, `${label}: only the database password survives`);
+  }
+});
+
+test("the OIDC SSO settings are documented as commented empty values, never assignments, in both portal env templates", () => {
+  for (const [label, text] of [
+    ["webapp-deploy/portal.env.example", read("webapp-deploy", "portal.env.example")],
+    ["the release bundle portal.env.example", portalEnvExample()],
+  ]) {
+    const lines = text.split("\n");
+    for (const name of PORTAL_OIDC_ENV) {
+      assert.ok(lines.includes(`# ${name}=`), `${label}: ${name} is documented, commented and empty`);
+      assert.ok(!lines.some((line) => line.startsWith(`${name}=`)), `${label}: ${name} is never uncommented by default`);
+    }
+    assert.match(text, /https:\/\/<PORTAL_DOMAIN>\/auth\/oidc\/google\/callback/);
+    assert.match(text, /https:\/\/<PORTAL_DOMAIN>\/auth\/oidc\/microsoft\/callback/);
   }
 });
 

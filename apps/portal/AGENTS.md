@@ -121,7 +121,7 @@ is SR-165 in [`docs/internal/security-register.md`](../../docs/internal/security
 [`device-code-login.md`](../../docs/internal/portal/device-code-login.md), "Password sign-in".
 
 **The switch.** `PORTAL_SIGNIN_MODE` is read once, at boot, by `loadConfig`. Unset (or empty) is `code`, and
-in `code` mode **nothing changes**: `src/routes/code-mode-unchanged.test.ts` pins twenty-one routes and
+in `code` mode **nothing changes**: `src/routes/code-mode-unchanged.test.ts` pins twenty-two routes and
 eighteen screens so the default cannot drift. Any other value than `code` and `password` refuses to start. In
 `password` mode the e-mail, invite and verify routes are not registered (they answer the server's own 404),
 `invite` and `otp` exit 3, the mailer refuses to send, and `GET /auth/signin-mode` answers
