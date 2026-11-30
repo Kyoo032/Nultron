@@ -97,7 +97,7 @@ import { runPolicyFor, withGeneralistWorkers } from "./virtual-agents";
 import { delegationRoster, delegationTargetsLine } from "./team-bots";
 import { WORKER_STREAM_IDLE_MS, withWorkerChannel } from "./workers/worker-channel";
 import { formatPastSessionsHint } from "./session-recall";
-import { admitInternalGenerativeCall } from "./spend-guard";
+import { admitInternalGenerativeCall, withGenerativeGuardScope } from "./spend-guard";
 import { log } from "./log";
 
 /** The longest reason the closing sentence of an interrupted turn carries: a failure's headline, not a stack. */
@@ -407,7 +407,9 @@ export async function* startModalityRun(options: {
 
   // SEC-05: enforce generative RPM + daily/monthly spend quota before opening the stream or writing rows.
   const releaseSpend = admitInternalGenerativeCall(options.tenant, { bucket: "text" });
-
+  let spendOwnedByWork = false;
+  let earlyCleanup: (() => void) | null = null;
+  try {
   const queue = new StringQueue();
   let queueClosed = false;
   const closeQueue = () => {
@@ -459,6 +461,11 @@ export async function* startModalityRun(options: {
       ? null
       : setTimeout(() => failActiveRun("This run reached its time limit and was stopped."), execCaps.maxSeconds * 1000);
   wallClock?.unref?.();
+  earlyCleanup = () => {
+    if (wallClock) {
+      clearTimeout(wallClock);
+    }
+  };
   let assistantBytes = 0;
   // Rearmed by every runtime event below, so it guards the first token and then the gaps
   // between them instead of capping the whole run.
@@ -486,6 +493,12 @@ export async function* startModalityRun(options: {
       modelAbort.abort(new Error(message));
     },
   });
+  earlyCleanup = () => {
+    stall.close();
+    if (wallClock) {
+      clearTimeout(wallClock);
+    }
+  };
   const onClientAbort = () => {
     if (queueClosed || finishing) {
       return;
@@ -504,7 +517,10 @@ export async function* startModalityRun(options: {
     onClientAbort();
   }
 
-  const work = (async () => {
+  const work = withGenerativeGuardScope(options.tenant, "text", () =>
+    (async () => {
+      spendOwnedByWork = true;
+      try {
     let assistantText = "";
     // The model's own words, kept before the host's closing sentence is added. The Knowledge card reads these.
     let modelAnswer = "";
@@ -1011,7 +1027,11 @@ export async function* startModalityRun(options: {
       options.abortSignal?.removeEventListener("abort", onClientAbort);
       closeQueue();
     }
-  })();
+      } finally {
+        releaseSpend();
+      }
+    })(),
+  );
 
   try {
     yield* queue;
@@ -1019,6 +1039,12 @@ export async function* startModalityRun(options: {
     // Do not await `work` here. A wedged model call would block host:stream-end
     // and leave the packaged composer on Running forever.
     void work.catch(() => undefined);
+  }
+  } finally {
+    if (!spendOwnedByWork) {
+      earlyCleanup?.();
+      releaseSpend();
+    }
   }
 }
 

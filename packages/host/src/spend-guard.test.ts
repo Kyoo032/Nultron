@@ -1,7 +1,9 @@
+import { rmSync } from "node:fs";
 import Database from "better-sqlite3";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   installAuditWriter,
+  type AgentRuntime,
   type AuditEventInput,
   type PricingCatalog,
   type TenantContext,
@@ -28,6 +30,31 @@ import {
   resetSpendGuardState,
   withGenerativeGuardScope,
 } from "./spend-guard";
+
+const { runDataDir, runtimeHook } = await vi.hoisted(async () => {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "agentforge-spend-guard-runs-"));
+  process.env.AGENTFORGE_DATA_DIR = dir;
+  process.env.AGENTFORGE_RUNTIME = "stub";
+  process.env.AGENTFORGE_SECRETS_KEY = "c".repeat(64);
+  delete process.env.AGENTFORGE_SETTINGS_PATH;
+  delete process.env.DATABASE_URL;
+  return {
+    runDataDir: dir,
+    runtimeHook: { current: null as (() => AgentRuntime) | null },
+  };
+});
+
+vi.mock("@agentforge/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@agentforge/core")>();
+  return {
+    ...actual,
+    createRuntime: (...args: Parameters<typeof actual.createRuntime>) =>
+      runtimeHook.current ? runtimeHook.current() : actual.createRuntime(...args),
+  };
+});
 
 const tenant: TenantContext = {
   tenantId: "tenant-sec05",
@@ -204,6 +231,62 @@ describe("spend-guard (SEC-05)", () => {
         totalsFor,
       });
       expect(disabled.allowed).toBe(true);
+    });
+
+    it("sums in-flight reservations desk-wide across concurrent API keys (keyId) and browser calls", () => {
+      const env = { AGENTFORGE_DAILY_SPEND_CAP_USD: "1.00", AGENTFORGE_MONTHLY_SPEND_CAP_USD: "250" };
+      const emptyTotals = () => ({ costUsdMicros: 0, pricedCount: 0, unpricedCount: 0, unpricedByReason: {} });
+
+      // API key call reserves $0.60 against the desk's $1.00 cap.
+      const apiCall = admitGenerativeSpend(tenant, {
+        env,
+        nowMs,
+        estimatedUsd: 0.6,
+        keyId: "api-key-1",
+        totalsFor: emptyTotals,
+      });
+      expect(apiCall.allowed).toBe(true);
+      expect(inFlightSpendMicros(tenant)).toBe(600_000);
+
+      // Concurrent browser call (no keyId) for $0.50 must see the API key's $0.60 and hit the $1.00 desk cap.
+      const browserCall = admitGenerativeSpend(tenant, {
+        env,
+        nowMs,
+        estimatedUsd: 0.5,
+        totalsFor: emptyTotals,
+      });
+      expect(browserCall.allowed).toBe(false);
+      if (!browserCall.allowed) {
+        expect(browserCall.period).toBe("day");
+      }
+
+      // A second API key on the same desk must also sum against the same desk-wide in-flight total.
+      const otherKeyCall = admitGenerativeSpend(tenant, {
+        env,
+        nowMs,
+        estimatedUsd: 0.5,
+        keyId: "api-key-2",
+        totalsFor: emptyTotals,
+      });
+      expect(otherKeyCall.allowed).toBe(false);
+
+      // Once the first call finishes, the browser call is admitted cleanly.
+      if (apiCall.allowed) {
+        apiCall.release();
+      }
+      expect(inFlightSpendMicros(tenant)).toBe(0);
+      const retry = admitGenerativeSpend(tenant, {
+        env,
+        nowMs,
+        estimatedUsd: 0.5,
+        totalsFor: emptyTotals,
+      });
+      expect(retry.allowed).toBe(true);
+      if (retry.allowed) {
+        expect(inFlightSpendMicros(tenant)).toBe(500_000);
+        retry.release();
+      }
+      expect(inFlightSpendMicros(tenant)).toBe(0);
     });
   });
 
@@ -435,6 +518,111 @@ describe("spend-guard (SEC-05)", () => {
         admitted.release();
         expect(inFlightSpendMicros(tenant)).toBe(0);
       }
+    });
+  });
+
+  describe("(f) runs.ts startModalityRun guard scope & early-setup leak freedom", () => {
+    let liveTenant: TenantContext;
+    let threadId = "";
+    let startModalityRun: typeof import("./runs").startModalityRun;
+
+    beforeAll(async () => {
+      const { getTenant, agentService } = await import("./tenant");
+      const { createThread } = await import("./threads");
+      ({ startModalityRun } = await import("./runs"));
+      liveTenant = await getTenant();
+      const { agent: chatAgent } = await agentService.ensureDefaultChat(liveTenant);
+      const thread = await createThread(liveTenant, chatAgent.id, "SEC-05 test");
+      if (!thread) {
+        throw new Error("expected thread creation to succeed");
+      }
+      threadId = thread.id;
+    });
+
+    afterEach(() => {
+      runtimeHook.current = null;
+      delete process.env.AGENTFORGE_GENERATIVE_RATE_LIMIT;
+      delete process.env.AGENTFORGE_GEN_TEXT_RPM;
+      delete process.env.AGENTFORGE_GEN_TEXT_BURST;
+      delete process.env.AGENTFORGE_DAILY_SPEND_CAP_USD;
+    });
+
+    afterAll(async () => {
+      const { sql } = await import("@agentforge/db");
+      sql.close();
+      rmSync(runDataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    });
+
+    it("propagates withGenerativeGuardScope into work so nested sub-calls do not double-charge RPM or in-flight spend", async () => {
+      process.env.AGENTFORGE_GENERATIVE_RATE_LIMIT = "on";
+      process.env.AGENTFORGE_GEN_TEXT_RPM = "60";
+      process.env.AGENTFORGE_GEN_TEXT_BURST = "1";
+      process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = "1.00";
+
+      let sawInFlightBeforeInner = -1;
+      let sawInFlightDuringInner = -1;
+      runtimeHook.current = () => ({
+        async execute(input) {
+          sawInFlightBeforeInner = inFlightSpendMicros(liveTenant);
+          // Simulates Chat delegating inline to a specialist harness (`job-regen.ts`).
+          // With burst=1 already spent by `startModalityRun`, this would throw 429 and double-reserve
+          // if `work` were not wrapped in `withGenerativeGuardScope`.
+          const releaseInner = admitInternalGenerativeCall(liveTenant, { bucket: "text" });
+          try {
+            sawInFlightDuringInner = inFlightSpendMicros(liveTenant);
+          } finally {
+            releaseInner();
+          }
+          await input.onEvent({ type: "assistant.delta", text: "Done." });
+          await input.onEvent({ type: "run.completed", runId: input.runId });
+        },
+      });
+
+      const frames: string[] = [];
+      for await (const frame of startModalityRun({
+        tenant: liveTenant,
+        threadId,
+        modality: "text",
+        body: { content: "delegate this" },
+      })) {
+        frames.push(frame);
+      }
+
+      expect(frames.some((f) => f.includes("Done."))).toBe(true);
+      expect(sawInFlightBeforeInner).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
+      expect(sawInFlightDuringInner).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
+      expect(inFlightSpendMicros(liveTenant)).toBe(0);
+    });
+
+    it("releases the in-flight spend reservation if synchronous setup throws before work starts", async () => {
+      process.env.AGENTFORGE_GENERATIVE_RATE_LIMIT = "on";
+      process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = "1.00";
+
+      const throwingSignal = {
+        aborted: false,
+        addEventListener() {
+          throw new Error("setup_boom");
+        },
+        removeEventListener() {
+          // noop
+        },
+      } as unknown as AbortSignal;
+
+      await expect(
+        (async () => {
+          for await (const _frame of startModalityRun({
+            tenant: liveTenant,
+            threadId,
+            modality: "text",
+            body: { content: "hi" },
+            abortSignal: throwingSignal,
+          })) {
+            // unreachable
+          }
+        })(),
+      ).rejects.toThrow("setup_boom");
+
+      expect(inFlightSpendMicros(liveTenant)).toBe(0);
     });
   });
 });

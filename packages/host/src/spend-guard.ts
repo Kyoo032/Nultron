@@ -347,15 +347,13 @@ export function spendQuotaCapsMicros(env: EnvLike = process.env, explicitActive?
   };
 }
 
-/** Active in-flight spend reservations in integer micros, keyed by tenant+org (+ optional keyId). */
+/** Active desk-wide in-flight spend reservations in integer micros, keyed by tenant+org. */
 const inFlightReservations = new Map<string, number>();
 
 export function inFlightSpendMicros(
   tenant: Pick<TenantContext, "tenantId" | "organizationId">,
-  keyId?: string,
 ): number {
-  const key = keyId ? `${tenantKey(tenant)}\0${keyId}` : tenantKey(tenant);
-  return inFlightReservations.get(key) ?? 0;
+  return inFlightReservations.get(tenantKey(tenant)) ?? 0;
 }
 
 function utcDayWindow(nowMs: number): { start: number; end: number; retryAfterSeconds: number } {
@@ -445,7 +443,9 @@ export function admitGenerativeSpend(
     typeof options.estimatedUsd === "number" && Number.isFinite(options.estimatedUsd) && options.estimatedUsd > 0
       ? Math.max(1, Math.round(options.estimatedUsd * MICROS_PER_USD))
       : FALLBACK_UNPRICED_RESERVE_MICROS;
-  const key = options.keyId ? `${tenantKey(tenant)}\0${options.keyId}` : tenantKey(tenant);
+  // Track in-flight reservations desk-wide (`tenantKey(tenant)`) so concurrent browser sessions
+  // and API keys (`keyId`) on the same desk always sum together against the desk's daily/monthly caps.
+  const key = tenantKey(tenant);
   const inFlight = inFlightReservations.get(key) ?? 0;
 
   if (caps.day !== null) {
