@@ -170,61 +170,63 @@ export async function handleGetImages(request: HostRequest): Promise<HostResult>
 }
 
 export async function handlePostImages(request: HostRequest): Promise<HostResult> {
-  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
-    const rate = checkGenerativeRateLimit(tenant, "media");
-    if (!rate.allowed) {
-      return spendGuardResponse(rate.error);
-    }
-    const parsed = parseImageGenerateBody(request.body ?? {});
-    const { model: defaultModel, offered } = await resolveDefaultImageModelForCost(tenant);
-    const model = parsed.model ?? defaultModel;
-    const baseURL = resolvedGatewayBaseUrl();
-    const pricingCatalog = await loadPricingCatalog(baseURL);
-    const estimateInput = {
-      kind: "image" as const,
-      model,
-      count: parsed.count ?? 1,
-      aspect: parsed.aspect as MediaAspect | undefined,
-      quality: parseImageQuality(parsed.quality),
-      catalog: pricingCatalog,
-      baseURL,
-    };
-    const estimatedUsd = estimateStudioJobCostUsd(estimateInput);
-    const cheaperAlternative =
-      estimatedUsd !== null ? findCheaperMediaAlternative(estimateInput, estimatedUsd, offered) : null;
-    const confirm = requireHighCostConfirmation({
-      tenant,
-      model,
-      estimatedUsd,
-      body: request.body,
-      cheaperAlternative,
-      headers: rate.headers,
+    return await withRunSlot(tenant, async () => {
+      let releaseSpend: (() => void) | undefined;
+      try {
+        const rate = checkGenerativeRateLimit(tenant, "media");
+        if (!rate.allowed) {
+          return spendGuardResponse(rate.error);
+        }
+        const parsed = parseImageGenerateBody(request.body ?? {});
+        const { model: defaultModel, offered } = await resolveDefaultImageModelForCost(tenant);
+        const model = parsed.model ?? defaultModel;
+        const baseURL = resolvedGatewayBaseUrl();
+        const pricingCatalog = await loadPricingCatalog(baseURL);
+        const estimateInput = {
+          kind: "image" as const,
+          model,
+          count: parsed.count ?? 1,
+          aspect: parsed.aspect as MediaAspect | undefined,
+          quality: parseImageQuality(parsed.quality),
+          catalog: pricingCatalog,
+          baseURL,
+        };
+        const estimatedUsd = estimateStudioJobCostUsd(estimateInput);
+        const cheaperAlternative =
+          estimatedUsd !== null ? findCheaperMediaAlternative(estimateInput, estimatedUsd, offered) : null;
+        const confirm = requireHighCostConfirmation({
+          tenant,
+          model,
+          estimatedUsd,
+          body: request.body,
+          cheaperAlternative,
+          headers: rate.headers,
+        });
+        if (!confirm.confirmed) {
+          return spendGuardResponse(confirm.error);
+        }
+        const spend = admitGenerativeSpend(tenant, { estimatedUsd });
+        if (!spend.allowed) {
+          return {
+            type: "json",
+            status: spend.error.status,
+            body: spend.error.payload,
+            headers: { ...rate.headers, ...spend.headers },
+          };
+        }
+        releaseSpend = spend.release;
+        const result = await withGenerativeGuardScope(tenant, "media", () => generateStudioImage(tenant, parsed));
+        return jsonOk(result, 201, undefined, rate.headers);
+      } finally {
+        releaseSpend?.();
+      }
     });
-    if (!confirm.confirmed) {
-      return spendGuardResponse(confirm.error);
-    }
-    const spend = admitGenerativeSpend(tenant, { estimatedUsd });
-    if (!spend.allowed) {
-      return {
-        type: "json",
-        status: spend.error.status,
-        body: spend.error.payload,
-        headers: { ...rate.headers, ...spend.headers },
-      };
-    }
-    releaseSpend = spend.release;
-    const result = await withRunSlot(tenant, () =>
-      withGenerativeGuardScope(tenant, "media", () => generateStudioImage(tenant, parsed)),
-    );
-    return jsonOk(result, 201, undefined, rate.headers);
   } catch (error) {
     return guardErrorOrJson(error);
-  } finally {
-    releaseSpend?.();
   }
 }
 
@@ -260,57 +262,59 @@ export async function handleGetVideos(request: HostRequest): Promise<HostResult>
 }
 
 export async function handlePostVideos(request: HostRequest): Promise<HostResult> {
-  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
-    const rate = checkGenerativeRateLimit(tenant, "media");
-    if (!rate.allowed) {
-      return spendGuardResponse(rate.error);
-    }
-    const parsed = parseVideoGenerateBody(request.body ?? {});
-    const { model: defaultModel, offered } = await resolveDefaultVideoModelForCost(tenant);
-    const model = parsed.model ?? defaultModel;
-    const seconds = parsed.seconds ?? (model ? snapVideoSeconds(model, 5) : 5);
-    const estimateInput = {
-      kind: "video" as const,
-      model,
-      seconds,
-      resolution: parseVideoResolution(parsed.resolution),
-    };
-    const estimatedUsd = estimateStudioJobCostUsd(estimateInput);
-    const cheaperAlternative =
-      estimatedUsd !== null ? findCheaperMediaAlternative(estimateInput, estimatedUsd, offered) : null;
-    const confirm = requireHighCostConfirmation({
-      tenant,
-      model,
-      estimatedUsd,
-      body: request.body,
-      cheaperAlternative,
-      headers: rate.headers,
+    return await withRunSlot(tenant, async () => {
+      let releaseSpend: (() => void) | undefined;
+      try {
+        const rate = checkGenerativeRateLimit(tenant, "media");
+        if (!rate.allowed) {
+          return spendGuardResponse(rate.error);
+        }
+        const parsed = parseVideoGenerateBody(request.body ?? {});
+        const { model: defaultModel, offered } = await resolveDefaultVideoModelForCost(tenant);
+        const model = parsed.model ?? defaultModel;
+        const seconds = parsed.seconds ?? (model ? snapVideoSeconds(model, 5) : 5);
+        const estimateInput = {
+          kind: "video" as const,
+          model,
+          seconds,
+          resolution: parseVideoResolution(parsed.resolution),
+        };
+        const estimatedUsd = estimateStudioJobCostUsd(estimateInput);
+        const cheaperAlternative =
+          estimatedUsd !== null ? findCheaperMediaAlternative(estimateInput, estimatedUsd, offered) : null;
+        const confirm = requireHighCostConfirmation({
+          tenant,
+          model,
+          estimatedUsd,
+          body: request.body,
+          cheaperAlternative,
+          headers: rate.headers,
+        });
+        if (!confirm.confirmed) {
+          return spendGuardResponse(confirm.error);
+        }
+        const spend = admitGenerativeSpend(tenant, { estimatedUsd });
+        if (!spend.allowed) {
+          return {
+            type: "json",
+            status: spend.error.status,
+            body: spend.error.payload,
+            headers: { ...rate.headers, ...spend.headers },
+          };
+        }
+        releaseSpend = spend.release;
+        const result = await withGenerativeGuardScope(tenant, "media", () => generateStudioVideo(tenant, parsed));
+        return jsonOk(result, 201, undefined, rate.headers);
+      } finally {
+        releaseSpend?.();
+      }
     });
-    if (!confirm.confirmed) {
-      return spendGuardResponse(confirm.error);
-    }
-    const spend = admitGenerativeSpend(tenant, { estimatedUsd });
-    if (!spend.allowed) {
-      return {
-        type: "json",
-        status: spend.error.status,
-        body: spend.error.payload,
-        headers: { ...rate.headers, ...spend.headers },
-      };
-    }
-    releaseSpend = spend.release;
-    const result = await withRunSlot(tenant, () =>
-      withGenerativeGuardScope(tenant, "media", () => generateStudioVideo(tenant, parsed)),
-    );
-    return jsonOk(result, 201, undefined, rate.headers);
   } catch (error) {
     return guardErrorOrJson(error);
-  } finally {
-    releaseSpend?.();
   }
 }
 
@@ -347,59 +351,61 @@ export async function handleGetMusic(request: HostRequest): Promise<HostResult> 
 }
 
 export async function handlePostMusic(request: HostRequest): Promise<HostResult> {
-  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
-    const rate = checkGenerativeRateLimit(tenant, "media");
-    if (!rate.allowed) {
-      return spendGuardResponse(rate.error);
-    }
-    const parsed = parseMusicGenerateBody(request.body ?? {});
-    const { model: defaultModel, offered } = await resolveDefaultMusicModelForCost(tenant);
-    const model = parsed.model ?? defaultModel;
-    const baseURL = resolvedGatewayBaseUrl();
-    const pricingCatalog = await loadPricingCatalog(baseURL);
-    const estimateInput = {
-      kind: "music" as const,
-      model,
-      count: 1,
-      catalog: pricingCatalog,
-      baseURL,
-    };
-    const estimatedUsd = estimateStudioJobCostUsd(estimateInput);
-    const cheaperAlternative =
-      estimatedUsd !== null ? findCheaperMediaAlternative(estimateInput, estimatedUsd, offered) : null;
-    const confirm = requireHighCostConfirmation({
-      tenant,
-      model,
-      estimatedUsd,
-      body: request.body,
-      cheaperAlternative,
-      headers: rate.headers,
+    return await withRunSlot(tenant, async () => {
+      let releaseSpend: (() => void) | undefined;
+      try {
+        const rate = checkGenerativeRateLimit(tenant, "media");
+        if (!rate.allowed) {
+          return spendGuardResponse(rate.error);
+        }
+        const parsed = parseMusicGenerateBody(request.body ?? {});
+        const { model: defaultModel, offered } = await resolveDefaultMusicModelForCost(tenant);
+        const model = parsed.model ?? defaultModel;
+        const baseURL = resolvedGatewayBaseUrl();
+        const pricingCatalog = await loadPricingCatalog(baseURL);
+        const estimateInput = {
+          kind: "music" as const,
+          model,
+          count: 1,
+          catalog: pricingCatalog,
+          baseURL,
+        };
+        const estimatedUsd = estimateStudioJobCostUsd(estimateInput);
+        const cheaperAlternative =
+          estimatedUsd !== null ? findCheaperMediaAlternative(estimateInput, estimatedUsd, offered) : null;
+        const confirm = requireHighCostConfirmation({
+          tenant,
+          model,
+          estimatedUsd,
+          body: request.body,
+          cheaperAlternative,
+          headers: rate.headers,
+        });
+        if (!confirm.confirmed) {
+          return spendGuardResponse(confirm.error);
+        }
+        const spend = admitGenerativeSpend(tenant, { estimatedUsd });
+        if (!spend.allowed) {
+          return {
+            type: "json",
+            status: spend.error.status,
+            body: spend.error.payload,
+            headers: { ...rate.headers, ...spend.headers },
+          };
+        }
+        releaseSpend = spend.release;
+        const result = await withGenerativeGuardScope(tenant, "media", () => generateStudioMusic(tenant, parsed));
+        return jsonOk(result, 201, undefined, rate.headers);
+      } finally {
+        releaseSpend?.();
+      }
     });
-    if (!confirm.confirmed) {
-      return spendGuardResponse(confirm.error);
-    }
-    const spend = admitGenerativeSpend(tenant, { estimatedUsd });
-    if (!spend.allowed) {
-      return {
-        type: "json",
-        status: spend.error.status,
-        body: spend.error.payload,
-        headers: { ...rate.headers, ...spend.headers },
-      };
-    }
-    releaseSpend = spend.release;
-    const result = await withRunSlot(tenant, () =>
-      withGenerativeGuardScope(tenant, "media", () => generateStudioMusic(tenant, parsed)),
-    );
-    return jsonOk(result, 201, undefined, rate.headers);
   } catch (error) {
     return guardErrorOrJson(error);
-  } finally {
-    releaseSpend?.();
   }
 }
 

@@ -21,7 +21,7 @@ describe("a media studio keeps the chosen model when its gallery reloads", () =>
   for (const file of ["images-studio.tsx", "videos-studio.tsx", "music-studio.tsx"]) {
     it(`${file} re-seeds from the reloaded list without dropping the current pick`, () => {
       const studio = source(file);
-      expect(studio).toContain('import { keepModelChoice } from "@/lib/model-choice";');
+      expect(studio).toMatch(/import\s*\{[^}]*\bkeepModelChoice\b[^}]*\}\s*from\s*"@\/lib\/model-choice";/);
       expect(studio).toContain(
         "setModel((current) => keepModelChoice(current, data.models ?? [], data.defaultModel));",
       );

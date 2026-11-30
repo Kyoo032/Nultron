@@ -148,7 +148,7 @@ export function ResearchStudio() {
               </>
             ) : null}
           </div>
-          {prompt.trim() && !needsKey ? (
+          {!needsKey && prompt.trim() ? (
             <button
               type="button"
               className="studio-pill-toggle shrink-0"

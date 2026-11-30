@@ -81,6 +81,7 @@ vi.mock("./research-generate", async (importOriginal) => {
 
 const { dispatch } = await import("./router");
 const { activeRuns } = await import("./run-limits");
+const { resetSpendGuardState } = await import("./spend-guard");
 
 const T0 = Date.UTC(2026, 9, 6, 9, 0, 0);
 const PEOPLE = {
@@ -230,6 +231,7 @@ beforeAll(async () => {
 }, ROUTER_IMPORT_BUDGET_MS);
 
 beforeEach(() => {
+  resetSpendGuardState();
   held.length = 0;
   jobs.held.length = 0;
   open.length = 0;

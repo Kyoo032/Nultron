@@ -740,6 +740,9 @@ export async function handlePostEditGenerate(request: HostRequest): Promise<Host
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
+    // Concurrency cap runs before body validation and rate/spend checks so capped tenants get 429 too_many_runs (SR-138).
+    const runSlot = admitRun(tenant);
+    held = runSlot;
     const rate = checkGenerativeRateLimit(tenant, "media");
     if (!rate.allowed) {
       return spendGuardResponse(rate.error);
@@ -836,9 +839,7 @@ export async function handlePostEditGenerate(request: HostRequest): Promise<Host
         headers: { ...rate.headers, ...spend.headers },
       };
     }
-    held = spend.release;
-    // The generation outlives this request, so the slot is held until the job is over (SR-138).
-    const runSlot = admitRun(tenant);
+    // The generation outlives this request, so both reservations stay held until the job is over (SR-138, SEC-05).
     const spendRelease = spend.release;
     held = () => {
       spendRelease();

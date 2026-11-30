@@ -294,6 +294,8 @@ describe("the verified session reaches the handler", () => {
       tenantId: "tnt",
       orgId: "org",
       userId: "usr",
+      createdAt: T0,
+      verifiedAt: T0,
     });
   });
 
@@ -330,7 +332,14 @@ describe("the verified session reaches the handler", () => {
       session: { id: "forged", tenantId: "victim", orgId: "victim", userId: "victim" },
     };
     await dispatch(forged, { serverMode: true, sessionStore: store, now });
-    expect(seen().session).toEqual({ id: session.id, tenantId: "tnt", orgId: "org", userId: "usr" });
+    expect(seen().session).toEqual({
+      id: session.id,
+      tenantId: "tnt",
+      orgId: "org",
+      userId: "usr",
+      createdAt: T0,
+      verifiedAt: T0,
+    });
   });
 
   it("never mutates the caller's request object", async () => {

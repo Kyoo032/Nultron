@@ -95,7 +95,7 @@ describe("Key 114: video model catalog updates immediately on key switches", () 
     const saveB = await call<{ modelAvailability?: { kinds?: { video?: { offered: number } } } }>(
       "POST",
       "/api/v1/settings",
-      { openaiApiKey: KEY_B },
+      { openaiApiKey: KEY_B, confirmKeyReplace: true },
     );
     expect(saveB.status).toBe(200);
     expect(saveB.body.modelAvailability?.kinds?.video?.offered).toBe(3);
@@ -109,7 +109,7 @@ describe("Key 114: video model catalog updates immediately on key switches", () 
     const saveA2 = await call<{ modelAvailability?: { kinds?: { video?: { offered: number } } } }>(
       "POST",
       "/api/v1/settings",
-      { openaiApiKey: KEY_A },
+      { openaiApiKey: KEY_A, confirmKeyReplace: true },
     );
     expect(saveA2.status).toBe(200);
     expect(saveA2.body.modelAvailability?.kinds?.video?.offered).toBe(2);

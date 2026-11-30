@@ -330,7 +330,7 @@ export function ImagesStudio() {
           data-testid="images-studio-error"
         >
           <div className="min-w-0 flex-1">{error}</div>
-          {suggestModel && prompt.trim() && !needsKey ? (
+          {!needsKey && suggestModel && prompt.trim() ? (
             <button
               type="button"
               className="studio-pill-toggle shrink-0"

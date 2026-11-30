@@ -316,6 +316,8 @@ describe("the same inventory through the real router, hosted, with the tenant at
   it.each(countedRoutes.map((entry) => [`${entry.route.method} ${entry.route.path}`, entry] as const))(
     "%s answers 429 too_many_runs while the tenant holds its only slot",
     async (_label, entry) => {
+      const { resetSpendGuardState } = await import("./spend-guard");
+      resetSpendGuardState();
       const held = admitRun(tenant);
       try {
         expect(activeRuns(tenant)).toBe(1);

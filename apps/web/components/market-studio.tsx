@@ -175,7 +175,7 @@ export function MarketStudio() {
     }
     setLocalError(null);
     setErrorStale(false);
-    const body: MarketWatchRequest & { allowDegraded?: true } = {
+    const body: MarketWatchRequest = {
       prompt: (prompt.trim() || defaultWatchPrompt(specialist, language)).trim(),
       tickers,
       positionContext: position.trim(),
@@ -326,7 +326,7 @@ export function MarketStudio() {
               </>
             ) : null}
           </div>
-          {job.error?.code === "market_unavailable" && tickers.length > 0 && !keyMissing ? (
+          {!keyMissing && job.error?.code === "market_unavailable" && tickers.length > 0 ? (
             <button
               type="button"
               className="btn shrink-0 text-xs"
