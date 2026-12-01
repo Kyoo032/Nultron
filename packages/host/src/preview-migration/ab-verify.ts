@@ -286,7 +286,7 @@ export async function compareDeskBeforeAfterDetailed(
     wsB.map((row) => pick(row, ["id", "name", "slug", "productModes"])),
   );
 
-  const agentIds: string[] = [];
+  const agentTargets = new Map<string, string>();
   for (const workspace of wsA) {
     const workspaceId = String(workspace.id);
     await pair(`workspace agents ${workspaceId}`, async (runner) =>
@@ -302,12 +302,12 @@ export async function compareDeskBeforeAfterDetailed(
       (await mustGet(sideA, `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/agents`, { workspaceId })).body,
       "agents",
     )) {
-      agentIds.push(String(agent.id));
+      agentTargets.set(String(agent.id), workspaceId);
     }
   }
-  for (const agentId of [...new Set(agentIds)].sort()) {
+  for (const [agentId, workspaceId] of [...agentTargets.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     await pair(`agent ${agentId}`, async (runner) => {
-      const body = (await mustGet(runner, `/api/v1/agents/${encodeURIComponent(agentId)}`)).body;
+      const body = (await mustGet(runner, `/api/v1/agents/${encodeURIComponent(agentId)}`, { workspaceId })).body;
       const agent = record(body.agent);
       const versions = Array.isArray(body.versions) ? body.versions.map(record) : [];
       return {
