@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import type { AuditEventInput } from "../audit/events";
+import { installAuditWriter } from "../audit/sink";
 import type { TenantContext } from "../tenancy/types";
 import { createRuntime } from "./create-runtime";
 import { StubRuntime } from "./stub-runtime";
@@ -126,6 +128,8 @@ describe("createRuntime outbound PII mask", () => {
       await input.onEvent({ type: "assistant.delta", text: `here is ${tok.split("").join("-")}` });
       await input.onEvent({ type: "run.completed", runId: input.runId });
     });
+    const auditEvents: AuditEventInput[] = [];
+    installAuditWriter((event) => auditEvents.push(event));
     try {
       const runtime = createRuntime({}, { image: [], video: [] });
       const outputs: unknown[] = [];
@@ -156,7 +160,22 @@ describe("createRuntime outbound PII mask", () => {
       expect(childSawUntrusted).toBe(true);
       expect(outputs).toEqual(["[omitted]"]);
       expect(deltas).toEqual(["[Output blocked by injection guard (rule: canary)]"]);
+      expect(auditEvents).toHaveLength(2);
+      for (const auditEvent of auditEvents) {
+        expect(auditEvent).toMatchObject({
+          tenantId: tenant.tenantId,
+          orgId: tenant.organizationId,
+          event: "guardrail.decision",
+          actorKind: "system",
+          agentId: "a1",
+          targetKind: "run",
+          targetId: "run-canary-hardened",
+          outcome: "denied",
+          rule: "canary_output",
+        });
+      }
     } finally {
+      installAuditWriter(null);
       executeSpy.mockRestore();
       if (previous === undefined) delete process.env.AGENTFORGE_RUNTIME;
       else process.env.AGENTFORGE_RUNTIME = previous;

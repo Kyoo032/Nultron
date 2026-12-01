@@ -96,6 +96,7 @@ describe("judgeUntrusted", () => {
       expect(events).toHaveLength(1);
       expect(events[0]).toMatchObject({
         tenantId: tenant.tenantId,
+        orgId: tenant.organizationId,
         event: "guardrail.decision",
         targetKind: "injection_judge",
         outcome: "failed",

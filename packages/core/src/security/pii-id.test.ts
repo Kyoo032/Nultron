@@ -369,4 +369,123 @@ describe("scanIndonesianIds", () => {
     expect(scanIndonesianIds("Beban sewa 1.081.250.000")).toEqual([]);
     expect(scanIndonesianIds("Beban sewa 1081250000")).toEqual([]);
   });
+
+  it("detects spaced-hyphen and mixed-hyphen grouped bank accounts without over-masking non-account ranges", () => {
+    const accounts = [
+      ["No. Rekening: 123 - 456 - 7890", "123 - 456 - 7890"],
+      ["No. Rekening: 123 - 456-7890", "123 - 456-7890"],
+      ["Rekening BCA 123 - 456 - 7890", "123 - 456 - 7890"],
+      ["Rekening BCA 123-456 - 7890", "123-456 - 7890"],
+      ["No. Rekening BNI 0123 - 456 - 789", "0123 - 456 - 789"],
+      ["No. Rekening: 1234567 - 890 - 123", "1234567 - 890 - 123"],
+      ["Transfer ke 123 - 456 - 7890", "123 - 456 - 7890"],
+      ["Transfer ke 123 - 456-7890", "123 - 456-7890"],
+      ["BCA 123 - 456 - 7890", "123 - 456 - 7890"],
+      ["Kirim ke 9000 - 1234 - 0001 segera", "9000 - 1234 - 0001"],
+      ["9000 - 1234 - 0001", "9000 - 1234 - 0001"],
+      ["9000 - 1234-0001", "9000 - 1234-0001"],
+      ["No. Rek Mandiri: 137 - 00 - 0456789 - 0", "137 - 00 - 0456789 - 0"],
+    ] as const;
+    for (const [line, expected] of accounts) {
+      expect({ line, hits: scanIndonesianIds(line) }).toEqual({
+        line,
+        hits: [{ kind: "account", match: expected, index: line.indexOf(expected) }],
+      });
+    }
+
+    // Spaced dash separating an account from a following amount keeps only the account masked.
+    const accountThenAmount = "No. Rekening: 1234567890 - 500000 rupiah";
+    expect(scanIndonesianIds(accountThenAmount)).toEqual([
+      { kind: "account", match: "1234567890", index: accountThenAmount.indexOf("1234567890") },
+    ]);
+
+    // Non-account number ranges, dates, SSNs, year series, and bare US phone shapes stay untouched.
+    const nonAccounts = [
+      "10000 - 20000",
+      "Range 100000 - 500000",
+      "Period 20240101 - 20241231",
+      "Years 2024 - 2025 - 2026",
+      "Date 2024 - 01 - 15",
+      "SSN 123 - 45 - 6789",
+      "Call 415 - 555 - 2671",
+      "Rekening: 123 - 456 - 7890 rupiah",
+    ];
+    for (const line of nonAccounts) {
+      expect({ line, hits: scanIndonesianIds(line) }).toEqual({ line, hits: [] });
+    }
+  });
+
+  it("masks bank accounts after 6+ digit prose references without letting a spent cue mask a following financial figure", () => {
+    for (const line of [
+      "Rekening ref 123456: 0123456789",
+      "BCA ref 123456 rek 0123456789",
+      "No. Rekening kode 987654: 1234567890",
+      "Mandiri ref 12345678 rekening 1370004567890",
+    ]) {
+      const expected = line.split(/\s+/).at(-1) as string;
+      expect({ line, hits: scanIndonesianIds(line) }).toEqual({
+        line,
+        hits: [{ kind: "account", match: expected, index: line.indexOf(expected) }],
+      });
+    }
+
+    // Once an account cue has been consumed by its account number, a following amount must stay unmasked.
+    for (const line of [
+      "No. Rekening: 1234567890 sebesar 125500123",
+      "Rekening BCA 1234567890 sebesar 125500123",
+      "Transfer ke rekening 1234567890 sebesar 125500123",
+      "No. Rekening: 1234567890, 125500123",
+      "No. Rekening: 1234567890 - 125500123",
+      "BCA rekening 1234567890 - 125500123",
+      "No. Rekening:\t1234567890\t125500123",
+      "No. Rekening: 1234567890  125500123",
+      "BCA account\t1234567890\t125500123",
+    ]) {
+      expect({ line, hits: scanIndonesianIds(line) }).toEqual({
+        line,
+        hits: [{ kind: "account", match: "1234567890", index: line.indexOf("1234567890") }],
+      });
+    }
+
+    expect(scanIndonesianIds("Rekening sebesar 125500123")).toEqual([]);
+    expect(scanIndonesianIds("Rekening senilai 125500123")).toEqual([]);
+
+    // Explicit second cues still mask a second bank account in the same clause.
+    const twoAccounts = "No. Rekening: 1234567890, transfer ke 9876543210";
+    expect(scanIndonesianIds(twoAccounts)).toEqual([
+      { kind: "account", match: "1234567890", index: twoAccounts.indexOf("1234567890") },
+      { kind: "account", match: "9876543210", index: twoAccounts.indexOf("9876543210") },
+    ]);
+    const fromTo = "Transfer dari 1234567890 ke 9876543210";
+    expect(scanIndonesianIds(fromTo)).toEqual([
+      { kind: "account", match: "1234567890", index: fromTo.indexOf("1234567890") },
+      { kind: "account", match: "9876543210", index: fromTo.indexOf("9876543210") },
+    ]);
+  });
+
+  it("leaves thousands-grouped amounts with horizontal spacing before currency/scale suffixes unmasked", () => {
+    for (const line of [
+      "Rekening: 125 500 123  rupiah",
+      "Rekening: 125 500 123   IDR",
+      "Rekening: 125 500 123\trupiah",
+      "No. Rekening: 125 500 123  juta",
+      "Rekening BCA: 125\u202f500\u202f123  rupiah",
+    ]) {
+      expect({ line, hits: scanIndonesianIds(line) }).toEqual({ line, hits: [] });
+    }
+
+    // Ungrouped account numbers followed by a multi-space/tab currency column, or grouped numbers
+    // separated by a line break from currency text, still mask the account.
+    for (const [line, expected] of [
+      ["No. Rekening: 1234567890  IDR", "1234567890"],
+      ["No. Rekening\t1234567890\tIDR", "1234567890"],
+      ["No. Rekening: 125 500 123\nrupiah", "125 500 123"],
+      ["No. Rekening: 125 500 123", "125 500 123"],
+    ] as const) {
+      expect({ line, hits: scanIndonesianIds(line) }).toEqual({
+        line,
+        hits: [{ kind: "account", match: expected, index: line.indexOf(expected) }],
+      });
+    }
+  });
 });

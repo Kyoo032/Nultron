@@ -258,6 +258,7 @@ export async function judgeUntrusted(input: string | unknown, tenant: TenantCont
     const rule = judgeFailureRule(error);
     reportAuditEvent({
       tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
       event: "guardrail.decision",
       actorKind: "system",
       targetKind: "injection_judge",

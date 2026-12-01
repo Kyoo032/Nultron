@@ -179,7 +179,7 @@ function addTokenIndexKeys(target: Set<string>, profile: TokenProfile, represent
   }
 }
 
-function createTextProfile(text: string): TextProfile {
+function createTextProfile(text: string, includeHeadingIndex = true): TextProfile {
   const full = tokenProfile(text);
   const numberlessText = withoutNumber(text);
   const numberless = numberlessText === text ? full : tokenProfile(numberlessText);
@@ -187,7 +187,9 @@ function createTextProfile(text: string): TextProfile {
   const keys = new Set<string>();
   addTokenIndexKeys(keys, full, false);
   addTokenIndexKeys(keys, numberless, true);
-  addTokenIndexKeys(keys, heading, false);
+  if (includeHeadingIndex) {
+    addTokenIndexKeys(keys, heading, false);
+  }
   return { full, numberless, heading, numberlessMatchesFull: full.textKey === numberless.textKey, indexKeys: [...keys] };
 }
 
@@ -197,8 +199,8 @@ type ParagraphProfile = {
   indexKeys: readonly string[];
 };
 
-function createParagraphProfile(texts: readonly string[]): ParagraphProfile {
-  const views = texts.map(createTextProfile);
+function createParagraphProfile(texts: readonly string[], includeHeadingIndex = true): ParagraphProfile {
+  const views = texts.map((text) => createTextProfile(text, includeHeadingIndex));
   const keys = new Set<string>();
   for (const view of views) {
     for (const key of view.indexKeys) {
@@ -217,11 +219,23 @@ type AlignmentProfiles = {
   next: ReadonlyMap<DocxParagraph, ParagraphProfile>;
 };
 
+/**
+ * True when a paragraph may pair on a matching run-in heading alone. Tracked-revision paragraphs
+ * (including fully tracked insertions) must corroborate alignment via body or original-revision
+ * similarity (`full` / `numberless`), never via heading alone, so `pairChange` cannot mark an
+ * unrelated replacement `marked: true` and hide the silent removal of the prior clause.
+ */
+function allowsHeadingOnlyMatch(next: DocxParagraph): boolean {
+  return !hasRevision(next);
+}
+
 /** Tokenize every paragraph view once, before any of the alignment passes begin. */
 function createAlignmentProfiles(prior: readonly DocxParagraph[], next: readonly DocxParagraph[]): AlignmentProfiles {
   return {
     prior: new Map(prior.map((paragraph) => [paragraph, createParagraphProfile([paragraph.text])])),
-    next: new Map(next.map((paragraph) => [paragraph, createParagraphProfile(comparisonTexts(paragraph))])),
+    next: new Map(
+      next.map((paragraph) => [paragraph, createParagraphProfile(comparisonTexts(paragraph), allowsHeadingOnlyMatch(paragraph))]),
+    ),
   };
 }
 
@@ -233,9 +247,15 @@ function profileFor(profiles: ReadonlyMap<DocxParagraph, ParagraphProfile>, para
  * Similarity of a prior paragraph to a next paragraph. The comparison is case-insensitive, ignores the leading
  * clause number (renumbering is reported separately), considers run-in headings, and compares a redline's
  * original view too: that original view is what the prior paragraph looked like.
+ *
+ * Tracked-revision paragraphs (including fully tracked insertions) must corroborate alignment via body or
+ * original-revision text (`full` / `numberless`), never via a run-in heading alone — otherwise a tracked
+ * insertion that reuses a heading pairs with a silently deleted prior clause as `marked: true` and hides
+ * the unmarked removal from `diff.unmarked`.
  */
 function paragraphScore(profiles: AlignmentProfiles, prior: DocxParagraph, next: DocxParagraph): number {
   const before = profileFor(profiles.prior, prior).views[0] as TextProfile;
+  const allowHeadingOnly = allowsHeadingOnlyMatch(next);
   let best = 0;
   for (const view of profileFor(profiles.next, next).views) {
     const full = tokenScore(before.full, view.full);
@@ -249,10 +269,12 @@ function paragraphScore(profiles: AlignmentProfiles, prior: DocxParagraph, next:
     if (best === 1) {
       break;
     }
-    const heading = before.heading.tokens.length > 0 && view.heading.tokens.length > 0 ? tokenScore(before.heading, view.heading) : 0;
-    best = Math.max(best, heading);
-    if (best === 1) {
-      break;
+    if (allowHeadingOnly) {
+      const heading = before.heading.tokens.length > 0 && view.heading.tokens.length > 0 ? tokenScore(before.heading, view.heading) : 0;
+      best = Math.max(best, heading);
+      if (best === 1) {
+        break;
+      }
     }
   }
   return best;

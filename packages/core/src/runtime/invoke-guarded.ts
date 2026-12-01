@@ -176,6 +176,7 @@ export async function invokeToolGuarded<TSchema extends ZodTypeAny>(
       } catch {
         reportAuditEvent({
           tenantId: tenant.tenantId,
+          orgId: tenant.organizationId,
           event: "guardrail.decision",
           actorKind: "system",
           agentId,

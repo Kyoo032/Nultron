@@ -190,6 +190,18 @@ describe("account cue regressions", () => {
     expect(maskPii("Rekening 123456789,50")).toBe("Rekening 123456789,50");
     expect(maskPii("Transfer ke 123,456,789")).toBe("Transfer ke 123,456,789");
   });
+
+  it("masks spaced-hyphen bank accounts and prose-ref accounts while keeping multi-space currency amounts and ranges intact", () => {
+    expect(maskPii("No. Rekening: 123 - 456 - 7890")).toBe("No. Rekening: [account]");
+    expect(maskPii("No. Rekening: 123 - 456-7890")).toBe("No. Rekening: [account]");
+    expect(maskPii("Transfer ke 123 - 456 - 7890")).toBe("Transfer ke [account]");
+    expect(maskPii("Rekening ref 123456: 0123456789")).toBe("Rekening ref 123456: [account]");
+    expect(maskPii("BCA ref 123456 rek 0123456789")).toBe("BCA ref 123456 rek [account]");
+    expect(maskPii("No. Rekening: 1234567890 sebesar 125500123")).toBe("No. Rekening: [account] sebesar 125500123");
+    expect(maskPii("No. Rekening: 1234567890, 125500123")).toBe("No. Rekening: [account], 125500123");
+    expect(maskPii("Rekening: 125 500 123  rupiah")).toBe("Rekening: 125 500 123  rupiah");
+    expect(maskPii("Budget range 100000 - 500000")).toBe("Budget range 100000 - 500000");
+  });
 });
 
 describe("money is never masked", () => {
