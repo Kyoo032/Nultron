@@ -124,34 +124,42 @@ if [ "$FORMAT" != "plain" ]; then
 fi
 
 echo "==> checking the archive opens before anything is deleted"
-tar -tzf "$PLAIN" >/dev/null || {
+ARCHIVE_LIST="$(tar -tzf - < "$PLAIN")" || {
 	echo "error: could not read $TARBALL as a tar archive - wrong BACKUP_KEY, or a truncated file" >&2
 	exit 1
 }
 
 # The desk id inside the archive beats the one in its name: backup.sh writes top-level
-# backup-meta.json into /data before tarring, so a bucket-level rename (a valid archive of desk A
+# backup-meta.json into the archive, so a bucket-level rename (a valid archive of desk A
 # re-offered as desk B's) is caught here instead of overwriting the wrong desk. Match ONLY the
 # exact top-level member so a tenant-uploaded nested backup-meta.json can never spoof or override it.
-META_MEMBER="$(tar -tzf "$PLAIN" 2>/dev/null | grep -xF -e './backup-meta.json' -e 'backup-meta.json' | head -n 1 || true)"
+META_MEMBER="$(printf '%s\n' "$ARCHIVE_LIST" | grep -xF -e './backup-meta.json' -e 'backup-meta.json' | head -n 1 || true)"
 META_JSON=""
 META_DESK=""
+RAW_META_SNAP_DIR=""
 META_SNAP_DIR=""
 if [ -n "$META_MEMBER" ]; then
-	META_JSON="$(tar -xzf "$PLAIN" -O "$META_MEMBER" 2>/dev/null || true)"
+	META_JSON="$(tar -xzf - -O "$META_MEMBER" < "$PLAIN" 2>/dev/null || true)"
 	META_DESK="$(printf '%s\n' "$META_JSON" |
 		sed -n 's/.*"desk"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
-	META_SNAP_DIR="$(printf '%s\n' "$META_JSON" |
+	RAW_META_SNAP_DIR="$(printf '%s\n' "$META_JSON" |
 		sed -n 's/.*"snapDir"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
 fi
-case "$META_SNAP_DIR" in
-"") ;;
+case "$RAW_META_SNAP_DIR" in
+"") META_SNAP_DIR="" ;;
 .backup-staging-[!/.]*)
-	case "$META_SNAP_DIR" in
-	*/* | *..* | *[[:space:]]*) META_SNAP_DIR="" ;;
+	case "$RAW_META_SNAP_DIR" in
+	*/* | *..* | *[[:space:]]*)
+		echo "error: backup-meta.json carries an invalid snapDir '$RAW_META_SNAP_DIR' - refusing to restore" >&2
+		exit 1
+		;;
+	*) META_SNAP_DIR="$RAW_META_SNAP_DIR" ;;
 	esac
 	;;
-*) META_SNAP_DIR="" ;;
+*)
+	echo "error: backup-meta.json carries an invalid snapDir '$RAW_META_SNAP_DIR' - refusing to restore" >&2
+	exit 1
+	;;
 esac
 if [ -n "$META_DESK" ]; then
 	if [ -z "$DESK" ]; then
@@ -167,6 +175,22 @@ if [ -n "$PINNED_PROJECT" ] && [ -n "$DESK" ] && [ "$DESK" != "$PINNED_PROJECT" 
 	echo "error: this run is pinned to desk '$PINNED_PROJECT' (COMPOSE_PROJECT_NAME/-p)," >&2
 	echo "       and the archive resolves to '$DESK' - refusing to restore outside the pin." >&2
 	exit 1
+fi
+
+# Preflight snapshot validation BEFORE stopping containers or wiping /data:
+# - When backup-meta.json names snapDir, that exact snapshot member MUST exist in the archive.
+# - When snapDir is absent (legacy archive), at most one .backup-staging*/agentforge.sqlite may exist.
+if [ -n "$META_SNAP_DIR" ]; then
+	if ! printf '%s\n' "$ARCHIVE_LIST" | grep -qxF -e "./${META_SNAP_DIR}/agentforge.sqlite" -e "${META_SNAP_DIR}/agentforge.sqlite"; then
+		echo "error: backup-meta.json names snapshot '$META_SNAP_DIR/agentforge.sqlite' which is absent from the archive - refusing to restore" >&2
+		exit 1
+	fi
+else
+	_legacy_snap_count="$(printf '%s\n' "$ARCHIVE_LIST" | sed 's|^\./||' | grep -E '^\.backup-staging[^/]*/agentforge\.sqlite$' | sort -u | wc -l | tr -d '[:space:]')"
+	if [ "${_legacy_snap_count:-0}" -gt 1 ]; then
+		echo "error: archive carries multiple .backup-staging snapshots without snapDir metadata - refusing to guess" >&2
+		exit 1
+	fi
 fi
 
 if [ "$CONFIRM" != "--yes" ]; then
@@ -228,6 +252,9 @@ if [ -n "${META_SNAP_DIR:-}" ]; then
     rm -f /data/agentforge.sqlite-wal /data/agentforge.sqlite-shm
     mv -f "/data/$META_SNAP_DIR/agentforge.sqlite" /data/agentforge.sqlite
     echo "promoted the consistent snapshot"
+  else
+    echo "error: expected snapshot /data/$META_SNAP_DIR/agentforge.sqlite is missing after unpack" >&2
+    exit 1
   fi
 else
   _snap_count=0
@@ -283,6 +310,9 @@ if [ -n "${META_SNAP_DIR:-}" ]; then
     rm -f /data/agentforge.sqlite-wal /data/agentforge.sqlite-shm
     mv -f "/data/$META_SNAP_DIR/agentforge.sqlite" /data/agentforge.sqlite
     echo "promoted the consistent snapshot"
+  else
+    echo "error: expected snapshot /data/$META_SNAP_DIR/agentforge.sqlite is missing after unpack" >&2
+    exit 1
   fi
 else
   _snap_count=0

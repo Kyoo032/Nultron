@@ -20,15 +20,16 @@ import { createMemorySessionStore } from "../auth/session-store";
 import type { PortalSessionCheck } from "../auth/portal-check";
 import type { HostJsonResult, HostResult } from "../types";
 import { resetRateLimiters } from "../rate-limit";
+import { inFlightSpendMicros, resetSpendGuardState } from "../spend-guard";
 import { readSelectedWorkspaceId, selectedWorkspacePath } from "../workspace";
 import { dispatch } from "../router";
 import { agentService, getTenant } from "../tenant";
 import { createThread, listMessages } from "../threads";
 import { rmSync } from "node:fs";
-import { listTenantUsage } from "../tenant-usage";
+import { listTenantUsage, tenantUsageTotals } from "../tenant-usage";
 import { manualClock, type ManualClock } from "./clock";
 import { outboundBacklogTooHigh, pcmDurationMs, VOICE_OUTBOUND_BACKLOG_BYTES } from "./pcm";
-import { resetVoiceSessionsForTests, voiceSessions } from "./sessions";
+import { ENDED_VOICE_SESSION_TTL_MS, resetVoiceSessionsForTests, voiceSessions } from "./sessions";
 import { TURN_TIMING } from "./turns";
 import { TalkerError, type Talker, type TalkerEvent, type TalkerSession, type TalkerUsage, type Transcriber } from "./talker";
 import { attachVoiceUpgrade, type VoiceUpgradeOptions } from "./upgrade";
@@ -353,7 +354,12 @@ describe("voice relay", () => {
     delete process.env.AGENTFORGE_VOICE;
     delete process.env.AGENTFORGE_TRUSTED_ORIGINS;
     delete process.env.AGENTFORGE_RATE_IP_RPM;
+    delete process.env.AGENTFORGE_DAILY_SPEND_CAP_USD;
+    delete process.env.AGENTFORGE_GENERATIVE_RATE_LIMIT;
+    delete process.env.AGENTFORGE_GEN_TEXT_RPM;
+    delete process.env.AGENTFORGE_GEN_TEXT_BURST;
     resetRateLimiters();
+    resetSpendGuardState();
     process.env.AGENTFORGE_RUNTIME = "stub";
     upgradeOptions.serverMode = undefined;
     upgradeOptions.sessionStore = undefined;
@@ -1912,6 +1918,146 @@ describe("voice relay", () => {
       for (const spy of spies) spy.mockRestore();
       delete process.env.OPENAI_API_KEY;
       resetTalkerCachesForTests();
+    }
+  });
+
+  it("refuses POST /api/v1/voice/sessions with 429 and Retry-After when spend quota or generative RPM is exceeded", async () => {
+    talker = new FakeTalker();
+    transcriber = transcribeOk();
+    armWiring();
+    enableVoice();
+
+    // Daily spend cap below the $0.05 fallback reserve blocks opening a voice session.
+    process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = "0.01";
+    resetSpendGuardState();
+    const quotaHit = await postSession();
+    expect(quotaHit.type).toBe("json");
+    expect(quotaHit.status).toBe(429);
+    expect((quotaHit as HostJsonResult).body).toMatchObject({ error: { code: "spend_quota_exceeded" } });
+    expect(Number((quotaHit as HostJsonResult).headers?.["Retry-After"])).toBeGreaterThanOrEqual(1);
+    expect(voiceSessions().openCount()).toBe(0);
+    expect(inFlightSpendMicros(tenant)).toBe(0);
+
+    // Generative RPM bucket also guards session creation and returns RateLimit-* / Retry-After headers.
+    delete process.env.AGENTFORGE_DAILY_SPEND_CAP_USD;
+    process.env.AGENTFORGE_GENERATIVE_RATE_LIMIT = "on";
+    process.env.AGENTFORGE_GEN_TEXT_RPM = "1";
+    process.env.AGENTFORGE_GEN_TEXT_BURST = "1";
+    resetSpendGuardState();
+    const first = await postSession();
+    expect(first.status).toBe(201);
+    expect((first as HostJsonResult).headers?.["RateLimit-Limit"]).toBe("1");
+    expect((first as HostJsonResult).headers?.["RateLimit-Remaining"]).toBe("0");
+
+    const second = await postSession();
+    expect(second.type).toBe("json");
+    expect(second.status).toBe(429);
+    expect((second as HostJsonResult).body).toMatchObject({ error: { code: "rate_limited" } });
+    expect(Number((second as HostJsonResult).headers?.["Retry-After"])).toBeGreaterThanOrEqual(1);
+    expect(voiceSessions().openCount()).toBe(1);
+  });
+
+  it("blocks paid talker and transcriber calls inside an active voice session when spend quota is hit", async () => {
+    talker = new FakeTalker();
+    let transcribeCalls = 0;
+    transcriber = {
+      async transcribe() {
+        transcribeCalls += 1;
+        return { text: "should not transcribe", seconds: 0.4 };
+      },
+    };
+    armWiring();
+
+    // Part 1: spend cap exceeded before talker turn blocks talker.reply and ends the session.
+    const opened = await openReady();
+    process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = "0.01";
+    resetSpendGuardState();
+    sendPcm(opened.ws, pcm(tone(200), silence(800)));
+    await until(
+      () => opened.box.frames.some((frame) => frame.type === "ended" && frame.reason === "error"),
+      "ended on spend quota",
+    );
+    expect(talker.sessions[0]?.calls).toHaveLength(0);
+    expect(transcribeCalls).toBe(0);
+    expect(
+      opened.box.frames.some(
+        (frame) => frame.type === "caption" && frame.role === "assistant" && frame.text.toLowerCase().includes("spend"),
+      ),
+    ).toBe(true);
+    expect(inFlightSpendMicros(tenant)).toBe(0);
+
+    // Part 2: spend cap allows the $0.05 talker reservation on top of prior ledger rows,
+    // but denies the concurrent $0.05 transcriber call while the talker reservation is in flight.
+    delete process.env.AGENTFORGE_DAILY_SPEND_CAP_USD;
+    resetSpendGuardState();
+    resetVoiceSessionsForTests();
+    talker = new FakeTalker();
+    transcribeCalls = 0;
+    armWiring();
+    const second = await openReady();
+    const now = new Date();
+    const dayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    const prior = tenantUsageTotals(tenant, { from: dayStart });
+    const priorUsd = (prior.costUsdMicros + prior.unpricedCount * 50_000) / 1_000_000;
+    process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = (priorUsd + 0.06).toFixed(4);
+    resetSpendGuardState();
+    sendPcm(second.ws, pcm(tone(200), silence(800)));
+    await playOut(second.box);
+    expect(talker.sessions[0]?.calls.length).toBeGreaterThanOrEqual(1);
+    expect(transcribeCalls).toBe(0);
+    expect(inFlightSpendMicros(tenant)).toBe(0);
+  });
+
+  it("prunes ended voice sessions from SessionRegistry after the 10-minute retention TTL", async () => {
+    talker = new FakeTalker();
+    transcriber = transcribeOk();
+    armWiring();
+    const { created } = await openReady();
+    clock.advance(30_000);
+    const ended = await endSession(created.sessionId);
+    expect(ended.status).toBe(200);
+    expect((ended as HostJsonResult).body).toEqual({ minutes: 0.5 });
+
+    // Within TTL: still addressable for idempotent /end.
+    clock.advance(ENDED_VOICE_SESSION_TTL_MS - 1);
+    expect(voiceSessions().get(created.sessionId)?.endedReason).toBe("user");
+    expect(voiceSessions().retainedCount()).toBe(1);
+    expect((await endSession(created.sessionId)).status).toBe(200);
+
+    // Past TTL: pruned from the registry and /end now returns 404.
+    clock.advance(1);
+    expect(voiceSessions().get(created.sessionId)).toBeNull();
+    expect(voiceSessions().retainedCount()).toBe(0);
+    expect((await endSession(created.sessionId)).status).toBe(404);
+
+    // Repeated open/replace cycles do not accumulate unbounded entries once past TTL.
+    for (let i = 0; i < 10; i += 1) {
+      const opened = await postSession();
+      expect(opened.status).toBe(201);
+      clock.advance(VOICE_LIMITS.connectMs + ENDED_VOICE_SESSION_TTL_MS + 1);
+    }
+    expect(voiceSessions().retainedCount()).toBe(0);
+    const active = await postSession();
+    expect(active.status).toBe(201);
+    expect(voiceSessions().openCount()).toBe(1);
+    expect(voiceSessions().retainedCount()).toBe(1);
+  });
+
+  it("unrefs systemClock timers so ended-session 10m prune timers do not keep the Node event loop alive", async () => {
+    const { systemClock } = await import("./clock");
+    const unref = vi.fn();
+    const fakeTimer = { unref } as unknown as ReturnType<typeof setTimeout>;
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout").mockReturnValue(fakeTimer);
+    const clearTimeoutSpy = vi.spyOn(globalThis, "clearTimeout").mockImplementation(() => undefined);
+    try {
+      const cancel = systemClock().after(ENDED_VOICE_SESSION_TTL_MS, () => undefined);
+      expect(setTimeoutSpy).toHaveBeenCalledWith(expect.any(Function), ENDED_VOICE_SESSION_TTL_MS);
+      expect(unref).toHaveBeenCalledTimes(1);
+      cancel();
+      expect(clearTimeoutSpy).toHaveBeenCalledWith(fakeTimer);
+    } finally {
+      setTimeoutSpy.mockRestore();
+      clearTimeoutSpy.mockRestore();
     }
   });
 });

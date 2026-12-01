@@ -134,7 +134,7 @@ services:
     networks:
       - portal-db
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U portal -d tokotoken_portal"]
+      test: ["CMD-SHELL", 'exec env -i PATH="$$PATH" pg_isready -U portal -d tokotoken_portal']
       interval: 10s
       timeout: 5s
       retries: 6

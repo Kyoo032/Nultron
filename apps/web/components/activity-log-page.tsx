@@ -243,7 +243,7 @@ export function ActivityLogPage() {
         {verification ? (
           <span
             data-testid="activity-verify-result"
-            className={verification.ok ? "text-sm text-green-700" : "text-sm text-red-700"}
+            className={verification.ok ? "text-sm text-[var(--ok)]" : "text-sm text-[var(--danger)]"}
           >
             {verification.ok
               ? t("settings.activity.verifyOk", { count: String(verification.checked) })
@@ -253,7 +253,7 @@ export function ActivityLogPage() {
       </div>
 
       {error ? (
-        <p className="mb-4 text-sm text-red-700" data-testid="activity-load-error">
+        <p className="mb-4 text-sm text-[var(--danger)]" data-testid="activity-load-error">
           {error}
         </p>
       ) : null}

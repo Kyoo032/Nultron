@@ -181,6 +181,22 @@ describe("modeCatalogPayload", () => {
     expect(payload.defaults.knowledgeBrain).toBe(payload.defaults.chat);
     expect(payload.defaults.knowledgeVerifier).toBe(payload.defaults.chat);
   });
+
+  it("never falls back to DEFAULT_CHAT_MODEL when an active allowlist contains only media models", () => {
+    const mediaOnly = new Set(["gpt-image-2", "grok-imagine-video"]);
+    const payload = modeCatalogPayload(
+      [model("gpt-5.6-luna"), model("gpt-image-2"), model("grok-imagine-video")],
+      undefined,
+      mediaOnly,
+    );
+    expect(payload.modes.chat).toEqual([]);
+    expect(payload.defaults.chat).toBe("");
+    expect(payload.defaults.documents).toBe("");
+    expect(payload.defaults.research).toBe("");
+    expect(payload.defaults.legal).toBe("");
+    expect(payload.defaults.image).toBe("gpt-image-2");
+    expect(payload.defaults.video).toBe("grok-imagine-video");
+  });
 });
 
 /**

@@ -51,6 +51,7 @@ function withInjectionLayer2(runtime: AgentRuntime): AgentRuntime {
             const auditCanaryOutput = () =>
               reportAuditEvent({
                 tenantId: input.tenant.tenantId,
+                orgId: input.tenant.organizationId,
                 event: "guardrail.decision",
                 actorKind: "system",
                 agentId: input.version.agentId,

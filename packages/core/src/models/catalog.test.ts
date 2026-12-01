@@ -154,6 +154,25 @@ describe("resolveChatModel", () => {
       expect((error as ApiError).code).toBe("unknown_model");
     }
   });
+
+  it("fails closed with 403 model_not_allowed when fallback is empty (e.g., media-only tenant allowlist)", () => {
+    for (const call of [
+      () => resolveChatModel(undefined, "", listChatModels()),
+      () => resolveChatModel(undefined, "   ", listChatModels()),
+      () => resolveChatModel(undefined, "", []),
+    ]) {
+      try {
+        call();
+        throw new Error("expected throw");
+      } catch (error) {
+        expect(error).toBeInstanceOf(ApiError);
+        expect((error as ApiError).code).toBe("model_not_allowed");
+        expect((error as ApiError).status).toBe(403);
+      }
+    }
+    // An unrestricted tenant whose live probe returned an empty catalog still gets its non-empty fallback.
+    expect(resolveChatModel(undefined, "gpt-5-mini", [])).toBe("gpt-5-mini");
+  });
 });
 
 describe("readOptionalModel", () => {

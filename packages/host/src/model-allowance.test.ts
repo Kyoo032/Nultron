@@ -102,6 +102,25 @@ describe("allowanceFor", () => {
     recordTenantModelAllowlist(tenant.tenantId, ["  Mixed-Case  "]);
     expect(allowanceFor(tenant).allows(model("mixed-case"), null)).toBe(true);
   });
+
+  it("fails closed when portal and owner policy allowlists are disjoint", async () => {
+    const { recordTenantPolicyModelAllowlist } = await import("./model-allowlist-store");
+    const disjointTenant: TenantContext = { ...tenant, tenantId: "disjoint-allowance-tenant" };
+    clearTenantModelAllowlist(disjointTenant.tenantId, { persisted: true });
+    try {
+      recordTenantModelAllowlist(disjointTenant.tenantId, ["gpt-4o"]);
+      recordTenantPolicyModelAllowlist(disjointTenant, ["claude-sonnet-5"]);
+      const ids = tenantAllowedModelIds(disjointTenant);
+      expect(ids).not.toBeNull();
+      expect(ids?.size).toBe(0);
+      const allowance = allowanceFor(disjointTenant);
+      expect(allowance.allows(model("gpt-4o"), null)).toBe(false);
+      expect(allowance.allows(model("claude-sonnet-5"), null)).toBe(false);
+      expect(allowance.allows(model("anything-else"), null)).toBe(false);
+    } finally {
+      clearTenantModelAllowlist(disjointTenant.tenantId, { persisted: true });
+    }
+  });
 });
 
 describe("tenantAllowedModelIds", () => {

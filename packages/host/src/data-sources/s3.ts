@@ -145,6 +145,65 @@ export type S3Object = { key: string; size: number };
 
 const TAG = (name: string) => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`, "g");
 
+const NAMED_XML_ENTITIES: Readonly<Record<string, string>> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+};
+
+/** Decode XML named and numeric character references in a single pass (never double-unescapes). */
+export function decodeXmlEntities(text: string): string {
+  return text.replace(/&(#(?:[xX][0-9a-fA-F]+|[0-9]+)|amp|lt|gt|quot|apos);/g, (match, ref: string) => {
+    if (ref[0] === "#") {
+      const isHex = ref[1] === "x" || ref[1] === "X";
+      const code = Number.parseInt(ref.slice(isHex ? 2 : 1), isHex ? 16 : 10);
+      if (Number.isFinite(code) && code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff)) {
+        return String.fromCodePoint(code);
+      }
+      return match;
+    }
+    return NAMED_XML_ENTITIES[ref] ?? match;
+  });
+}
+
+export type ParsedS3ListPage = {
+  objects: S3Object[];
+  isTruncated: boolean;
+  nextContinuationToken?: string;
+};
+
+/** Parse one ListObjectsV2 XML page, unescaping XML entities in `<Key>` and `<NextContinuationToken>`. */
+export function parseS3ListObjectsXml(xml: string): ParsedS3ListPage {
+  const objects: S3Object[] = [];
+  const contents = [...xml.matchAll(TAG("Contents"))];
+  if (contents.length > 0) {
+    for (const block of contents) {
+      const inner = block[1] ?? "";
+      const keyMatch = inner.match(/<Key>([\s\S]*?)<\/Key>/);
+      if (!keyMatch) {
+        continue;
+      }
+      const sizeMatch = inner.match(/<Size>([\s\S]*?)<\/Size>/);
+      objects.push({
+        key: decodeXmlEntities(keyMatch[1] ?? ""),
+        size: sizeMatch ? Number(sizeMatch[1]) : 0,
+      });
+    }
+  } else {
+    const keys = [...xml.matchAll(TAG("Key"))].map((m) => decodeXmlEntities(m[1] ?? ""));
+    const sizes = [...xml.matchAll(TAG("Size"))].map((m) => Number(m[1]));
+    for (const [i, key] of keys.entries()) {
+      objects.push({ key, size: sizes[i] ?? 0 });
+    }
+  }
+  const isTruncated = /<IsTruncated>\s*true\s*<\/IsTruncated>/.test(xml);
+  const rawToken = xml.match(/<NextContinuationToken>([\s\S]*?)<\/NextContinuationToken>/)?.[1];
+  const nextContinuationToken = rawToken ? decodeXmlEntities(rawToken) : undefined;
+  return { objects, isTruncated, nextContinuationToken };
+}
+
 /** ListObjectsV2, paginating with ContinuationToken until `maxKeys` or the listing ends. */
 export async function listS3Objects(row: DataSourceRow, maxKeys = 1000): Promise<S3Object[]> {
   const config = s3Config(row);
@@ -162,15 +221,10 @@ export async function listS3Objects(row: DataSourceRow, maxKeys = 1000): Promise
     if (status !== 200) {
       throw new ApiError("source_test_failed", `S3 list failed with status ${status}`, 502);
     }
-    const xml = body.toString("utf8");
-    const keys = [...xml.matchAll(TAG("Key"))].map((m) => m[1]!);
-    const sizes = [...xml.matchAll(TAG("Size"))].map((m) => Number(m[1]));
-    for (const [i, key] of keys.entries()) {
-      out.push({ key, size: sizes[i] ?? 0 });
-    }
-    const truncated = /<IsTruncated>true<\/IsTruncated>/.test(xml);
-    token = xml.match(/<NextContinuationToken>([^<]+)<\/NextContinuationToken>/)?.[1];
-    if (!truncated || !token || out.length >= maxKeys) {
+    const page = parseS3ListObjectsXml(body.toString("utf8"));
+    out.push(...page.objects);
+    token = page.nextContinuationToken;
+    if (!page.isTruncated || !token || out.length >= maxKeys) {
       break;
     }
   }

@@ -560,4 +560,125 @@ describe("legal doc-flow routes", { timeout: 60_000 }, () => {
     expect(events[0]).toMatchObject({ type: "job.error", code: "invalid_request", status: 400 });
     expect(asked).toHaveLength(0);
   });
+
+  it("enforces SR-138 per-tenant concurrent run caps on both extract/stream and ask/stream", async () => {
+    const { db, ensurePortalOwner, resolvePortalTenant } = await import("@agentforge/db");
+    const { createSession, SESSION_COOKIE_SECURE } = await import("../auth/session");
+    const { createMemorySessionStore } = await import("../auth/session-store");
+    const { admitRun } = await import("../run-limits");
+    const { inFlightSpendMicros, resetSpendGuardState } = await import("../spend-guard");
+    const { dispatch: routerDispatch } = await import("../router");
+
+    const identity = { tenantId: "legal-cap-tenant", orgId: "legal-cap-org", userId: "legal-cap-user" } as const;
+    const now = Date.UTC(2026, 10, 30, 12, 0, 0);
+    await ensurePortalOwner(db, { ...identity, role: "owner" });
+    const resolved = await resolvePortalTenant(db, identity);
+    if (!resolved.ok) {
+      throw new Error(`expected portal tenant: ${resolved.code}`);
+    }
+    const tenant = resolved.tenant;
+    const sessionStore = createMemorySessionStore();
+    const session = createSession({ ...identity, now });
+    await sessionStore.create(session);
+    const hosted = (method: string, path: string, extra: Partial<HostRequest> = {}) =>
+      routerDispatch(
+        request(method, path, {
+          ...extra,
+          headers: { cookie: `${SESSION_COOKIE_SECURE}=${session.id}`, ...extra.headers },
+        }),
+        { serverMode: true, sessionStore, now: () => now },
+      );
+
+    const prevServer = process.env.AGENTFORGE_SERVER;
+    const prevMaxRuns = process.env.AGENTFORGE_MAX_RUNS_PER_TENANT;
+    process.env.AGENTFORGE_SERVER = "1";
+    process.env.AGENTFORGE_MAX_RUNS_PER_TENANT = "1";
+    resetSpendGuardState();
+    try {
+      const created = await hosted("POST", "/api/v1/legal/matters", {
+        body: {
+          title: "Hosted cap matter",
+          side: { role: "", party: "", counterparty: "" },
+          workType: "review",
+          deliverables: ["issues-memo"],
+        },
+      });
+      expect(created.type).toBe("json");
+      expect(created.status).toBe(201);
+      const id = ((created as { body: Json }).body as { id: string }).id;
+      const uploaded = await hosted("POST", `/api/v1/legal/matters/${id}/files`, {
+        files: [{ field: "file", filename: "draft.pdf", mime: "application/pdf", bytes: DRAFT }],
+      });
+      expect(uploaded.status).toBe(200);
+
+      // Hold the single per-tenant run slot open so subsequent extract/ask streams hit SR-138.
+      const releaseSlot = admitRun(tenant);
+      try {
+        const blockedExtract = await hosted("POST", `/api/v1/legal/matters/${id}/extract/stream`, { body: {} });
+        expect(blockedExtract.type).toBe("json");
+        expect(blockedExtract.status).toBe(429);
+        if (blockedExtract.type === "json") {
+          expect(blockedExtract.body).toMatchObject({ error: { code: "too_many_runs" } });
+        }
+        expect(inFlightSpendMicros(tenant)).toBe(0);
+
+        const blockedAsk = await hosted("POST", `/api/v1/legal/matters/${id}/ask/stream`, {
+          body: { question: "When must the loan be repaid?" },
+        });
+        expect(blockedAsk.type).toBe("json");
+        expect(blockedAsk.status).toBe(429);
+        if (blockedAsk.type === "json") {
+          expect(blockedAsk.body).toMatchObject({ error: { code: "too_many_runs" } });
+        }
+        expect(inFlightSpendMicros(tenant)).toBe(0);
+        expect(asked).toHaveLength(0);
+      } finally {
+        releaseSlot();
+      }
+    } finally {
+      if (prevServer === undefined) delete process.env.AGENTFORGE_SERVER;
+      else process.env.AGENTFORGE_SERVER = prevServer;
+      if (prevMaxRuns === undefined) delete process.env.AGENTFORGE_MAX_RUNS_PER_TENANT;
+      else process.env.AGENTFORGE_MAX_RUNS_PER_TENANT = prevMaxRuns;
+      resetSpendGuardState();
+    }
+  });
+
+  it("refuses extract/stream and ask/stream with 429 JSON and Retry-After when spend quota is exceeded", async () => {
+    const { resetSpendGuardState } = await import("../spend-guard");
+    const id = await createMatter();
+    await upload(id, "draft.pdf", DRAFT);
+
+    const prevCap = process.env.AGENTFORGE_DAILY_SPEND_CAP_USD;
+    process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = "0.01";
+    resetSpendGuardState();
+    try {
+      const extractBlocked = await dispatch(
+        request("POST", `/api/v1/legal/matters/${id}/extract/stream`, { body: {} }),
+      );
+      expect(extractBlocked.type).toBe("json");
+      expect(extractBlocked.status).toBe(429);
+      if (extractBlocked.type === "json") {
+        expect(extractBlocked.body).toMatchObject({ error: { code: "spend_quota_exceeded" } });
+        expect(Number(extractBlocked.headers?.["Retry-After"])).toBeGreaterThanOrEqual(1);
+      }
+
+      const askBlocked = await dispatch(
+        request("POST", `/api/v1/legal/matters/${id}/ask/stream`, {
+          body: { question: "When must the loan be repaid?" },
+        }),
+      );
+      expect(askBlocked.type).toBe("json");
+      expect(askBlocked.status).toBe(429);
+      if (askBlocked.type === "json") {
+        expect(askBlocked.body).toMatchObject({ error: { code: "spend_quota_exceeded" } });
+        expect(Number(askBlocked.headers?.["Retry-After"])).toBeGreaterThanOrEqual(1);
+      }
+      expect(asked).toHaveLength(0);
+    } finally {
+      if (prevCap === undefined) delete process.env.AGENTFORGE_DAILY_SPEND_CAP_USD;
+      else process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = prevCap;
+      resetSpendGuardState();
+    }
+  });
 });

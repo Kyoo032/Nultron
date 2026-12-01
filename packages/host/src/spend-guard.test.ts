@@ -125,6 +125,51 @@ describe("spend-guard (SEC-05)", () => {
       expect(auditEvents.filter((e) => e.event === "limit.hit" && e.rule === "generative_text_rpm")).toHaveLength(2);
     });
 
+    it("records actorKind='api_key' for apikey-* service tenants and 'user' for human users on limit.hit events", () => {
+      const apiKeyTenant: TenantContext = { ...tenant, userId: "apikey-key_abc123" };
+      const nonPrefixTenant: TenantContext = { ...tenant, userId: "apikey:legacy-not-valid" };
+      const rpmEnv = { AGENTFORGE_GENERATIVE_RATE_LIMIT: "on", AGENTFORGE_GEN_TEXT_RPM: "1", AGENTFORGE_GEN_TEXT_BURST: "1" };
+
+      // 1. Generative RPM denial for API-key actor.
+      expect(checkGenerativeRateLimit(apiKeyTenant, "text", { env: rpmEnv, nowMs: 1_000, keyId: "k1" }).allowed).toBe(true);
+      expect(checkGenerativeRateLimit(apiKeyTenant, "text", { env: rpmEnv, nowMs: 1_000, keyId: "k1" }).allowed).toBe(false);
+
+      // 2. Spend quota denial for API-key actor.
+      const spendDenied = admitGenerativeSpend(apiKeyTenant, {
+        env: { AGENTFORGE_DAILY_SPEND_CAP_USD: "0.01" },
+        nowMs: Date.UTC(2026, 10, 30, 12, 0, 0),
+        estimatedUsd: 0.5,
+      });
+      expect(spendDenied.allowed).toBe(false);
+
+      // 3. High-cost confirmation denial for API-key actor.
+      const costDenied = requireHighCostConfirmation({
+        tenant: apiKeyTenant,
+        model: "veo_3_1",
+        estimatedUsd: 2,
+        body: { prompt: "hi" },
+        env: {},
+      });
+      expect(costDenied.confirmed).toBe(false);
+
+      const apiEvents = auditEvents.filter((e) => e.actorId === "apikey-key_abc123" && e.event === "limit.hit");
+      expect(apiEvents.map((e) => e.rule)).toEqual([
+        "generative_text_rpm",
+        "daily_spend_quota",
+        "high_cost_confirmation",
+      ]);
+      expect(apiEvents.every((e) => e.actorKind === "api_key")).toBe(true);
+
+      // Non-`apikey-` user IDs remain classified as "user".
+      admitGenerativeSpend(nonPrefixTenant, {
+        env: { AGENTFORGE_DAILY_SPEND_CAP_USD: "0.01" },
+        nowMs: Date.UTC(2026, 10, 30, 12, 0, 0),
+        estimatedUsd: 0.5,
+      });
+      const nonPrefixEvent = auditEvents.find((e) => e.actorId === "apikey:legacy-not-valid");
+      expect(nonPrefixEvent?.actorKind).toBe("user");
+    });
+
     it("skips in stub/dev unless explicitly opted in", () => {
       for (let i = 0; i < 20; i += 1) {
         const res = checkGenerativeRateLimit(tenant, "media", { env: STUB_ENV, nowMs: 0 });
@@ -608,6 +653,110 @@ describe("spend-guard (SEC-05)", () => {
         })(),
       ).rejects.toThrow("setup_boom");
 
+      expect(inFlightSpendMicros(liveTenant)).toBe(0);
+    });
+
+    it("preserves 429 Retry-After, RateLimit headers, and structured JSON across runs, finance, market, and open-slide handlers", async () => {
+      const { handleRun } = await import("./handlers/runs");
+      const {
+        handlePostFinance,
+        handlePostFinanceParse,
+        handlePostFinanceRegen,
+        handlePostFinanceStream,
+      } = await import("./handlers/finance");
+      const { handlePostMarket, handlePostMarketRegen, handlePostMarketStream } = await import("./handlers/market");
+      const { handlePostOpenSlide, handlePostOpenSlideStream } = await import("./handlers/open-slide");
+
+      const makeReq = (path: string, body: unknown, params: Record<string, string> = {}) => ({
+        method: "POST",
+        path,
+        query: {},
+        params,
+        headers: {},
+        body,
+      });
+
+      const assertQuota429 = (result: Awaited<ReturnType<typeof handleRun>>, label: string) => {
+        expect(result.type, `${label} must return JSON 429, not stream`).toBe("json");
+        expect(result.status, `${label} status`).toBe(429);
+        if (result.type === "json") {
+          expect(result.body, `${label} body`).toMatchObject({
+            error: {
+              code: SPEND_QUOTA_EXCEEDED_CODE,
+              period: "day",
+              retryAfterSeconds: expect.any(Number),
+            },
+          });
+          expect(Number(result.headers?.["Retry-After"]), `${label} Retry-After`).toBeGreaterThanOrEqual(1);
+        }
+      };
+
+      // 1. Spend quota 429 on every route (including streaming routes BEFORE returning HTTP 200 SSE).
+      process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = "0.01";
+      resetSpendGuardState();
+
+      assertQuota429(
+        await handleRun(makeReq(`/api/v1/threads/${threadId}/runs/text`, { content: "hi" }, { threadId }), "text"),
+        "handleRun(text)",
+      );
+      assertQuota429(
+        await handlePostFinance(makeReq("/api/v1/finance", { prompt: "Q3 margin" })),
+        "handlePostFinance",
+      );
+      assertQuota429(
+        await handlePostFinanceStream(makeReq("/api/v1/finance/stream", { prompt: "Q3 margin" })),
+        "handlePostFinanceStream",
+      );
+      assertQuota429(
+        await handlePostFinanceParse(makeReq("/api/v1/finance/parse", { figures: "Revenue 100" })),
+        "handlePostFinanceParse",
+      );
+      assertQuota429(
+        await handlePostFinanceRegen(makeReq("/api/v1/finance/regenerate", { prompt: "Rewrite" })),
+        "handlePostFinanceRegen",
+      );
+      assertQuota429(
+        await handlePostMarket(makeReq("/api/v1/market", { prompt: "MU watch", tickers: ["MU"] })),
+        "handlePostMarket",
+      );
+      assertQuota429(
+        await handlePostMarketStream(makeReq("/api/v1/market/stream", { prompt: "MU watch", tickers: ["MU"] })),
+        "handlePostMarketStream",
+      );
+      assertQuota429(
+        await handlePostMarketRegen(makeReq("/api/v1/market/regenerate", { section: 0 })),
+        "handlePostMarketRegen",
+      );
+      assertQuota429(
+        await handlePostOpenSlide(makeReq("/api/v1/presentations/open-slide", { prompt: "Q4 board deck" })),
+        "handlePostOpenSlide",
+      );
+      assertQuota429(
+        await handlePostOpenSlideStream(makeReq("/api/v1/presentations/open-slide/stream", { prompt: "Q4 board deck" })),
+        "handlePostOpenSlideStream",
+      );
+      expect(inFlightSpendMicros(liveTenant)).toBe(0);
+
+      // 2. Generative RPM 429 on handleRun preserves RateLimit-* and Retry-After headers.
+      delete process.env.AGENTFORGE_DAILY_SPEND_CAP_USD;
+      process.env.AGENTFORGE_GENERATIVE_RATE_LIMIT = "on";
+      process.env.AGENTFORGE_GEN_TEXT_RPM = "1";
+      process.env.AGENTFORGE_GEN_TEXT_BURST = "1";
+      resetSpendGuardState();
+      // Exhaust the single text RPM token.
+      expect(checkGenerativeRateLimit(liveTenant, "text", { env: process.env }).allowed).toBe(true);
+      const rpmHit = await handleRun(
+        makeReq(`/api/v1/threads/${threadId}/runs/text`, { content: "second" }, { threadId }),
+        "text",
+      );
+      expect(rpmHit.type).toBe("json");
+      expect(rpmHit.status).toBe(429);
+      if (rpmHit.type === "json") {
+        expect(rpmHit.body).toMatchObject({ error: { code: "rate_limited" } });
+        expect(Number(rpmHit.headers?.["Retry-After"])).toBeGreaterThanOrEqual(1);
+        expect(rpmHit.headers?.["RateLimit-Limit"]).toBe("1");
+        expect(rpmHit.headers?.["RateLimit-Remaining"]).toBe("0");
+      }
       expect(inFlightSpendMicros(liveTenant)).toBe(0);
     });
   });

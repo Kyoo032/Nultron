@@ -196,7 +196,11 @@ export function resolveChatModel(
   catalog: ChatModel[] = CHAT_MODELS,
 ): string {
   if (!requested) {
-    return fallback;
+    const trimmed = fallback.trim();
+    if (!trimmed) {
+      throw new ApiError("model_not_allowed", "No chat model is allowed by this tenant's model policy", 403);
+    }
+    return trimmed;
   }
   const model = getChatModel(requested, catalog);
   if (!model) {

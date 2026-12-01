@@ -169,7 +169,7 @@ export function UsagePage() {
         <section className="raise rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4">
           <p className="panel-label">{t("usage.thisKey.label")}</p>
           <p className="mt-2 text-2xl font-medium tabular-nums tracking-[var(--track)] text-[var(--text)]" data-testid="usage-this-key">
-            {loading && !ready ? t("usage.loading") : thisKeyLine(usage)}
+            {loading && !ready ? t("usage.loading") : thisKeyLine(usage, gatewayName)}
           </p>
           <KeyQuotaMeter usage={usage} />
         </section>

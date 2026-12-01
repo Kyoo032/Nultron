@@ -2,7 +2,7 @@
 
 Product: both · Instance: main :3000
 
-Last verified: 2026-11-11 on `models/key-availability` for § 11's model routing and for the Edit agent's generate defaults (`routeModel`, `packages/host/src/edit/start-generate.ts:77-89`; `defaultEditGenerateModel`, `packages/host/src/edit/model-route.ts`, read by `agent-run.ts:398` and `harness-run.ts:214`). Read against the code; `model-route.test.ts` (6 of 6), `video-harness.test.ts`, `chat-media-resolver.test.ts` and `tool-json-schemas.test.ts` are green and `tsc --noEmit` is clean for host; not driven in a browser. The rest of the page was not re-read.
+Last verified: 2026-12-01 on `fix/audit-e2e-hardening-2026-12-01` (Edit pricing parity, `rootRef` shortcut scoping, cost confirmation, localized starters & FFmpeg notice): `packages/host/src/edit/start-generate.ts` extracts `resolveEditGenerationParams` shared with `packages/host/src/handlers/edit.ts` so model/seconds/resolution/count are resolved once before spend-guard estimation and confirmation (tier routing cannot override the confirmed picker model); `apps/web/components/edit-studio.tsx` scopes `isInHiddenPane` to per-instance `rootRef.current` instead of global `document.querySelector`; `apps/web/components/edit-generate-tab.tsx` resets cost confirmation via `activeCostConfirm` on every cost-affecting change; `edit-empty-state.tsx` and `ffmpeg-setup-notice.tsx` localize starters and unavailable-FFmpeg copy with zero manual install commands. Earlier: 2026-11-11 on `models/key-availability` for § 11's model routing and for the Edit agent's generate defaults (`routeModel`, `packages/host/src/edit/start-generate.ts:77-89`; `defaultEditGenerateModel`, `packages/host/src/edit/model-route.ts`, read by `agent-run.ts:398` and `harness-run.ts:214`). Read against the code; `model-route.test.ts` (6 of 6), `video-harness.test.ts`, `chat-media-resolver.test.ts` and `tool-json-schemas.test.ts` are green and `tsc --noEmit` is clean for host; not driven in a browser. The rest of the page was not re-read.
 
 Last verified: 2026-11-06 on `fix/redactor-gaps` (before merge) for the `projects.ts` row of Where things live only (`mapJob` masks a job's `error` on read). Read against the code; `job-error-legacy-row.test.ts` and `job-error-screen.test.ts` are green; not driven in a browser. Nothing else on the page was re-read.
 
@@ -62,17 +62,16 @@ on `:3000` with a long project list: pane 306 px (390 viewport) and 520 px (768)
 `edit-generate-tab` and `edit-ops-count` do **not** exist in this state. `edit-export` exists but is
 disabled, because `!project` is the first term of its `disabled` expression (`edit-studio.tsx:684`).
 
-`FfmpegSetupNotice` (`apps/web/components/ffmpeg-setup-notice.tsx:43`) renders **nothing** unless
-`doctor.ffmpeg.found === false` (`:49`); when it does render it is `edit-needs-ffmpeg` (`:104`)
-with `ffmpeg-install-command` and a `ffmpeg-recheck` button that re-probes via
-`GET /api/v1/edit/doctor?recheck=1`. **On the hosted build** (`isHostedBuild()`, `:52`) it is the same
-`edit-needs-ffmpeg` element holding one calm line (`edit.ffmpeg.hostedUnavailable`) and nothing else: no
-command, no Copy, no re-check, no install link, because a tenant cannot install anything on the server.
-The hosted host agrees with that screen: its doctor answer carries no `setup` hint at all (§ 2), so the
-notice has nothing to read there even if it wanted to. Where it does draw the guide it reads
-`setup?.installCommand` and `setup?.summary` with generic fallback words (`ffmpeg-setup-notice.tsx:59-61`),
-so a desk talking to a host that sent none (an older one) still renders and does not throw.
-The onboarding key step does not offer the guide on hosted either (`onboarding-screen.tsx:116`).
+`FfmpegSetupNotice` (`apps/web/components/ffmpeg-setup-notice.tsx:22`) renders **nothing** unless
+`doctor.ffmpeg.found === false` (`:27`); when it does render on a non-hosted desk it is
+`edit-needs-ffmpeg` (`:71-87`) holding localized `edit.ffmpeg.unavailable` and a `ffmpeg-recheck`
+button (`:75-83`) that re-probes via `GET /api/v1/edit/doctor?recheck=1`. Manual CLI install
+instructions (`ffmpeg-install-command`, Copy button, external link, and `ffmpeg-setup-steps`) are
+never shown. **On the hosted build** (`isHostedBuild()`, `:30-36`) it is the same
+`edit-needs-ffmpeg` element holding one calm line (`edit.ffmpeg.hostedUnavailable`) and nothing else:
+no re-check button and no link, because a tenant cannot install anything on the server.
+The hosted host agrees with that screen: its doctor answer carries no `setup` hint at all (§ 2).
+The onboarding key step does not offer the notice on hosted either (`onboarding-screen.tsx:116`).
 
 **In the packaged app (2026-10-06, in the tree, not packed).** The installer carries its own ffmpeg
 (`resources/ffmpeg/`, `apps/desktop/scripts/stage-ffmpeg.mjs`), so the guide is not the answer to a failure
@@ -516,7 +515,7 @@ A's `workerWorkspaceId`.
 
 | Failure | Where | What the user gets |
 |---|---|---|
-| ffmpeg missing | `resolveFfmpegAsync` via `getEditDoctorAsync` (sync: `resolveFfmpeg`) | `edit-needs-ffmpeg` banner with an install command and `ffmpeg-recheck`; probe/cut/captions/export refuse. Hosted: the same banner as one line with no command or button |
+| ffmpeg missing | `resolveFfmpegAsync` via `getEditDoctorAsync` (sync: `resolveFfmpeg`) | `edit-needs-ffmpeg` banner (`edit.ffmpeg.unavailable`) with `ffmpeg-recheck` (no manual install command); probe/cut/captions/export refuse. Hosted: the same banner as one line with no button |
 | No gateway key | `hasOpenai` false | `edit-needs-key` in the Generate tab, `edit-generate-submit` disabled; everything else still works. Hosted: also `edit-agent-needs-key` in the Agent pane with `edit-composer-send`, `edit-plan-go` and every `edit-recipe-<id>` disabled and explained, and `sendAgent` refusing (§ 8) |
 | Gateway gate closed | `requireGatewayAllowedFor` on `/agent`, `/generate` and `asr` on `/jobs` (`handlers/edit.ts:401`, `:661`, `:479`); again in the generate worker (`packages/host/src/edit/jobs.ts:232`) | flat `403 gateway_blocked`, no stream; the composer surfaces `edit.errors.agentFailed`. A generate job that meets a closed gate in the worker fails with the gate's message and calls nothing |
 | Unsupported / oversized upload | `assertEditUpload` (`handlers/edit.ts:600-607`) | `400 invalid_request` / `unsupported_content_type` |
@@ -689,9 +688,9 @@ DOM testids that prove it (the `edit-studio.tsx` and `edit-empty-state.tsx` line
 `edit-prompt-guide` (`apps/web/components/edit-prompt-templates.tsx:89`, `:91`, `:96`, `:107`,
 `:117`, `:130`, `:41`, `:70`),
 `edit-recipe-<id>` (`apps/web/components/edit-recipes-panel.tsx:19`),
-`edit-needs-ffmpeg` / `ffmpeg-install-command` / `ffmpeg-recheck` / `ffmpeg-setup-steps`
-(`apps/web/components/ffmpeg-setup-notice.tsx:104`, `:111`, `:123`, `:135`; the hosted line is `:54`, the
-packaged-app reinstall line `:85`),
+`edit-needs-ffmpeg` / `ffmpeg-recheck`
+(`apps/web/components/ffmpeg-setup-notice.tsx:32`, `:53`, `:61`, `:72`, `:79`; hosted line `:32`,
+bundled line `:53`, generic unavailable line `:72` — manual install commands removed per repo policy),
 `settings-edit-turn-cap` (`apps/web/components/settings-page.tsx:496`).
 
 Unit proof for the 2026-09-23 fixes: `packages/host/src/edit/jobs-route.test.ts` (the kinds `POST …/jobs` accepts, refuses and gates), `generate-tenant.test.ts` and `wire-generate.test.ts` (the worker's tenant), `metrics-scope.test.ts` (per-tenant metrics), `still-scope.test.ts`, `doctor-hosted.test.ts`, and on the renderer `apps/web/lib/edit-timeline-drag.test.ts`, `shortcut-target.test.ts` and `desktop-download-wiring.test.ts`.

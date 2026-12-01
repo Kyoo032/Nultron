@@ -5,6 +5,7 @@ import type { CSSProperties } from "react";
 import { ModeIllustration } from "@/components/mode-illustration";
 import type { EditProjectRow } from "@/lib/edit-client";
 import { t } from "@/lib/i18n";
+import { labeled } from "@/lib/ui-copy";
 
 type Props = {
   items: EditProjectRow[];
@@ -55,12 +56,15 @@ export function EditEmptyState({
             >
               {STARTER_PROJECTS.map((starter) => (
                 <option key={starter.id} value={starter.id}>
-                  {starter.name}
+                  {labeled(`edit.starters.${starter.id}.name`, starter.name)}
                 </option>
               ))}
             </select>
             <p className="text-xs text-[var(--text-2)]" data-testid="edit-starter-description">
-              {STARTER_PROJECTS.find((starter) => starter.id === starterId)?.description ?? ""}
+              {(() => {
+                const selected = STARTER_PROJECTS.find((starter) => starter.id === starterId);
+                return selected ? labeled(`edit.starters.${selected.id}.description`, selected.description) : "";
+              })()}
             </p>
             <div className="flex flex-wrap gap-2">
               <input

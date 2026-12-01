@@ -70,7 +70,7 @@
   "kicker": "Presentasi",
   "notes": "Catatan:",
   "noBullets": "Slide ini tidak punya poin.",
-  "gatewayError": "Presentasi butuh gateway yang aktif. Tempel kunci API Toko Token di Pengaturan, lalu coba lagi.",
+  "gatewayError": "Presentasi butuh gateway yang aktif. Tempel kunci API {gatewayName} di Pengaturan, lalu coba lagi.",
   "notesFallback": "Ucapkan halaman ini sekali, lalu berhenti. Jangan menambah angka yang tidak diberikan.",
   "noFigure": "Tidak ada angka",
   "galleryTitle": "Mulai dari template",

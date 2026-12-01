@@ -85,7 +85,37 @@ export function dashboardStudioFromPath(pathname: string): DashboardStudioId | n
   return isDashboardStudioId(rest) ? rest : null;
 }
 
-function DashboardStudioBar({ activeStudio }: { activeStudio: DashboardStudioId }) {
+export type DashboardStudioUrlMap = Readonly<Partial<Record<DashboardStudioId, string>>>;
+
+/** Record the latest Dashboard URL (including `?task=` / `?specialist=` search params) for a studio. */
+export function recordDashboardStudioUrl(
+  urls: DashboardStudioUrlMap,
+  pathname: string,
+  search: string,
+): DashboardStudioUrlMap {
+  const studio = dashboardStudioFromPath(pathname);
+  if (!studio) {
+    return urls;
+  }
+  const nextUrl = `${pathname}${search}`;
+  if (urls[studio] === nextUrl) {
+    return urls;
+  }
+  return { ...urls, [studio]: nextUrl };
+}
+
+/** Resolve a studio pill's target URL, restoring its last visited query string when remembered. */
+export function resolvedDashboardStudioHref(id: DashboardStudioId, remembered?: DashboardStudioUrlMap): string {
+  return remembered?.[id] ?? dashboardStudioHref(id);
+}
+
+function DashboardStudioBar({
+  activeStudio,
+  lastUrls,
+}: {
+  activeStudio: DashboardStudioId;
+  lastUrls?: DashboardStudioUrlMap;
+}) {
   return (
     <header className="dash-studio-bar" data-testid="dashboard-studio-bar">
       <Link href="/dashboard" className="dash-back" data-testid="dashboard-back">
@@ -115,7 +145,7 @@ function DashboardStudioBar({ activeStudio }: { activeStudio: DashboardStudioId 
           return (
             <Link
               key={entry.id}
-              href={dashboardStudioHref(entry.id)}
+              href={resolvedDashboardStudioHref(entry.id, lastUrls)}
               aria-current={active ? "page" : undefined}
               data-mode={entry.id}
               data-testid={`dashboard-pill-${entry.id}`}
@@ -132,14 +162,21 @@ function DashboardStudioBar({ activeStudio }: { activeStudio: DashboardStudioId 
 }
 
 function DashboardStudioPanes() {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const activeStudio = dashboardStudioFromPath(pathname);
   const [visited, setVisited] = useState<DashboardStudioId[]>(() => (activeStudio ? [activeStudio] : []));
+  const [lastUrls, setLastUrls] = useState<DashboardStudioUrlMap>(() =>
+    recordDashboardStudioUrl({}, pathname, search),
+  );
 
   let shown = visited;
   if (activeStudio && !visited.includes(activeStudio)) {
     shown = [...visited, activeStudio];
     setVisited(shown);
+  }
+  const rememberedUrls = recordDashboardStudioUrl(lastUrls, pathname, search);
+  if (rememberedUrls !== lastUrls) {
+    setLastUrls(rememberedUrls);
   }
 
   if (shown.length === 0) {
@@ -158,7 +195,7 @@ function DashboardStudioPanes() {
           data-testid="dashboard-studio-shell"
           data-studio={activeStudio ?? undefined}
         >
-          {activeStudio ? <DashboardStudioBar activeStudio={activeStudio} /> : null}
+          {activeStudio ? <DashboardStudioBar activeStudio={activeStudio} lastUrls={rememberedUrls} /> : null}
           {shown.map((id) => {
             const Studio = STUDIO_COMPONENTS[id];
             const active = id === activeStudio;
@@ -198,6 +235,7 @@ export function DashboardStudioKeepAlive() {
 }
 
 export function DashboardPage({ studio: studioProp }: { studio?: string } = {}) {
+  const { pathname, search } = useLocation();
   const params = useParams<{ studio?: string }>();
   const rawStudio = studioProp ?? params.studio;
 
@@ -208,7 +246,7 @@ export function DashboardPage({ studio: studioProp }: { studio?: string } = {}) 
     const Studio = STUDIO_COMPONENTS[rawStudio];
     return (
       <div className="dash-studio-shell" data-testid="dashboard-studio-shell" data-studio={rawStudio}>
-        <DashboardStudioBar activeStudio={rawStudio} />
+        <DashboardStudioBar activeStudio={rawStudio} lastUrls={recordDashboardStudioUrl({}, pathname, search)} />
         <div
           className={rawStudio === "edit" ? "min-h-0 flex-1 overflow-hidden" : "min-h-0 flex-1 overflow-y-auto"}
           data-testid="dashboard-studio-body"

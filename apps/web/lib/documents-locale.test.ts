@@ -39,8 +39,11 @@ describe("documents locale JSON", () => {
     expect(placeholders(en.checks.grounding ?? "")).toEqual(["count"]);
   });
 
-  it("keeps brand names untranslated in id", () => {
-    const raw = readFileSync(resolve(localesDir, "id", "documents.json"), "utf8");
-    expect(raw).toMatch(/Toko Token/);
+  it("interpolates gatewayName instead of hard-coding a gateway brand", () => {
+    for (const locale of ["en", "id"] as const) {
+      const raw = readFileSync(resolve(localesDir, locale, "documents.json"), "utf8");
+      expect(raw).not.toMatch(/Toko Token/);
+      expect(raw).toContain("{gatewayName}");
+    }
   });
 });

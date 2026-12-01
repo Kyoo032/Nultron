@@ -5,6 +5,7 @@ import { jsonError, jsonOk } from "../errors";
 import { requireGatewayAllowedFor } from "../gateway-gate";
 import { getTenant } from "../tenant";
 import { streamJob } from "../job-stream";
+import { enforceGenerativeRouteGuard, spendGuardErrorResult, withGenerativeGuardScope } from "../spend-guard";
 import { assertPartiesForReview, generateLegalRun } from "../legal-generate";
 import {
   assertSafeInstructions,
@@ -24,7 +25,7 @@ async function withTenant(request: HostRequest, run: TenantHandler): Promise<Hos
     const tenant = await getTenant(request);
     return await run(tenant, request);
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
   }
 }
 
@@ -137,10 +138,30 @@ export function handlePostLegalRunStream(request: HostRequest): Promise<HostResu
     const matterId = request.params.matterId;
     // A real 400, before the stream and before any model call: the review acts for one side, so it needs one.
     assertPartiesForReview(requireLegalMatter(tenant, matterId));
-    return streamJob((emit, abortSignal) => generateLegalRun(tenant, matterId, body, emit, abortSignal), {
-      abortSignal: request.abortSignal,
-      tenant,
-    });
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    const spendRelease = guard.release;
+    let releaseSpend: (() => void) | undefined = spendRelease;
+    try {
+      const stream = streamJob(
+        async (emit, abortSignal) => {
+          try {
+            return await withGenerativeGuardScope(tenant, "text", () =>
+              generateLegalRun(tenant, matterId, body, emit, abortSignal),
+            );
+          } finally {
+            spendRelease();
+          }
+        },
+        { abortSignal: request.abortSignal, tenant },
+      );
+      releaseSpend = undefined;
+      return stream;
+    } finally {
+      releaseSpend?.();
+    }
   });
 }
 

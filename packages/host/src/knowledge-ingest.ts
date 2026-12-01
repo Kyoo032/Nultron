@@ -54,7 +54,9 @@ export async function upsertWorkSource(tenant: TenantContext, card: WorkCard): P
   const input = { id, name: maskedCard.title, type: card.type, origin: card.origin };
   // A card that carries injection text would be retrieved into every later Chat as a trusted source.
   // Same guard and owner bypass as attachments / source material; the work itself already succeeded.
-  const hit = bypass ? null : (scanInjection(card.body) ?? scanInjection(card.prompt ?? ""));
+  const hit = bypass
+    ? null
+    : (scanInjection(card.body, { full: true }) ?? scanInjection(card.prompt ?? "", { full: true }));
   if (hit) {
     const reason = `injection_blocked (rule: ${hit.rule})`;
     try {

@@ -16,6 +16,7 @@ import { SettingsLinkHint } from "@/components/settings-link-hint";
 import { StudioEmptyDesk } from "@/components/studio-empty-desk";
 import { WorkingStatus } from "@/components/working-status";
 import { apiFetch, mediaSrc } from "@/lib/api-client";
+import { activeCostConfirm, imageCostSignature, type CostConfirmPrompt } from "@/lib/cost-confirm";
 import { isGatewayBlockedText, messageUnlessBlocked } from "@/lib/gateway-blocked";
 import { t } from "@/lib/i18n";
 import { useLocale } from "@/lib/locale-context";
@@ -65,14 +66,6 @@ type GalleryResponse = {
   items: GalleryItem[];
   models: StudioModel[];
   defaultModel: string;
-};
-
-type CostConfirmPrompt = {
-  message: string;
-  estimatedUsd?: number;
-  thresholdUsd?: number;
-  model?: string;
-  cheaperAlternative?: string | null;
 };
 
 type ImagesErrorPayload = {
@@ -193,6 +186,21 @@ export function ImagesStudio() {
     ? t("images.noModels.body", { gateway: gatewayName, settings: t("rail.settings") })
     : undefined;
 
+  const costSignature = imageCostSignature({
+    model,
+    shape,
+    quality: pick.quality,
+    tier: pick.tier,
+    count: pick.count,
+    format: pick.format,
+  });
+  const shownCostConfirm = activeCostConfirm(costConfirm, costSignature);
+
+  function changePick(next: ImagePick) {
+    setPick(next);
+    setCostConfirm(null);
+  }
+
   async function submitImage(options?: { modelOverride?: string; confirmCost?: boolean }) {
     if (!prompt.trim() || generating || needsKey || noModels) {
       return;
@@ -200,6 +208,15 @@ export function ImagesStudio() {
     const targetModel = options?.modelOverride ?? model;
     const targetSpec = options?.modelOverride ? imageSpecOf(targetModel, models) : spec;
     const targetPick = options?.modelOverride ? fitImagePick(targetSpec, pick, promptShape).pick : pick;
+    const targetShape = effectiveShape(targetSpec, targetPick, promptShape);
+    const targetSignature = imageCostSignature({
+      model: targetModel,
+      shape: targetShape,
+      quality: targetPick.quality,
+      tier: targetPick.tier,
+      count: targetPick.count,
+      format: targetPick.format,
+    });
     const pinned = options?.modelOverride ? true : modelPinned;
     setGenerating(true);
     setError(null);
@@ -233,6 +250,7 @@ export function ImagesStudio() {
             estimatedUsd,
             thresholdUsd: typeof data.error.thresholdUsd === "number" ? data.error.thresholdUsd : undefined,
             model: typeof data.error.model === "string" ? data.error.model : targetModel,
+            signature: targetSignature,
             cheaperAlternative: data.error.cheaperAlternative ?? null,
           });
           return;
@@ -290,7 +308,7 @@ export function ImagesStudio() {
         </div>
       </header>
 
-      {costConfirm ? (
+      {shownCostConfirm ? (
         <div
           className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-sm text-[var(--text)]"
           role="alert"
@@ -298,14 +316,14 @@ export function ImagesStudio() {
         >
           <div className="min-w-0 flex-1">
             <p className="font-medium text-[var(--text)]">{t("images.costConfirm.title")}</p>
-            <p className="mt-0.5 text-xs text-[var(--text-2)]">{costConfirm.message}</p>
+            <p className="mt-0.5 text-xs text-[var(--text-2)]">{shownCostConfirm.message}</p>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             <button
               type="button"
               className="btn btn-primary h-8 rounded-pill px-3 text-xs"
               disabled={generating}
-              onClick={() => void submitImage({ modelOverride: costConfirm.model || undefined, confirmCost: true })}
+              onClick={() => void submitImage({ modelOverride: shownCostConfirm.model || undefined, confirmCost: true })}
               data-testid="images-studio-cost-confirm-submit"
             >
               {t("images.costConfirm.confirm")}
@@ -360,6 +378,7 @@ export function ImagesStudio() {
             onChange={(event) => {
               setPrompt(event.target.value);
               setSelectedExampleId(null);
+              setCostConfirm(null);
             }}
             disabled={generating}
             data-testid="images-studio-prompt"
@@ -369,7 +388,10 @@ export function ImagesStudio() {
             surface="images"
             disabled={generating}
             testId="images-enhance"
-            onApply={setPrompt}
+            onApply={(next) => {
+              setPrompt(next);
+              setCostConfirm(null);
+            }}
           />
           {generating ? <MascotSlot mode="images" placement="beside" busy decorative /> : null}
           <button
@@ -408,7 +430,7 @@ export function ImagesStudio() {
             />
           )}
           {model ? (
-            <ImageControls spec={spec} pick={pick} shape={shape} onChange={setPick} disabled={generating} variant="pill" />
+            <ImageControls spec={spec} pick={pick} shape={shape} onChange={changePick} disabled={generating} variant="pill" />
           ) : null}
           {!model || estimate.unknown ? null : (
             <span
@@ -466,6 +488,7 @@ export function ImagesStudio() {
               onClick={() => {
                 setSelectedExampleId(entry.exampleId);
                 setPrompt(entry.prompt);
+                setCostConfirm(null);
               }}
             >
               {entry.title}

@@ -21,7 +21,7 @@
 .team-empty,
 .team-examples {
   margin: 0;
-  color: var(--muted);
+  color: var(--text-3);
   font-size: 0.875rem;
   line-height: 1.5;
 }
@@ -124,7 +124,7 @@
 .team-specialist-text span,
 .team-member-head p {
   margin: 0;
-  color: var(--muted);
+  color: var(--text-3);
   font-size: 0.75rem;
   line-height: 1.35;
 }
@@ -151,7 +151,7 @@
 
 .team-bot-prompt summary {
   cursor: pointer;
-  color: var(--muted);
+  color: var(--text-3);
   font-size: 0.8125rem;
   font-weight: 600;
 }
@@ -159,7 +159,7 @@
 .team-bot-prompt p {
   margin: 8px 0 0;
   white-space: pre-wrap;
-  color: var(--muted);
+  color: var(--text-3);
   font-size: 0.8125rem;
   line-height: 1.45;
 }

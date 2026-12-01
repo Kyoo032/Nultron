@@ -228,6 +228,8 @@ test("portal-db strips the OIDC client config as well as the other portal secret
       assert.match(entrypoint, new RegExp(`-u ${name}\\b`), `${label}: portal-db must strip ${name}`);
     }
     assert.match(entrypoint, /POSTGRES_PASSWORD="\$\$PORTAL_POSTGRES_PASSWORD"/, `${label}: only the database password survives`);
+    const healthcheck = services["portal-db"].healthcheck.join("\n");
+    assert.match(healthcheck, /exec env -i PATH="\$\$PATH" pg_isready/, `${label}: portal-db healthcheck must run under env -i`);
   }
 });
 

@@ -8,6 +8,7 @@ import { BrandMark } from "@/components/brand-mark";
 import { isAgentsHubPath } from "@/components/agents-shell";
 import { ModeIcon, isModeIconName, type ModeIconName } from "@/components/mode-icons";
 import { isSettingsHubPath } from "@/components/settings-shell";
+import { LanguageToggle } from "@/components/language-toggle";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { productMonogram } from "@/components/app-shell";
 import { t } from "@/lib/i18n";
@@ -22,7 +23,7 @@ import {
   type VirtualAgentInfo,
 } from "@/lib/virtual-agents";
 import { isTeamBotParam, teamBotHref, useTeam, type TeamBotView } from "@/lib/team";
-import type { ChatThread } from "@/lib/use-chat-threads";
+import { useChatThreads, type ChatThread } from "@/lib/use-chat-threads";
 import { Link } from "@/lib/nav";
 import "./agent-rail.css";
 
@@ -346,12 +347,14 @@ export function AgentRail(_props: Props) {
   const brand = useProductBrand();
   const { agents, loaded } = useVirtualAgents();
   const { roster } = useTeam();
+  const { threads: chatSessions } = useChatThreads({ scope: "chat" });
   const phone = useMatchMedia(RAIL_PHONE_QUERY);
   const desk = useRailCollapse(false);
   const drawer = useRailDrawer(phone, `${pathname}?${searchParams.toString()}`);
   const collapsed = phone ? !drawer.open : desk.collapsed;
   const agentParam = searchParams.get("agent");
   const activeBotSlug = agentParam && isTeamBotParam(agentParam) ? agentParam : null;
+  const activeThreadId = searchParams.get("thread");
 
   return (
     <AgentRailView
@@ -360,6 +363,8 @@ export function AgentRail(_props: Props) {
       activeId={activeBotSlug ? null : activeAgentId(pathname, searchParams)}
       activeBotSlug={activeBotSlug}
       bots={roster.bots}
+      sessions={chatSessions}
+      activeThreadId={activeThreadId}
       pathname={pathname}
       productName={brand.productName}
       assistantName={assistantNameOf(brand)}
@@ -369,7 +374,12 @@ export function AgentRail(_props: Props) {
       menu={phone}
       onToggle={phone ? drawer.toggle : desk.toggle}
       onDismiss={phone ? drawer.close : undefined}
-      footer={<ThemeToggle />}
+      footer={
+        <>
+          <ThemeToggle />
+          <LanguageToggle />
+        </>
+      }
     />
   );
 }

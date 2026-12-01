@@ -40,6 +40,7 @@ import {
 export { isPublicApiPath };
 import { createApiJob, failApiJob, getApiJob, sealApiJobResult, setApiJobStatus } from "./jobs";
 import { checkApiKeyRate } from "../rate-limit";
+import { spendGuardErrorResult } from "../spend-guard";
 import { chatCompletionsHandler } from "./openai-facade";
 import { openApiDocument } from "./openapi";
 
@@ -368,7 +369,7 @@ export async function dispatchPublicApi(request: HostRequest): Promise<HostResul
     // flat gateway shape is the renderer's, and a public client reads `error.code`.
     const result = isGatewayBlockedError(error)
       ? jsonOk({ error: { code: error.code, message: redactSecrets(error.message) } }, error.status)
-      : jsonError(error);
+      : (spendGuardErrorResult(error) ?? jsonError(error));
     const envelope = (result.body as { error?: { code?: string } } | null)?.error;
     outcome = { status: result.status, code: envelope?.code ?? "error" };
     return result;
@@ -379,6 +380,7 @@ export async function dispatchPublicApi(request: HostRequest): Promise<HostResul
       const key: ApiKeyRow = identity.key;
       reportAuditEvent({
         tenantId: key.tenant_id,
+        orgId: identity.tenant.organizationId,
         event: "api_key.request",
         actorKind: "api_key",
         actorId: key.id,

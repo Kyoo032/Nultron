@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -7,6 +10,8 @@ import {
   dashboardStudioFromPath,
   dashboardStudioHref,
   isDashboardStudioId,
+  recordDashboardStudioUrl,
+  resolvedDashboardStudioHref,
 } from "@/components/dashboard-page";
 import { applyLocale, resetLocaleForTests } from "./i18n";
 
@@ -112,5 +117,32 @@ describe("DashboardPage studio view", () => {
   it("redirects unknown /dashboard/:studio routes cleanly without mounting a studio shell", () => {
     const html = renderRoute("/dashboard/not-a-studio");
     expect(html).not.toContain('data-testid="dashboard-studio-shell"');
+  });
+
+  it("remembers per-studio Dashboard URLs including ?task= and ?specialist= query params", () => {
+    let remembered = recordDashboardStudioUrl({}, "/dashboard/finance", "?task=cashflow");
+    remembered = recordDashboardStudioUrl(remembered, "/dashboard/images", "");
+    remembered = recordDashboardStudioUrl(remembered, "/dashboard/market", "?specialist=crypto");
+    // Unrelated paths leave remembered URLs untouched.
+    expect(recordDashboardStudioUrl(remembered, "/dashboard", "")).toBe(remembered);
+
+    expect(resolvedDashboardStudioHref("finance", remembered)).toBe("/dashboard/finance?task=cashflow");
+    expect(resolvedDashboardStudioHref("images", remembered)).toBe("/dashboard/images");
+    expect(resolvedDashboardStudioHref("market", remembered)).toBe("/dashboard/market?specialist=crypto");
+    expect(resolvedDashboardStudioHref("videos", remembered)).toBe("/dashboard/videos");
+
+    // Rendered DashboardStudioBar preserves the active ?task= query on its Finance pill.
+    const html = renderRoute("/dashboard/finance?task=cashflow");
+    expect(html).toContain('href="/dashboard/finance?task=cashflow"');
+  });
+
+  it("keeps FinanceAuto chooser visibility preserved off Finance under DashboardStudioKeepAlive", () => {
+    const financeStudio = readFileSync(
+      resolve(dirname(fileURLToPath(import.meta.url)), "../components/finance-studio.tsx"),
+      "utf8",
+    );
+    expect(financeStudio).toContain("const lastChooserRef = useRef(urlChooser);");
+    expect(financeStudio).toContain("const showChooser = onFinance ? urlChooser : lastChooserRef.current;");
+    expect(financeStudio).not.toContain("const showChooser = onFinance &&");
   });
 });

@@ -199,7 +199,7 @@ function check(pairs: readonly Pair[], tokens: ReadonlyMap<string, string>, min:
 /** The desk's four grounds: page, panel/composer, inset fill, accent wash (chips, drag-over). */
 const DESK_SURFACES = ["--bg", "--surface", "--surface-2", "--accent-soft"] as const;
 
-const BODY_TEXT: readonly Pair[] = ["--text", "--text-2", "--text-3"].flatMap((text) =>
+const BODY_TEXT: readonly Pair[] = ["--text", "--text-2", "--text-3", "--muted"].flatMap((text) =>
   DESK_SURFACES.map((surface) => ({ fg: v(text), bg: v(surface), where: "body text" })),
 );
 
@@ -216,6 +216,7 @@ const STATUS_TEXT: readonly Pair[] = [
   // `settings-reset-card` / workspace delete: `bg-[var(--danger)]/5` over the panel.
   { fg: v("--danger"), bg: "color-mix(in srgb, var(--danger) 5%, var(--surface))", where: "danger on its wash" },
   ...["--bg", "--surface"].map((surface) => ({ fg: v("--ok"), bg: v(surface), where: "ok" })),
+  ...["--bg", "--surface"].map((surface) => ({ fg: v("--success"), bg: v(surface), where: "success" })),
 ];
 
 /** Translucent text in globals.css, composited over the panels it sits on. */
@@ -236,6 +237,8 @@ const ON_FILL_TEXT: readonly Pair[] = [
     where: ".btn-primary:hover",
   },
   { fg: v("--surface"), bg: v("--accent"), where: "studio run buttons" },
+  // `activity-log-page.tsx`, `data-sources-page.tsx`, `settings-users-roles.tsx` primary actions.
+  { fg: v("--accent-contrast"), bg: v("--accent"), where: "accent contrast buttons" },
   // `chat-composer.tsx` send button.
   { fg: v("--bg"), bg: v("--accent"), where: "composer send" },
   // `settings-reset-card.tsx`, `workspaces-page.tsx` destructive confirm.

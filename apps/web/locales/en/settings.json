@@ -173,9 +173,9 @@
   "reset.pendingCancel": "Keep my data",
   "reset.pendingCancelled": "The queued reset is called off. Nothing will be deleted.",
   "reset.pendingRestart": "Restart now",
-  "reset.restartNeeded": "Restart {productName} to finish the reset. On the dev server, stop it and start it again.",
-  "reset.restartRefused": "{productName} could not restart just now ({reason}). Close it and open it again to finish the reset.",
-  "reset.restarting": "{productName} is restarting. The reset finishes as it comes back up.",
+  "reset.restartNeeded": "Restart the {productName} server to finish the reset. Stop the host process and start it again.",
+  "reset.restartRefused": "{productName} could not restart automatically ({reason}). Stop and restart the host server to finish the reset.",
+  "reset.restarting": "{productName} is restarting. The reset finishes as the host server comes back up.",
   "reset.signOut": "Sign out of the gateway",
   "reset.signOutConfirm": "Sign out of the gateway? The saved key is forgotten on every desk and you will be asked for a key again. Nothing else is deleted.",
   "reset.signOutHelp": "Forgets the saved key on every desk and sends you back to the first-run screen. Threads, desks, knowledge, and files stay.",
@@ -264,5 +264,11 @@
   "dataSources.disabled": "Source disabled.",
   "dataSources.removeCreds": "Remove credentials",
   "dataSources.credsRemoved": "Credentials removed.",
-  "dataSources.pendingW3": "coming in W3"
+  "dataSources.pendingW3": "coming in W3",
+  "dataSources.loadFailed": "Could not load data sources.",
+  "dataSources.actionFailed": "Could not finish that action. Try again in a moment.",
+  "dataSources.validationFailed": "Check the required fields and try again.",
+  "dataSources.missingFields": "Fill in all required fields: {fields}.",
+  "dataSources.invalidEndpoint": "Enter a valid http:// or https:// endpoint URL.",
+  "dataSources.invalidPort": "Port must be a whole number between 1 and 65535."
 }

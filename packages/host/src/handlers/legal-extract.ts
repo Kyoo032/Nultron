@@ -21,6 +21,7 @@ import type { HostRequest, HostResult } from "../types";
 import { jsonError, jsonOk } from "../errors";
 import { requireGatewayAllowedFor } from "../gateway-gate";
 import { streamJob } from "../job-stream";
+import { enforceGenerativeRouteGuard, spendGuardErrorResult, withGenerativeGuardScope } from "../spend-guard";
 import { getTenant } from "../tenant";
 import { generateLegalAsk, readLegalAsks } from "../legal/ask";
 import {
@@ -67,7 +68,7 @@ async function runForMatter(
     }
     return await run(tenant, matter, request);
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
   }
 }
 
@@ -80,10 +81,30 @@ export function handlePostLegalExtractStream(request: HostRequest): Promise<Host
   return runForMatter(request, { gated: true }, (tenant, matter) => {
     const body = parseLegalBody(extractBodySchema, request.body);
     assertSafeSourceTexts([body.prompt ?? ""]);
-    return streamJob(
-      (emit, abortSignal) => generateLegalExtract(tenant, matter.id, body, request.body, emit, abortSignal),
-      { abortSignal: request.abortSignal },
-    );
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    const spendRelease = guard.release;
+    let releaseSpend: (() => void) | undefined = spendRelease;
+    try {
+      const stream = streamJob(
+        async (emit, abortSignal) => {
+          try {
+            return await withGenerativeGuardScope(tenant, "text", () =>
+              generateLegalExtract(tenant, matter.id, body, request.body, emit, abortSignal),
+            );
+          } finally {
+            spendRelease();
+          }
+        },
+        { abortSignal: request.abortSignal, tenant },
+      );
+      releaseSpend = undefined;
+      return stream;
+    } finally {
+      releaseSpend?.();
+    }
   });
 }
 
@@ -97,10 +118,30 @@ export function handlePostLegalAskStream(request: HostRequest): Promise<HostResu
   return runForMatter(request, { gated: true }, (tenant, matter) => {
     const body = parseLegalBody(askBodySchema, request.body);
     assertSafeSourceTexts([body.question]);
-    return streamJob(
-      (emit, abortSignal) => generateLegalAsk(tenant, matter.id, body, request.body, emit, abortSignal),
-      { abortSignal: request.abortSignal },
-    );
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    const spendRelease = guard.release;
+    let releaseSpend: (() => void) | undefined = spendRelease;
+    try {
+      const stream = streamJob(
+        async (emit, abortSignal) => {
+          try {
+            return await withGenerativeGuardScope(tenant, "text", () =>
+              generateLegalAsk(tenant, matter.id, body, request.body, emit, abortSignal),
+            );
+          } finally {
+            spendRelease();
+          }
+        },
+        { abortSignal: request.abortSignal, tenant },
+      );
+      releaseSpend = undefined;
+      return stream;
+    } finally {
+      releaseSpend?.();
+    }
   });
 }
 

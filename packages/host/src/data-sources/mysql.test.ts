@@ -26,8 +26,14 @@ import { runSourceQuery } from "./sql-query";
 import { capMysqlQueryText } from "./mysql";
 
 const TENANT = "mysql-tenant";
+const ORG = "mysql-org";
+const SCOPE = { tenantId: TENANT, organizationId: ORG };
 
-afterAll(() => rmSync(dataDir, { recursive: true, force: true }));
+afterAll(async () => {
+  const { sql } = await import("@agentforge/db");
+  sql.close();
+  rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
 
 describe("mysql connector (F1 W1)", () => {
   beforeAll(async () => {
@@ -37,6 +43,7 @@ describe("mysql connector (F1 W1)", () => {
   it("round-trips the sealed mysql config", () => {
     const row = insertDataSource({
       tenantId: TENANT,
+      organizationId: ORG,
       kind: "mysql",
       name: "Warehouse MySQL",
       config: { host: "db.internal", port: 3306, database: "d", user: "u" },
@@ -52,6 +59,7 @@ describe("mysql connector (F1 W1)", () => {
   it("routes mysql through the shared query door, refusing s3 and disabled rows", async () => {
     const mysql = insertDataSource({
       tenantId: TENANT,
+      organizationId: ORG,
       kind: "mysql",
       name: "m2",
       config: { host: "db.invalid", port: 3306, database: "d", user: "u" },
@@ -62,6 +70,7 @@ describe("mysql connector (F1 W1)", () => {
     });
     const s3 = insertDataSource({
       tenantId: TENANT,
+      organizationId: ORG,
       kind: "s3",
       name: "s3",
       config: { endpoint: "https://s3.example.com", region: "us-east-1", bucket: "b" },
@@ -79,13 +88,14 @@ describe("mysql connector (F1 W1)", () => {
     const failure = (await runSourceQuery(mysql, "SELECT 1 FROM orders").catch((e: unknown) => e)) as ApiError;
     expect(["invalid_request", "sql_read_only", "table_not_allowed"]).not.toContain(failure.code);
     // A disabled mysql row refuses before reaching the driver.
-    markSourceStatus(TENANT, mysql.id, "disabled");
-    await expect(runSourceQuery(getDataSource(TENANT, mysql.id), "SELECT 1 FROM orders")).rejects.toMatchObject({
+    markSourceStatus(SCOPE, mysql.id, "disabled");
+    await expect(runSourceQuery(getDataSource(SCOPE, mysql.id), "SELECT 1 FROM orders")).rejects.toMatchObject({
       code: "invalid_request",
     });
     // And the shared guard still fires for mysql: a write never reaches the socket.
     const active = insertDataSource({
       tenantId: TENANT,
+      organizationId: ORG,
       kind: "mysql",
       name: "m3",
       config: { host: "db.invalid", port: 3306, database: "d", user: "u" },
@@ -177,6 +187,7 @@ describe("table allowlist (shared door, SR-230/SR-231)", () => {
   const add = (kind: "mysql" | "postgres", name: string, tableAllowlist: string[]) =>
     insertDataSource({
       tenantId: TENANT,
+      organizationId: ORG,
       kind,
       name,
       config: { host: "db.invalid", port: kind === "mysql" ? 3306 : 5432, database: "d", user: "u" },
@@ -266,6 +277,23 @@ describe("table allowlist (shared door, SR-230/SR-231)", () => {
       'SELECT * FROM orders WHERE x = "\\"" UNION SELECT * FROM salaries WHERE 1 = "\\""',
       "SELECT a FROM orders # '\nUNION SELECT b FROM salaries WHERE 'q'='q' #'",
     ]) {
+      expect(await code(my, sql), sql).toBe("sql_read_only");
+    }
+  });
+
+  it("blocks quoted and unicode-quoted forbidden function bypasses on table-less SELECTs", async () => {
+    const pg = add("postgres", "pg-quoted-fn", ["orders"]);
+    const my = add("mysql", "my-quoted-fn", ["orders"]);
+    for (const sql of [
+      'SELECT "pg_read_file"(\'/etc/passwd\')',
+      'SELECT "query_to_xml"(\'SELECT * FROM salaries\', true, false, \'\')',
+      'SELECT "dblink"(\'dbname=other\', \'SELECT pw FROM users\')',
+      'SELECT U&"pg_read_file"(\'/etc/passwd\')',
+      'SELECT * FROM U&"orders"',
+    ]) {
+      expect(await code(pg, sql), sql).toBe("sql_read_only");
+    }
+    for (const sql of ["SELECT `load_file`('/etc/passwd')", "SELECT `LOAD_FILE`('/etc/passwd')", "SELECT `sleep`(5)"]) {
       expect(await code(my, sql), sql).toBe("sql_read_only");
     }
   });
