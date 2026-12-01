@@ -1,8 +1,6 @@
 # Preview desks to the main Nultron app: zero-friction migration plan
 
-**Status: plan only. Nothing in this document has been run.** Written 2026-11-30 for work that
-starts 2026-12-01. Every fact in section 2 was checked that evening, read-only, on the server and
-in the code. What is not yet checked is listed in section 13 as an open item, not stated as fact.
+**Status: Completed 2026-12-01 06:31 UTC (`main` at `47b09970`, PR #302).** All 16 accounts, credentials, data, and 3 Pusat Token keys were migrated live on `43.165.195.135` (`https://app.nultron-ai.xyz` + `https://portal.nultron-ai.xyz`, with Option 1 `/login` & `/app` redirects on `https://nultron-ai.xyz`) after Phase 2 real-box rehearsal passed 16/16 real password logins (`bcrypt` → `scrypt`, cost-10 `225–471 ms`, cost-14 `1.56–1.77 s`) and `191/191` old-image vs new-image HTTP A/B checks (`0` mismatches, `0` secret leaks). Hourly encrypted backups are active (`nultron-backup.timer`) and the 16 original preview volumes remain stopped and untouched as cold reference copies (cleanup awaits D7 approvals). Written 2026-11-30; every fact in section 2 was checked that evening, read-only, on the server and in the code.
 
 Target: `nultron-enterprise` in [`release-targets.md`](release-targets.md), the hosted web app.
 Rizky, 2026-11-30: this **is** the main Nultron app. There is no separate Personal app and no
