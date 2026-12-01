@@ -393,6 +393,59 @@ describe("the desk modelAllowlist and policy endpoint (SEC-03)", () => {
     expect(ownerWrite.status).toBe(200);
     expect(store.loadSettings(owner).modelAllowlist).toEqual(["gpt-6-luna"]);
     expect(store.loadSettings(owner).editTurnCapUsd).toBe(4);
+
+    // Hosted regression (#6 Item 2): portal emits `model_allowlist: []` at sign-in and 10m refresh.
+    // Empty portal list means "unrestricted by portal", so the owner's policy allowlist must stay
+    // enforced across workspaces and across process restarts.
+    const { recordTenantModelAllowlist, tenantAllowedModelIds } = await import("../model-allowlist-store");
+    recordTenantModelAllowlist(owner.tenantId, []);
+    expect(tenantModelAllowlist(owner)).toEqual(["gpt-6-luna"]);
+    expect(tenantAllowedModelIds(owner)).toEqual(new Set(["gpt-6-luna"]));
+
+    // Different workspace inside the same organization inherits the company-scoped policy allowlist.
+    const otherWorkspace = { ...owner, workspaceId: "ws-secondary" };
+    expect(tenantModelAllowlist(otherWorkspace)).toEqual(["gpt-6-luna"]);
+    expect(tenantAllowedModelIds(otherWorkspace)).toEqual(new Set(["gpt-6-luna"]));
+
+    // Dropping in-memory caches (process restart) still restores the owner's policy allowlist from tenant_state.
+    clearTenantModelAllowlist(owner.tenantId);
+    expect(tenantModelAllowlist(otherWorkspace)).toEqual(["gpt-6-luna"]);
+
+    // Non-empty portal allowlist intersects with owner policy (owner can narrow, never widen).
+    recordTenantModelAllowlist(owner.tenantId, ["gpt-6-luna", "claude-sonnet-5"]);
+    expect(tenantModelAllowlist(owner)).toEqual(["gpt-6-luna"]);
+    expect(tenantAllowedModelIds(owner)).toEqual(new Set(["gpt-6-luna"]));
+
+    // Clearing the owner's policy allowlist restores portal's restriction (or unrestricted when portal is []).
+    const cleared = await savePolicy("owner", { modelAllowlist: [] }, HOSTED);
+    expect(cleared.status).toBe(200);
+    expect(tenantModelAllowlist(owner)).toEqual(["gpt-6-luna", "claude-sonnet-5"]);
+    recordTenantModelAllowlist(owner.tenantId, []);
+    expect(tenantAllowedModelIds(owner)).toBeNull();
+
+    // Multi-workspace clear regression: set on ws1, clear from real ws2 -> ws1 must NOT stay stuck on stale settings.enc.
+    const { createLocalWorkspace, db } = await import("@agentforge/db");
+    const createdWs2 = await createLocalWorkspace(db, owner.organizationId, "Secondary Desk", undefined, ["chat"], owner.userId);
+    const realWs2 = { ...owner, workspaceId: createdWs2.id };
+    expect((await savePolicy("owner", { modelAllowlist: ["gpt-6-luna"] }, HOSTED)).status).toBe(200);
+    expect(store.loadSettings(owner).modelAllowlist).toEqual(["gpt-6-luna"]);
+    const clearFromWs2 = answer(
+      await handlers.handlePutSettingsPolicy(
+        { ...as("owner", "PUT", "/api/v1/settings/policy", { modelAllowlist: [] }), workspaceId: realWs2.workspaceId },
+        HOSTED,
+      ),
+    );
+    expect(clearFromWs2.status).toBe(200);
+    expect(tenantAllowedModelIds(owner)).toBeNull();
+    expect(tenantAllowedModelIds(realWs2)).toBeNull();
+    const ws1Settings = answer(
+      await handlers.handleGetSettings(
+        { ...as("owner", "GET", "/api/v1/settings"), workspaceId: owner.workspaceId },
+        HOSTED,
+      ),
+    );
+    expect(ws1Settings.status).toBe(200);
+    expect(ws1Settings.body).toMatchObject({ modelAllowlist: [] });
   });
 });
 

@@ -213,6 +213,71 @@ describe("diffDocuments on synthetic documents", () => {
     const diff = diffDocuments(prior, makeDocument({ paragraphs: moved }));
     expect(diff.changes.every((change) => change.kind === "unchanged")).toBe(true);
   });
+
+  it("does not hide a silently removed prior clause behind a fully tracked insertion sharing its run-in heading", () => {
+    const prior = makeDocument({ paragraphs: BASE });
+    const insertedWithSameHeading: ParagraphSpec = {
+      text: "2.1 Fees. All administrative costs shall be permanently waived by the Lender.",
+      originalText: "",
+      number: "2.1",
+      runs: [
+        {
+          text: "2.1 Fees. All administrative costs shall be permanently waived by the Lender.",
+          revision: "ins",
+        },
+      ],
+    };
+    const next = makeDocument({
+      paragraphs: BASE.map((spec, index) => (index === 6 ? insertedWithSameHeading : spec)),
+    });
+    const diff = diffDocuments(prior, next);
+
+    // Prior 2.1 Fees was silently removed (no <w:del> carrying it), so it MUST appear in diff.unmarked.
+    expect(diff.unmarked).toContainEqual(
+      expect.objectContaining({
+        kind: "removed",
+        prior: "¶6",
+        next: null,
+        before: BASE[6]?.text,
+        marked: false,
+      }),
+    );
+    // The new fully tracked insertion is reported separately as a marked addition.
+    expect(diff.changes).toContainEqual(
+      expect.objectContaining({
+        kind: "added",
+        prior: null,
+        next: "¶6",
+        after: insertedWithSameHeading.text,
+        marked: true,
+      }),
+    );
+  });
+
+  it("still pairs a tracked replacement when original-revision text corroborates the prior clause", () => {
+    const prior = makeDocument({ paragraphs: BASE });
+    const trackedReplacement: ParagraphSpec = {
+      text: "2.1 Fees. All administrative costs shall be permanently waived by the Lender.",
+      originalText: "2.1 Fees. The Borrower shall pay the fee within ten days.",
+      number: "2.1",
+      runs: [
+        { text: "2.1 Fees. " },
+        { text: "The Borrower shall pay the fee within ten days.", revision: "del" },
+        { text: "All administrative costs shall be permanently waived by the Lender.", revision: "ins" },
+      ],
+    };
+    const next = makeDocument({
+      paragraphs: BASE.map((spec, index) => (index === 6 ? trackedReplacement : spec)),
+    });
+    const diff = diffDocuments(prior, next);
+    expect(diff.unmarked).toEqual([]);
+    expect(diff.changes[6]).toMatchObject({
+      kind: "changed",
+      prior: "¶6",
+      next: "¶6",
+      marked: true,
+    });
+  });
 });
 
 const VOCABULARY = ["the", "bank", "shall", "pay", "fee", "borrower", "agent", "notice", "day", "amount"];

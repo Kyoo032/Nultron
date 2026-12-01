@@ -21,8 +21,24 @@ type InjectionRule = {
   markup?: true;
 };
 
-/** Hard cap on scanned text size to prevent unbounded CPU/memory use on multi-MB inputs. */
+/** Hard cap on a single scanned window to keep regex/normalization CPU and memory bounded. */
 export const SCAN_MAX_CHARS = 262_144;
+
+/**
+ * Overlap between adjacent windows during full-body scans (`{ full: true }`). Exceeds the largest
+ * single-rule, HTML-tag, comment, base64, and hex match windows so payloads straddling a window
+ * boundary still match in at least one window.
+ */
+export const SCAN_WINDOW_OVERLAP = 16_384;
+
+export type ScanInjectionOptions = {
+  /**
+   * Scan the entire text in overlapping `SCAN_MAX_CHARS` windows instead of sampling only the first
+   * and last halves. Use on bounded inputs (such as Knowledge Base sources up to 2 MB) whose middle
+   * is persisted or chunked.
+   */
+  full?: boolean;
+};
 
 const MAX_ENCODED_BLOBS = 20;
 
@@ -655,12 +671,18 @@ function scanEncodedPayloads(normalized: string): InjectionHit | null {
   return null;
 }
 
+const NON_ASCII_RE = /[\u0080-\uffff]/;
+
 /**
  * The text the rules see: look-alike letters folded before and after NFKD (so Greek lunate
  * sigma `\u03F2` maps to `c` before NFKD decomposes it to final sigma `\u03C2`), fullwidth
  * and diacritics decomposed, combining marks and invisible format/bidi/tag characters removed.
  */
 export function normalizeForScan(text: string): string {
+  // Pure ASCII is invariant under HOMOGLYPH_RE, NFKD, and INVISIBLE_AND_MARK_RE.
+  if (!NON_ASCII_RE.test(text)) {
+    return text;
+  }
   return text
     .replace(HOMOGLYPH_RE, (char) => HOMOGLYPHS[char] ?? char)
     .normalize("NFKD")
@@ -668,17 +690,38 @@ export function normalizeForScan(text: string): string {
     .replace(HOMOGLYPH_RE, (char) => HOMOGLYPHS[char] ?? char);
 }
 
+function scanWindow(text: string): InjectionHit | null {
+  const normalized = normalizeForScan(text);
+  return scanDirectRules(normalized) ?? scanEncodedPayloads(normalized);
+}
+
 /**
  * Rule match on the normalized text. There is deliberately no text-wide "this looks like a security
  * discussion / base64 blob, skip it" shortcut: any such shortcut is a one-line bypass (append
  * `notes.txt` and a base64 run, or the words "false positive").
  */
-export function scanInjection(text: string): InjectionHit | null {
+export function scanInjection(text: string, options?: ScanInjectionOptions): InjectionHit | null {
   if (!text) {
     return null;
   }
-  const normalized = normalizeForScan(boundedForScan(text));
-  return scanDirectRules(normalized) ?? scanEncodedPayloads(normalized);
+  if (text.length <= SCAN_MAX_CHARS) {
+    return scanWindow(text);
+  }
+  if (options?.full) {
+    const stride = SCAN_MAX_CHARS - SCAN_WINDOW_OVERLAP;
+    for (let start = 0; start < text.length; start += stride) {
+      const end = Math.min(text.length, start + SCAN_MAX_CHARS);
+      const hit = scanWindow(text.slice(start, end));
+      if (hit) {
+        return hit;
+      }
+      if (end >= text.length) {
+        break;
+      }
+    }
+    return null;
+  }
+  return scanWindow(boundedForScan(text));
 }
 
 function collectJsonStrings(

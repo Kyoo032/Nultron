@@ -11,6 +11,7 @@
  * attach where they already sit inside `prepareChatRun`/`recordChatRunUsage`.
  */
 import {
+  ApiError,
   DELEGATE_PER_TURN,
   DELEGATE_TOOL_KEY,
   attachedTextsOf,
@@ -29,10 +30,16 @@ import { prepareChatImageHistory } from "../../chat-image-history";
 import { requireGatewayAllowedFor } from "../../gateway-gate";
 import { log } from "../../log";
 import { chatHistoryFromRows, prepareChatRun } from "../../runs";
-import { admitRun } from "../../run-limits";
+import { SERVER_BUSY, TOO_MANY_RUNS, admitRun } from "../../run-limits";
 import { withRunContext } from "../../run-context";
 import { currentAssignedGatewayEndpoint, withAssignedGatewayEndpoint } from "../../gateway-endpoint-scope";
 import { toolMediaModels } from "../../selectable-models";
+import {
+  SPEND_QUOTA_EXCEEDED_CODE,
+  SpendGuardError,
+  admitInternalGenerativeCall,
+  withGenerativeGuardScope,
+} from "../../spend-guard";
 import { insertMessage, listMessages } from "../../threads";
 import { withToolRun } from "../../tool-run-context";
 import { recordChatRunUsage } from "../../usage-record";
@@ -40,7 +47,12 @@ import { withWorkerChannel } from "../../workers/worker-channel";
 
 export type EmailRunResult =
   | { kind: "answered"; text: string }
-  | { kind: "refused"; reason: "injection" | "gateway_blocked" | "busy" | "failed" };
+  | {
+      kind: "refused";
+      reason: "injection" | "gateway_blocked" | "busy" | "spend_quota" | "failed";
+      /** True once the inbound user turn was stored so a retry will not double-post the chat. */
+      turnSaved?: boolean;
+    };
 
 /** A mail gets one read and an answer — voice's budget, minus the `delegate` tool (none is bound). */
 const EMAIL_BUDGET: RunBudget = Object.freeze({
@@ -59,13 +71,17 @@ const EMAIL_PROMPT_PREFIX =
 // same conversation must never see each other's turn inside their own prompt.
 const threadReplyQueues = new Map<string, Promise<EmailRunResult>>();
 
-export function runEmailReply(input: {
+export type EmailRunInput = {
   tenant: TenantContext;
   threadId: string;
   /** The sender's mail body, already size-capped by the webhook. */
   body: string;
   locale?: "en" | "id";
-}): Promise<EmailRunResult> {
+  /** Test seam: replaces `createRuntime` so tests can inspect `runtime.execute` inputs. */
+  createRuntime?: typeof createRuntime;
+};
+
+export function runEmailReply(input: EmailRunInput): Promise<EmailRunResult> {
   const previous =
     threadReplyQueues.get(input.threadId) ?? Promise.resolve({ kind: "refused", reason: "failed" } as EmailRunResult);
   const next = previous.then(() => runEmailReplyInner(input));
@@ -81,13 +97,7 @@ export function runEmailReply(input: {
   return next;
 }
 
-async function runEmailReplyInner(input: {
-  tenant: TenantContext;
-  threadId: string;
-  /** The sender's mail body, already size-capped by the webhook. */
-  body: string;
-  locale?: "en" | "id";
-}): Promise<EmailRunResult> {
+async function runEmailReplyInner(input: EmailRunInput): Promise<EmailRunResult> {
   const { tenant, threadId, body } = input;
   const locale: "en" | "id" = input.locale ?? "en";
 
@@ -101,25 +111,55 @@ async function runEmailReplyInner(input: {
   } catch {
     return { kind: "refused", reason: "gateway_blocked" };
   }
-  const release = admitRun(tenant);
-  if (!release) {
-    return { kind: "refused", reason: "busy" };
-  }
 
-  const run = new AbortController();
-  const timer = setTimeout(() => run.abort(new Error("email_run_timeout")), EMAIL_TIMEOUT_MS);
-  const stopped = new Promise<"stopped">((resolve) =>
-    run.signal.addEventListener("abort", () => resolve("stopped"), { once: true }),
-  );
+  let releaseSpend: (() => void) | null = null;
+  let releaseRun: (() => void) | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let turnSaved = false;
 
   try {
+    // SEC-05: enforce generative RPM and daily/monthly spend caps on inbound email runs too.
+    try {
+      releaseSpend = admitInternalGenerativeCall(tenant, { bucket: "text" });
+    } catch (error) {
+      if (error instanceof SpendGuardError) {
+        return {
+          kind: "refused",
+          reason: error.code === SPEND_QUOTA_EXCEEDED_CODE ? "spend_quota" : "busy",
+        };
+      }
+      log.warn("email_spend_guard_failed", { detail: error instanceof Error ? error.name : "unknown" });
+      return { kind: "refused", reason: "failed" };
+    }
+
+    // SR-138: `admitRun` throws `too_many_runs`/`server_busy` when saturated; keeping it inside
+    // `try` ensures saturation resolves cleanly to `{ kind: "refused", reason: "busy" }` and
+    // releases the spend reservation in `finally` so the provider can retry.
+    try {
+      releaseRun = admitRun(tenant);
+    } catch (error) {
+      if (error instanceof ApiError && (error.code === TOO_MANY_RUNS || error.code === SERVER_BUSY)) {
+        return { kind: "refused", reason: "busy" };
+      }
+      log.warn("email_run_admit_failed", { detail: error instanceof Error ? error.name : "unknown" });
+      return { kind: "refused", reason: "failed" };
+    }
+
+    const run = new AbortController();
+    timer = setTimeout(() => run.abort(new Error("email_run_timeout")), EMAIL_TIMEOUT_MS);
+    const stopped = new Promise<"stopped">((resolve) =>
+      run.signal.addEventListener("abort", () => resolve("stopped"), { once: true }),
+    );
+
     // The inbound mail is stored first — the user's turn — even when the run then refuses, so the
     // thread reads like the mailbox did. Content is sealed by insertMessage.
     const userParts: ContentPart[] = [{ type: "text", text: body }];
     const storedUser = await insertMessage(tenant, threadId, "user", userParts);
+    turnSaved = true;
 
     const runId = `email-${crypto.randomUUID()}`;
     const state = { answer: "", failed: false, usageRecorded: false };
+    const buildRuntime = input.createRuntime ?? createRuntime;
 
     const job = (async (): Promise<void> => {
       const prepared = await prepareChatRun({
@@ -142,7 +182,7 @@ async function runEmailReplyInner(input: {
         ],
         { model: prepared.version.model, locale },
       );
-      const runtime = createRuntime(prepared.settings, toolMediaModels(tenant));
+      const runtime = buildRuntime(prepared.settings, toolMediaModels(tenant));
       const outbound = createOutboundGuard({
         userText: userTextOf(history),
         privateText: [...prepared.knowledge.privateText, ...attachedTextsOf(history)],
@@ -162,28 +202,32 @@ async function runEmailReplyInner(input: {
           }
         }
       };
-      await withAssignedGatewayEndpoint(tenant.gatewayEndpoint ?? currentAssignedGatewayEndpoint(), () =>
-        withToolRun({ runId, mode: prepared.agentPolicy ? prepared.agentPolicy.agent.id : "chat" }, () =>
-          withRunContext({ threadId: prepared.thread.id, agentId: prepared.thread.agentId, locale }, () =>
-            runOutboundGuarded(outbound, () =>
-              withWorkerChannel({ emit: () => undefined, signal: run.signal }, () =>
-                runtime.execute({
-                  tenant,
-                  runId,
-                  modality: "text",
-                  version: prepared.version,
-                  bindings: prepared.bindings,
-                  budget: EMAIL_BUDGET,
-                  history,
-                  mediaPermission: prepared.mediaPermission,
-                  thinking: prepared.thinkingEnabled,
-                  reasoningEffort: prepared.reasoningEffort,
-                  reasoningEffortExplicit: prepared.reasoningEffortExplicit,
-                  wire: prepared.wire,
-                  locale,
-                  signal: run.signal,
-                  onEvent,
-                }),
+      await withGenerativeGuardScope(tenant, "text", () =>
+        withAssignedGatewayEndpoint(tenant.gatewayEndpoint ?? currentAssignedGatewayEndpoint(), () =>
+          withToolRun({ runId, mode: prepared.agentPolicy ? prepared.agentPolicy.agent.id : "chat" }, () =>
+            withRunContext({ threadId: prepared.thread.id, agentId: prepared.thread.agentId, locale }, () =>
+              runOutboundGuarded(outbound, () =>
+                withWorkerChannel({ emit: () => undefined, signal: run.signal }, () =>
+                  runtime.execute({
+                    tenant,
+                    runId,
+                    modality: "text",
+                    version: prepared.version,
+                    bindings: prepared.bindings,
+                    budget: EMAIL_BUDGET,
+                    history,
+                    mediaPermission: prepared.mediaPermission,
+                    thinking: prepared.thinkingEnabled,
+                    reasoningEffort: prepared.reasoningEffort,
+                    reasoningEffortExplicit: prepared.reasoningEffortExplicit,
+                    wire: prepared.wire,
+                    locale,
+                    signal: run.signal,
+                    // Inbound email text is external/untrusted by definition (F6 Layer 2).
+                    untrusted: true,
+                    onEvent,
+                  }),
+                ),
               ),
             ),
           ),
@@ -196,16 +240,19 @@ async function runEmailReplyInner(input: {
     });
     const text = state.answer.trim();
     if (!text || state.failed || run.signal.aborted) {
-      return { kind: "refused", reason: "failed" };
+      return { kind: "refused", reason: "failed", turnSaved };
     }
     // The answer is stored as the thread's assistant turn — the sealed store again — before it is mailed.
     await insertMessage(tenant, threadId, "assistant", [{ type: "text", text }]);
     return { kind: "answered", text };
   } catch (error) {
     log.warn("email_run_failed", { detail: error instanceof Error ? error.name : "unknown" });
-    return { kind: "refused", reason: "failed" };
+    return { kind: "refused", reason: "failed", turnSaved };
   } finally {
-    clearTimeout(timer);
-    release();
+    if (timer) {
+      clearTimeout(timer);
+    }
+    releaseRun?.();
+    releaseSpend?.();
   }
 }

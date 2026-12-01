@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { defineTool } from "../tools/define-tool";
 import { runWithToolSecrets } from "../tools/secret-scope";
@@ -499,6 +499,37 @@ describe("F6 layer 2", () => {
       installAuditWriter(null);
       if (previous === undefined) delete process.env.AGENTFORGE_RUNTIME;
       else process.env.AGENTFORGE_RUNTIME = previous;
+    }
+  });
+
+  it("propagates orgId on guardrail.decision audit events when injection judging fails in invokeToolGuarded", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const tool = defineTool({
+      key: "unserializable_fetch",
+      name: "Fetch",
+      description: "returns an output containing a BigInt that throws inside judge serialization",
+      trust: "network",
+      schema: z.object({}),
+      execute: async () => ({ success: true, body: "x".repeat(500), nonJson: 1n }),
+    });
+    try {
+      const events = await withAuditLog(() =>
+        invokeToolGuarded(tool, {}, tenant, undefined, undefined, undefined, "research-agent"),
+      );
+      const guardrail = events.find((event) => event.event === "guardrail.decision");
+      expect(guardrail).toMatchObject({
+        tenantId: tenant.tenantId,
+        orgId: tenant.organizationId,
+        event: "guardrail.decision",
+        actorKind: "system",
+        agentId: "research-agent",
+        targetKind: "injection_judge",
+        targetId: "unserializable_fetch",
+        outcome: "failed",
+        rule: "judge_error",
+      });
+    } finally {
+      warnSpy.mockRestore();
     }
   });
 });

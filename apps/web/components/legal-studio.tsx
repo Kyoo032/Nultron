@@ -77,6 +77,35 @@ function refusedUpload(files: readonly File[]): string | null {
   return tooLarge ? t("legal.errors.tooLarge", { name: tooLarge.name }) : null;
 }
 
+/**
+ * Execute one upload batch while holding onto a newly-created matter across a partial failure.
+ * Without tracking `target` locally, an error after file 1 when `initialMatter` started `null`
+ * would read a stale `null` closure and hide the files that already persisted on the host.
+ */
+export async function executeLegalUploadBatch(options: {
+  initialMatter: LegalMatterRecord | null;
+  ensureMatter: () => Promise<LegalMatterRecord>;
+  uploadFiles: (matterId: string) => Promise<LegalMatterRecord | null>;
+  refreshMatter: (matterId: string) => Promise<LegalMatterRecord>;
+  onMatter: (matter: LegalMatterRecord) => void;
+  onError: (err: unknown) => void;
+}): Promise<void> {
+  let target: LegalMatterRecord | null = options.initialMatter;
+  try {
+    target = await options.ensureMatter();
+    const latest = await options.uploadFiles(target.id);
+    if (latest) {
+      options.onMatter(latest);
+    }
+  } catch (err) {
+    options.onError(err);
+    if (target) {
+      const fallback = target;
+      options.onMatter(await options.refreshMatter(fallback.id).catch(() => fallback));
+    }
+  }
+}
+
 export function LegalStudio() {
   const { models, model, pinned: modelPinned, setModel } = useJobModel("legal");
   const [verifierModel, setVerifierModel] = useState("");
@@ -115,7 +144,10 @@ export function LegalStudio() {
   }, []);
 
   async function refreshMatters() {
-    setMatters(await listLegalMatters().catch(() => matters));
+    const list = await listLegalMatters().catch(() => null);
+    if (list) {
+      setMatters(list);
+    }
   }
 
   async function ensureMatter(): Promise<LegalMatterRecord> {
@@ -144,20 +176,19 @@ export function LegalStudio() {
     setLocalError(null);
     setPending(files.map((file) => ({ name: file.name, status: "queued" })));
     try {
-      const target = await ensureMatter();
-      const latest = await uploadLegalFiles(target.id, files, (progress) => {
-        setPending((current) =>
-          current.map((item, index) => (index === progress.index ? { ...item, status: progress.status } : item)),
-        );
+      await executeLegalUploadBatch({
+        initialMatter: matter,
+        ensureMatter,
+        uploadFiles: (matterId) =>
+          uploadLegalFiles(matterId, files, (progress) => {
+            setPending((current) =>
+              current.map((item, index) => (index === progress.index ? { ...item, status: progress.status } : item)),
+            );
+          }),
+        refreshMatter: (matterId) => getLegalMatter(matterId),
+        onMatter: setMatter,
+        onError: (err) => setLocalError(message(err, t("legal.errors.upload"))),
       });
-      if (latest) {
-        setMatter(latest);
-      }
-    } catch (err) {
-      setLocalError(message(err, t("legal.errors.upload")));
-      if (matter) {
-        setMatter(await getLegalMatter(matter.id).catch(() => matter));
-      }
     } finally {
       setPending([]);
       setBusy(null);

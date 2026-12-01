@@ -379,8 +379,8 @@ export function createPortalSessionCheck(options: PortalSessionCheckOptions): Po
       log.error("portal_check_not_recorded", { tenantId: session.tenantId, fault: faultOf(error) });
     }
     await reconcileRole(session, role);
-    // The tenant's allowlist rides the same answer; `null` (the portal sent none) leaves the
-    // last record, and the desk's own setting when no record was ever kept.
+    // The tenant's portal allowlist rides the same answer; `null` leaves the last portal record,
+    // and `[]` marks the portal as unrestricted so an owner policy allowlist continues to govern.
     recordTenantModelAllowlist(session.tenantId, modelAllowlist);
     return { kind: "rotated", tokens: rotated, gatewayEndpoint };
   }

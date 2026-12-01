@@ -19,7 +19,7 @@
     "generate": "Could not generate the document",
     "regen": "Could not regenerate that section",
     "docx": "Could not build the DOCX file",
-    "runtimeStub": "Document generation needs a live gateway. Paste a Toko Token API key in Settings, then try again."
+    "runtimeStub": "Document generation needs a live gateway. Paste a {gatewayName} API key in Settings, then try again."
   },
   "source": {
     "add": "Add source material",

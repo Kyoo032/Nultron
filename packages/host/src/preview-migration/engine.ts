@@ -10,6 +10,7 @@ import {
   isEnvelope,
   keyFingerprintOrNull,
   saltedKeyFingerprintOrNull,
+  sealPayload,
 } from "@agentforge/core";
 import {
   ensurePortalOwner,
@@ -24,7 +25,7 @@ import {
 import { appendAuditEvent } from "../audit/store";
 import { verifyAuditChain } from "../audit/verify";
 import { assignedEndpointSlotTag } from "../gateway-endpoint-scope";
-import { companyStateKey } from "../tenant-state-store";
+import { companyStateKey, TENANT_STATE_FILENAMES } from "../tenant-state-store";
 import type { MigrationManifest, GateResult, ExtractedEndpointKey, NormalisedDesk } from "./types";
 import { normaliseManifest, deterministicUuid, portalPlaceholderEmail, slugForId } from "./types";
 import {
@@ -43,6 +44,9 @@ import {
   SYSTEM_SKIP_TABLES,
   TENANT_ID_TABLES,
   USER_ID_COLUMNS,
+  hasLegacyHostNotePath,
+  rewriteMessageContentValue,
+  rewriteMessageTextHostNotes,
   rewritePrivateUploadPath,
   rewriteStoragePaths,
 } from "./rules";
@@ -55,7 +59,12 @@ export interface MigrationOptions {
   readonly destDataDir: string;
   readonly wrapKey: Buffer;
   readonly wave?: string;
+  /** Invoked before a desk's assigned endpoint key export is checkpointed as complete. */
+  readonly onEndpointKeys?: (keys: readonly ExtractedEndpointKey[]) => void | Promise<void>;
   readonly failAfterSqlForTest?: boolean;
+  readonly failDuringPublishForTest?: boolean;
+  /** Simulates an abrupt process stop immediately after DB commit (before file publication). */
+  readonly stopAfterDbCommitForTest?: boolean;
 }
 
 type Row = Record<string, unknown>;
@@ -153,8 +162,8 @@ function classifyFiles(desk: NormalisedDesk): {
     if (
       SQLITE_FILES.has(rel) ||
       IGNORED_FILES.has(rel) ||
-      rel === "settings.enc" ||
-      rel === "gateway-gate.json" ||
+      rel === TENANT_STATE_FILENAMES.settings ||
+      rel === TENANT_STATE_FILENAMES.gateway_gate ||
       rel === "media/studio-meta.json" ||
       rel === "edit/metrics.jsonl" ||
       rel.startsWith("logs/")
@@ -169,7 +178,7 @@ function classifyFiles(desk: NormalisedDesk): {
         const rest = rel.slice("media/".length);
         if (!(rest.startsWith("desk-files/") || rest.startsWith("edit/") || /^[^/]+\//.test(rest))) break;
         copies.push({ rel, dest: `media/tenants/TENANT/${rest}` });
-      } else if (rel.startsWith("edit/")) {
+      } else if (rel.startsWith("edit/") || rel.startsWith("knowledge/")) {
         copies.push({ rel, dest: `tenants/TENANT/${rel}` });
       } else {
         copies.push({ rel, dest: `${destPrefix}TENANT/${rel.slice(sourcePrefix.length)}` });
@@ -199,7 +208,7 @@ type SettingsPayload = {
 };
 
 function decryptSettings(desk: NormalisedDesk, wrapKey: Buffer): SettingsPayload | null {
-  const file = path.join(desk.dataDir, "settings.enc");
+  const file = path.join(desk.dataDir, TENANT_STATE_FILENAMES.settings);
   if (!fs.existsSync(file)) return null;
   const envelope = JSON.parse(fs.readFileSync(file, "utf8"));
   return decryptJson<SettingsPayload>(envelope, wrapKey);
@@ -212,6 +221,29 @@ function stripGatewayKeys(slice: Row): Row {
   delete clean.previousOpenaiKeyReplacedAt;
   delete clean.openaiBaseUrl;
   return clean;
+}
+
+function extractDeskEndpointKey(desk: NormalisedDesk, wrapKey: Buffer): ExtractedEndpointKey | null {
+  if (!desk.gatewayEndpoint) return null;
+  const source = decryptSettings(desk, wrapKey);
+  if (!source) return null;
+  let key = "";
+  for (const slice of Object.values((source.workspaces ?? {}) as Record<string, Row>)) {
+    const candidate = typeof slice.openaiApiKey === "string" ? slice.openaiApiKey.trim() : "";
+    if (candidate) key = candidate;
+  }
+  if (!key) return null;
+  const fingerprint = keyFingerprintOrNull(key);
+  if (!fingerprint) throw new Error("assigned endpoint key fingerprint could not be derived");
+  return {
+    username: desk.username,
+    email: portalPlaceholderEmail(desk.userId),
+    userId: desk.userId,
+    orgId: desk.orgId,
+    gatewayEndpoint: desk.gatewayEndpoint,
+    rawKey: key,
+    keyFingerprint: fingerprint,
+  };
 }
 
 function deskSettings(
@@ -285,9 +317,93 @@ function endpointGateKey(desk: NormalisedDesk, extracted?: ExtractedEndpointKey)
   return companyStateKey("gateway_gate", `${desk.orgId}:ep:${assignedEndpointSlotTag(desk.gatewayEndpoint)}${fpTag}`);
 }
 
-function rewriteRow(table: string, input: Row, tenantId: string, desk: NormalisedDesk): Row {
+function rewriteMessageContentColumn(raw: unknown, userId: string, wrapKey: Buffer): unknown {
+  if (typeof raw !== "string" || !raw.trim()) return raw;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    const rewritten = rewriteMessageTextHostNotes(raw, userId);
+    return rewritten.changed ? rewritten.text : raw;
+  }
+  if (isEnvelope(parsed)) {
+    const plain = decryptJson<unknown>(parsed, wrapKey);
+    const rewritten = rewriteMessageContentValue(plain, userId);
+    if (!rewritten.changed) return raw;
+    return JSON.stringify(sealPayload(rewritten.value, wrapKey, parsed.kid !== undefined ? { kid: parsed.kid } : undefined));
+  }
+  const rewritten = rewriteMessageContentValue(parsed, userId);
+  return rewritten.changed ? JSON.stringify(rewritten.value) : raw;
+}
+
+function validatePrivateUploadPaths(src: SourceDb, desk: NormalisedDesk, wrapKey: Buffer): string[] {
+  const details: string[] = [];
+  const present = new Set(tableNames(src));
+  if (present.has("desk_files")) {
+    const seenByWorkspace = new Map<string, Map<string, string>>();
+    for (const row of rows(src, "desk_files")) {
+      const val = row.path;
+      if (typeof val !== "string" || !val) continue;
+      let rewritten: string;
+      try {
+        rewritten = rewritePrivateUploadPath(val, desk.userId);
+      } catch (error) {
+        details.push(
+          `${desk.username}: desk_files.${String(row.id ?? "row")}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        continue;
+      }
+      const wsId = String(row.workspace_id ?? "");
+      let seen = seenByWorkspace.get(wsId);
+      if (!seen) {
+        seen = new Map<string, string>();
+        seenByWorkspace.set(wsId, seen);
+      }
+      const existing = seen.get(rewritten);
+      if (existing !== undefined && existing !== val) {
+        details.push(`${desk.username}: desk_files path collision after rewrite (${rewritten})`);
+      } else {
+        seen.set(rewritten, val);
+      }
+    }
+  }
+  if (present.has("file_proposals")) {
+    for (const row of rows(src, "file_proposals")) {
+      const val = row.path;
+      if (typeof val !== "string" || !val) continue;
+      try {
+        rewritePrivateUploadPath(val, desk.userId);
+      } catch (error) {
+        details.push(
+          `${desk.username}: file_proposals.${String(row.id ?? "row")}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+  }
+  if (present.has("messages")) {
+    for (const row of rows(src, "messages")) {
+      if (row.content === undefined || row.content === null) continue;
+      try {
+        rewriteMessageContentColumn(row.content, desk.userId, wrapKey);
+      } catch (error) {
+        details.push(
+          `${desk.username}: messages.${String(row.id ?? "row")}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+  }
+  return details;
+}
+
+function rewriteRow(table: string, input: Row, tenantId: string, desk: NormalisedDesk, wrapKey: Buffer): Row {
   const row = { ...input };
   if (TENANT_ID_TABLES.has(table) && row.tenant_id === "local-tenant") row.tenant_id = tenantId;
+  if (
+    (table === "data_sources" || table === "data_source_sync_runs") &&
+    (row.organization_id === undefined || row.organization_id === null || row.organization_id === "")
+  ) {
+    row.organization_id = desk.orgId;
+  }
   for (const col of USER_ID_COLUMNS[table as keyof typeof USER_ID_COLUMNS] ?? [])
     if (row[col] === "local-owner") row[col] = desk.userId;
   const prefix = `tenants/${tenantId}/`;
@@ -301,6 +417,9 @@ function rewriteRow(table: string, input: Row, tenantId: string, desk: Normalise
     const val = row[col];
     if (typeof val === "string" && val) row[col] = rewritePrivateUploadPath(val, desk.userId);
   }
+  if (table === "messages" && row.content !== undefined && row.content !== null) {
+    row.content = rewriteMessageContentColumn(row.content, desk.userId, wrapKey);
+  }
   for (const col of EDIT_JSON_COLUMNS[table as keyof typeof EDIT_JSON_COLUMNS] ?? []) {
     const val = row[col];
     if (typeof val === "string" && val.trim()) row[col] = JSON.stringify(rewriteStoragePaths(JSON.parse(val), prefix));
@@ -308,14 +427,18 @@ function rewriteRow(table: string, input: Row, tenantId: string, desk: Normalise
   return row;
 }
 
-function copyContent(src: SourceDb, dest: SourceDb, tenantId: string, desk: NormalisedDesk): void {
+function copyContent(src: SourceDb, dest: SourceDb, tenantId: string, desk: NormalisedDesk, wrapKey: Buffer): void {
+  const pathIssues = validatePrivateUploadPaths(src, desk, wrapKey);
+  if (pathIssues.length > 0) {
+    throw new Error(pathIssues[0]);
+  }
   const srcTables = new Set(tableNames(src));
   const destTables = new Set(tableNames(dest));
   for (const table of CONTENT_TABLES) {
     if (!srcTables.has(table) || !destTables.has(table)) continue;
     if (table === "destination_allowlist" && countRows(src, table) > 0)
       throw new Error("destination_allowlist rows require explicit re-MACing");
-    const mapped = rows(src, table).map((row) => rewriteRow(table, row, tenantId, desk));
+    const mapped = rows(src, table).map((row) => rewriteRow(table, row, tenantId, desk, wrapKey));
     if (table === "tools") {
       insertRows(
         dest,
@@ -630,6 +753,7 @@ function sourceGates(manifest: MigrationManifest, wrapKey: Buffer, wave?: string
   const cryptoDetails: string[] = [];
   const integrityDetails: string[] = [];
   const schemaDetails: string[] = [];
+  const assignedEndpointKeyDesks: string[] = [];
   const ids = new Map<string, string>();
   const reference = new Database(":memory:");
   ensureSchema(reference);
@@ -644,13 +768,20 @@ function sourceGates(manifest: MigrationManifest, wrapKey: Buffer, wave?: string
         cryptoDetails.push(`${desk.username}: sealed settings do not open`);
         continue;
       }
+      if (desk.gatewayEndpoint && scan.hasGatewayKey) {
+        assignedEndpointKeyDesks.push(desk.username);
+      }
       const integrity = String(
         (scan.db.prepare("PRAGMA integrity_check").get() as { integrity_check?: string }).integrity_check ?? "",
       );
       if (integrity !== "ok") integrityDetails.push(`${desk.username}: integrity_check=${integrity}`);
       schemaDetails.push(...schemaCompatibilityDetails(scan.db, reference, desk.username));
-      cryptoDetails.push(...verifySealedDbValues(scan.db, wrapKey, desk.username));
+      const sealedFailures = verifySealedDbValues(scan.db, wrapKey, desk.username);
+      cryptoDetails.push(...sealedFailures);
       cryptoDetails.push(...verifyDeskFileObjects(scan.db, wrapKey, path.join(desk.dataDir, "media"), desk.username));
+      if (sealedFailures.length === 0) {
+        coverageDetails.push(...validatePrivateUploadPaths(scan.db, desk, wrapKey));
+      }
       for (const [table, count] of Object.entries(scan.tables)) {
         if (count === 0) continue;
         const known =
@@ -674,81 +805,346 @@ function sourceGates(manifest: MigrationManifest, wrapKey: Buffer, wave?: string
   } finally {
     reference.close();
   }
-  return [
-    gate(
-      "G1",
-      "Source integrity & counts",
-      integrityDetails.length === 0,
-      integrityDetails.length ? "source integrity failures" : `${desks.length} desks pass SQLite integrity`,
-      integrityDetails,
-    ),
-    gate(
-      "G2",
-      "Schema compatibility",
-      schemaDetails.length === 0,
-      schemaDetails.length ? "source schema is not covered by destination schema" : "source schema is covered",
-      schemaDetails.slice(0, 50),
-    ),
-    gate(
-      "G3",
-      "Complete coverage",
-      coverageDetails.length === 0,
-      coverageDetails.length ? `${coverageDetails.length} fail-closed findings` : "all tables and files classified",
-      coverageDetails,
-    ),
-    gate(
-      "G8-source",
-      "Source crypto",
-      cryptoDetails.length === 0,
-      cryptoDetails.length ? "sealed source material failed" : "sealed source material opens",
-      cryptoDetails.slice(0, 50),
-    ),
-  ];
+  return {
+    assignedEndpointKeyDesks,
+    gates: [
+      gate(
+        "G1",
+        "Source integrity & counts",
+        integrityDetails.length === 0,
+        integrityDetails.length ? "source integrity failures" : `${desks.length} desks pass SQLite integrity`,
+        integrityDetails,
+      ),
+      gate(
+        "G2",
+        "Schema compatibility",
+        schemaDetails.length === 0,
+        schemaDetails.length ? "source schema is not covered by destination schema" : "source schema is covered",
+        schemaDetails.slice(0, 50),
+      ),
+      gate(
+        "G3",
+        "Complete coverage",
+        coverageDetails.length === 0,
+        coverageDetails.length ? `${coverageDetails.length} fail-closed findings` : "all tables and files classified",
+        coverageDetails,
+      ),
+      gate(
+        "G8-source",
+        "Source crypto",
+        cryptoDetails.length === 0,
+        cryptoDetails.length ? "sealed source material failed" : "sealed source material opens",
+        cryptoDetails.slice(0, 50),
+      ),
+    ],
+  };
 }
 
 export async function preflightDesks(manifest: MigrationManifest, options: { wrapKey: Buffer; wave?: string }) {
-  const gates = sourceGates(manifest, options.wrapKey, options.wave);
-  return { ok: gates.every((g) => g.ok), gates };
+  const { gates, assignedEndpointKeyDesks } = sourceGates(manifest, options.wrapKey, options.wave);
+  return { ok: gates.every((g) => g.ok), gates, assignedEndpointKeyDesks };
 }
 
-function mergeStudioMeta(destDataDir: string, tenantId: string, desk: NormalisedDesk): void {
-  const sourcePath = path.join(desk.dataDir, "media/studio-meta.json");
-  if (!fs.existsSync(sourcePath)) return;
-  const incoming = JSON.parse(fs.readFileSync(sourcePath, "utf8")) as Record<string, unknown>;
-  const target = path.join(destDataDir, "media/tenants", tenantId, "studio-meta.json");
-  const existing = fs.existsSync(target)
-    ? (JSON.parse(fs.readFileSync(target, "utf8")) as Record<string, unknown>)
-    : {};
-  for (const [id, value] of Object.entries(incoming)) {
-    if (existing[id] !== undefined && JSON.stringify(existing[id]) !== JSON.stringify(value))
-      throw new Error(`studio metadata conflict for ${id}`);
-    existing[id] = value;
-  }
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, `${JSON.stringify(existing, null, 2)}\n`);
+export const MIGRATION_STAGE_PREFIX = ".migration-stage-";
+export const MIGRATION_STAGE_MARKER_FILE = ".nultron-migration-stage-marker";
+export const MIGRATION_LOCK_FILE = ".migration.lock.sqlite";
+const MIGRATION_STAGE_MARKER_KIND = "preview-migration-stage";
+
+type MigrationStageMarker = {
+  readonly version: 1;
+  readonly kind: typeof MIGRATION_STAGE_MARKER_KIND;
+  readonly stageName: string;
+};
+
+type MigrationLockHandle = {
+  readonly lockPath: string;
+  readonly lockKey: string;
+  readonly db: SourceDb;
+};
+
+const activeMigrationLocks = new Set<string>();
+
+function canonicalLockKey(destDataDir: string): string {
+  const realDir = fs.realpathSync(destDataDir);
+  const lockPath = path.join(realDir, MIGRATION_LOCK_FILE);
+  return process.platform === "win32" ? lockPath.toLowerCase() : lockPath;
 }
 
-function mergeEditMetrics(destDataDir: string, tenantId: string, desk: NormalisedDesk): void {
-  const sourcePath = path.join(desk.dataDir, "edit/metrics.jsonl");
-  if (!fs.existsSync(sourcePath)) return;
-  const target = path.join(destDataDir, "tenants", tenantId, "edit/metrics.jsonl");
-  const seen = new Set<string>();
-  if (fs.existsSync(target))
-    for (const line of fs.readFileSync(target, "utf8").split(/\r?\n/)) if (line.trim()) seen.add(line);
-  const additions: string[] = [];
-  for (const line of fs.readFileSync(sourcePath, "utf8").split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    const parsed = JSON.parse(line) as Row;
-    parsed.tenantId = tenantId;
-    parsed.organizationId = desk.orgId;
-    const stamped = JSON.stringify(parsed);
-    if (!seen.has(stamped)) {
-      seen.add(stamped);
-      additions.push(stamped);
+function isSqliteLockContentionError(error: unknown): boolean {
+  const code = typeof (error as { code?: unknown })?.code === "string" ? String((error as { code: string }).code) : "";
+  if (code.startsWith("SQLITE_BUSY") || code.startsWith("SQLITE_LOCKED")) return true;
+  const message = error instanceof Error ? error.message.toLowerCase() : "";
+  return message.includes("database is locked") || message.includes("database table is locked");
+}
+
+function assertSafeLockPath(lockPath: string): void {
+  for (const candidate of [lockPath, `${lockPath}-journal`, `${lockPath}-wal`, `${lockPath}-shm`]) {
+    try {
+      const stat = fs.lstatSync(candidate);
+      if (stat.isSymbolicLink() || stat.isDirectory() || !stat.isFile()) {
+        throw new Error(`refusing to use non-regular preview migration lock path: ${candidate}`);
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
     }
   }
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  if (additions.length) fs.appendFileSync(target, `${additions.join("\n")}\n`);
+}
+
+function acquireMigrationLock(destDataDir: string, stageName: string): MigrationLockHandle {
+  const lockPath = path.join(destDataDir, MIGRATION_LOCK_FILE);
+  assertSafeLockPath(lockPath);
+  const lockKey = canonicalLockKey(destDataDir);
+  if (activeMigrationLocks.has(lockKey)) {
+    throw new Error(`another preview migration is already running in ${destDataDir}`);
+  }
+  activeMigrationLocks.add(lockKey);
+  let db: SourceDb | null = null;
+  try {
+    // Hold an OS-kernel-enforced SQLite exclusive transaction lock on `.migration.lock.sqlite`
+    // (`timeout: 0` fails closed immediately on contention, and the kernel releases the lock
+    // automatically on SIGKILL with no pathname stat-then-unlink recovery race).
+    db = new Database(lockPath, { timeout: 0 });
+    db.pragma("busy_timeout = 0");
+    db.pragma("journal_mode = DELETE");
+    db.pragma("locking_mode = EXCLUSIVE");
+    db.exec("BEGIN EXCLUSIVE");
+    db.exec(
+      "CREATE TABLE IF NOT EXISTS migration_lock (id INTEGER PRIMARY KEY CHECK (id = 1), pid INTEGER NOT NULL, stage_name TEXT NOT NULL, started_at INTEGER NOT NULL)",
+    );
+    db.prepare("INSERT OR REPLACE INTO migration_lock (id, pid, stage_name, started_at) VALUES (1, ?, ?, ?)").run(
+      process.pid,
+      stageName,
+      Date.now(),
+    );
+    return { lockPath, lockKey, db };
+  } catch (error) {
+    activeMigrationLocks.delete(lockKey);
+    if (db?.open) {
+      if (db.inTransaction) {
+        try {
+          db.exec("ROLLBACK");
+        } catch {
+          // Best-effort rollback before closing failed lock handle.
+        }
+      }
+      try {
+        db.close();
+      } catch {
+        // Ignore secondary close error.
+      }
+    }
+    if (isSqliteLockContentionError(error)) {
+      throw new Error(`another preview migration is already running in ${destDataDir}`);
+    }
+    throw error;
+  }
+}
+
+function releaseMigrationLock(handle: MigrationLockHandle): void {
+  try {
+    if (handle.db.open) {
+      if (handle.db.inTransaction) {
+        try {
+          handle.db.exec("COMMIT");
+        } catch {
+          try {
+            handle.db.exec("ROLLBACK");
+          } catch {
+            // Best-effort transaction end before closing the lock handle.
+          }
+        }
+      }
+      handle.db.close();
+    }
+  } finally {
+    activeMigrationLocks.delete(handle.lockKey);
+  }
+}
+
+function writeStageMarker(stageDir: string, stageName: string): void {
+  const markerPath = path.join(stageDir, MIGRATION_STAGE_MARKER_FILE);
+  const payload: MigrationStageMarker = {
+    version: 1,
+    kind: MIGRATION_STAGE_MARKER_KIND,
+    stageName,
+  };
+  fs.writeFileSync(markerPath, `${JSON.stringify(payload)}\n`, { flag: "wx", mode: 0o600 });
+}
+
+function isOwnedMigrationStage(destDataDir: string, entryName: string): boolean {
+  const stagePath = path.join(destDataDir, entryName);
+  try {
+    const stageStat = fs.lstatSync(stagePath);
+    if (!stageStat.isDirectory() || stageStat.isSymbolicLink()) return false;
+    const markerPath = path.join(stagePath, MIGRATION_STAGE_MARKER_FILE);
+    const markerStat = fs.lstatSync(markerPath);
+    if (!markerStat.isFile() || markerStat.isSymbolicLink()) return false;
+    const parsed = JSON.parse(fs.readFileSync(markerPath, "utf8")) as Partial<MigrationStageMarker>;
+    return (
+      Boolean(parsed) &&
+      typeof parsed === "object" &&
+      !Array.isArray(parsed) &&
+      parsed.version === 1 &&
+      parsed.kind === MIGRATION_STAGE_MARKER_KIND &&
+      parsed.stageName === entryName
+    );
+  } catch {
+    return false;
+  }
+}
+
+function reclaimAbandonedStages(destDataDir: string, activeStageName?: string): string[] {
+  const removed: string[] = [];
+  if (!fs.existsSync(destDataDir)) return removed;
+  for (const entry of fs.readdirSync(destDataDir, { withFileTypes: true })) {
+    if (!entry.name.startsWith(MIGRATION_STAGE_PREFIX)) continue;
+    if (activeStageName && entry.name === activeStageName) continue;
+    if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+    if (!isOwnedMigrationStage(destDataDir, entry.name)) continue;
+    fs.rmSync(path.join(destDataDir, entry.name), { recursive: true, force: true });
+    removed.push(entry.name);
+  }
+  return removed;
+}
+
+type DeskImportCheckpoint = {
+  readonly version: 1;
+  readonly username: string;
+  readonly orgId: string;
+  readonly dbCommitted: boolean;
+  readonly filesPublished: boolean;
+  readonly keysExported: boolean;
+  readonly stageName?: string | null;
+};
+
+function deskCheckpointKey(desk: NormalisedDesk): string {
+  return `preview_migration:desk:${desk.orgId}`;
+}
+
+function readDeskCheckpoint(dest: SourceDb, tenantId: string, desk: NormalisedDesk): DeskImportCheckpoint | null {
+  const row = dest
+    .prepare("SELECT value FROM tenant_state WHERE tenant_id=? AND key=?")
+    .get(tenantId, deskCheckpointKey(desk)) as { value: string } | undefined;
+  if (!row) return null;
+  try {
+    const parsed = JSON.parse(row.value) as Partial<DeskImportCheckpoint>;
+    if (
+      parsed &&
+      parsed.version === 1 &&
+      typeof parsed.dbCommitted === "boolean" &&
+      typeof parsed.filesPublished === "boolean" &&
+      typeof parsed.keysExported === "boolean"
+    ) {
+      return {
+        version: 1,
+        username: typeof parsed.username === "string" ? parsed.username : desk.username,
+        orgId: typeof parsed.orgId === "string" ? parsed.orgId : desk.orgId,
+        dbCommitted: parsed.dbCommitted,
+        filesPublished: parsed.filesPublished,
+        keysExported: parsed.keysExported,
+        stageName: typeof parsed.stageName === "string" ? parsed.stageName : null,
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function writeDeskCheckpoint(
+  dest: SourceDb,
+  tenantId: string,
+  desk: NormalisedDesk,
+  checkpoint: DeskImportCheckpoint,
+): void {
+  dest
+    .prepare("INSERT OR REPLACE INTO tenant_state (tenant_id,key,value,updated_at) VALUES (?,?,?,?)")
+    .run(tenantId, deskCheckpointKey(desk), `${JSON.stringify(checkpoint)}\n`, Date.now());
+}
+
+function isDeskImported(dest: SourceDb, tenantId: string, desk: NormalisedDesk): boolean {
+  const orgExists = dest.prepare("SELECT id FROM organizations WHERE id=? AND tenant_id=?").get(desk.orgId, tenantId);
+  const memberExists = dest
+    .prepare("SELECT id FROM organization_members WHERE organization_id=? AND user_id=?")
+    .get(desk.orgId, desk.userId);
+  return Boolean(orgExists && memberExists);
+}
+
+function stageMergedStudioMeta(
+  stage: string,
+  destDataDir: string,
+  tenantId: string,
+  desks: readonly NormalisedDesk[],
+): { stagedPath: string; finalPath: string } | null {
+  const finalPath = path.join(destDataDir, "media/tenants", tenantId, "studio-meta.json");
+  let touched = false;
+  const merged = fs.existsSync(finalPath)
+    ? (JSON.parse(fs.readFileSync(finalPath, "utf8")) as Record<string, unknown>)
+    : {};
+  for (const desk of desks) {
+    const sourcePath = path.join(desk.dataDir, "media/studio-meta.json");
+    if (!fs.existsSync(sourcePath)) continue;
+    touched = true;
+    const incoming = JSON.parse(fs.readFileSync(sourcePath, "utf8")) as Record<string, unknown>;
+    for (const [id, value] of Object.entries(incoming)) {
+      if (merged[id] !== undefined && JSON.stringify(merged[id]) !== JSON.stringify(value))
+        throw new Error(`studio metadata conflict for ${id}`);
+      merged[id] = value;
+    }
+  }
+  if (!touched) return null;
+  const stagedPath = path.join(stage, "__sidecars", "studio-meta.json");
+  fs.mkdirSync(path.dirname(stagedPath), { recursive: true });
+  fs.writeFileSync(stagedPath, `${JSON.stringify(merged, null, 2)}\n`);
+  return { stagedPath, finalPath };
+}
+
+function stageMergedEditMetrics(
+  stage: string,
+  destDataDir: string,
+  tenantId: string,
+  desks: readonly NormalisedDesk[],
+): { stagedPath: string; finalPath: string } | null {
+  const finalPath = path.join(destDataDir, "tenants", tenantId, "edit/metrics.jsonl");
+  const existingContent = fs.existsSync(finalPath) ? fs.readFileSync(finalPath, "utf8") : "";
+  const seen = new Set<string>();
+  for (const line of existingContent.split(/\r?\n/)) if (line.trim()) seen.add(line);
+  const additions: string[] = [];
+  for (const desk of desks) {
+    const sourcePath = path.join(desk.dataDir, "edit/metrics.jsonl");
+    if (!fs.existsSync(sourcePath)) continue;
+    for (const line of fs.readFileSync(sourcePath, "utf8").split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      const parsed = JSON.parse(line) as Row;
+      parsed.tenantId = tenantId;
+      parsed.organizationId = desk.orgId;
+      const stamped = JSON.stringify(parsed);
+      if (!seen.has(stamped)) {
+        seen.add(stamped);
+        additions.push(stamped);
+      }
+    }
+  }
+  if (additions.length === 0) return null;
+  const stagedPath = path.join(stage, "__sidecars", "edit-metrics.jsonl");
+  fs.mkdirSync(path.dirname(stagedPath), { recursive: true });
+  const prefix = existingContent && !existingContent.endsWith("\n") ? `${existingContent}\n` : existingContent;
+  fs.writeFileSync(stagedPath, `${prefix}${additions.join("\n")}\n`);
+  return { stagedPath, finalPath };
+}
+
+function pruneEmptyParents(filePath: string, stopDir: string): void {
+  const resolvedStop = path.resolve(stopDir);
+  let dir = path.dirname(path.resolve(filePath));
+  while (dir !== resolvedStop && dir.startsWith(`${resolvedStop}${path.sep}`)) {
+    try {
+      if (fs.readdirSync(dir).length > 0) break;
+      fs.rmdirSync(dir);
+    } catch {
+      break;
+    }
+    dir = path.dirname(dir);
+  }
 }
 
 export async function importWave(manifest: MigrationManifest, options: MigrationOptions) {
@@ -768,17 +1164,101 @@ export async function importWave(manifest: MigrationManifest, options: Migration
       extractedEndpointKeys: [] as ExtractedEndpointKey[],
     };
   fs.mkdirSync(options.destDataDir, { recursive: true });
-  const dest = new Database(path.join(options.destDataDir, "agentforge.sqlite"));
-  ensureSchema(dest);
-  const stage = path.join(options.destDataDir, `.migration-stage-${randomUUID()}`);
+  const destDbPath = path.join(options.destDataDir, "agentforge.sqlite");
+  const stageName = `${MIGRATION_STAGE_PREFIX}${randomUUID()}`;
+  const stage = path.join(options.destDataDir, stageName);
+  const dbBackupPath = path.join(stage, "__dest-backup.sqlite");
   const extractedEndpointKeys: ExtractedEndpointKey[] = [];
   const importedDesks: string[] = [];
   const skippedDesks: string[] = [];
   const auditHeads: Record<string, string | null> = {};
   const plans = new Map<string, ReturnType<typeof filePlan>>();
+  const fileBackups: Array<{ finalPath: string; backupPath: string | null }> = [];
+  const recordedBackups = new Set<string>();
+  let dest: SourceDb | null = null;
+  let destDbExisted = false;
+  let stageCreated = false;
+  let committed = false;
+  let filesPublishedCommitted = false;
+  let skipRollback = false;
+  let destClosed = false;
+  const publishFile = (srcPath: string, finalPath: string): void => {
+    const resolvedFinal = path.resolve(finalPath);
+    if (!recordedBackups.has(resolvedFinal)) {
+      recordedBackups.add(resolvedFinal);
+      if (fs.existsSync(finalPath)) {
+        const backupPath = path.join(stage, "__rollback", `file-${fileBackups.length}`);
+        fs.mkdirSync(path.dirname(backupPath), { recursive: true });
+        fs.copyFileSync(finalPath, backupPath);
+        fileBackups.push({ finalPath, backupPath });
+      } else {
+        fileBackups.push({ finalPath, backupPath: null });
+      }
+    }
+    fs.mkdirSync(path.dirname(finalPath), { recursive: true });
+    const tmpPath = path.join(
+      path.dirname(finalPath),
+      `.${path.basename(finalPath)}.mig-${process.pid}-${randomUUID()}`,
+    );
+    fs.copyFileSync(srcPath, tmpPath);
+    try {
+      fs.renameSync(tmpPath, finalPath);
+    } catch (renameErr) {
+      fs.rmSync(tmpPath, { force: true });
+      throw renameErr;
+    }
+  };
+  const migrationLock = acquireMigrationLock(options.destDataDir, stageName);
   try {
-    fs.mkdirSync(stage, { recursive: true });
+    destDbExisted = fs.existsSync(destDbPath);
+    // Reclaim any abandoned importer-owned `.migration-stage-*` directories left behind by a prior
+    // killed run before allocating or copying into the replacement stage so retries never duplicate
+    // staged files on disk. The exclusive `.migration.lock.sqlite` lock guarantees no active
+    // import's stage is touched, and marker verification ensures regular files (e.g. key exports)
+    // and non-stage directories are never deleted.
+    reclaimAbandonedStages(options.destDataDir, stageName);
+    fs.mkdirSync(stage, { recursive: false });
+    stageCreated = true;
+    writeStageMarker(stage, stageName);
+    if (destDbExisted) {
+      await snapshotSqlite(destDbPath, dbBackupPath);
+    }
+    const db = new Database(destDbPath);
+    dest = db;
+    ensureSchema(db);
+    db.prepare("DELETE FROM tenants WHERE id=? AND NOT EXISTS (SELECT 1 FROM organizations WHERE tenant_id=?)").run(
+      "local-tenant",
+      "local-tenant",
+    );
+    // Track completion separately from identity creation so an interrupted run after SQL commit
+    // (before file publication or before assigned-endpoint key export) resumes cleanly on retry
+    // without reinserting DB rows or overwriting already-completed desks.
+    const deskPlans = new Map<
+      string,
+      {
+        readonly needsDb: boolean;
+        readonly needsFiles: boolean;
+        readonly needsKeys: boolean;
+      }
+    >();
+    const desksNeedingDb: NormalisedDesk[] = [];
+    const desksNeedingFiles: NormalisedDesk[] = [];
+    const desksNeedingKeys: NormalisedDesk[] = [];
     for (const desk of desks) {
+      const checkpoint = readDeskCheckpoint(db, tenantId, desk);
+      const dbImported = isDeskImported(db, tenantId, desk);
+      const needsDb = !dbImported;
+      const needsFiles = needsDb || (checkpoint !== null && !checkpoint.filesPublished);
+      const hasAssignedKey = extractDeskEndpointKey(desk, options.wrapKey) !== null;
+      const needsKeys = needsDb ? hasAssignedKey : checkpoint !== null && !checkpoint.keysExported && hasAssignedKey;
+      deskPlans.set(desk.username, { needsDb, needsFiles, needsKeys });
+      if (needsDb) desksNeedingDb.push(desk);
+      if (needsFiles) desksNeedingFiles.push(desk);
+      if (needsKeys) desksNeedingKeys.push(desk);
+      if (needsDb || needsFiles || needsKeys) importedDesks.push(desk.username);
+      else skippedDesks.push(desk.username);
+    }
+    for (const desk of desksNeedingFiles) {
       const plan = filePlan(desk, tenantId);
       plans.set(desk.username, plan);
       for (const file of plan) {
@@ -788,63 +1268,145 @@ export async function importWave(manifest: MigrationManifest, options: Migration
         if (sha256File(target) !== file.digest) throw new Error(`staged digest mismatch for ${file.rel}`);
       }
     }
-    const tx = dest.transaction(() => {
-      const mergedSettings = { version: 2, workspaces: {} as Record<string, Row>, users: {} as Record<string, Row> };
-      const settingsRow = dest
-        .prepare("SELECT value FROM tenant_state WHERE tenant_id=? AND key='settings'")
-        .get(tenantId) as { value: string } | undefined;
-      if (settingsRow)
-        Object.assign(mergedSettings, decryptJson(JSON.parse(settingsRow.value), options.wrapKey) as object);
-      for (const desk of desks) {
-        const src = openSource(desk);
-        try {
-          const inserted = insertIdentity(dest, tenantId, desk, src);
-          if (inserted) {
-            copyContent(src, dest, tenantId, desk);
-            auditHeads[desk.username] = appendAudit(src, dest, tenantId, desk);
-            importedDesks.push(desk.username);
-          } else skippedDesks.push(desk.username);
-          const sourceWorkspaces = workspaceRows(src);
-          const homeWorkspaceId = String(
-            (sourceWorkspaces.find((ws) => ws.slug === "home") ?? sourceWorkspaces[0])?.id ?? "",
-          );
-          const parts = deskSettings(desk, options.wrapKey, extractedEndpointKeys, homeWorkspaceId);
-          Object.assign(mergedSettings.workspaces, parts.workspaces);
-          Object.assign(mergedSettings.users, parts.users);
-          const gateFile = path.join(desk.dataDir, "gateway-gate.json");
-          if (fs.existsSync(gateFile)) {
-            const extracted = extractedEndpointKeys.find((k) => k.username === desk.username);
-            const rawGate = fs.readFileSync(gateFile, "utf8");
-            const migratedGate = resaltGateState(rawGate, parts.rawOpenaiKey, options.wrapKey, desk.orgId);
-            dest
-              .prepare("INSERT OR REPLACE INTO tenant_state (tenant_id,key,value,updated_at) VALUES (?,?,?,?)")
-              .run(tenantId, endpointGateKey(desk, extracted), migratedGate, Date.now());
+    const stagedStudioMeta = stageMergedStudioMeta(stage, options.destDataDir, tenantId, desksNeedingFiles);
+    const stagedEditMetrics = stageMergedEditMetrics(stage, options.destDataDir, tenantId, desksNeedingFiles);
+    if (!destDbExisted) {
+      db.prepare("DELETE FROM tenants WHERE id=? AND NOT EXISTS (SELECT 1 FROM organizations WHERE tenant_id=?)").run(
+        "local-tenant",
+        "local-tenant",
+      );
+      await db.backup(dbBackupPath);
+    }
+    const extractedByDesk = new Map<string, ExtractedEndpointKey>();
+    if (desksNeedingDb.length > 0) {
+      const dbInsertedDesks: string[] = [];
+      const tx = db.transaction(() => {
+        const mergedSettings = { version: 2, workspaces: {} as Record<string, Row>, users: {} as Record<string, Row> };
+        const settingsRow = db
+          .prepare("SELECT value FROM tenant_state WHERE tenant_id=? AND key='settings'")
+          .get(tenantId) as { value: string } | undefined;
+        if (settingsRow)
+          Object.assign(mergedSettings, decryptJson(JSON.parse(settingsRow.value), options.wrapKey) as object);
+        for (const desk of desksNeedingDb) {
+          const src = openSource(desk);
+          try {
+            const inserted = insertIdentity(db, tenantId, desk, src);
+            if (!inserted) continue;
+            copyContent(src, db, tenantId, desk, options.wrapKey);
+            auditHeads[desk.username] = appendAudit(src, db, tenantId, desk);
+            dbInsertedDesks.push(desk.username);
+            const sourceWorkspaces = workspaceRows(src);
+            const homeWorkspaceId = String(
+              (sourceWorkspaces.find((ws) => ws.slug === "home") ?? sourceWorkspaces[0])?.id ?? "",
+            );
+            const deskExtracted: ExtractedEndpointKey[] = [];
+            const parts = deskSettings(desk, options.wrapKey, deskExtracted, homeWorkspaceId);
+            const extracted = deskExtracted[0];
+            if (extracted) extractedByDesk.set(desk.username, extracted);
+            Object.assign(mergedSettings.workspaces, parts.workspaces);
+            Object.assign(mergedSettings.users, parts.users);
+            const gateFile = path.join(desk.dataDir, TENANT_STATE_FILENAMES.gateway_gate);
+            if (fs.existsSync(gateFile)) {
+              const rawGate = fs.readFileSync(gateFile, "utf8");
+              const migratedGate = resaltGateState(rawGate, parts.rawOpenaiKey, options.wrapKey, desk.orgId);
+              db.prepare("INSERT OR REPLACE INTO tenant_state (tenant_id,key,value,updated_at) VALUES (?,?,?,?)").run(
+                tenantId,
+                endpointGateKey(desk, extracted),
+                migratedGate,
+                Date.now(),
+              );
+            }
+            writeDeskCheckpoint(db, tenantId, desk, {
+              version: 1,
+              username: desk.username,
+              orgId: desk.orgId,
+              dbCommitted: true,
+              filesPublished: false,
+              keysExported: extracted === undefined,
+              stageName,
+            });
+          } finally {
+            src.close();
           }
-        } finally {
-          src.close();
         }
+        if (dbInsertedDesks.length > 0) {
+          const envelope = encryptJson(mergedSettings, options.wrapKey);
+          db.prepare("INSERT OR REPLACE INTO tenant_state (tenant_id,key,value,updated_at) VALUES (?,?,?,?)").run(
+            tenantId,
+            "settings",
+            `${JSON.stringify(envelope)}\n`,
+            Date.now(),
+          );
+        }
+        db.prepare("DELETE FROM tenants WHERE id=? AND NOT EXISTS (SELECT 1 FROM organizations WHERE tenant_id=?)").run(
+          "local-tenant",
+          "local-tenant",
+        );
+        const violations = db.prepare("PRAGMA foreign_key_check").all();
+        if (violations.length)
+          throw new Error(`foreign_key_check found ${violations.length} violations: ${JSON.stringify(violations[0])}`);
+        if (options.failAfterSqlForTest) throw new Error("injected migration failure");
+      });
+      tx();
+      committed = true;
+      if (options.stopAfterDbCommitForTest) {
+        skipRollback = true;
+        throw new Error("simulated crash after db commit");
       }
-      const envelope = encryptJson(mergedSettings, options.wrapKey);
-      dest
-        .prepare("INSERT OR REPLACE INTO tenant_state (tenant_id,key,value,updated_at) VALUES (?,?,?,?)")
-        .run(tenantId, "settings", `${JSON.stringify(envelope)}\n`, Date.now());
-      dest
-        .prepare("DELETE FROM tenants WHERE id=? AND NOT EXISTS (SELECT 1 FROM organizations WHERE tenant_id=?)")
-        .run("local-tenant", "local-tenant");
-      const violations = dest.prepare("PRAGMA foreign_key_check").all();
-      if (violations.length)
-        throw new Error(`foreign_key_check found ${violations.length} violations: ${JSON.stringify(violations[0])}`);
-      if (options.failAfterSqlForTest) throw new Error("injected migration failure");
-    });
-    tx();
-    for (const desk of desks) {
+    }
+    for (const desk of desksNeedingFiles) {
       for (const file of plans.get(desk.username) ?? []) {
         const finalPath = path.join(options.destDataDir, file.destRel);
-        fs.mkdirSync(path.dirname(finalPath), { recursive: true });
-        fs.copyFileSync(path.join(stage, file.destRel), finalPath);
+        publishFile(path.join(stage, file.destRel), finalPath);
       }
-      mergeStudioMeta(options.destDataDir, tenantId, desk);
-      mergeEditMetrics(options.destDataDir, tenantId, desk);
+    }
+    if (desksNeedingFiles.length > 0) {
+      if (stagedStudioMeta) publishFile(stagedStudioMeta.stagedPath, stagedStudioMeta.finalPath);
+      if (stagedEditMetrics) publishFile(stagedEditMetrics.stagedPath, stagedEditMetrics.finalPath);
+    }
+    if (options.failDuringPublishForTest) throw new Error("injected post-commit publish failure");
+    if (desksNeedingFiles.length > 0) {
+      const markFilesPublished = db.transaction(() => {
+        for (const desk of desksNeedingFiles) {
+          const current = readDeskCheckpoint(db, tenantId, desk);
+          const needsKeys = deskPlans.get(desk.username)?.needsKeys ?? false;
+          writeDeskCheckpoint(db, tenantId, desk, {
+            version: 1,
+            username: desk.username,
+            orgId: desk.orgId,
+            dbCommitted: true,
+            filesPublished: true,
+            keysExported: current ? current.keysExported : !needsKeys,
+            stageName: null,
+          });
+        }
+      });
+      markFilesPublished();
+    }
+    filesPublishedCommitted = true;
+    for (const desk of desksNeedingKeys) {
+      const extracted = extractedByDesk.get(desk.username) ?? extractDeskEndpointKey(desk, options.wrapKey);
+      if (extracted) extractedEndpointKeys.push(extracted);
+    }
+    if (extractedEndpointKeys.length > 0 && options.onEndpointKeys) {
+      await options.onEndpointKeys(extractedEndpointKeys);
+    }
+    if (desksNeedingKeys.length > 0) {
+      const markKeysExported = db.transaction(() => {
+        for (const desk of desksNeedingKeys) {
+          const current = readDeskCheckpoint(db, tenantId, desk);
+          writeDeskCheckpoint(db, tenantId, desk, {
+            version: 1,
+            username: desk.username,
+            orgId: desk.orgId,
+            dbCommitted: true,
+            filesPublished: current ? current.filesPublished : true,
+            keysExported: true,
+            stageName: current && !current.filesPublished ? (current.stageName ?? null) : null,
+          });
+        }
+      });
+      markKeysExported();
     }
     fs.rmSync(stage, { recursive: true, force: true });
     return {
@@ -857,10 +1419,46 @@ export async function importWave(manifest: MigrationManifest, options: Migration
       extractedEndpointKeys,
     };
   } catch (error) {
-    fs.rmSync(stage, { recursive: true, force: true });
+    if (!skipRollback && !filesPublishedCommitted) {
+      if (committed || fileBackups.length > 0) {
+        for (let i = fileBackups.length - 1; i >= 0; i -= 1) {
+          const entry = fileBackups[i];
+          try {
+            if (entry.backupPath !== null) {
+              fs.mkdirSync(path.dirname(entry.finalPath), { recursive: true });
+              fs.copyFileSync(entry.backupPath, entry.finalPath);
+            } else {
+              fs.rmSync(entry.finalPath, { force: true });
+              pruneEmptyParents(entry.finalPath, options.destDataDir);
+            }
+          } catch {
+            // Best-effort restore of remaining files before DB rollback.
+          }
+        }
+      }
+      if (committed || (destDbExisted && fs.existsSync(dbBackupPath))) {
+        if (dest && !destClosed) {
+          dest.close();
+          destClosed = true;
+        }
+        for (const suffix of ["-wal", "-shm"]) {
+          fs.rmSync(`${destDbPath}${suffix}`, { force: true });
+        }
+        if (fs.existsSync(dbBackupPath)) {
+          fs.copyFileSync(dbBackupPath, destDbPath);
+        }
+      }
+    }
+    if (!skipRollback && stageCreated) {
+      fs.rmSync(stage, { recursive: true, force: true });
+    }
     throw error;
   } finally {
-    dest.close();
+    if (dest && !destClosed) {
+      dest.close();
+      destClosed = true;
+    }
+    releaseMigrationLock(migrationLock);
   }
 }
 
@@ -875,29 +1473,102 @@ function quotedList(values: readonly string[]): string {
   return values.map(() => "?").join(",");
 }
 
-function scopedRowCount(dest: SourceDb, table: string, tenantId: string, desk: EffectiveDesk): number | null {
-  if (!tableNames(dest).includes(table)) return 0;
+const AUDIT_SEMANTIC_COLUMNS = [
+  "tenant_id",
+  "org_id",
+  "at",
+  "actor_kind",
+  "actor_id",
+  "agent_id",
+  "event",
+  "target_kind",
+  "target_id",
+  "outcome",
+  "duration_ms",
+  "item_count",
+  "ref_hash",
+  "channel",
+  "rule",
+] as const;
+
+function stableJsonValue(value: unknown): unknown {
+  if (value === undefined || value === null) return null;
+  if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
+    return { $b64: Buffer.from(value).toString("base64") };
+  }
+  if (Array.isArray(value)) return value.map(stableJsonValue);
+  if (typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Row)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([k, v]) => [k, stableJsonValue(v)]),
+    );
+  }
+  return value;
+}
+
+function canonicalizeColumnValue(table: string, col: string, value: unknown, wrapKey: Buffer): unknown {
+  if (value === undefined || value === null) return null;
+  if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
+    return { $b64: Buffer.from(value).toString("base64") };
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(value) as unknown;
+        if (isEnvelope(parsed)) {
+          return { $sealed: stableJsonValue(decryptJson(parsed, wrapKey)) };
+        }
+        if ((EDIT_JSON_COLUMNS[table] ?? []).includes(col)) {
+          return { $json: stableJsonValue(parsed) };
+        }
+      } catch {
+        // Keep raw string if JSON parsing or decryption fails.
+      }
+    }
+    return value;
+  }
+  return value;
+}
+
+function rowsDigest(table: string, rowList: readonly Row[], cols: readonly string[], wrapKey: Buffer): string {
+  const sortedCols = [...cols].sort();
+  const rowHashes = rowList
+    .map((row) => {
+      const projected: Row = {};
+      for (const col of sortedCols) {
+        projected[col] = canonicalizeColumnValue(table, col, row[col], wrapKey);
+      }
+      return createHash("sha256").update(JSON.stringify(projected), "utf8").digest("hex");
+    })
+    .sort();
+  return createHash("sha256").update(rowHashes.join("\n"), "utf8").digest("hex");
+}
+
+function scopedRows(dest: SourceDb, table: string, tenantId: string, desk: EffectiveDesk): Row[] | null {
+  if (!tableNames(dest).includes(table)) return [];
   const cols = columns(dest, table);
-  const one = (sql: string, params: readonly unknown[]) =>
-    Number((dest.prepare(`SELECT count(*) AS n FROM "${table}" ${sql}`).get(...params) as { n: number }).n);
-  if (cols.includes("organization_id")) return one("WHERE organization_id=?", [desk.orgId]);
+  const all = (sql: string, params: readonly unknown[]) =>
+    dest.prepare(`SELECT * FROM "${table}" ${sql}`).all(...params) as Row[];
+  if (cols.includes("organization_id")) return all("WHERE organization_id=?", [desk.orgId]);
   if (cols.includes("workspace_id") && desk.workspaceIds.length > 0)
-    return one(`WHERE workspace_id IN (${quotedList(desk.workspaceIds)})`, desk.workspaceIds);
+    return all(`WHERE workspace_id IN (${quotedList(desk.workspaceIds)})`, desk.workspaceIds);
   if (cols.includes("project_id"))
-    return one("WHERE project_id IN (SELECT id FROM edit_projects WHERE organization_id=?)", [desk.orgId]);
+    return all("WHERE project_id IN (SELECT id FROM edit_projects WHERE organization_id=?)", [desk.orgId]);
   if (cols.includes("file_id") && desk.workspaceIds.length > 0)
-    return one(
+    return all(
       `WHERE file_id IN (SELECT id FROM desk_files WHERE workspace_id IN (${quotedList(desk.workspaceIds)}))`,
       desk.workspaceIds,
     );
   if (cols.includes("channel_id") && desk.workspaceIds.length > 0)
-    return one(
+    return all(
       `WHERE channel_id IN (SELECT id FROM email_channels WHERE workspace_id IN (${quotedList(desk.workspaceIds)}))`,
       desk.workspaceIds,
     );
   if (cols.includes("agent_id"))
-    return one("WHERE agent_id IN (SELECT id FROM agents WHERE organization_id=?)", [desk.orgId]);
-  if (cols.includes("tenant_id")) return one("WHERE tenant_id=?", [tenantId]);
+    return all("WHERE agent_id IN (SELECT id FROM agents WHERE organization_id=?)", [desk.orgId]);
+  if (cols.includes("tenant_id")) return all("WHERE tenant_id=?", [tenantId]);
   return null;
 }
 
@@ -958,7 +1629,7 @@ export async function verifyMigration(manifest: MigrationManifest, options: Migr
   const copyDir = fs.mkdtempSync(path.join(os.tmpdir(), "preview-migration-verify-"));
   const copyPath = path.join(copyDir, "agentforge.sqlite");
   try {
-    gates.push(...sourceGates(manifest, options.wrapKey, wave));
+    gates.push(...sourceGates(manifest, options.wrapKey, wave).gates);
 
     const settingsRow = dest
       .prepare("SELECT value FROM tenant_state WHERE tenant_id=? AND key='settings'")
@@ -981,6 +1652,25 @@ export async function verifyMigration(manifest: MigrationManifest, options: Migr
         if (scanObject(row, "local-tenant") || scanObject(row, "local-owner")) {
           localDetails.push(`${table} contains legacy identity`);
           break;
+        }
+      }
+    }
+    if (tableNames(dest).includes("messages")) {
+      for (const row of rows(dest, "messages")) {
+        const raw = row.content;
+        if (typeof raw !== "string" || !raw.trim()) continue;
+        try {
+          const parsed = JSON.parse(raw) as unknown;
+          const plain = isEnvelope(parsed) ? decryptJson<unknown>(parsed, options.wrapKey) : parsed;
+          if (hasLegacyHostNotePath(plain)) {
+            localDetails.push("messages contains legacy host note path");
+            break;
+          }
+        } catch {
+          if (hasLegacyHostNotePath(raw)) {
+            localDetails.push("messages contains legacy host note path");
+            break;
+          }
         }
       }
     }
@@ -1029,51 +1719,91 @@ export async function verifyMigration(manifest: MigrationManifest, options: Migr
     for (const desk of desks) {
       const src = openSource(desk);
       try {
+        const srcTableSet = new Set(tableNames(src));
+        const destTableSet = new Set(tableNames(dest));
         for (const table of CONTENT_TABLES) {
-          if (
-            !tableNames(src).includes(table) ||
-            !tableNames(dest).includes(table) ||
-            table === "destination_allowlist" ||
-            table === "tools"
-          )
+          if (!srcTableSet.has(table) || !destTableSet.has(table) || table === "destination_allowlist") continue;
+          if (table === "tools") {
+            const sourceOrgTools = rows(src, table)
+              .filter((row) => row.organization_id !== null && row.organization_id !== undefined)
+              .map((row) => rewriteRow(table, row, tenantId, desk, options.wrapKey));
+            const destOrgTools = dest
+              .prepare("SELECT * FROM tools WHERE organization_id=?")
+              .all(desk.orgId) as Row[];
+            if (sourceOrgTools.length !== destOrgTools.length) {
+              countDetails.push(`${desk.username}.${table}: source ${sourceOrgTools.length}, destination ${destOrgTools.length}`);
+            } else if (sourceOrgTools.length > 0) {
+              const destCols = columns(dest, table);
+              const srcDigest = rowsDigest(table, sourceOrgTools, destCols, options.wrapKey);
+              const dstDigest = rowsDigest(table, destOrgTools, destCols, options.wrapKey);
+              if (srcDigest !== dstDigest) countDetails.push(`${desk.username}.${table}: row digest mismatch`);
+            }
             continue;
-          const sourceCount = countRows(src, table);
-          const destCount = scopedRowCount(dest, table, tenantId, desk);
-          if (destCount === null) {
-            if (sourceCount > 0) countDetails.push(`${desk.username}.${table}: no scoping rule`);
-          } else if (sourceCount !== destCount) {
-            countDetails.push(`${desk.username}.${table}: source ${sourceCount}, destination ${destCount}`);
+          }
+          const sourceRows = rows(src, table);
+          const destRows = scopedRows(dest, table, tenantId, desk);
+          if (destRows === null) {
+            if (sourceRows.length > 0) countDetails.push(`${desk.username}.${table}: no scoping rule`);
+          } else if (sourceRows.length !== destRows.length) {
+            countDetails.push(`${desk.username}.${table}: source ${sourceRows.length}, destination ${destRows.length}`);
+          } else if (sourceRows.length > 0) {
+            const mappedSourceRows = sourceRows.map((row) => rewriteRow(table, row, tenantId, desk, options.wrapKey));
+            const destCols = columns(dest, table);
+            const srcDigest = rowsDigest(table, mappedSourceRows, destCols, options.wrapKey);
+            const dstDigest = rowsDigest(table, destRows, destCols, options.wrapKey);
+            if (srcDigest !== dstDigest) countDetails.push(`${desk.username}.${table}: row digest mismatch`);
           }
         }
-        if (tableNames(src).includes(AUDIT_TABLE)) {
-          const sourceAudit = countRows(src, AUDIT_TABLE);
-          const destAudit = Number(
-            (
-              dest
-                .prepare("SELECT count(*) AS n FROM audit_events WHERE tenant_id=? AND org_id=?")
-                .get(tenantId, desk.orgId) as { n: number }
-            ).n,
-          );
-          if (sourceAudit !== destAudit)
-            countDetails.push(`${desk.username}.audit_events: source ${sourceAudit}, destination ${destAudit}`);
+        if (srcTableSet.has(AUDIT_TABLE)) {
+          const sourceAuditRows = rows(src, AUDIT_TABLE).map((row) => ({
+            tenant_id: tenantId,
+            org_id: desk.orgId,
+            at: Number(row.at),
+            actor_kind: row.actor_kind ?? null,
+            actor_id: row.actor_id === "local-owner" ? desk.userId : (row.actor_id ?? null),
+            agent_id: row.agent_id ?? null,
+            event: String(row.event),
+            target_kind: row.target_kind ?? null,
+            target_id: row.target_id ?? null,
+            outcome: row.outcome ?? null,
+            duration_ms: row.duration_ms ?? null,
+            item_count: row.item_count ?? null,
+            ref_hash: row.ref_hash ?? null,
+            channel: row.channel ?? null,
+            rule: row.rule ?? null,
+          }));
+          const destAuditRows = dest
+            .prepare("SELECT * FROM audit_events WHERE tenant_id=? AND org_id=?")
+            .all(tenantId, desk.orgId) as Row[];
+          if (sourceAuditRows.length !== destAuditRows.length) {
+            countDetails.push(
+              `${desk.username}.audit_events: source ${sourceAuditRows.length}, destination ${destAuditRows.length}`,
+            );
+          } else if (sourceAuditRows.length > 0) {
+            const srcDigest = rowsDigest(AUDIT_TABLE, sourceAuditRows, AUDIT_SEMANTIC_COLUMNS, options.wrapKey);
+            const dstDigest = rowsDigest(AUDIT_TABLE, destAuditRows, AUDIT_SEMANTIC_COLUMNS, options.wrapKey);
+            if (srcDigest !== dstDigest) countDetails.push(`${desk.username}.audit_events: row digest mismatch`);
+          }
         }
         if (
-          tableNames(src).includes("knowledge_chunks") &&
-          tableNames(dest).includes("knowledge_chunks") &&
+          srcTableSet.has("knowledge_chunks") &&
+          destTableSet.has("knowledge_chunks") &&
           desk.workspaceIds.length > 0
         ) {
-          const sourceChunks = countRows(src, "knowledge_chunks");
-          const destChunks = Number(
-            (
-              dest
-                .prepare(
-                  `SELECT count(*) AS n FROM knowledge_chunks WHERE workspace_id IN (${quotedList(desk.workspaceIds)})`,
-                )
-                .get(...desk.workspaceIds) as { n: number }
-            ).n,
-          );
-          if (sourceChunks !== destChunks)
-            countDetails.push(`${desk.username}.knowledge_chunks: source ${sourceChunks}, destination ${destChunks}`);
+          const sourceChunkRows = rows(src, "knowledge_chunks");
+          const destChunkRows = dest
+            .prepare(`SELECT * FROM knowledge_chunks WHERE workspace_id IN (${quotedList(desk.workspaceIds)})`)
+            .all(...desk.workspaceIds) as Row[];
+          if (sourceChunkRows.length !== destChunkRows.length) {
+            countDetails.push(
+              `${desk.username}.knowledge_chunks: source ${sourceChunkRows.length}, destination ${destChunkRows.length}`,
+            );
+          } else if (sourceChunkRows.length > 0) {
+            const chunkCols = columns(dest, "knowledge_chunks");
+            const srcDigest = rowsDigest("knowledge_chunks", sourceChunkRows, chunkCols, options.wrapKey);
+            const dstDigest = rowsDigest("knowledge_chunks", destChunkRows, chunkCols, options.wrapKey);
+            if (srcDigest !== dstDigest) countDetails.push(`${desk.username}.knowledge_chunks: row digest mismatch`);
+          }
         }
       } finally {
         src.close();
@@ -1082,20 +1812,25 @@ export async function verifyMigration(manifest: MigrationManifest, options: Migr
     gates.push(
       gate(
         "G6",
-        "Row counts",
+        "Row counts and digests",
         countDetails.length === 0,
-        countDetails.length ? "row count mismatches" : "row counts match",
+        countDetails.length ? "row count or digest mismatches" : "row counts and digests match",
         countDetails.slice(0, 50),
       ),
     );
 
     const fileDetails: string[] = [];
-    for (const desk of desks)
+    for (const desk of desks) {
+      const checkpoint = readDeskCheckpoint(dest, tenantId, desk);
+      if (checkpoint && !checkpoint.filesPublished) {
+        fileDetails.push(`${desk.username}: file publication incomplete`);
+      }
       for (const file of filePlan(desk, tenantId)) {
         const finalPath = path.join(options.destDataDir, file.destRel);
         if (!fs.existsSync(finalPath) || sha256File(finalPath) !== file.digest)
           fileDetails.push(`${desk.username}:${file.rel}`);
       }
+    }
     gates.push(
       gate(
         "G7",
@@ -1129,17 +1864,17 @@ export async function verifyMigration(manifest: MigrationManifest, options: Migr
         if (candidate) sourceKey = candidate;
       }
       if (source) {
-        for (const workspaceId of desk.workspaceIds) {
-          if (!(settings?.workspaces?.[workspaceId] as Row | undefined))
-            cryptoDetails.push(`${desk.username}: workspace settings missing`);
+        for (const sourceWorkspaceId of Object.keys(sourceWorkspaces)) {
+          const isLegacyAlias = sourceWorkspaceId === "__legacy__" || sourceWorkspaceId === "__default__";
+          const expectedWorkspaceId = isLegacyAlias && homeWorkspaceId ? homeWorkspaceId : sourceWorkspaceId;
+          if (!(settings?.workspaces?.[expectedWorkspaceId] as Row | undefined)) {
+            cryptoDetails.push(
+              isLegacyAlias
+                ? `${desk.username}: legacy settings slice missing`
+                : `${desk.username}: workspace settings missing (${expectedWorkspaceId})`,
+            );
+          }
         }
-      }
-      if (
-        Object.keys(sourceWorkspaces).includes("__legacy__") ||
-        Object.keys(sourceWorkspaces).includes("__default__")
-      ) {
-        if (!(settings?.workspaces?.[homeWorkspaceId] as Row | undefined))
-          cryptoDetails.push(`${desk.username}: legacy settings slice missing`);
       }
       if (sourceKey && !desk.gatewayEndpoint) {
         const fingerprint = keyFingerprintOrNull(sourceKey);
@@ -1151,7 +1886,7 @@ export async function verifyMigration(manifest: MigrationManifest, options: Migr
       }
       if (sourceKey && desk.gatewayEndpoint && scanObject(settings ?? {}, sourceKey))
         cryptoDetails.push(`${desk.username}: assigned endpoint key material remains in settings`);
-      const gateFile = path.join(desk.dataDir, "gateway-gate.json");
+      const gateFile = path.join(desk.dataDir, TENANT_STATE_FILENAMES.gateway_gate);
       if (fs.existsSync(gateFile)) {
         const fingerprint = sourceKey ? keyFingerprintOrNull(sourceKey) : null;
         const expected = desk.gatewayEndpoint
@@ -1159,6 +1894,10 @@ export async function verifyMigration(manifest: MigrationManifest, options: Migr
           : gateSlot(desk.orgId);
         const row = dest.prepare("SELECT value FROM tenant_state WHERE tenant_id=? AND key=?").get(tenantId, expected);
         if (!row) cryptoDetails.push(`${desk.username}: gateway gate row missing`);
+      }
+      const checkpoint = readDeskCheckpoint(dest, tenantId, desk);
+      if (checkpoint && !checkpoint.keysExported) {
+        cryptoDetails.push(`${desk.username}: assigned endpoint key export incomplete`);
       }
     }
     gates.push(

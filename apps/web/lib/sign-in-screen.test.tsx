@@ -253,3 +253,15 @@ describe("startSignIn", () => {
     expect(await startSignIn()).toEqual({ ok: false, reason: "not_found" });
   });
 });
+
+describe("SignInScreen single-flight & CSP invariants", () => {
+  it("guards startSignIn with an inFlight ref, resets on bfcache pageshow, and emits zero inline styles", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    const source = readFileSync(resolve(process.cwd(), "components/sign-in-screen.tsx"), "utf8");
+    expect(source).toContain("const inFlight = useRef(false)");
+    expect(source).toContain("if (inFlight.current)");
+    expect(source).toContain('window.addEventListener("pageshow"');
+    expect(source).not.toMatch(/\bstyle=\{\{/);
+  });
+});

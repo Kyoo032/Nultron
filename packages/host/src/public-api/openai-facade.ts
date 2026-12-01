@@ -104,10 +104,36 @@ export async function chatCompletionsHandler(request: HostRequest, identity: Ser
     }),
   );
   if (body.stream === true) {
+    // Advance the first iterator step BEFORE flushing HTTP 200 SSE headers (matching
+    // `public-api/routes.ts:156-179`) so pre-stream quota/spend-guard/model refusals surface as
+    // proper JSON HTTP 4xx/429 responses instead of truncated HTTP 200 streams.
+    const iterator = events[Symbol.asyncIterator]();
+    const first = await iterator.next();
+    let unread: IteratorResult<string> | null = first;
+    const replay: AsyncIterableIterator<string> = {
+      [Symbol.asyncIterator]: () => replay,
+      async next() {
+        if (unread) {
+          const step = unread;
+          unread = null;
+          return step;
+        }
+        return iterator.next();
+      },
+      async return(v) {
+        unread = null;
+        return iterator.return ? iterator.return(v) : { done: true, value: undefined };
+      },
+      async throw(e) {
+        unread = null;
+        if (iterator.throw) return iterator.throw(e);
+        throw e;
+      },
+    };
     const mapped = (async function* () {
       yield `data: ${JSON.stringify(openAiChunk(agentId, runId, { role: "assistant" }))}\n\n`;
       let failed = false;
-      for await (const frame of events) {
+      for await (const frame of replay) {
         const event = frame.match(/event: (\S+)/)?.[1];
         const data = frame.match(/data: (.*)/)?.[1];
         if (!event || !data) continue;

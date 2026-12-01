@@ -113,8 +113,10 @@ describe("finance studio reads the rail's choice", () => {
     expect(studio).toContain("const onFinance = pathname === FINANCE_PATH || pathname === DASHBOARD_FINANCE_PATH;");
     expect(studio).toContain("const task = onFinance ? urlTask : lastTaskRef.current;");
     // An empty query is the chooser. Any value, including one the catalog does not know, is a task
-    // page, and taskFromParam still resolves the unknown value to the brief.
-    expect(studio).toContain('const showChooser = onFinance && (taskQuery == null || taskQuery.trim() === "");');
+    // page, and taskFromParam still resolves the unknown value to the brief. Off Finance (hidden
+    // under KeepAlive), keep the last chooser visibility so `<FinanceAuto />` drafts stay mounted.
+    expect(studio).toContain('const urlChooser = taskQuery == null || taskQuery.trim() === "";');
+    expect(studio).toContain("const showChooser = onFinance ? urlChooser : lastChooserRef.current;");
   });
 
   it("names the open task and its hint, and offers no second picker", () => {

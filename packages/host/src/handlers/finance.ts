@@ -11,6 +11,7 @@ import { financeTaskParser } from "../finance-tasks/parsers";
 import { streamJob } from "../job-stream";
 import { assertRequestWithin } from "../request-limits";
 import { withRunSlot } from "../run-limits";
+import { enforceGenerativeRouteGuard, spendGuardErrorResult, withGenerativeGuardScope } from "../spend-guard";
 
 function runBody(request: HostRequest): unknown {
   const body = request.body ?? null;
@@ -19,6 +20,7 @@ function runBody(request: HostRequest): unknown {
 }
 
 export async function handlePostFinance(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
@@ -26,29 +28,62 @@ export async function handlePostFinance(request: HostRequest): Promise<HostResul
     // `task` is validated before anything reaches the gateway: a task that ships
     // later is a 400 here, not a half-run pipeline.
     const body = runBody(request);
-    return await withRunSlot(tenant, async () => {
-      requireFinanceTask(body);
-      return jsonOk(await generateFinanceBrief(tenant, body, undefined, request.abortSignal));
-    });
+    requireFinanceTask(body);
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    releaseSpend = guard.release;
+    return await withRunSlot(tenant, async () =>
+      jsonOk(
+        await withGenerativeGuardScope(tenant, "text", () =>
+          generateFinanceBrief(tenant, body, undefined, request.abortSignal),
+        ),
+        200,
+        undefined,
+        guard.headers,
+      ),
+    );
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 
 /** computing -> drafting -> verifying -> saving, as job.* SSE events. */
 export async function handlePostFinanceStream(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
     const body = runBody(request);
     requireFinanceTask(body);
-    return streamJob((emit, abortSignal) => generateFinanceBrief(tenant, body, emit, abortSignal), {
-      abortSignal: request.abortSignal,
-      tenant,
-    });
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    const spendRelease = guard.release;
+    releaseSpend = spendRelease;
+    const stream = streamJob(
+      async (emit, abortSignal) => {
+        try {
+          return await withGenerativeGuardScope(tenant, "text", () =>
+            generateFinanceBrief(tenant, body, emit, abortSignal),
+          );
+        } finally {
+          spendRelease();
+        }
+      },
+      { abortSignal: request.abortSignal, tenant },
+    );
+    releaseSpend = undefined;
+    return stream;
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 
@@ -59,32 +94,62 @@ export async function handlePostFinanceStream(request: HostRequest): Promise<Hos
  * editing a switch here; a task without one still gets the brief's line-item read.
  */
 export async function handlePostFinanceParse(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
     const body = runBody(request);
-    return await withRunSlot(tenant, async () => {
-      const task = requireFinanceTask(body);
-      return jsonOk(await financeTaskParser(task)(tenant, body, request.abortSignal));
-    });
+    const task = requireFinanceTask(body);
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    releaseSpend = guard.release;
+    return await withRunSlot(tenant, async () =>
+      jsonOk(
+        await withGenerativeGuardScope(tenant, "text", () =>
+          financeTaskParser(task)(tenant, body, request.abortSignal),
+        ),
+        200,
+        undefined,
+        guard.headers,
+      ),
+    );
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 
 export async function handlePostFinanceRegen(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
     const body = runBody(request);
-    return await withRunSlot(tenant, async () => {
-      requireFinanceTask(body);
-      return jsonOk(await regenerateFinanceSection(tenant, body, request.abortSignal));
-    });
+    requireFinanceTask(body);
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    releaseSpend = guard.release;
+    return await withRunSlot(tenant, async () =>
+      jsonOk(
+        await withGenerativeGuardScope(tenant, "text", () =>
+          regenerateFinanceSection(tenant, body, request.abortSignal),
+        ),
+        200,
+        undefined,
+        guard.headers,
+      ),
+    );
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 

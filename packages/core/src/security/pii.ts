@@ -296,26 +296,64 @@ export function scanPii(text: string): PiiFinding[] {
     return [];
   }
 
-  const findings: PiiFinding[] = [];
-
   // Indonesian identifiers go in first so a NIK that happens to pass Luhn reads as [nik] rather than
   // [card]. Each detector there needs a structure or a label an amount cannot have — see ./pii-id.ts.
-  for (const found of scanIndonesianIds(text)) {
-    pushUnique(findings, { kind: found.kind, match: found.match, index: found.index });
-  }
+  // `scanIndonesianIds` already returns sorted, non-overlapping spans.
+  const findings: PiiFinding[] = scanIndonesianIds(text).map((found) => ({
+    kind: found.kind,
+    match: found.match,
+    index: found.index,
+  }));
 
+  let addedEmail = false;
   for (const match of text.matchAll(EMAIL_RE)) {
     if (match.index === undefined) {
       continue;
     }
     pushUnique(findings, { kind: "email", match: match[0], index: match.index });
+    addedEmail = true;
   }
 
-  for (const match of text.matchAll(PHONE_RE)) {
-    if (match.index === undefined) {
+  // `scanIndonesianIds` returns index-sorted findings; re-sort only when emails were appended so the
+  // phone pass below can check overlaps in amortized O(1) via a monotonic cursor.
+  if (addedEmail) {
+    findings.sort((a, b) => a.index - b.index || a.kind.localeCompare(b.kind));
+  }
+  const existingBeforePhones = findings.slice();
+  let existingPhoneOverlapIdx = 0;
+  let lastAddedPhoneEnd = -1;
+  const phoneRe = new RegExp(PHONE_RE.source, PHONE_RE.flags);
+  for (let match = phoneRe.exec(text); match !== null; match = phoneRe.exec(text)) {
+    const raw = match[0];
+    const matchEnd = match.index + raw.length;
+    while (
+      existingPhoneOverlapIdx < existingBeforePhones.length &&
+      existingBeforePhones[existingPhoneOverlapIdx].index +
+        existingBeforePhones[existingPhoneOverlapIdx].match.length <=
+        match.index
+    ) {
+      existingPhoneOverlapIdx += 1;
+    }
+    let overlapEnd = -1;
+    for (
+      let k = existingPhoneOverlapIdx;
+      k < existingBeforePhones.length && existingBeforePhones[k].index < matchEnd;
+      k += 1
+    ) {
+      const itemEnd = existingBeforePhones[k].index + existingBeforePhones[k].match.length;
+      if (itemEnd > match.index && (overlapEnd === -1 || itemEnd < overlapEnd)) {
+        overlapEnd = itemEnd;
+      }
+    }
+    if (overlapEnd !== -1) {
+      if (overlapEnd < matchEnd) {
+        phoneRe.lastIndex = Math.max(match.index + 1, overlapEnd);
+      }
       continue;
     }
-    const raw = match[0];
+    if (match.index < lastAddedPhoneEnd) {
+      continue;
+    }
     const digits = digitsOnly(raw);
     // Avoid short numbers (years, codes) and unformatted quantities (market cap).
     if (digits.length < 10 || digits.length > 15 || !hasPhoneFormatting(raw) || looksLikeAmount(raw)) {
@@ -324,10 +362,8 @@ export function scanPii(text: string): PiiFinding[] {
     if (slicedFromNumber(text, match.index, raw)) {
       continue;
     }
-    if (overlapsFinding(findings, match.index, raw.length)) {
-      continue;
-    }
-    pushUnique(findings, { kind: "phone", match: raw, index: match.index });
+    findings.push({ kind: "phone", match: raw, index: match.index });
+    lastAddedPhoneEnd = matchEnd;
   }
 
   for (const match of text.matchAll(CARD_CANDIDATE_RE)) {
@@ -421,22 +457,23 @@ export function maskPii(text: string): string {
     return text;
   }
   const ordered = [...findings].sort((left, right) => {
-    if (right.index !== left.index) {
-      return right.index - left.index;
+    if (left.index !== right.index) {
+      return left.index - right.index;
     }
     return right.match.length - left.match.length;
   });
-  let result = text;
-  const consumed: Array<{ index: number; end: number }> = [];
+  const parts: string[] = [];
+  let cursor = 0;
   for (const finding of ordered) {
-    const end = finding.index + finding.match.length;
-    if (consumed.some((span) => finding.index < span.end && end > span.index)) {
+    if (finding.index < cursor) {
       continue;
     }
-    result = result.slice(0, finding.index) + PII_MASK[finding.kind] + result.slice(end);
-    consumed.push({ index: finding.index, end });
+    const end = finding.index + finding.match.length;
+    parts.push(text.slice(cursor, finding.index), PII_MASK[finding.kind]);
+    cursor = end;
   }
-  return result;
+  parts.push(text.slice(cursor));
+  return parts.join("");
 }
 
 const SKIP_JSON_MASK_KEYS: ReadonlySet<string> = new Set([

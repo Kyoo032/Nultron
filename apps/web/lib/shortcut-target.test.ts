@@ -112,11 +112,22 @@ describe("wiring", () => {
     expect(hiddenCheck).toBeLessThan(handler.indexOf("event.preventDefault();"));
   });
 
-  it("the Edit studio asks isEditShortcutIgnored before any shortcut runs", () => {
+  it("the Edit studio checks its own rootRef (never document.querySelector) and asks isEditShortcutIgnored before any shortcut runs", () => {
     const studio = readFileSync(resolve(components, "edit-studio.tsx"), "utf8");
     const handler = studio.slice(studio.indexOf("function onKey(event: KeyboardEvent)"));
+    const hiddenCheck = handler.indexOf("if (isInHiddenPane(rootRef.current)) {");
     const ignored = handler.indexOf("if (isEditShortcutIgnored(event)) {");
-    expect(ignored).toBeGreaterThan(-1);
+    expect(hiddenCheck).toBeGreaterThan(-1);
+    expect(hiddenCheck).toBeLessThan(ignored);
     expect(ignored).toBeLessThan(handler.indexOf('if (event.key === " "'));
+    expect(handler).not.toContain("document.querySelector");
+    expect(studio).toContain("ref={rootRef}");
+
+    // Dual KeepAlive instances (`/edit` hidden while `/dashboard/edit` is visible): each instance
+    // passes its own rootRef so the hidden instance ignores Delete/Backspace and the visible one runs.
+    const hiddenEditRoot = element({ tagName: "MAIN", hiddenAncestor: true });
+    const visibleDashboardEditRoot = element({ tagName: "MAIN", hiddenAncestor: false });
+    expect(isInHiddenPane(hiddenEditRoot)).toBe(true);
+    expect(isInHiddenPane(visibleDashboardEditRoot)).toBe(false);
   });
 });

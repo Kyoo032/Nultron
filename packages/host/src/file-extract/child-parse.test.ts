@@ -5,6 +5,7 @@
  */
 import { EventEmitter } from "node:events";
 import type { ChildProcess } from "node:child_process";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   ParseChild,
@@ -48,7 +49,7 @@ describe("parse child flags", () => {
     });
     // The components-root locators pass through (the installed converter lives there); nothing else does.
     expect(env.AGENTFORGE_DATA_DIR).toBe("/data");
-    expect(env.AGENTFORGE_COMPONENTS_DIR).toBe("/opt/components");
+    expect(env.AGENTFORGE_COMPONENTS_DIR).toBe(path.resolve("/opt/components"));
     expect(env.AGENTFORGE_SERVER).toBe("1");
     expect(env.AGENTFORGE_SECRETS_KEY).toBeUndefined();
     expect(env.ANYTHING_ELSE).toBeUndefined();
@@ -61,7 +62,7 @@ describe("parse child flags", () => {
     // variable, so resolving the components root again there would name a different directory than
     // the one the fs grant — and the installed converter — lives in.
     const env = parseChildEnv({ AGENTFORGE_SETTINGS_PATH: "/desk-a/settings.enc" });
-    expect(env.AGENTFORGE_COMPONENTS_DIR).toBe("/desk-a/components");
+    expect(env.AGENTFORGE_COMPONENTS_DIR).toBe(path.resolve("/desk-a/components"));
   });
 
   it("never hands a hosted child a components root on the tenant volume", () => {
@@ -77,7 +78,7 @@ describe("parse child flags", () => {
     expect(argv.filter((flag) => flag.startsWith("--allow-fs-read="))).toEqual([`--allow-fs-read=${root}`]);
     // An operator-managed root outside the volume still passes through.
     const managed = { ...hosted, AGENTFORGE_COMPONENTS_DIR: "/opt/components" };
-    expect(parseChildEnv(managed).AGENTFORGE_COMPONENTS_DIR).toBe("/opt/components");
+    expect(parseChildEnv(managed).AGENTFORGE_COMPONENTS_DIR).toBe(path.resolve("/opt/components"));
   });
 });
 

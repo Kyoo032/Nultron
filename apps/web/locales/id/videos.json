@@ -19,7 +19,7 @@
   "modelNotOnKey": "{model} tidak tersedia di kunci ini. Coba {suggestion}.",
   "modelNotOnKeyNoAlt": "{model} tidak tersedia di kunci ini. Segarkan daftar model di Pengaturan, lalu pilih salah satu yang tercantum untuk kunci ini.",
   "stillUnsupported": "Model ini tidak menerima gambar diam",
-  "hostNeedsKey": "Tambahkan kunci gateway Toko Token di Pengaturan agar bisa membuat video.",
+  "hostNeedsKey": "Tambahkan kunci gateway {gatewayName} di Pengaturan agar bisa membuat video.",
   "textToVideoOnly": "Model ini hanya mendukung teks-ke-video",
   "stillPlaceholder": "URL gambar diam (opsional)…",
   "savedPicture": {

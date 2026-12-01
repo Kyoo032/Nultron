@@ -233,4 +233,62 @@ describe("legal handlers via the router", () => {
       itemCount: expect.any(Number),
     });
   });
+
+  it("refuses POST /api/v1/legal/matters/:matterId/run/stream with 429 JSON and Retry-After before streaming when spend quota or RPM is exceeded", async () => {
+    const { inFlightSpendMicros, resetSpendGuardState } = await import("../spend-guard");
+    const { getTenant } = await import("../tenant");
+    const id = await createMatter();
+    const tenant = await getTenant(request("POST", `/api/v1/legal/matters/${id}/run/stream`));
+
+    const prevCap = process.env.AGENTFORGE_DAILY_SPEND_CAP_USD;
+    const prevRate = process.env.AGENTFORGE_GENERATIVE_RATE_LIMIT;
+    const prevRpm = process.env.AGENTFORGE_GEN_TEXT_RPM;
+    const prevBurst = process.env.AGENTFORGE_GEN_TEXT_BURST;
+    try {
+      process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = "0.01";
+      resetSpendGuardState();
+      const quotaHit = await dispatch(request("POST", `/api/v1/legal/matters/${id}/run/stream`, { body: {} }));
+      expect(quotaHit.type).toBe("json");
+      expect(quotaHit.status).toBe(429);
+      if (quotaHit.type === "json") {
+        expect(quotaHit.body).toMatchObject({
+          error: { code: "spend_quota_exceeded", period: "day", retryAfterSeconds: expect.any(Number) },
+        });
+        expect(Number(quotaHit.headers?.["Retry-After"])).toBeGreaterThanOrEqual(1);
+      }
+      expect(inFlightSpendMicros(tenant)).toBe(0);
+
+      delete process.env.AGENTFORGE_DAILY_SPEND_CAP_USD;
+      process.env.AGENTFORGE_GENERATIVE_RATE_LIMIT = "on";
+      process.env.AGENTFORGE_GEN_TEXT_RPM = "1";
+      process.env.AGENTFORGE_GEN_TEXT_BURST = "1";
+      resetSpendGuardState();
+
+      // Consume the single text RPM token, then verify the next run/stream returns 429 JSON with RateLimit headers.
+      const first = await dispatch(request("POST", `/api/v1/legal/matters/${id}/run/stream`, { body: {} }));
+      if (first.type === "stream") {
+        await readStream(first);
+      }
+      const rpmHit = await dispatch(request("POST", `/api/v1/legal/matters/${id}/run/stream`, { body: {} }));
+      expect(rpmHit.type).toBe("json");
+      expect(rpmHit.status).toBe(429);
+      if (rpmHit.type === "json") {
+        expect(rpmHit.body).toMatchObject({ error: { code: "rate_limited" } });
+        expect(Number(rpmHit.headers?.["Retry-After"])).toBeGreaterThanOrEqual(1);
+        expect(rpmHit.headers?.["RateLimit-Limit"]).toBe("1");
+        expect(rpmHit.headers?.["RateLimit-Remaining"]).toBe("0");
+      }
+      expect(inFlightSpendMicros(tenant)).toBe(0);
+    } finally {
+      if (prevCap === undefined) delete process.env.AGENTFORGE_DAILY_SPEND_CAP_USD;
+      else process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = prevCap;
+      if (prevRate === undefined) delete process.env.AGENTFORGE_GENERATIVE_RATE_LIMIT;
+      else process.env.AGENTFORGE_GENERATIVE_RATE_LIMIT = prevRate;
+      if (prevRpm === undefined) delete process.env.AGENTFORGE_GEN_TEXT_RPM;
+      else process.env.AGENTFORGE_GEN_TEXT_RPM = prevRpm;
+      if (prevBurst === undefined) delete process.env.AGENTFORGE_GEN_TEXT_BURST;
+      else process.env.AGENTFORGE_GEN_TEXT_BURST = prevBurst;
+      resetSpendGuardState();
+    }
+  });
 });

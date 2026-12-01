@@ -7,7 +7,7 @@
 import { MemoryRouter } from "react-router-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it } from "vitest";
-import { AgentRailView, type AgentRailViewProps } from "@/components/agent-rail";
+import { AgentRail, AgentRailView, type AgentRailViewProps } from "@/components/agent-rail";
 import { applyLocale, resetLocaleForTests } from "./i18n";
 import type { TeamBotView } from "./team";
 import type { VirtualAgentInfo } from "./virtual-agents";
@@ -230,5 +230,51 @@ describe("AgentRailView account group", () => {
     expect(html).toContain('data-tour="rail-modes"');
     expect(html).toContain("data-rail=");
     expect(html).toContain('data-testid="rail-footer"><span data-testid="footer-stub"');
+  });
+
+  it("renders the 1-click EN/ID language toggle alongside the theme toggle in AgentRail footer", () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={["/chat"]}>
+        <AgentRail visibleModes={[]} />
+      </MemoryRouter>,
+    );
+    const footer = html.slice(html.indexOf('data-testid="rail-footer"'));
+    expect(footer).toContain('data-testid="theme-toggle"');
+    expect(footer).toContain('data-testid="language-toggle"');
+  });
+
+  it("renders recent chat sessions with subagent badges when expanded, and hides them when collapsed", () => {
+    const sessions = [
+      {
+        id: "t1",
+        title: "Q4 Cashflow",
+        agentId: "agent_chat",
+        agentName: "Nultron",
+        createdAt: "2026-12-01T00:00:00Z",
+        isDefaultChat: true,
+        subagentCount: 2,
+        activeSubagents: 1,
+      },
+      {
+        id: "t2",
+        title: "Vendor Audit",
+        agentId: "agent_chat",
+        agentName: "Nultron",
+        createdAt: "2026-12-01T00:00:00Z",
+        isDefaultChat: true,
+        subagentCount: 3,
+        activeSubagents: 0,
+      },
+    ];
+    const expanded = markup({ activeId: "chat", activeThreadId: "t1", sessions });
+    expect(expanded).toContain('data-testid="rail-chat-sessions"');
+    expect(expanded).toContain("Q4 Cashflow");
+    expect(expanded).toContain("Vendor Audit");
+    expect(expanded.match(/data-testid="rail-session-subagents"/g)).toHaveLength(2);
+    const activeSession = links(expanded).find((tag) => attr(tag, "href") === "/chat?thread=t1") ?? "";
+    expect(attr(activeSession, "aria-current")).toBe("page");
+
+    const collapsed = markup({ activeId: "chat", activeThreadId: "t1", sessions, collapsed: true });
+    expect(collapsed).not.toContain('data-testid="rail-chat-sessions"');
   });
 });

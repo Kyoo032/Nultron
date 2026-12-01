@@ -39,21 +39,34 @@ const HAS_KUBECTL = probe("kubectl", ["version", "--client"]);
 const SHELL_OPTS = { shellSkip: !HAS_SH || !HAS_TAR, opensslSkip: !HAS_OPENSSL };
 
 /**
- * MSYS-flavoured paths for the MSYS children (sh, tar, the shell scripts): no-op off Windows,
- * cygpath on it. NEVER for node.exe or openssl.exe — those are native Windows programs, and a
- * posix path like /tmp/x means nothing to them (cygpath happily maps the temp dir onto /tmp,
- * which Windows then misreads as C:\tmp).
+ * MSYS-flavoured paths for the MSYS children (sh, GNU tar inside sh, the shell scripts): no-op off
+ * Windows, `/<drive>/...` on Windows (without relying on `cygpath` being on the Windows PATH).
+ * NEVER for node.exe or openssl.exe — those are native Windows programs, and a posix path like
+ * /c/Users/... means nothing to them.
  */
 function posixPath(input) {
   if (process.platform !== "win32") return input;
   if (input.startsWith("-")) return input;
-  const out = spawnSync("cygpath", ["-u", "--", input], { encoding: "utf8" });
-  return out.status === 0 ? out.stdout.trim() : input.replace(/\\/g, "/");
+  const normalized = input.replace(/\\/g, "/");
+  const drive = /^([A-Za-z]):\/(.*)$/.exec(normalized);
+  return drive ? `/${drive[1].toLowerCase()}/${drive[2]}` : normalized;
 }
 
 /** For native Windows programs: forward slashes, which the Win32 file APIs accept as-is. */
 function nativePath(input) {
   return process.platform === "win32" ? input.replace(/\\/g, "/") : input;
+}
+
+/** Pack a gzipped tar through `sh` so POSIX paths work uniformly across Linux, macOS, and Git Bash on Windows. */
+function packTar(tarPath, cwd, members = ["."]) {
+  return runCapture("sh", [
+    "-c",
+    'out="$1"; dir="$2"; shift 2; tar -czf "$out" -C "$dir" "$@"',
+    "driver",
+    posixPath(tarPath),
+    posixPath(cwd),
+    ...members,
+  ]);
 }
 
 const tempDirs = [];
@@ -95,7 +108,7 @@ function makeTarFixture(dir, { meta } = {}) {
     writeFileSync(join(data, "backup-meta.json"), `${JSON.stringify({ desk: meta.desk ?? "stub", createdAt: "stub" })}\n`);
   }
   const tarPath = join(dir, "fixture.tar.gz");
-  const tar = runCapture("tar", ["-czf", posixPath(tarPath), "-C", posixPath(data), "."]);
+  const tar = packTar(tarPath, data, ["."]);
   assert.equal(tar.status, 0, tar.output);
   return tarPath;
 }
@@ -524,7 +537,7 @@ describe("backup/restore shell wiring", () => {
     mkdirSync(data, { recursive: true });
     writeFileSync(join(data, "backup-meta.json"), '{"desk":"pusat01","createdAt":"stub"}\n');
     const tarPath = join(dir, "withmeta.tar.gz");
-    assert.equal(runCapture("tar", ["-czf", posixPath(tarPath), "-C", posixPath(data), "."]).status, 0);
+    assert.equal(packTar(tarPath, data, ["."]).status, 0);
     // The name claims pusat02; the embedded meta says pusat01. The embedded id wins.
     const backup = encryptGcm(tarPath, join(dir, "nultron-data-pusat02-20261126T120000Z.tar.gz.enc"));
     const run = runBackupScript("webapp-deploy/scripts/restore.sh", [backup, "--yes"], { dir });
@@ -551,14 +564,7 @@ describe("backup/restore shell wiring", () => {
     writeFileSync(join(data, "backup-meta.json"), '{"desk":"pusat01","createdAt":"real"}\n');
     const tarPath = join(dir, "nested-first.tar.gz");
     // Put the nested tenant file before the real top-level backup-meta.json.
-    const pack = runCapture("tar", [
-      "-czf",
-      posixPath(tarPath),
-      "-C",
-      posixPath(data),
-      "./files/uploads/backup-meta.json",
-      "./backup-meta.json",
-    ]);
+    const pack = packTar(tarPath, data, ["./files/uploads/backup-meta.json", "./backup-meta.json"]);
     assert.equal(pack.status, 0, pack.output);
     const backup = encryptGcm(tarPath, join(dir, "nultron-data-pusat01-20261126T120000Z.tar.gz.enc"));
     const ownDesk = runBackupScript("webapp-deploy/scripts/restore.sh", [backup, "--yes", "--desk", "pusat01"], { dir });
@@ -576,10 +582,7 @@ describe("backup/restore shell wiring", () => {
     mkdirSync(join(data, "files", "uploads"), { recursive: true });
     writeFileSync(join(data, "files", "uploads", "backup-meta.json"), '{"desk":"pusat02","createdAt":"fake"}\n');
     const tarPath = join(dir, "nested-only.tar.gz");
-    assert.equal(
-      runCapture("tar", ["-czf", posixPath(tarPath), "-C", posixPath(data), "./files/uploads/backup-meta.json"]).status,
-      0,
-    );
+    assert.equal(packTar(tarPath, data, ["./files/uploads/backup-meta.json"]).status, 0);
     const outDir = join(dir, "backups");
     const run = runBackupScript("webapp-deploy/scripts/backup.sh", [outDir], {
       desks: ["pusat01"],
@@ -640,7 +643,7 @@ describe("backup/restore shell wiring", () => {
     );
 
     const tarWithSnapDir = join(dir, "with-snapdir.tar.gz");
-    assert.equal(runCapture("tar", ["-czf", posixPath(tarWithSnapDir), "-C", posixPath(data), "."]).status, 0);
+    assert.equal(packTar(tarWithSnapDir, data, ["."]).status, 0);
 
     // Run restore.sh with a stub docker that actually unpacks stdin into a local target dir.
     const unpackDir = join(dir, "unpacked");
@@ -648,11 +651,13 @@ describe("backup/restore shell wiring", () => {
     const bin = join(dir, "bin");
     mkdirSync(bin, { recursive: true });
     const dockerStub = join(bin, "docker");
+    const dockerLog = join(dir, "docker-snapdir.log");
     writeFileSync(
       dockerStub,
       [
         "#!/bin/sh",
         'if [ "$1" = "compose" ] && [ "$2" = "version" ]; then echo "Docker Compose version v2.99.0-stub"; exit 0; fi',
+        'printf "%s\\n" "$*" >> "$DOCKER_STUB_LOG"',
         'if [ "$1" = "ps" ]; then case "$*" in *-a*|*service*) echo 0123456789ab ;; esac; exit 0; fi',
         'if [ "$1" = "inspect" ]; then echo "nultron-web:stub"; exit 0; fi',
         'if [ "$1" = "run" ]; then',
@@ -680,6 +685,7 @@ describe("backup/restore shell wiring", () => {
     const env = {
       ...process.env,
       PATH: `${posixPath(bin)}:${process.env.PATH}`,
+      DOCKER_STUB_LOG: posixPath(dockerLog),
       TMPDIR: posixPath(tmp),
       BACKUP_KEY: KEY,
     };
@@ -692,22 +698,68 @@ describe("backup/restore shell wiring", () => {
       "all staging dirs must be cleaned after restore",
     );
 
-    // Without snapDir in backup-meta.json, two staging dirs must refuse rather than guessing.
+    // Without snapDir in backup-meta.json, two staging dirs must refuse BEFORE stopping containers or wiping /data.
+    writeFileSync(dockerLog, "");
     writeFileSync(join(data, "backup-meta.json"), '{"desk":"pusat01","createdAt":"20260101T000000Z"}\n');
     const tarAmbiguous = join(dir, "ambiguous.tar.gz");
-    assert.equal(runCapture("tar", ["-czf", posixPath(tarAmbiguous), "-C", posixPath(data), "."]).status, 0);
+    assert.equal(packTar(tarAmbiguous, data, ["."]).status, 0);
     const backupAmbiguous = encryptGcm(tarAmbiguous, join(dir, "nultron-data-pusat01-20260101T000001Z.tar.gz.enc"));
     const badRun = runCapture("sh", ["webapp-deploy/scripts/restore.sh", posixPath(backupAmbiguous), "--yes", "--desk", "pusat01"], { env });
     assert.notEqual(badRun.status, 0, "ambiguous multi-stage archive without snapDir must fail closed");
     assert.match(badRun.output, /multiple \.backup-staging snapshots/);
+    assert.deepEqual(destructiveCalls(dockerLog), [], "ambiguous archive must fail before stopping containers or wiping /data");
+    assert.equal(readFileSync(join(unpackDir, "agentforge.sqlite"), "utf8"), "OWN-SNAPSHOT");
+
+    // Compose fallback (no --desk, no desk in archive name or meta): ambiguous archive also fails BEFORE dc stop/run.
+    writeFileSync(dockerLog, "");
+    writeFileSync(join(data, "backup-meta.json"), '{"createdAt":"20260101T000000Z"}\n');
+    const tarAmbiguousFallback = join(dir, "ambiguous-fallback.tar.gz");
+    assert.equal(packTar(tarAmbiguousFallback, data, ["."]).status, 0);
+    const backupFallback = encryptGcm(tarAmbiguousFallback, join(dir, "legacy-ambiguous.tar.gz.enc"));
+    const badFallback = runCapture("sh", ["webapp-deploy/scripts/restore.sh", posixPath(backupFallback), "--yes"], { env });
+    assert.notEqual(badFallback.status, 0, "compose-fallback ambiguous multi-stage archive must fail closed");
+    assert.match(badFallback.output, /multiple \.backup-staging snapshots/);
+    assert.deepEqual(destructiveCalls(dockerLog), [], "compose-fallback ambiguous archive must fail before dc stop/run");
+
+    // Missing META_SNAP_DIR/agentforge.sqlite (e.g. meta names a different snapDir than the archive carries) must fail BEFORE wiping /data.
+    writeFileSync(dockerLog, "");
+    writeFileSync(
+      join(data, "backup-meta.json"),
+      '{"desk":"pusat01","createdAt":"20260101T000000Z","snapDir":".backup-staging-20260101T999999Z-42"}\n',
+    );
+    const tarMissingSnap = join(dir, "missing-snap.tar.gz");
+    assert.equal(packTar(tarMissingSnap, data, ["."]).status, 0);
+    const backupMissingSnap = encryptGcm(tarMissingSnap, join(dir, "nultron-data-pusat01-20260101T000002Z.tar.gz.enc"));
+    const missingSnapRun = runCapture("sh", ["webapp-deploy/scripts/restore.sh", posixPath(backupMissingSnap), "--yes", "--desk", "pusat01"], { env });
+    assert.notEqual(missingSnapRun.status, 0, "archive missing its declared snapDir snapshot must fail closed");
+    assert.match(missingSnapRun.output, /absent from the archive/);
+    assert.deepEqual(destructiveCalls(dockerLog), [], "missing declared snapshot must fail before stopping containers or wiping /data");
+    assert.equal(readFileSync(join(unpackDir, "agentforge.sqlite"), "utf8"), "OWN-SNAPSHOT");
+
+    // Invalid snapDir value in backup-meta.json must fail closed BEFORE any destructive docker call.
+    writeFileSync(dockerLog, "");
+    writeFileSync(
+      join(data, "backup-meta.json"),
+      '{"desk":"pusat01","createdAt":"20260101T000000Z","snapDir":"../evil"}\n',
+    );
+    const tarBadSnap = join(dir, "bad-snapdir.tar.gz");
+    assert.equal(packTar(tarBadSnap, data, ["."]).status, 0);
+    const backupBadSnap = encryptGcm(tarBadSnap, join(dir, "nultron-data-pusat01-20260101T000003Z.tar.gz.enc"));
+    const badSnapRun = runCapture("sh", ["webapp-deploy/scripts/restore.sh", posixPath(backupBadSnap), "--yes", "--desk", "pusat01"], { env });
+    assert.notEqual(badSnapRun.status, 0, "invalid snapDir metadata must fail closed");
+    assert.match(badSnapRun.output, /invalid snapDir/);
+    assert.deepEqual(destructiveCalls(dockerLog), []);
   });
 
-  it("backup.sh excludes overlapping .backup-staging-* dirs and records its own snapDir in backup-meta.json (F12-2)", { skip: SHELL_OPTS.shellSkip }, () => {
+  it("backup.sh keeps per-run backup-meta.json private inside SNAP_DIR and excludes overlapping .backup-staging-* dirs (F12-2)", { skip: SHELL_OPTS.shellSkip }, () => {
     const dir = tempDir("backup-overlap-stage-");
     const data = join(dir, "data");
     const otherStage = ".backup-staging-20250101T000000Z-99999";
     mkdirSync(join(data, otherStage), { recursive: true });
     writeFileSync(join(data, otherStage, "agentforge.sqlite"), "OTHER-RUN-SNAPSHOT");
+    // Pre-existing shared /data/backup-meta.json from an overlapping/legacy run must be ignored and untouched.
+    const staleSharedMeta = `{"desk":"pusat01","createdAt":"20250101T000000Z","snapDir":"${otherStage}"}\n`;
+    writeFileSync(join(data, "backup-meta.json"), staleSharedMeta);
     writeFileSync(join(data, "hello.txt"), "desk content\n");
     const bin = join(dir, "bin");
     mkdirSync(bin, { recursive: true });
@@ -758,6 +810,8 @@ describe("backup/restore shell wiring", () => {
       },
     });
     assert.equal(run.status, 0, run.output);
+    // The shared /data/backup-meta.json was never overwritten by this run.
+    assert.equal(readFileSync(join(data, "backup-meta.json"), "utf8"), staleSharedMeta);
     const archives = readdirSync(outDir).filter((n) => n.startsWith("nultron-data-pusat01-") && n.endsWith(".tar.gz.enc"));
     assert.equal(archives.length, 1);
     const archivePath = join(outDir, archives[0]);
@@ -769,6 +823,7 @@ describe("backup/restore shell wiring", () => {
     assert.equal(listed.status, 0, listed.output);
     assert.doesNotMatch(listed.stdout, new RegExp(otherStage), "overlapping backup staging dir must be excluded");
     assert.match(listed.stdout, /\.backup-staging-\d{8}T\d{6}Z-\d+\/agentforge\.sqlite/);
+    assert.doesNotMatch(listed.stdout, /\.backup-staging-[^/]+\/backup-meta\.json/, "private meta must only appear at top-level ./backup-meta.json");
     const metaOut = runCapture(
       "sh",
       ["-c", 'node webapp-deploy/scripts/aead-crypt.mjs decrypt --in "$1" | tar -xzf - -O ./backup-meta.json', "driver", archivePath],
@@ -778,6 +833,34 @@ describe("backup/restore shell wiring", () => {
     const meta = JSON.parse(metaOut.stdout.trim());
     assert.equal(meta.desk, "pusat01");
     assert.match(meta.snapDir, /^\.backup-staging-\d{8}T\d{6}Z-\d+$/);
+    assert.notEqual(meta.snapDir, otherStage);
+  });
+
+  it("backup.sh verify rejects an archive whose embedded backup-meta.json snapDir does not match the staged snapshot", { skip: SHELL_OPTS.shellSkip }, () => {
+    const dir = tempDir("backup-snapdir-mismatch-");
+    const data = join(dir, "data");
+    mkdirSync(join(data, ".backup-staging-20260101T000000Z-1"), { recursive: true });
+    writeFileSync(join(data, ".backup-staging-20260101T000000Z-1", "agentforge.sqlite"), "SNAP");
+    writeFileSync(
+      join(data, "backup-meta.json"),
+      '{"desk":"pusat01","createdAt":"20260101T000000Z","snapDir":".backup-staging-20260101T000000Z-OTHER"}\n',
+    );
+    const tarPath = join(dir, "mismatched-snapdir.tar.gz");
+    assert.equal(packTar(tarPath, data, ["."]).status, 0);
+    const outDir = join(dir, "backups");
+    const run = runBackupScript("webapp-deploy/scripts/backup.sh", [outDir], {
+      desks: ["pusat01"],
+      tarPath,
+      dir,
+      env: { BACKUP_REQUIRE_OFFSITE: "0" },
+    });
+    assert.notEqual(run.status, 0, "mismatched snapDir in backup-meta.json must fail backup verification");
+    assert.match(run.output, /did not decrypt and untar cleanly/);
+    assert.deepEqual(
+      readdirSync(outDir).filter((n) => n.endsWith(".tar.gz.enc")),
+      [],
+      "failed verification must delete the mismatched archive",
+    );
   });
 
   it("backup.sh self-check fails when a byte in the last AEAD chunk is flipped even though backup-meta.json sits in chunk 0 (DFIND-204)", { skip: SHELL_OPTS.shellSkip }, () => {
@@ -789,14 +872,7 @@ describe("backup/restore shell wiring", () => {
     writeFileSync(join(data, "backup-meta.json"), '{"desk":"pusat01","createdAt":"stub"}\n');
     writeFileSync(join(data, "payload.bin"), randomBytes(140 * 1024));
     const tarPath = join(dir, "multichunk.tar.gz");
-    const pack = runCapture("tar", [
-      "-czf",
-      posixPath(tarPath),
-      "-C",
-      posixPath(data),
-      "./backup-meta.json",
-      "./payload.bin",
-    ]);
+    const pack = packTar(tarPath, data, ["./backup-meta.json", "./payload.bin"]);
     assert.equal(pack.status, 0, pack.output);
 
     const outDir = join(dir, "backups");
@@ -934,13 +1010,212 @@ describe("backup/restore shell wiring", () => {
     assert.match(readFileSync(fakeTarLog, "utf8"), /czf exit=2/, "fake tar must actually run and emit data before exiting 2");
     assert.deepEqual(readdirSync(outDir), [], "encrypt.sh must remove $OUT and leave no scratch files on tar failure");
 
-    // Control: when tar exits 0, encrypt.sh succeeds, verifies via temp file, and leaves only the archive.
+    // Control: when tar exits 0, encrypt.sh succeeds, streams decrypt|tar without writing plaintext
+    // VERIFY_TMP to persistent $OUT_DIR, and leaves only the archive.
     const okRun = runEncrypt(0);
     assert.equal(okRun.status, 0, okRun.output);
     assert.match(readFileSync(fakeTarLog, "utf8"), /czf exit=0/);
     const created = readdirSync(outDir);
     assert.equal(created.length, 1, `expected only the encrypted archive, saw ${created}`);
     assert.match(created[0], /^nultron-data-.*\.tar\.gz\.enc$/);
+  });
+
+  it("k8s encrypt.sh streams verification without writing plaintext VERIFY_TMP to $OUT_DIR and rejects corrupted tail chunks", { skip: SHELL_OPTS.shellSkip }, () => {
+    const encryptSrc = readFileSync(join(REPO_ROOT, "webapp-deploy/k8s/base/scripts/encrypt.sh"), "utf8");
+    assert.doesNotMatch(encryptSrc, /VERIFY_TMP/, "encrypt.sh must not write plaintext VERIFY_TMP to persistent /backups");
+    assert.match(encryptSrc, /aead-crypt|AEAD_CRYPT.*decrypt.*--in.*\|.*tar -tzf -/s);
+
+    // Corrupt the final AEAD chunk right before verification (when fake tar -tzf - runs) and ensure
+    // encrypt.sh fails closed via DEC_RC + removes $OUT with zero scratch files left.
+    const dir = tempDir("k8s-encrypt-stream-verify-");
+    const data = join(dir, "data");
+    mkdirSync(data, { recursive: true });
+    writeFileSync(join(data, "a.txt"), "hello\n");
+    writeFileSync(join(data, "payload.bin"), randomBytes(140 * 1024));
+    const tarPath = join(dir, "multi.tar.gz");
+    assert.equal(packTar(tarPath, data, ["./a.txt", "./payload.bin"]).status, 0);
+
+    const outDir = join(dir, "backups");
+    mkdirSync(outDir, { recursive: true });
+    const bin = join(dir, "bin");
+    mkdirSync(bin, { recursive: true });
+    const realTar = runCapture("sh", ["-c", "command -v tar"]).stdout.trim();
+    const fakeTar = join(bin, "tar");
+    const verifyCheckLog = join(dir, "verify-check.log");
+    writeFileSync(
+      fakeTar,
+      [
+        "#!/bin/sh",
+        'if [ "$1" = "-czf" ]; then',
+        '  cat "$STUB_TAR"',
+        "  exit 0",
+        "fi",
+        'if [ "$1" = "-tzf" ] && [ "$2" = "-" ]; then',
+        // Record any .verify* plaintext files in $BACKUP_OUT_DIR during verify (must be none).
+        '  ls -A "$BACKUP_OUT_DIR" >> "$VERIFY_CHECK_LOG"',
+        `  exec "${realTar}" "$@"`,
+        "fi",
+        `exec "${realTar}" "$@"`,
+        "",
+      ].join("\n"),
+    );
+    chmodSync(fakeTar, 0o755);
+
+    const runOk = runCapture(
+      "sh",
+      ["-c", 'PATH="$FAKE_BIN:$PATH"; export PATH; exec "$(command -v sh)" webapp-deploy/k8s/base/scripts/encrypt.sh'],
+      {
+        env: {
+          ...process.env,
+          FAKE_BIN: posixPath(bin),
+          STUB_TAR: posixPath(tarPath),
+          VERIFY_CHECK_LOG: posixPath(verifyCheckLog),
+          BACKUP_OUT_DIR: posixPath(outDir),
+          BACKUP_KEY: KEY,
+          AEAD_CRYPT_SCRIPT: posixPath(join(SCRIPTS_DIR, "aead-crypt.mjs")),
+        },
+      },
+    );
+    assert.equal(runOk.status, 0, runOk.output);
+    const seenDuringVerify = readFileSync(verifyCheckLog, "utf8");
+    assert.doesNotMatch(seenDuringVerify, /\.verify.*\.tar\.gz/, "no plaintext tar.gz may exist on /backups during verify");
+    assert.equal(readdirSync(outDir).length, 1);
+
+    // Now corrupt the final AEAD chunk right after encrypt completes and verify streaming
+    // decrypt | tar -tzf - fails via DEC_RC, removes $OUT, and leaves zero scratch files.
+    const corruptOutDir = join(dir, "backups-corrupt");
+    mkdirSync(corruptOutDir, { recursive: true });
+    const tamperWrapper = join(dir, "tamper-aead.mjs");
+    writeFileSync(
+      tamperWrapper,
+      [
+        'import { spawnSync } from "node:child_process";',
+        'import { readFileSync, writeFileSync } from "node:fs";',
+        `const real = ${JSON.stringify(nativePath(join(SCRIPTS_DIR, "aead-crypt.mjs")))};`,
+        "const args = process.argv.slice(2);",
+        'const r = spawnSync(process.execPath, [real, ...args], { stdio: "inherit" });',
+        'if (r.status === 0 && args[0] === "encrypt") {',
+        '  const outIdx = args.indexOf("--out");',
+        "  if (outIdx >= 0 && args[outIdx + 1]) {",
+        "    const buf = readFileSync(args[outIdx + 1]);",
+        "    buf[buf.length - 1] ^= 0xff;",
+        "    writeFileSync(args[outIdx + 1], buf);",
+        "  }",
+        "}",
+        "process.exit(r.status ?? 1);",
+        "",
+      ].join("\n"),
+    );
+    const runCorrupt = runCapture(
+      "sh",
+      ["-c", 'PATH="$FAKE_BIN:$PATH"; export PATH; exec "$(command -v sh)" webapp-deploy/k8s/base/scripts/encrypt.sh'],
+      {
+        env: {
+          ...process.env,
+          FAKE_BIN: posixPath(bin),
+          STUB_TAR: posixPath(tarPath),
+          VERIFY_CHECK_LOG: posixPath(verifyCheckLog),
+          BACKUP_OUT_DIR: posixPath(corruptOutDir),
+          BACKUP_KEY: KEY,
+          AEAD_CRYPT_SCRIPT: posixPath(tamperWrapper),
+        },
+      },
+    );
+    assert.notEqual(runCorrupt.status, 0, "corrupted final AEAD chunk must fail k8s encrypt.sh streaming verification");
+    assert.match(runCorrupt.output, /did not decrypt cleanly/);
+    assert.deepEqual(readdirSync(corruptOutDir), [], "failed verification must remove $OUT and leave zero scratch files");
+  });
+
+  it("backup.sh and restore-portal.sh scrub portal.env secrets via env -i on every portal-db exec", { skip: SHELL_OPTS.shellSkip }, () => {
+    const backupSrc = readFileSync(join(SCRIPTS_DIR, "backup.sh"), "utf8");
+    const restorePortalSrc = readFileSync(join(SCRIPTS_DIR, "restore-portal.sh"), "utf8");
+    for (const [label, src] of [
+      ["backup.sh", backupSrc],
+      ["restore-portal.sh", restorePortalSrc],
+    ]) {
+      const execLines = src.split(/\r?\n/).filter((line) => /dc exec\b.*portal-db/.test(line));
+      assert.ok(execLines.length > 0, `${label}: expected at least one portal-db exec`);
+      for (const line of execLines) {
+        assert.match(line, /exec env -i PATH="\$PATH"/, `${label}: portal-db exec must scrub env via env -i: ${line}`);
+      }
+    }
+
+    // End-to-end proof: execute the wrapped command in a stubbed portal-db container carrying
+    // PORTAL_OIDC_* and PORTAL_SIGNING_KEY and verify pg_dump / pg_restore / psql see none of them.
+    const dir = tempDir("portal-db-env-scrub-");
+    const bin = join(dir, "bin");
+    mkdirSync(bin, { recursive: true });
+    for (const tool of ["pg_dump", "pg_restore", "psql"]) {
+      const p = join(bin, tool);
+      writeFileSync(
+        p,
+        [
+          "#!/bin/sh",
+          'for _v in PORTAL_SIGNING_KEY PORTAL_OIDC_GOOGLE_CLIENT_SECRET PORTAL_OIDC_MICROSOFT_CLIENT_SECRET PORTAL_SMTP_PASS PORTAL_POSTGRES_PASSWORD; do',
+          '  if [ -n "$(printenv "$_v" 2>/dev/null || true)" ]; then echo "LEAKED $_v" >&2; exit 99; fi',
+          "done",
+          'if [ "$(basename "$0")" = "pg_dump" ]; then printf "PGDMP-CLEAN-DUMP\\n"; else cat >/dev/null 2>&1 || true; fi',
+          "exit 0",
+          "",
+        ].join("\n"),
+      );
+      chmodSync(p, 0o755);
+    }
+    const tarPath = makeTarFixture(dir, { meta: { desk: "pusat01" } });
+    const outDir = join(dir, "backups");
+    mkdirSync(outDir, { recursive: true });
+    const stub = installBackupDockerStub(dir, { desks: ["pusat01"], tarPath });
+    const dockerPath = join(stub.bin, "docker");
+    const orig = readFileSync(dockerPath, "utf8");
+    // When `docker compose ... exec -T portal-db ...` runs, execute the command with simulated
+    // leaked portal.env secrets present in the container environment.
+    const portalExecStub = [
+      'if [ "$1" = "compose" ]; then',
+      '  case "$*" in',
+      '    *"ps -q portal-db"*) echo "cid_portal_db"; exit 0 ;;',
+      '    *"exec -T portal-db"*)',
+      '      while [ $# -gt 0 ] && [ "$1" != "portal-db" ]; do shift; done',
+      "      shift",
+      `      PATH="${posixPath(bin)}:$PATH" \\`,
+      '      PORTAL_SIGNING_KEY="secret-signing" \\',
+      '      PORTAL_OIDC_GOOGLE_CLIENT_SECRET="secret-google" \\',
+      '      PORTAL_OIDC_MICROSOFT_CLIENT_SECRET="secret-ms" \\',
+      '      PORTAL_SMTP_PASS="secret-smtp" \\',
+      '      PORTAL_POSTGRES_PASSWORD="secret-pg" \\',
+      '      "$@"',
+      "      exit $?",
+      "      ;;",
+      "  esac",
+      "  exit 0",
+      "fi",
+    ].join("\n");
+    writeFileSync(dockerPath, orig.replace('if [ "$1" = "compose" ]; then exit 0; fi', portalExecStub));
+    chmodSync(dockerPath, 0o755);
+
+    const tmp = join(dir, "tmp");
+    mkdirSync(tmp, { recursive: true });
+    const env = {
+      ...process.env,
+      PATH: `${posixPath(stub.bin)}:${process.env.PATH}`,
+      DOCKER_STUB_LOG: posixPath(stub.log),
+      STUB_DESKS_FILE: posixPath(stub.desksFile),
+      STUB_TAR: posixPath(tarPath),
+      TMPDIR: posixPath(tmp),
+      BACKUP_KEY: KEY,
+      BACKUP_PORTAL: "1",
+      BACKUP_REQUIRE_OFFSITE: "0",
+    };
+    const backupRun = runCapture("sh", ["webapp-deploy/scripts/backup.sh", posixPath(outDir)], { env });
+    assert.equal(backupRun.status, 0, backupRun.output);
+    const dumps = readdirSync(outDir).filter((n) => n.endsWith(".dump.enc"));
+    assert.equal(dumps.length, 1);
+
+    const restoreRun = runCapture(
+      "sh",
+      ["webapp-deploy/scripts/restore-portal.sh", posixPath(join(outDir, dumps[0])), "--yes"],
+      { env },
+    );
+    assert.equal(restoreRun.status, 0, restoreRun.output);
   });
 });
 

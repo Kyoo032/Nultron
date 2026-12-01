@@ -9,6 +9,7 @@ import { assertBriefingHasNoAdvice } from "../market-briefing-build";
 import { buildMarketBriefingDocx } from "../market-docx";
 import { generateMarketBriefing, regenerateBriefingSection } from "../market-generate";
 import { BRIEFING_LIMITS, assertRequestWithin } from "../request-limits";
+import { enforceGenerativeRouteGuard, spendGuardErrorResult, withGenerativeGuardScope } from "../spend-guard";
 import { getTenant } from "../tenant";
 import type { HostRequest, HostResult } from "../types";
 
@@ -25,41 +26,90 @@ export async function handlePostMarketBoard(request: HostRequest): Promise<HostR
 
 /** `POST /api/v1/market` — body: MarketWatchRequest; result: MarketWatchResult. */
 export async function handlePostMarket(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
-    return jsonOk(await withRunSlot(tenant, () => generateMarketBriefing(tenant, request.body ?? null)));
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    releaseSpend = guard.release;
+    return jsonOk(
+      await withRunSlot(tenant, () =>
+        withGenerativeGuardScope(tenant, "text", () => generateMarketBriefing(tenant, request.body ?? null)),
+      ),
+      200,
+      undefined,
+      guard.headers,
+    );
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 
 /** resolving -> quotes -> technicals -> charts -> news -> macro -> drafting -> verifying -> saving, as job.* SSE events. */
 export async function handlePostMarketStream(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
-    return streamJob((emit, abortSignal) => generateMarketBriefing(tenant, request.body ?? null, emit, abortSignal), {
-      abortSignal: request.abortSignal,
-      tenant,
-    });
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    const spendRelease = guard.release;
+    releaseSpend = spendRelease;
+    const stream = streamJob(
+      async (emit, abortSignal) => {
+        try {
+          return await withGenerativeGuardScope(tenant, "text", () =>
+            generateMarketBriefing(tenant, request.body ?? null, emit, abortSignal),
+          );
+        } finally {
+          spendRelease();
+        }
+      },
+      { abortSignal: request.abortSignal, tenant },
+    );
+    releaseSpend = undefined;
+    return stream;
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 
 /** `POST /api/v1/market/regenerate` — body: { briefing, section, instruction?, model? }; result: { section, guard }. */
 export async function handlePostMarketRegen(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     assertRequestWithin(request.body, "Request body", BRIEFING_LIMITS);
     // Every path below reaches the gateway, so a closed gate is a 403 here and not a failed call.
     requireGatewayAllowedFor(tenant);
-    return jsonOk(await withRunSlot(tenant, () => regenerateBriefingSection(tenant, request.body ?? null)));
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    releaseSpend = guard.release;
+    return jsonOk(
+      await withRunSlot(tenant, () =>
+        withGenerativeGuardScope(tenant, "text", () => regenerateBriefingSection(tenant, request.body ?? null)),
+      ),
+      200,
+      undefined,
+      guard.headers,
+    );
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 

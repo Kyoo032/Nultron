@@ -26,7 +26,8 @@ import {
 import { dispatch } from "./router";
 import { LIVENESS_BODY, LIVENESS_PATH } from "./handlers/health";
 import { readSelectedWorkspaceId } from "./workspace";
-import { sessionCookieName } from "./auth/session";
+import { hostSessionStore } from "./auth";
+import { sessionCookieName, verifySession } from "./auth/session";
 import { log } from "./log";
 import {
   filterHttpRequest,
@@ -749,8 +750,22 @@ export async function handleNodeRequest(
     const { handleBootEditJobs } = await import("./handlers/edit");
     void handleBootEditJobs();
   }
+  // Verify the Portal session cookie against the live session store before binding CSRF tokens or
+  // minting single-use action nonces in serverMode. A forged, expired, or revoked cookie string must
+  // never receive a session-bound CSRF token or consume slots in the global action-nonce store.
+  let verifiedSessionId: string | null = null;
+  if (serverMode && presentedSessionId && !isPublic && !CSRF_EXEMPT_PATHS.has(path)) {
+    try {
+      const record = await hostSessionStore().find(presentedSessionId);
+      if (verifySession(record, Date.now()).ok) {
+        verifiedSessionId = presentedSessionId;
+      }
+    } catch {
+      verifiedSessionId = null;
+    }
+  }
   // Resolve the HttpOnly cookie session ID that binds Synchronizer CSRF tokens (SEC-04/SEC-11):
-  //   1. In server mode: Portal session cookie ID when present.
+  //   1. In server mode: verified active Portal session cookie ID when present.
   //   2. Under PreviewGate: verified preview session ID.
   //   3. Otherwise (Caddy Basic Auth preview desks, local dev, or pre-login server mode):
   //      opaque `HttpOnly` CSRF session-ID cookie (`__Host-nultron_csrf_sid` / `nultron_csrf_sid`),
@@ -758,8 +773,8 @@ export async function handleNodeRequest(
   const existingCsrfSid = readCsrfSidCookie(cookies, csrfMode) ?? null;
   let bindingSessionId: string | null = null;
   let mintedCookies: string[] = [];
-  if (serverMode && presentedSessionId) {
-    bindingSessionId = presentedSessionId;
+  if (serverMode && verifiedSessionId) {
+    bindingSessionId = verifiedSessionId;
   } else if (previewSession?.id) {
     bindingSessionId = previewSession.id;
   } else if (existingCsrfSid) {
@@ -785,11 +800,14 @@ export async function handleNodeRequest(
   }
   // Single-use action nonce minting endpoint (SEC-04/SEC-11). Handled here after Origin + session
   // CSRF checks so callers obtain a 2-minute nonce bound to `bindingSessionId` without touching router.
-  // In serverMode, every nonce-guarded route requires an authenticated session, so unauthenticated
-  // callers (no Portal session cookie) are rejected with 401 before touching the nonce store.
+  // In serverMode, every nonce-guarded route requires a verified active Portal session so
+  // unauthenticated or forged-cookie callers are rejected with 401 before touching `actionNonces`.
   if (method === "POST" && path === CSRF_NONCE_PATH) {
-    if (serverMode && !presentedSessionId) {
+    if (serverMode && !verifiedSessionId) {
       return respondRejection(res, { status: 401, code: "auth_required", message: "Sign in required" }, context);
+    }
+    if (!bindingSessionId) {
+      return respondRejection(res, { status: 403, code: "csrf_missing", message: "Missing CSRF token" }, context);
     }
     const { nonce, expiresAt } = mintActionNonce(bindingSessionId);
     await writeHostResult(res, { type: "json", status: 200, body: { nonce, expiresAt } });
@@ -814,11 +832,6 @@ export async function handleNodeRequest(
     if (!nonceCheck.ok) {
       return respondRejection(res, { status: 403, code: nonceCheck.code, message: nonceCheck.message }, context);
     }
-  }
-  // Deliver a fresh synchronizer CSRF token in `X-CSRF-Token` on safe `/api` GETs — never in a
-  // JS-readable cookie.
-  if (method === "GET" && !isPublic && !CSRF_EXEMPT_PATHS.has(path) && bindingSessionId) {
-    res.setHeader(CSRF_RESPONSE_HEADER, mintCsrfTokenFor(bindingSessionId));
   }
   // A client that goes away mid-stream aborts the run (same as the desktop IPC path), so a live model
   // call is not left running for nobody and `res.write` never hits a destroyed socket.
@@ -867,6 +880,7 @@ export async function handleNodeRequest(
     abortSignal: abort.signal,
   };
   const result = await dispatchMasked(request, context);
+  let csrfHeaderSet = false;
   if (result.type === "json" && result.cookies) {
     const sessionKey = sessionCookieName({ secure: serverMode });
     const issued = result.cookies.find(
@@ -874,6 +888,7 @@ export async function handleNodeRequest(
     );
     if (issued) {
       res.setHeader(CSRF_RESPONSE_HEADER, mintCsrfTokenFor(issued.value));
+      csrfHeaderSet = true;
     } else {
       const cleared = result.cookies.find(
         (cookie) => cookie.name === sessionKey && (cookie.maxAge === 0 || cookie.value.length === 0),
@@ -885,10 +900,24 @@ export async function handleNodeRequest(
           mintedCookies.push(csrfSidSetCookie(nextSid, csrfMode));
         }
         res.setHeader(CSRF_RESPONSE_HEADER, mintCsrfTokenFor(nextSid));
+        csrfHeaderSet = true;
       }
     }
   }
-  await writeHostResult(res, result, mintedCookies, { req, abortSignal: abort.signal });
+  const suppressUnauthedCsrf = serverMode && result.status === 401;
+  // Deliver a fresh synchronizer CSRF token in `X-CSRF-Token` on safe `/api` GETs — never in a
+  // JS-readable cookie, never bound to an unverified session cookie, and never on 401 refusals.
+  if (
+    !csrfHeaderSet &&
+    !suppressUnauthedCsrf &&
+    method === "GET" &&
+    !isPublic &&
+    !CSRF_EXEMPT_PATHS.has(path) &&
+    bindingSessionId
+  ) {
+    res.setHeader(CSRF_RESPONSE_HEADER, mintCsrfTokenFor(bindingSessionId));
+  }
+  await writeHostResult(res, result, suppressUnauthedCsrf ? [] : mintedCookies, { req, abortSignal: abort.signal });
   return true;
 }
 

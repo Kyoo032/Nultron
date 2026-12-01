@@ -39,11 +39,11 @@ fi
 
 umask 077
 # In Kubernetes this container runs with readOnlyRootFilesystem: true; $OUT_DIR (/backups) is the
-# writable mount, so keep the small exit-status marker and verify scratch file there and clean both
-# up on exit.
+# writable mount, so keep only tiny exit-status marker files there (never decrypted plaintext) and
+# clean them up on exit.
 TAR_RC="$OUT_DIR/.tar-rc.$$"
-VERIFY_TMP="$OUT_DIR/.verify-$$.tar.gz"
-trap 'rm -f "$TAR_RC" "$VERIFY_TMP"' EXIT
+DEC_RC="$OUT_DIR/.dec-rc.$$"
+trap 'rm -f "$TAR_RC" "$DEC_RC"' EXIT
 
 echo "==> archiving /data (minus components/, logs/, the live sqlite files) and encrypting -> $OUT"
 # The live agentforge.sqlite and its -wal/-shm are left out: the consistent copy in
@@ -77,20 +77,29 @@ fi
 	exit 1
 }
 
-# A backup nobody can open is not a backup: decrypt to a temp file first so AEAD verification runs
-# to the final chunk before tar lists the archive (DFIND-204).
+# A backup nobody can open is not a backup: stream decrypt directly into tar -tzf - without writing
+# plaintext to persistent /backups PVC (so even SIGKILL leaves no plaintext on disk). sh has no
+# pipefail, so capture decrypt's exit code via $DEC_RC and require both full AEAD verification
+# through the final chunk and tar listing to succeed (DFIND-204).
 echo "==> verifying (decrypt + list)"
-if ! node "$AEAD_CRYPT" decrypt --in "$OUT" --out "$VERIFY_TMP"; then
-	echo "error: the encrypted archive did not decrypt cleanly" >&2
-	rm -f "$VERIFY_TMP" "$OUT"
+VERIFY_OK=1
+{
+	_rc=0
+	node "$AEAD_CRYPT" decrypt --in "$OUT" || _rc=$?
+	printf '%s\n' "$_rc" > "$DEC_RC"
+} | tar -tzf - >/dev/null || VERIFY_OK=""
+DEC_STATUS="$(cat "$DEC_RC" 2>/dev/null || true)"
+rm -f "$DEC_RC"
+if [ "$DEC_STATUS" != "0" ]; then
+	echo "error: the encrypted archive did not decrypt cleanly (decrypt exit=${DEC_STATUS:-unknown})" >&2
+	rm -f "$OUT"
 	exit 1
 fi
-if ! tar -tzf "$VERIFY_TMP" >/dev/null; then
+if [ -z "$VERIFY_OK" ]; then
 	echo "error: the encrypted archive did not untar cleanly" >&2
-	rm -f "$VERIFY_TMP" "$OUT"
+	rm -f "$OUT"
 	exit 1
 fi
-rm -f "$VERIFY_TMP"
 
 RETAIN="${BACKUP_RETAIN_DAYS:-7}"
 find "$OUT_DIR" -maxdepth 1 -name 'nultron-data-*.tar.gz.enc' -mtime "+$RETAIN" -delete 2>/dev/null || true

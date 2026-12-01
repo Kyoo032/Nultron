@@ -15,9 +15,18 @@ import { ApiError, resolvePinnedDestination } from "@agentforge/core";
 import type { DataSourceRow } from "./store";
 import { openSourceConfig, openSourceSecret } from "./store";
 import type { SourceQueryResult } from "./sql-query";
+import { tokenizeSql } from "./sql-guard";
 
 export type PgConfig = { kind: "postgres"; host: string; port: number; database: string; user: string };
 type PgSecret = { secret: string };
+
+export type PgQueryClient = {
+  query(query: string | { text: string; rowMode: "array" }): Promise<{
+    rows: unknown[];
+    fields: Array<{ name: string }>;
+  }>;
+  end(): Promise<void>;
+};
 
 export function pgConfig(row: DataSourceRow): PgConfig {
   return openSourceConfig<PgConfig>(row);
@@ -58,29 +67,51 @@ export async function testPostgres(row: DataSourceRow): Promise<void> {
 }
 
 /**
+ * Wrap a pre-checked Postgres SELECT (or `WITH ... SELECT`) in a derived table with a server-side
+ * `LIMIT maxRows + 1` so Postgres itself stops sending rows one past the cap instead of buffering
+ * an unbounded result set in Node memory. Postgres allows duplicate column names inside a subquery
+ * selected via `SELECT *` (unlike MySQL) and supports `WITH ... SELECT` inside subqueries, keeping
+ * inner `ORDER BY`, `LIMIT`, `OFFSET`, and `FETCH FIRST` intact.
+ */
+export function capPostgresQueryText(checked: string, maxRows: number): string {
+  const safeMax = Math.max(1, Math.floor(maxRows));
+  const cap = safeMax + 1;
+  const body = checked.trim().replace(/(?:\s*;\s*)+$/, "");
+  if (!body) {
+    throw new ApiError("sql_read_only", "Empty query", 400);
+  }
+  // Defense in depth: verify no mid-query semicolon or unsafe lexical construct survives.
+  tokenizeSql(body, "postgres");
+  return `SELECT * FROM (${body}) AS _af_lim LIMIT ${cap}`;
+}
+
+/**
  * A pre-checked SELECT (already through `assertReadOnlySelect` and the table allowlist in
- * `sql-query.ts`) inside `BEGIN READ ONLY` with `statement_timeout` — the SQL the model sent
- * is shown back to the caller so the answer can cite exactly what ran.
+ * `sql-query.ts`) inside `BEGIN READ ONLY` with `statement_timeout` and a server-side row cap —
+ * the SQL the model sent is shown back to the caller so the answer can cite exactly what ran.
  */
 export async function runPostgresSelect(
   row: DataSourceRow,
   checked: string,
   limits: { sqlMaxRows: number; sqlTimeoutMs: number },
+  connectClient: (row: DataSourceRow) => Promise<PgQueryClient> = connect,
 ): Promise<SourceQueryResult> {
-  const client = await connect(row);
+  const maxRows = Math.max(1, Math.floor(limits.sqlMaxRows));
+  const cappedSql = capPostgresQueryText(checked, maxRows);
+  const client = await connectClient(row);
   try {
     await client.query("BEGIN READ ONLY");
     try {
       await client.query(`SET LOCAL statement_timeout = ${Math.floor(limits.sqlTimeoutMs)}`);
-      const result = await client.query({ text: checked, rowMode: "array" });
+      const result = await client.query({ text: cappedSql, rowMode: "array" });
       const rows = result.rows as unknown[][];
       return {
         columns: result.fields.map((f) => f.name),
-        rows: rows.slice(0, limits.sqlMaxRows),
-        // The same contract MySQL can honor: rows in this response, never a total it cannot
+        rows: rows.slice(0, maxRows),
+        // The same contract MySQL honors: rows in this response, never a total it cannot
         // know without buffering the whole result. `truncated` says more rows matched.
-        rowCount: Math.min(rows.length, limits.sqlMaxRows),
-        truncated: rows.length > limits.sqlMaxRows,
+        rowCount: Math.min(rows.length, maxRows),
+        truncated: rows.length > maxRows,
       };
     } finally {
       await client.query("ROLLBACK").catch(() => undefined);

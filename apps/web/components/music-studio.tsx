@@ -24,6 +24,7 @@ import { mediaPriceHints, musicEstimateView } from "@/lib/media-estimate";
 import { keepModelChoice } from "@/lib/model-choice";
 import { musicPickerEmpty, readApiErrorMessage } from "@/lib/music-models";
 import { apiFetch, mediaSrc } from "@/lib/api-client";
+import { activeCostConfirm, musicCostSignature, type CostConfirmPrompt } from "@/lib/cost-confirm";
 import { useProductBrand } from "@/lib/product-brand";
 
 type StudioModel = {
@@ -69,13 +70,6 @@ const MODES = [
 ] as const;
 
 type Mode = (typeof MODES)[number]["id"];
-
-type CostConfirmPrompt = {
-  message: string;
-  estimatedUsd?: number;
-  thresholdUsd?: number;
-  model?: string;
-};
 
 export function MusicStudio() {
   const { gatewayName } = useProductBrand();
@@ -162,12 +156,16 @@ export function MusicStudio() {
   // this key can run no music model, and the panel says so with a link to the Models section.
   const noModels = musicPickerEmpty({ loading, models, listed, keyMissing });
 
+  const costSignature = musicCostSignature({ model, mode, instrumental });
+  const shownCostConfirm = activeCostConfirm(costConfirm, costSignature);
+
   async function draftLyrics() {
     if (!prompt.trim() || busy) {
       return;
     }
     setDrafting(true);
     setError(null);
+    setCostConfirm(null);
     try {
       const response = await apiFetch("/api/v1/music/lyrics", {
         method: "POST",
@@ -233,6 +231,7 @@ export function MusicStudio() {
             estimatedUsd,
             thresholdUsd: typeof data.error.thresholdUsd === "number" ? data.error.thresholdUsd : undefined,
             model: typeof data.error.model === "string" ? data.error.model : model || undefined,
+            signature: costSignature,
           });
           return;
         }
@@ -262,7 +261,7 @@ export function MusicStudio() {
     >
       <ModeHeader icon="music" title={t("music.title")} outcome={t("music.expectedInputs")} />
 
-      {costConfirm ? (
+      {shownCostConfirm ? (
         <div
           className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-sm text-[var(--text)]"
           role="alert"
@@ -270,7 +269,7 @@ export function MusicStudio() {
         >
           <div className="min-w-0 flex-1">
             <p className="font-medium text-[var(--text)]">{t("music.costConfirm.title")}</p>
-            <p className="mt-0.5 text-xs text-[var(--text-2)]">{costConfirm.message}</p>
+            <p className="mt-0.5 text-xs text-[var(--text-2)]">{shownCostConfirm.message}</p>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             <button
@@ -314,7 +313,10 @@ export function MusicStudio() {
           <select
             className="select-field"
             value={mode}
-            onChange={(event) => setMode(event.target.value as Mode)}
+            onChange={(event) => {
+              setMode(event.target.value as Mode);
+              setCostConfirm(null);
+            }}
             disabled={busy || !caps.lyrics}
             aria-label={t("music.modeLabel")}
             data-testid="music-studio-mode"
@@ -422,7 +424,10 @@ export function MusicStudio() {
                   <input
                     type="checkbox"
                     checked={instrumental}
-                    onChange={(event) => setInstrumental(event.target.checked)}
+                    onChange={(event) => {
+                      setInstrumental(event.target.checked);
+                      setCostConfirm(null);
+                    }}
                     disabled={busy}
                     data-testid="music-studio-instrumental"
                   />

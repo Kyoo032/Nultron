@@ -13,7 +13,9 @@
     "unlimited": "{used} used · Unlimited",
     "metered": "{used} used · {left} left",
     "meterUnlimited": "This key used {used}, unlimited remaining",
-    "meterLimited": "This key used {used} of {total}"
+    "meterLimited": "This key used {used} of {total}",
+    "forbidden": "This key could not read usage. Open the {gatewayName} dashboard for billed spend.",
+    "unreachable": "Gateway unreachable. Local features keep working; usage updates when the connection is back."
   },
   "desk": {
     "label": "This desk",

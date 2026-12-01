@@ -12,6 +12,7 @@ import {
 } from "@agentforge/core/voice";
 import { WebSocket, type RawData } from "ws";
 import { log } from "../log";
+import { admitInternalGenerativeCall, SpendGuardError } from "../spend-guard";
 import type { AskResult } from "./ask";
 import { askCopy } from "./ask-speech";
 import { audioFasterThanRealtime, outboundBacklogTooHigh, pcmBytesForMs, pcmDurationMs } from "./pcm";
@@ -509,6 +510,14 @@ export class VoiceRelay {
 
   private startReply(mustAnswer: boolean): void {
     if (!this.talkerSession || !this.utterance || this.shut) return;
+    let releaseSpend: () => void;
+    try {
+      // SEC-05: enforce generative RPM and daily/monthly spend caps before each paid talker call.
+      releaseSpend = admitInternalGenerativeCall(this.session.tenant, { bucket: "text" });
+    } catch (error) {
+      this.failTalker(error);
+      return;
+    }
     this.replyLive = true;
     this.replyMustAnswer = mustAnswer;
     this.talkerStartedAt = voiceWiring().clock.now();
@@ -525,16 +534,25 @@ export class VoiceRelay {
         ? this.talkerSession.answer(pending.callId, pending.text, { signal: ac.signal, mustAnswer: true })
         : this.talkerSession.reply(pcm, { signal: ac.signal, ...(mustAnswer ? { mustAnswer: true } : {}) });
     } catch (error) {
+      releaseSpend();
       this.failTalker(error);
       return;
     }
     queueMicrotask(() => {
-      if (gen !== this.generation || ac.signal.aborted || this.shut) return;
-      void this.consume(iterable, gen, ac.signal);
+      if (gen !== this.generation || ac.signal.aborted || this.shut) {
+        releaseSpend();
+        return;
+      }
+      void this.consume(iterable, gen, ac.signal, releaseSpend);
     });
   }
 
-  private async consume(iterable: AsyncIterable<TalkerEvent>, gen: number, signal: AbortSignal): Promise<void> {
+  private async consume(
+    iterable: AsyncIterable<TalkerEvent>,
+    gen: number,
+    signal: AbortSignal,
+    releaseSpend: () => void,
+  ): Promise<void> {
     const iterator = iterable[Symbol.asyncIterator]();
     let failed: unknown = null;
     try {
@@ -547,6 +565,7 @@ export class VoiceRelay {
     } catch (error) {
       failed = error;
     } finally {
+      releaseSpend();
       try {
         await iterator.return?.();
       } catch {
@@ -761,7 +780,10 @@ export class VoiceRelay {
     let seconds = 0;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       if (ac.signal.aborted) return null;
+      let releaseSpend: (() => void) | null = null;
       try {
+        // SEC-05: enforce generative RPM and daily/monthly spend caps before paid transcription.
+        releaseSpend = admitInternalGenerativeCall(this.session.tenant, { bucket: "text" });
         const result = await this.session.transcriber.transcribe(pcm, {
           locale: this.session.locale,
           signal: ac.signal,
@@ -771,8 +793,14 @@ export class VoiceRelay {
           seconds = result.seconds;
           break;
         }
-      } catch {
+      } catch (error) {
         text = null;
+        if (error instanceof SpendGuardError) {
+          log.warn("voice_transcribe_blocked", { voiceId: this.session.id, code: error.code });
+          break;
+        }
+      } finally {
+        releaseSpend?.();
       }
     }
     if (ac.signal.aborted) return null;
@@ -979,10 +1007,15 @@ export class VoiceRelay {
     const ac = new AbortController();
     this.hearAbort = ac;
     let transcript: string | null = null;
+    let releaseSpend: (() => void) | null = null;
     try {
+      // SEC-05: enforce generative RPM and spend caps before short-barge transcription via talker.
+      releaseSpend = admitInternalGenerativeCall(this.session.tenant, { bucket: "text" });
       transcript = (await this.talkerSession?.hearShort(pcm, ac.signal)) ?? null;
     } catch {
       transcript = null;
+    } finally {
+      releaseSpend?.();
     }
     this.judging = false;
     if (this.shut || this.interrupting || ac.signal.aborted) return;
@@ -1178,20 +1211,22 @@ export class VoiceRelay {
     this.errors += 1;
     this.generation += 1;
     this.replyAbort?.abort();
-    const code = error instanceof TalkerError ? error.code : "failed";
+    const isSpendGuard = error instanceof SpendGuardError;
+    const code = error instanceof TalkerError ? error.code : isSpendGuard ? error.code : "failed";
     log.warn("voice_reply_failed", { voiceId: this.session.id, code });
-    if (this.errors < FAILURES_BEFORE_END) {
+    const quotaExhausted = isSpendGuard && error.code === "spend_quota_exceeded";
+    if (this.errors < FAILURES_BEFORE_END || quotaExhausted) {
       const retryId = this.idsReady ? `${this.assistantId}-err${this.errors}` : `err-${this.turn}-${this.errors}`;
       this.send({
         type: "caption",
         role: "assistant",
         id: retryId,
-        text: askCopy(this.session.locale).transientError,
+        text: isSpendGuard ? error.message : askCopy(this.session.locale).transientError,
         final: true,
       });
     }
     this.backToListening(true);
-    if (this.errors >= FAILURES_BEFORE_END) this.requestEnd("error");
+    if (quotaExhausted || this.errors >= FAILURES_BEFORE_END) this.requestEnd("error");
   }
 
   /** `keepUtterance` is false: a failed reply must not immediately send the same audio again. */

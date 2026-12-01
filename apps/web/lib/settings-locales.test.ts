@@ -98,4 +98,20 @@ describe("settings surface locales", () => {
       expect(catalog["reset.freshInstallTypeToConfirm"]).toContain("RESET");
     }
   });
+
+  it("instructs a host/server restart (not a browser page reload) to apply a queued data reset", () => {
+    const en = load("en", "settings") as Record<string, string>;
+    expect(en["reset.restartNeeded"]).toMatch(/restart.*server|host process/i);
+    expect(en["reset.restartNeeded"]).not.toMatch(/reload|refresh the page/i);
+    expect(en["reset.restartRefused"]).toMatch(/restart.*host|host server/i);
+    expect(en["reset.restartRefused"]).not.toMatch(/refresh the page/i);
+    expect(en["reset.restarting"]).toMatch(/host server/i);
+
+    const id = load("id", "settings") as Record<string, string>;
+    expect(id["reset.restartNeeded"]).toMatch(/mulai ulang server|proses host/i);
+    expect(id["reset.restartNeeded"]).not.toMatch(/muat ulang|segarkan halaman/i);
+    expect(id["reset.restartRefused"]).toMatch(/mulai ulang server host/i);
+    expect(id["reset.restartRefused"]).not.toMatch(/segarkan halaman/i);
+    expect(id["reset.restarting"]).toMatch(/server host/i);
+  });
 });

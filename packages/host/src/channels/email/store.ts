@@ -11,6 +11,19 @@
  */
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
+import { ApiError } from "@agentforge/core";
+
+function isUniqueConstraintError(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  const code = (error as { code?: unknown }).code;
+  return (
+    code === "SQLITE_CONSTRAINT_UNIQUE" ||
+    code === "SQLITE_CONSTRAINT_PRIMARYKEY" ||
+    /UNIQUE constraint failed/i.test(error.message)
+  );
+}
 
 export type EmailSql = Pick<Database.Database, "prepare">;
 
@@ -105,20 +118,27 @@ export function createEmailStore(sql: EmailSql): EmailStore {
         status: "active",
         created_at: Date.now(),
       };
-      sql
-        .prepare(
-          `INSERT INTO email_channels (id, workspace_id, agent_id, address, unknown_sender_policy, status, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          row.id,
-          row.workspace_id,
-          row.agent_id,
-          row.address,
-          row.unknown_sender_policy,
-          row.status,
-          row.created_at,
-        );
+      try {
+        sql
+          .prepare(
+            `INSERT INTO email_channels (id, workspace_id, agent_id, address, unknown_sender_policy, status, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            row.id,
+            row.workspace_id,
+            row.agent_id,
+            row.address,
+            row.unknown_sender_policy,
+            row.status,
+            row.created_at,
+          );
+      } catch (error) {
+        if (isUniqueConstraintError(error)) {
+          throw new ApiError("address_taken", "That address already belongs to a channel.", 409);
+        }
+        throw error;
+      }
       return channelOf(row);
     },
 
@@ -152,9 +172,16 @@ export function createEmailStore(sql: EmailSql): EmailStore {
 
     addAllowlistEntry(channelId, pattern, userId) {
       const id = randomUUID();
-      sql
-        .prepare(`INSERT INTO email_sender_allowlist (id, channel_id, pattern, user_id) VALUES (?, ?, ?, ?)`)
-        .run(id, channelId, pattern, userId);
+      try {
+        sql
+          .prepare(`INSERT INTO email_sender_allowlist (id, channel_id, pattern, user_id) VALUES (?, ?, ?, ?)`)
+          .run(id, channelId, pattern, userId);
+      } catch (error) {
+        if (isUniqueConstraintError(error)) {
+          throw new ApiError("pattern_taken", "That sender pattern is already on this channel's allowlist.", 409);
+        }
+        throw error;
+      }
       return { id, channelId, pattern, userId };
     },
 

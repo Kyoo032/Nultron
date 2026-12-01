@@ -10,16 +10,23 @@ type Sql = Pick<Database.Database, "prepare">;
 
 export type EmailActor = { tenant: TenantContext; agentId: string } | null;
 
-/** The tenant (`tenants.id`) a workspace belongs to — the audit row's tenant_id. */
-export function resolveTenantId(sql: Sql, workspaceId: string): string | null {
+export type WorkspaceScope = { tenantId: string; organizationId: string };
+
+/** The tenant (`tenants.id`) and organization (`organizations.id`) a workspace belongs to. */
+export function resolveWorkspaceScope(sql: Sql, workspaceId: string): WorkspaceScope | null {
   const row = sql
     .prepare(
-      `SELECT o.tenant_id AS tenantId
+      `SELECT o.tenant_id AS tenantId, o.id AS organizationId
        FROM workspaces w JOIN organizations o ON o.id = w.organization_id
        WHERE w.id = ?`,
     )
-    .get(workspaceId) as { tenantId: string } | undefined;
-  return row?.tenantId ?? null;
+    .get(workspaceId) as WorkspaceScope | undefined;
+  return row ?? null;
+}
+
+/** The tenant (`tenants.id`) a workspace belongs to — the audit row's tenant_id. */
+export function resolveTenantId(sql: Sql, workspaceId: string): string | null {
+  return resolveWorkspaceScope(sql, workspaceId)?.tenantId ?? null;
 }
 
 export function resolveEmailActor(sql: Sql, workspaceId: string, userId: string | null, agentId: string): EmailActor {

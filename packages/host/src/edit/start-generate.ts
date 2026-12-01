@@ -74,18 +74,65 @@ function liveModelIds(scope: ModelCacheScope, extra?: string): string[] {
   return ids;
 }
 
-function routeModel(tenant: TenantContext, input: EditStartGenerateJobInput, requireImageToVideo: boolean): string {
+export type ResolvedEditGeneration = {
+  readonly model: string;
+  readonly count: number;
+  readonly aspect: string;
+  readonly seconds: number | undefined;
+  readonly resolution: "480p" | "720p" | "1080p";
+  readonly requireImageToVideo: boolean;
+};
+
+function routeModel(tenant: TenantContext, input: Pick<EditStartGenerateJobInput, "kind" | "tier" | "model">, requireImageToVideo: boolean): string {
+  // An explicit model pick always wins over tier routing so the cost estimate, confirmation
+  // banner, spend reservation, and queued job always agree on the exact model executed.
+  const explicit = input.model?.trim();
+  if (explicit) {
+    return explicit;
+  }
   const kind = input.kind === "generate_image" ? "image" : "video";
   const tier = input.tier ?? "standard";
   const routed = routeEditModel({
     kind,
     tier,
-    liveModelIds: liveModelIds(tenant, input.model),
+    liveModelIds: liveModelIds(tenant),
     requireImageToVideo,
   });
   // Nothing live matched and nothing was named: the gateway defaults the rest of the app uses, not a
   // per-token Grok id a prepaid key cannot run.
-  return routed ?? input.model ?? (kind === "image" ? DEFAULT_GATEWAY_IMAGE_MODEL : DEFAULT_GATEWAY_VIDEO_MODEL);
+  return routed ?? (kind === "image" ? DEFAULT_GATEWAY_IMAGE_MODEL : DEFAULT_GATEWAY_VIDEO_MODEL);
+}
+
+/**
+ * Single source of truth for resolving an Edit generation request's model, count, aspect, snapped
+ * video seconds, and settled video resolution. Called once before spend-guard pricing/confirmation
+ * in `handlers/edit.ts` and passed through to `startGenerateJob` so tier routing can never override
+ * the priced/confirmed model or duration.
+ */
+export function resolveEditGenerationParams(
+  tenant: TenantContext,
+  doc: Pick<EditProject, "width" | "height">,
+  input: Pick<
+    EditStartGenerateJobInput,
+    "kind" | "tier" | "model" | "aspect" | "count" | "seconds" | "addSeconds" | "resolution"
+  >,
+  requireImageToVideo: boolean,
+): ResolvedEditGeneration {
+  const model = routeModel(tenant, input, requireImageToVideo);
+  const count = Math.min(4, Math.max(1, Math.floor(input.count ?? 1)));
+  const aspect = input.aspect?.trim() ? input.aspect.trim() : projectAspect(doc as EditProject);
+  const requestedSeconds = input.addSeconds ?? input.seconds ?? (input.kind === "generate_video" ? 5 : undefined);
+  // Veo only renders 4/6/8 s; snap here so the job, the placeholder, and the price agree.
+  const seconds = input.kind === "generate_video" ? snapVideoSeconds(model, requestedSeconds) : requestedSeconds;
+  const resolution = input.kind === "generate_video" ? settledResolution(model, input.resolution) : "720p";
+  return {
+    model,
+    count,
+    aspect,
+    seconds,
+    resolution,
+    requireImageToVideo,
+  };
 }
 
 const STILL_NOT_FOUND = new ApiError(
@@ -185,7 +232,7 @@ export async function startGenerateJob(
   tenant: TenantContext,
   projectId: string,
   input: EditStartGenerateJobInput,
-  options: { runId?: string; onSettled?: () => void } = {},
+  options: { runId?: string; onSettled?: () => void; resolved?: ResolvedEditGeneration } = {},
 ): Promise<EditStartGenerateJobResult> {
   const doc = await foldProject(projectId, tenant.workspaceId);
   const still = input.kind === "generate_video" ? resolveStillSource(doc, input) : null;
@@ -193,7 +240,9 @@ export async function startGenerateJob(
     throw STILL_NOT_FOUND;
   }
   const hasStill = still !== null;
-  const model = routeModel(tenant, input, input.kind === "generate_video" && hasStill);
+  const resolved =
+    options.resolved ?? resolveEditGenerationParams(tenant, doc, input, input.kind === "generate_video" && hasStill);
+  const { model, aspect, count, seconds, resolution } = resolved;
   if (input.kind === "generate_video" && hasStill && !imageToVideoForModel(model)) {
     throw new ApiError("video_still_unsupported", "This model does not accept a still image", 400);
   }
@@ -208,15 +257,10 @@ export async function startGenerateJob(
   const imageUrl = still?.kind === "remote" ? still.url : undefined;
   const stillMediaId = still?.kind === "local" ? still.mediaId : undefined;
   const stillAssetId = still?.kind === "local" ? still.assetId : undefined;
-  // The project's frame unless a ratio was named; the model's spec moves a ratio it does not take.
-  const aspect = input.aspect?.trim() ? input.aspect.trim() : projectAspect(doc);
-  const count = Math.min(4, Math.max(1, input.count ?? 1));
-  const requestedSeconds = input.addSeconds ?? input.seconds ?? (input.kind === "generate_video" ? 5 : undefined);
-  // Veo only renders 4/6/8 s; snap here so the job, the placeholder and the price agree.
-  const seconds = input.kind === "generate_video" ? snapVideoSeconds(model, requestedSeconds) : requestedSeconds;
   const timedInput =
-    input.kind === "generate_video" ? { ...input, seconds, addSeconds: input.addSeconds ? seconds : undefined } : input;
-  const resolution = input.kind === "generate_video" ? settledResolution(model, input.resolution) : "720p";
+    input.kind === "generate_video"
+      ? { ...input, count, aspect, seconds, addSeconds: input.addSeconds ? seconds : undefined, resolution }
+      : { ...input, count, aspect };
   const estimateUsd = estimateJobUsd(model, {
     seconds,
     count,

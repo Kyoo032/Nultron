@@ -209,9 +209,22 @@ describe("knowledge delete cascade", () => {
     const { indexKnowledgeSource } = await import("./knowledge");
     const live = insertDataSource({
       tenantId: ctx.tenantId,
+      organizationId: ctx.organizationId,
+      workspaceId: ctx.workspaceId,
       kind: "s3",
       name: "Live bucket",
       config: { endpoint: "https://s3.example.com", region: "us-east-1", bucket: "b" },
+      secret: { s3AccessKeyId: "a", s3SecretAccessKey: "b" },
+      secretLast4: null,
+      tableAllowlist: null,
+      createdBy: null,
+    });
+    const otherOrgSource = insertDataSource({
+      tenantId: ctx.tenantId,
+      organizationId: `${ctx.organizationId}-other`,
+      kind: "s3",
+      name: "Other org bucket",
+      config: { endpoint: "https://s3.example.com", region: "us-east-1", bucket: "b2" },
       secret: { s3AccessKeyId: "a", s3SecretAccessKey: "b" },
       secretLast4: null,
       tableAllowlist: null,
@@ -231,13 +244,98 @@ describe("knowledge delete cascade", () => {
       text: "month,total\n2026-11,57\n",
       origin: { kind: "data_source", id: "ds-dead/notes/b.csv" },
     });
-    expect(listSources(ctx)).toHaveLength(2);
+    await indexKnowledgeSource(ctx, {
+      id: `data-source/${otherOrgSource.id}/notes/c.csv`,
+      name: "notes/c.csv",
+      type: "csv",
+      text: "month,total\n2026-12,99\n",
+      origin: { kind: "data_source", id: `${otherOrgSource.id}/notes/c.csv` },
+    });
+    expect(listSources(ctx)).toHaveLength(3);
 
-    expect(sweepOrphanSources(ctx)).toBe(1);
+    expect(sweepOrphanSources(ctx)).toBe(2);
     const left = listSources(ctx);
     expect(left).toHaveLength(1);
     expect(left[0]?.origin).toEqual({ kind: "data_source", id: `${live.id}/notes/a.csv` });
     expect(sweepOrphanSources(ctx)).toBe(0);
+  });
+
+  it("preserves legacy NULL-org connector cards on Knowledge reads until the connector is reassigned or deleted", async () => {
+    const ctx = tenant();
+    const { insertDataSource } = await import("./data-sources/store");
+    const { indexKnowledgeSource } = await import("./knowledge");
+    const legacyAssignedLater = insertDataSource({
+      tenantId: ctx.tenantId,
+      organizationId: null,
+      kind: "s3",
+      name: "Legacy bucket awaiting org assignment",
+      config: { endpoint: "https://s3.example.com", region: "us-east-1", bucket: "legacy-a" },
+      secret: { s3AccessKeyId: "a", s3SecretAccessKey: "b" },
+      secretLast4: null,
+      tableAllowlist: null,
+      createdBy: null,
+    });
+    const legacyDeletedLater = insertDataSource({
+      tenantId: ctx.tenantId,
+      organizationId: null,
+      kind: "s3",
+      name: "Legacy bucket later deleted",
+      config: { endpoint: "https://s3.example.com", region: "us-east-1", bucket: "legacy-b" },
+      secret: { s3AccessKeyId: "a", s3SecretAccessKey: "b" },
+      secretLast4: null,
+      tableAllowlist: null,
+      createdBy: null,
+    });
+    const otherTenantLegacy = insertDataSource({
+      tenantId: `${ctx.tenantId}-foreign`,
+      organizationId: null,
+      kind: "s3",
+      name: "Foreign tenant legacy bucket",
+      config: { endpoint: "https://s3.example.com", region: "us-east-1", bucket: "foreign" },
+      secret: { s3AccessKeyId: "a", s3SecretAccessKey: "b" },
+      secretLast4: null,
+      tableAllowlist: null,
+      createdBy: null,
+    });
+    await indexKnowledgeSource(ctx, {
+      id: `data-source/${legacyAssignedLater.id}/notes/a.csv`,
+      name: "notes/a.csv",
+      type: "csv",
+      text: "month,total\n2026-10,42\n",
+      origin: { kind: "data_source", id: `${legacyAssignedLater.id}/notes/a.csv` },
+    });
+    await indexKnowledgeSource(ctx, {
+      id: `data-source/${legacyDeletedLater.id}/notes/b.csv`,
+      name: "notes/b.csv",
+      type: "csv",
+      text: "month,total\n2026-11,57\n",
+      origin: { kind: "data_source", id: `${legacyDeletedLater.id}/notes/b.csv` },
+    });
+    await indexKnowledgeSource(ctx, {
+      id: `data-source/${otherTenantLegacy.id}/notes/c.csv`,
+      name: "notes/c.csv",
+      type: "csv",
+      text: "month,total\n2026-12,99\n",
+      origin: { kind: "data_source", id: `${otherTenantLegacy.id}/notes/c.csv` },
+    });
+
+    // Same-tenant unassigned legacy connectors keep their cards; foreign-tenant rows are swept.
+    expect(sweepOrphanSources(ctx)).toBe(1);
+    expect(listSources(ctx).map((s) => s.origin?.id).sort()).toEqual(
+      [`${legacyAssignedLater.id}/notes/a.csv`, `${legacyDeletedLater.id}/notes/b.csv`].sort(),
+    );
+
+    // Reassigning a legacy connector to a different org sweeps its card from this org's workspace.
+    sql
+      .prepare("UPDATE data_sources SET organization_id = ? WHERE id = ?")
+      .run(`${ctx.organizationId}-other`, legacyAssignedLater.id);
+    expect(sweepOrphanSources(ctx)).toBe(1);
+    expect(listSources(ctx).map((s) => s.origin?.id)).toEqual([`${legacyDeletedLater.id}/notes/b.csv`]);
+
+    // Deleting the remaining legacy connector sweeps its card too.
+    sql.prepare("DELETE FROM data_sources WHERE id = ?").run(legacyDeletedLater.id);
+    expect(sweepOrphanSources(ctx)).toBe(1);
+    expect(listSources(ctx)).toEqual([]);
   });
 
   it("self-heals graph rows left by builds that had no cascade", async () => {

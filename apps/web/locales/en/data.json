@@ -37,7 +37,7 @@
     "readFile": "Could not read that file as a table",
     "list": "Could not list datasets",
     "delete": "Could not delete that dataset",
-    "stubNeedsKey": "Data analysis needs a live gateway. Paste a Toko Token API key in Settings, then try again.",
+    "stubNeedsKey": "Data analysis needs a live gateway. Paste a {gatewayName} API key in Settings, then try again.",
     "emptyAnalysis": "Model returned an empty analysis",
     "invalidJson": "Model returned invalid JSON for the analysis",
     "noFindings": "Model returned no findings",

@@ -197,6 +197,7 @@
     "checking": "Memeriksa…",
     "installGuide": "Panduan instalasi",
     "recheckFailed": "Tidak bisa terhubung ke host lokal untuk memeriksa ulang. Coba lagi sebentar lagi.",
+    "unavailable": "Alat video belum tersedia di meja kerja ini, jadi pemeriksaan, pemotongan, caption, dan ekspor nonaktif sampai diaktifkan.",
     "hostedUnavailable": "Alat video belum disiapkan di server ini, jadi pemeriksaan, pemotongan, caption, dan ekspor mungkin belum berfungsi. Minta administrator Anda untuk mengaktifkannya.",
     "bundledUnavailable": "Alat video bawaan {productName} tidak bisa dijalankan, jadi pemeriksaan, pemotongan, caption, dan ekspor nonaktif. Pasang ulang {productName} untuk memperbaikinya. Pekerjaan dan file Anda tetap aman."
   },

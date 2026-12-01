@@ -59,10 +59,17 @@ export function handleCreateEmailChannel(request: HostRequest, deps: EmailRouteD
   return withTenant(request, (tenant) => {
     const body = (request.body ?? {}) as Record<string, unknown>;
     const requested = typeof body.address === "string" ? body.address.trim().toLowerCase() : "";
-    const agentId = typeof body.agentId === "string" ? body.agentId : "";
+    const agentId = typeof body.agentId === "string" ? body.agentId.trim() : "";
     const policy = body.unknownSenderPolicy === "refuse" ? "refuse" : "ignore";
     if (!agentId) {
       throw new ApiError("invalid_agent", "An email channel needs an agent.", 400);
+    }
+    const db = deps.db ?? sql;
+    const agent = db
+      .prepare(`SELECT 1 AS ok FROM agents WHERE id = ? AND workspace_id = ? AND organization_id = ?`)
+      .get(agentId, tenant.workspaceId, tenant.organizationId) as { ok: number } | undefined;
+    if (!agent) {
+      throw new ApiError("invalid_agent", "An email channel must belong to an agent on this desk.", 400);
     }
     // Lowercased: domains are case-insensitive, and `readDelivery` lowercases the recipient, so a
     // stored mixed-case address would silently miss every delivery for it.
@@ -163,6 +170,9 @@ export function handleAddEmailAllowlist(request: HostRequest, deps: EmailRouteDe
       if (!member) {
         throw new ApiError("user_not_member", "The allowlist maps senders to members of this desk.", 400);
       }
+    }
+    if (store.listAllowlist(channel.id).some((existing) => existing.pattern === pattern)) {
+      throw new ApiError("pattern_taken", "That sender pattern is already on this channel's allowlist.", 409);
     }
     const entry = store.addAllowlistEntry(channel.id, pattern, userId);
     reportAuditEvent({

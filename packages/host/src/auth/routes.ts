@@ -337,6 +337,13 @@ function clearedCookie(deps: Pick<AuthRouteDeps, "serverMode">): HostJsonResult[
   ];
 }
 
+/** Maximum concurrent pending login-state tokens kept in the browser state cookie across tabs. */
+const MAX_PENDING_LOGIN_STATES = 6;
+/** Separator between pending login states inside the cookie (disjoint from base64url `[A-Za-z0-9_-]`). */
+const LOGIN_STATE_SEPARATOR = ".";
+/** Upper bound on in-memory login-state lifecycle maps to prevent unbounded growth. */
+const LOGIN_STATE_TRACK_MAX_ENTRIES = 2048;
+
 /**
  * The state cookie `/auth/start` set: same attributes as the session cookie but ten minutes long,
  * and the same `__Host-` split, because a browser on plain http drops the prefixed name silently.
@@ -354,12 +361,55 @@ function stateCookieFor(deps: Pick<AuthRouteDeps, "serverMode">, value: string, 
 }
 
 /**
- * One state, one attempt. The cookie is cleared on **every** answer this route gives — the sign-in
- * that worked, the one the portal refused, and the one whose state did not match — so a state that
- * has been presented once can never be presented again.
+ * Clears the login-state cookie when the last pending state has been consumed.
  */
 function clearedStateCookie(deps: Pick<AuthRouteDeps, "serverMode">): HostCookie {
   return stateCookieFor(deps, "", 0);
+}
+
+/**
+ * Parses the bounded list of pending login-state tokens carried in the login-state cookie.
+ * Keeps the most recent `MAX_PENDING_LOGIN_STATES` unique non-empty tokens in order.
+ */
+function parsePendingLoginStates(raw: string | null): string[] {
+  if (!raw) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  for (const part of raw.split(LOGIN_STATE_SEPARATOR)) {
+    const token = part.trim();
+    if (!token) {
+      continue;
+    }
+    if (seen.has(token)) {
+      const idx = ordered.indexOf(token);
+      if (idx !== -1) {
+        ordered.splice(idx, 1);
+      }
+    } else {
+      seen.add(token);
+    }
+    ordered.push(token);
+  }
+  return ordered.slice(-MAX_PENDING_LOGIN_STATES);
+}
+
+/**
+ * Constant-time scan across the bounded set of pending login-state tokens. Evaluates every
+ * candidate without short-circuiting so timing does not leak which slot matched.
+ */
+function matchPendingLoginState(presented: string, pending: readonly string[]): string | null {
+  if (!presented || pending.length === 0) {
+    return null;
+  }
+  let matched: string | null = null;
+  for (const candidate of pending) {
+    if (statesMatch(presented, candidate)) {
+      matched = candidate;
+    }
+  }
+  return matched;
 }
 
 function readCode(body: unknown): string {
@@ -375,16 +425,20 @@ function readCode(body: unknown): string {
  *
  * Without it anybody who can make a browser POST here plants **their** authorization code in
  * somebody else's browser, and the victim then works inside the attacker's tenant. The comparison
- * is constant time and neither value is ever echoed back: the refusal is the same
- * `invalid_request` whether the state was absent, stale or forged, because telling the caller
- * which one it was is telling an attacker how close they are.
+ * is constant time across the bounded set of pending states and neither value is ever echoed back:
+ * the refusal is the same `invalid_request` whether the state was absent, stale or forged, because
+ * telling the caller which one it was is telling an attacker how close they are.
  */
-function readState(request: HostRequest, deps: CookieDeps): void {
+function matchLoginState(
+  request: HostRequest,
+  pending: readonly string[],
+): string {
   const presented = (request.body as { state?: unknown } | undefined)?.state;
-  const expected = readLoginStateCookie(request.headers.cookie ?? null, cookieMode(deps));
-  if (typeof presented !== "string" || !statesMatch(presented, expected)) {
+  const matched = typeof presented === "string" ? matchPendingLoginState(presented, pending) : null;
+  if (!matched) {
     throw authError("invalid_request", 400, "This sign-in link has expired. Start again.");
   }
+  return matched;
 }
 
 /** Handlers catch and return the envelope, exactly like every other handler in `handlers/`. */
@@ -481,35 +535,102 @@ export function createAuthRoutes(deps: AuthRouteDeps): AuthRoutes {
     }
   }
 
+  /** Per-state expiration timestamps for states minted by this routes instance. */
+  const mintedStateExpiry = new Map<string, number>();
+  /** Consumed minted states kept until their original expiry to block stale-cookie replays. */
+  const consumedMintedStates = new Map<string, number>();
+
+  function pruneStateMap(map: Map<string, number>, now: number): void {
+    for (const [token, expiresAt] of map) {
+      if (expiresAt <= now) {
+        map.delete(token);
+      }
+    }
+    while (map.size >= LOGIN_STATE_TRACK_MAX_ENTRIES) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      map.delete(oldest);
+    }
+  }
+
+  function isLivePendingState(token: string, now: number): boolean {
+    const consumedUntil = consumedMintedStates.get(token);
+    if (consumedUntil !== undefined) {
+      if (consumedUntil > now) {
+        return false;
+      }
+      consumedMintedStates.delete(token);
+    }
+    const expiresAt = mintedStateExpiry.get(token);
+    if (expiresAt !== undefined && expiresAt <= now) {
+      mintedStateExpiry.delete(token);
+      return false;
+    }
+    return true;
+  }
+
+  function livePendingStates(request: HostRequest, now: number): string[] {
+    const raw = readLoginStateCookie(request.headers.cookie ?? null, cookieMode(deps));
+    return parsePendingLoginStates(raw).filter((token) => isLivePendingState(token, now));
+  }
+
+  function remainingStateCookie(remaining: readonly string[], now: number): HostCookie {
+    if (remaining.length === 0) {
+      return clearedStateCookie(deps);
+    }
+    let maxExpiresAt = 0;
+    let hasTracked = false;
+    for (const token of remaining) {
+      const exp = mintedStateExpiry.get(token);
+      if (exp !== undefined) {
+        hasTracked = true;
+        if (exp > maxExpiresAt) {
+          maxExpiresAt = exp;
+        }
+      }
+    }
+    const maxAge = hasTracked
+      ? Math.max(1, Math.min(LOGIN_STATE_MAX_AGE_SECONDS, Math.ceil((maxExpiresAt - now) / 1000)))
+      : LOGIN_STATE_MAX_AGE_SECONDS;
+    return stateCookieFor(deps, remaining.join(LOGIN_STATE_SEPARATOR), maxAge);
+  }
+
   /**
    * Hop one of the browser sign-in: mint a state, keep it where no page script can read it, and
-   * say where to send the person.
+   * say where to send the person. Appends to the bounded set of pending states so opening a second
+   * sign-in tab does not invalidate an in-progress flow in the first tab.
    *
    * Hosted only, and a 404 rather than a refusal off server mode — exactly what the billing webhook
    * does, and for the same reason: webdev and the desktop have no portal, no client credentials and
    * no public origin, and a desk should not learn that this route exists elsewhere.
    */
-  const handleStart = guarded(async () => {
+  const handleStart = guarded(async (request: HostRequest) => {
     if (!deps.serverMode) {
       throw new ApiError("not_found", "Not found", 404);
     }
     // Before the state is minted: a misconfigured deployment sets no cookie at all.
     const config = portalLoginConfig(env());
+    const now = clock();
+    pruneStateMap(mintedStateExpiry, now);
+    pruneStateMap(consumedMintedStates, now);
+    const existing = livePendingStates(request, now);
     const state = mintLoginState();
+    mintedStateExpiry.set(state, now + LOGIN_STATE_MAX_AGE_SECONDS * 1000);
+    const pending = [...existing, state].slice(-MAX_PENDING_LOGIN_STATES);
     const authorizeUrl = buildAuthorizeUrl({
       baseUrl: config.portalBaseUrl,
       clientId: config.clientId,
       redirectUri: config.redirectUri,
       state,
     });
-    return jsonOk({ authorizeUrl }, 200, [stateCookieFor(deps, state, LOGIN_STATE_MAX_AGE_SECONDS)]);
+    return jsonOk({ authorizeUrl }, 200, [
+      stateCookieFor(deps, pending.join(LOGIN_STATE_SEPARATOR), LOGIN_STATE_MAX_AGE_SECONDS),
+    ]);
   });
 
-  const exchange = guarded(async (request: HostRequest) => {
-    const code = readCode(request.body);
-    // Before any portal call, and before the code is read as anything but a string: a request that
-    // cannot prove it started at this deployment's own `/auth/start` is not worth a round trip.
-    readState(request, deps);
+  async function completeLoginExchange(code: string): Promise<HostJsonResult> {
     const credentials = portalClientCredentials(env());
     const redirectUri = publicRedirectUri(env());
     let tokens: PortalTokens;
@@ -579,8 +700,9 @@ export function createAuthRoutes(deps: AuthRouteDeps): AuthRoutes {
       gatewayEndpoint: tokens.gatewayEndpoint,
       now,
     });
-    // The tenant's model allowlist arrives beside the token; a portal that sends none (`null`)
-    // leaves the desk's own setting governing instead.
+    // The tenant's portal model allowlist arrives beside the token; `null` leaves any prior portal
+    // record untouched, and `[]` marks the portal as unrestricted so an owner policy allowlist can
+    // still govern at company scope.
     recordTenantModelAllowlist(tokens.tenantId, tokens.modelAllowlist);
     // The row and its sealed refresh token in one insert; the access token only in process memory.
     // The issued endpoint key (DFIND-155) is sealed onto the row in the same insert.
@@ -599,17 +721,39 @@ export function createAuthRoutes(deps: AuthRouteDeps): AuthRoutes {
       outcome: "ok",
     });
     return jsonOk(sessionSummary(session), 200, cookieFor(deps, session));
-  });
+  }
 
   /**
-   * The state is spent whatever happened, so the clearing cookie rides on every answer — the
-   * success, the portal's refusal and the mismatch alike. Appended here rather than inside
-   * `exchange` because `guarded` turns a thrown `ApiError` into an envelope with no cookies at all,
-   * and a failure that left the state behind would leave it replayable.
+   * Consumes only the matched login state on callback so unrelated tabs' pending sign-ins survive.
+   * When the matched state was the last pending state, clears the cookie; when no state matched,
+   * leaves unrelated pending states untouched while refusing the request.
    */
   const handleLogin = async (request: HostRequest): Promise<HostJsonResult> => {
-    const result = await exchange(request);
-    return { ...result, cookies: [...(result.cookies ?? []), clearedStateCookie(deps)] };
+    const now = clock();
+    let updatedStateCookie: HostCookie | null = null;
+    const result = await (async (): Promise<HostJsonResult> => {
+      try {
+        const code = readCode(request.body);
+        const pending = livePendingStates(request, now);
+        // Before any portal call, and before the code is read as anything but a string: a request
+        // that cannot prove it started at this deployment's own `/auth/start` is not worth a round
+        // trip.
+        const matched = matchLoginState(request, pending);
+        const trackedExpiry = mintedStateExpiry.get(matched);
+        if (trackedExpiry !== undefined) {
+          mintedStateExpiry.delete(matched);
+        }
+        // Record every consumed state unconditionally so even pre-restart cookie states cannot be replayed.
+        pruneStateMap(consumedMintedStates, now);
+        consumedMintedStates.set(matched, trackedExpiry ?? now + LOGIN_STATE_MAX_AGE_SECONDS * 1000);
+        const remaining = pending.filter((token) => token !== matched);
+        updatedStateCookie = remainingStateCookie(remaining, now);
+        return await completeLoginExchange(code);
+      } catch (error) {
+        return jsonError(error) as HostJsonResult;
+      }
+    })();
+    return updatedStateCookie ? { ...result, cookies: [...(result.cookies ?? []), updatedStateCookie] } : result;
   };
 
   /**

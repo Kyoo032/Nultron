@@ -156,8 +156,19 @@ const BANK_NAME_PART =
 const ACCOUNT_LABEL_PART =
   `(?:no\\.?[${HORIZONTAL_SPACE_CLASS}]*rek(?:ening)?|nomor[${HORIZONTAL_SPACE_CLASS}]*rek(?:ening)?|norek|rekening|a\\/c|acct\\.?|account(?:[${HORIZONTAL_SPACE_CLASS}]*(?:no\\.?|number|#))?)`;
 
+const HYPHEN_SEP_PART = `[${INLINE_SPACE_CLASS}]{0,2}-[${INLINE_SPACE_CLASS}]{0,2}`;
+const DIGIT_GROUP_PART = "\\d{1,16}";
+const SPACE_DIGIT_GROUPS_PART = `(?:[${INLINE_SPACE_CLASS}]${DIGIT_GROUP_PART}){0,6}`;
+// Matches a grouped account with 2+ hyphens (tight or spaced) and optional single-space digit
+// groups before, between, or after the hyphenated segments, without stopping mid-account before a
+// trailing hyphenated segment or joining two numbers across a single spaced dash (`1234567890 - 500000`).
+// Trailing single-space phones, IDs, amounts, or excess digit tokens are split cleanly in
+// `trimTrailingNonAccountSuffix` rather than rejected via lookahead.
+const GROUPED_HYPHEN_ACCOUNT_PART = `${DIGIT_GROUP_PART}${SPACE_DIGIT_GROUPS_PART}(?:${HYPHEN_SEP_PART}${DIGIT_GROUP_PART}${SPACE_DIGIT_GROUPS_PART}){2,19}(?!\\d|${HYPHEN_SEP_PART}\\d)`;
+const SPACED_HYPHEN_RE = new RegExp(`[${INLINE_SPACE_CLASS}]*-[${INLINE_SPACE_CLASS}]*`, "g");
+
 const ACCOUNT_LABELLED_RE = new RegExp(
-  `\\b(?:no\\.?[${HORIZONTAL_SPACE_CLASS}]*rek(?:ening)?|nomor[${HORIZONTAL_SPACE_CLASS}]*rek(?:ening)?|norek|rekening|a\\/c|acct\\.?|account[${HORIZONTAL_SPACE_CLASS}]*(?:no\\.?|number|#))(?:[${HORIZONTAL_SPACE_CLASS}]+${BANK_NAME_PART})?[${HORIZONTAL_SPACE_CLASS}]*[:#=-]?(?:[${HORIZONTAL_SPACE_CLASS}]*${LINE_BREAK_PART}[${HORIZONTAL_SPACE_CLASS}]*|[${HORIZONTAL_SPACE_CLASS}]*)(\\d(?:[${INLINE_SPACE_CLASS}-]?\\d){7,23})(?!\\d)`,
+  `\\b(?:no\\.?[${HORIZONTAL_SPACE_CLASS}]*rek(?:ening)?|nomor[${HORIZONTAL_SPACE_CLASS}]*rek(?:ening)?|norek|rekening|a\\/c|acct\\.?|account[${HORIZONTAL_SPACE_CLASS}]*(?:no\\.?|number|#))(?:[${HORIZONTAL_SPACE_CLASS}]+${BANK_NAME_PART})?[${HORIZONTAL_SPACE_CLASS}]*[:#=-]?(?:[${HORIZONTAL_SPACE_CLASS}]*${LINE_BREAK_PART}[${HORIZONTAL_SPACE_CLASS}]*|[${HORIZONTAL_SPACE_CLASS}]*)(${GROUPED_HYPHEN_ACCOUNT_PART}|\\d(?:[${INLINE_SPACE_CLASS}-]?\\d){7,23})(?!\\d)`,
   "gi",
 );
 
@@ -195,23 +206,36 @@ const LEDGER_ACCOUNT_VETO_RE =
 const NON_TRANSFER_KE_TO_RE =
   /\b(?:up|equal|close|rose|grew|fell|dropped|increased|decreased|naik|turun|meningkat|menurun|mencapai|sampai)\s+(?:ke|to)\s*[:#=-]?\s*$/i;
 const GAP_VETO_RE =
-  /\b(?:payable|receivable|balance|saldo|total|subtotal|jumlah|nilai|amount|revenue|pendapatan|profit|laba|loss|rugi|expense|expenses|beban|biaya|budget|anggaran|omzet|omset|kas|cash|equity|ekuitas|asset|assets|aset|liability|liabilities|liabilitas|utang|piutang|hutang|modal|koran|tax|pajak|margin|ebit|ebitda|gdp|cap|volume|price|harga|rate|tarif|fee|invoice|faktur)\b/i;
-const COLUMN_OR_NUMERIC_GAP_VETO_RE = new RegExp(`\\t|[${INLINE_SPACE_CLASS}]{2,}|\\d{6,}`);
+  /\b(?:payable|receivable|balance|saldo|total|subtotal|jumlah|nilai|amount|revenue|pendapatan|profit|laba|loss|rugi|expense|expenses|beban|biaya|budget|anggaran|omzet|omset|kas|cash|equity|ekuitas|asset|assets|aset|liability|liabilities|liabilitas|utang|piutang|hutang|modal|koran|tax|pajak|margin|ebit|ebitda|gdp|cap|volume|price|harga|rate|tarif|fee|invoice|faktur|sebesar|senilai|nominal)\b/i;
+const COLUMN_GAP_VETO_RE = new RegExp(`\\t|[${INLINE_SPACE_CLASS}]{2,}`);
 const BANK_ACCOUNT_CONTEXT_RE = /\b(?:rek(?:ening)?|norek|a\/c|acct\.?|accounts?)\b/i;
-const CURRENCY_OR_SCALE_AFTER_RE = new RegExp(
-  `^[${INLINE_SPACE_CLASS}]?(?:rupiah|rp|idr|usd|dollars?|sgd|euros?|eur|myr|jpy|gbp|aud|cny|rmb|juta|miliar|milyar|ribu|triliun|thousand|million|billion|trillion)\\b`,
-  "i",
-);
+const CURRENCY_OR_SCALE_WORD_PART =
+  "(?:rupiah|rp|idr|usd|dollars?|sgd|euros?|eur|myr|jpy|gbp|aud|cny|rmb|juta|miliar|milyar|ribu|triliun|thousand|million|billion|trillion)";
+const CURRENCY_OR_SCALE_START_RE = new RegExp(`^${CURRENCY_OR_SCALE_WORD_PART}\\b`, "i");
+const CURRENCY_OR_SCALE_AFTER_RE = new RegExp(`^[${INLINE_SPACE_CLASS}]?${CURRENCY_OR_SCALE_WORD_PART}\\b`, "i");
+const HORIZONTAL_SPACE_CHAR_RE = new RegExp(`^[${HORIZONTAL_SPACE_CLASS}]$`);
+const AMOUNT_TAIL_LOOKAHEAD = 32;
 
-function hasExplicitAmountTail(afterRaw: string): boolean {
-  return (
-    CURRENCY_OR_SCALE_AFTER_RE.test(afterRaw) ||
-    ((afterRaw.startsWith(".") || afterRaw.startsWith(",")) && /\d/.test(afterRaw[1] ?? ""))
-  );
+function hasExplicitAmountTail(text: string, offset: number, raw?: string): boolean {
+  const first = text[offset];
+  if (first === undefined) {
+    return false;
+  }
+  if ((first === "." || first === ",") && offset + 1 < text.length && /\d/.test(text[offset + 1] ?? "")) {
+    return true;
+  }
+  if (raw !== undefined && GROUPED_THOUSANDS_SPACE_RE.test(raw)) {
+    let pos = offset;
+    while (pos < text.length && HORIZONTAL_SPACE_CHAR_RE.test(text[pos] ?? "")) {
+      pos += 1;
+    }
+    return CURRENCY_OR_SCALE_START_RE.test(text.slice(pos, pos + AMOUNT_TAIL_LOOKAHEAD));
+  }
+  return CURRENCY_OR_SCALE_AFTER_RE.test(text.slice(offset, offset + AMOUNT_TAIL_LOOKAHEAD));
 }
 
 const UNLABELLED_ACCOUNT_RE = new RegExp(
-  `(?<![\\d.,-])(\\d(?:[${INLINE_SPACE_CLASS}-]?\\d){7,20})(?![\\d-])`,
+  `(?<![\\d.,-])(${GROUPED_HYPHEN_ACCOUNT_PART}|\\d(?:[${INLINE_SPACE_CLASS}-]?\\d){7,20})(?![\\d-])`,
   "g",
 );
 const ROUND_TOTAL_TAIL_RE = /0{4}$/;
@@ -231,6 +255,144 @@ const BANK_HYPHEN_GROUPING_RE = /^[1-9]\d{1,3}(?:-\d{2,7}){2,3}$/;
 const US_PHONE_HYPHEN_RE = /^\d{3}-\d{3}-\d{4}$/;
 const SSN_HYPHEN_RE = /^\d{3}-\d{2}-\d{4}$/;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const YEAR_SERIES_RE = /^(?:19|20)\d{2}(?:-(?:19|20)\d{2}){2,3}$/;
+
+const INLINE_SPACE_CHAR_RE = new RegExp(`^[${INLINE_SPACE_CLASS}]$`);
+const INLINE_SPACE_ANY_RE = new RegExp(`[${INLINE_SPACE_CLASS}]`);
+const LOCAL_PHONE_START_RE = /^08\d{1,2}[\s.-]?\d{3,4}[\s.-]?\d{3,5}\b/;
+const LANDLINE_OR_INTL_PHONE_START_RE =
+  /^(?:00\d{1,3}[\s.-]\d{2,4}[\s.-]?\d{3,4}(?:[\s.-]?\d{3,5})?|62[\s.-]8\d{1,2}[\s.-]?\d{3,4}[\s.-]?\d{3,5}|0[2-79]\d{1,2}[\s.-](?:\d{6,8}|\d{3,4}[\s.-]\d{3,4})|\d{3}[ -]\d{3}[ -]\d{4})\b/;
+const DECIMAL_OR_GROUPED_START_RE = /^\d+[.,]\d/;
+const BARE_NIK_START_RE = /^(\d{16})(?![\d.,-])/;
+const CARD_START_RE = /^(\d(?:[ -]?\d){12,18})(?!\d)/;
+const ISO_DATE_OR_SSN_START_RE = /^(?:\d{4}-\d{2}-\d{2}|\d{3}-\d{2}-\d{4})\b/;
+const HYPHEN_ACCOUNT_START_RE = new RegExp(
+  `^\\d{1,8}(?:${HYPHEN_SEP_PART}\\d{1,8}){2,19}(?!\\d|${HYPHEN_SEP_PART}\\d)`,
+);
+const ROUND_RUPIAH_TOKEN_RE = /^[1-9]\d+0{3,}$/;
+const STRONG_AMOUNT_PROSE_RE = new RegExp(
+  `^[${INLINE_SPACE_CLASS}]*(?:[([\\-–—:/,][${INLINE_SPACE_CLASS}]*)?(?:${CURRENCY_OR_SCALE_WORD_PART}|jumlah|nominal|total|subtotal|nilai|saldo|amount|balance|sebesar|senilai|biaya|beban|fee|harga|price|invoice|faktur|pajak|tax|angsuran|cicilan|dp|potongan|diskon|bonus|gaji|salary|ongkir|ongkos|uang|dana|nett?|bruto|gross)\\b`,
+  "i",
+);
+const TRANSFER_AMOUNT_PROSE_RE = new RegExp(
+  `^[${INLINE_SPACE_CLASS}]*(?:[([\\-–—:/,][${INLINE_SPACE_CLASS}]*)?(?:transfer|pembayaran|payment|bayar|setoran|setor|kirim|tagihan)\\b`,
+  "i",
+);
+const SEPARATE_TOKEN_LOOKAHEAD = 64;
+
+/**
+ * Separates a complete bank account prefix from an adjacent single-space phone number, other ID,
+ * decimal/grouped figure, or financial amount so greedy matching neither leaks the account (when
+ * the combined span exceeds max digits or overlaps a phone) nor deletes a trailing amount.
+ */
+function trimTrailingNonAccountSuffix(
+  text: string,
+  spanStart: number,
+  raw: string,
+  maxDigits: number,
+): string {
+  // Never split a single uniform space-grouped thousands amount (e.g. `12 250 500 123 rupiah`).
+  if (GROUPED_THOUSANDS_SPACE_RE.test(raw)) {
+    return raw;
+  }
+
+  let prefixDigits = 0;
+  let firstOverflowSplit = -1;
+  const rawEnd = spanStart + raw.length;
+  const afterRaw = text.slice(rawEnd, rawEnd + SEPARATE_TOKEN_LOOKAHEAD);
+
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (ch >= "0" && ch <= "9") {
+      prefixDigits += 1;
+      continue;
+    }
+    if (
+      prefixDigits < ACCOUNT_MIN_DIGITS ||
+      i === 0 ||
+      i + 1 >= raw.length ||
+      !INLINE_SPACE_CHAR_RE.test(ch) ||
+      raw[i - 1] < "0" ||
+      raw[i - 1] > "9" ||
+      raw[i + 1] < "0" ||
+      raw[i + 1] > "9"
+    ) {
+      continue;
+    }
+
+    const prefix = raw.slice(0, i);
+    const suffixInRaw = raw.slice(i + 1);
+    const suffixStart = spanStart + i + 1;
+    const tailFromText = text.slice(suffixStart, suffixStart + SEPARATE_TOKEN_LOOKAHEAD);
+
+    const localPhone = LOCAL_PHONE_START_RE.exec(tailFromText);
+    if (localPhone) {
+      const phoneDigits = digitsOnly(localPhone[0]).length;
+      if (phoneDigits >= LOCAL_PHONE_MIN_DIGITS && phoneDigits <= LOCAL_PHONE_MAX_DIGITS) {
+        return prefix;
+      }
+    }
+    const otherPhone = LANDLINE_OR_INTL_PHONE_START_RE.exec(tailFromText);
+    if (otherPhone) {
+      const phoneDigits = digitsOnly(otherPhone[0]).length;
+      if (phoneDigits >= 9 && phoneDigits <= 15) {
+        return prefix;
+      }
+    }
+
+    if (DECIMAL_OR_GROUPED_START_RE.test(tailFromText) || ISO_DATE_OR_SSN_START_RE.test(tailFromText)) {
+      return prefix;
+    }
+    const nikMatch = BARE_NIK_START_RE.exec(tailFromText);
+    if (nikMatch && isNikDigits(nikMatch[1])) {
+      return prefix;
+    }
+    const cardMatch = CARD_START_RE.exec(tailFromText);
+    if (cardMatch && looksLikeCard(cardMatch[1], digitsOnly(cardMatch[1]))) {
+      return prefix;
+    }
+    const hyphenMatch = HYPHEN_ACCOUNT_START_RE.exec(tailFromText);
+    if (hyphenMatch && digitsOnly(hyphenMatch[0]).length >= ACCOUNT_MIN_DIGITS) {
+      return prefix;
+    }
+
+    const firstSuffixToken = /^\d+/.exec(suffixInRaw)?.[0] ?? "";
+    const isZeroPadded = /^0\d/.test(firstSuffixToken);
+    if (!isZeroPadded) {
+      const suffixIsSingleToken = firstSuffixToken.length === suffixInRaw.length;
+      const suffixIsGroupedThousands = GROUPED_THOUSANDS_SPACE_RE.test(suffixInRaw);
+      if (ROUND_RUPIAH_TOKEN_RE.test(firstSuffixToken) || suffixIsGroupedThousands || firstSuffixToken.length >= 6) {
+        return prefix;
+      }
+      if (suffixIsSingleToken) {
+        const prefixHasDistinctStyle = prefix.includes("-") || !INLINE_SPACE_ANY_RE.test(prefix);
+        if (
+          ((prefixHasDistinctStyle || firstSuffixToken.length >= 3) &&
+            hasExplicitAmountTail(text, rawEnd, suffixInRaw)) ||
+          (prefixHasDistinctStyle &&
+            firstSuffixToken.length >= 3 &&
+            (STRONG_AMOUNT_PROSE_RE.test(afterRaw) || TRANSFER_AMOUNT_PROSE_RE.test(afterRaw))) ||
+          (!prefixHasDistinctStyle && firstSuffixToken.length >= 5 && STRONG_AMOUNT_PROSE_RE.test(afterRaw))
+        ) {
+          return prefix;
+        }
+      }
+    }
+
+    if (
+      firstOverflowSplit === -1 &&
+      prefixDigits <= maxDigits &&
+      (prefix.includes("-") || !INLINE_SPACE_ANY_RE.test(prefix))
+    ) {
+      firstOverflowSplit = i;
+    }
+  }
+
+  if (prefixDigits > maxDigits && firstOverflowSplit > 0) {
+    return raw.slice(0, firstOverflowSplit);
+  }
+  return raw;
+}
 
 const ACCOUNT_MIN_DIGITS = 8;
 const ACCOUNT_MAX_DIGITS = 20;
@@ -240,28 +402,33 @@ const UNLABELLED_ACCOUNT_MAX_DIGITS = 16;
 const LOCAL_PHONE_MIN_DIGITS = 10;
 const LOCAL_PHONE_MAX_DIGITS = 13;
 
-function matchAccountCueBefore(clauseBefore: string): { hasCue: boolean; minDigits: number; canWrap: boolean } {
+function matchAccountCueBefore(
+  clauseBefore: string,
+  clauseAfterPriorAccount: string = clauseBefore,
+): { hasCue: boolean; minDigits: number; canWrap: boolean } {
   if (LEDGER_ACCOUNT_VETO_RE.test(clauseBefore)) {
     return { hasCue: false, minDigits: UNLABELLED_ACCOUNT_MIN_DIGITS, canWrap: false };
   }
-  const explicitMatch = EXPLICIT_ACCOUNT_GAP_CUE_RE.exec(clauseBefore);
+  // Explicit/bank cues stop at any earlier collected account so one cue cannot reach past its
+  // account number and mask a following amount (e.g. `No. Rekening: 1234567890 sebesar 125500123`).
+  const explicitMatch = EXPLICIT_ACCOUNT_GAP_CUE_RE.exec(clauseAfterPriorAccount);
   const explicitGap = explicitMatch?.[1] ?? "";
-  if (explicitMatch && !GAP_VETO_RE.test(explicitGap) && !COLUMN_OR_NUMERIC_GAP_VETO_RE.test(explicitGap)) {
+  if (explicitMatch && !GAP_VETO_RE.test(explicitGap) && !COLUMN_GAP_VETO_RE.test(explicitGap)) {
     return { hasCue: true, minDigits: ACCOUNT_MIN_DIGITS, canWrap: true };
   }
-  const bankMatch = BANK_GAP_CUE_RE.exec(clauseBefore);
+  const bankMatch = BANK_GAP_CUE_RE.exec(clauseAfterPriorAccount);
   const bankGap = bankMatch?.[1] ?? "";
   const bankHasAccountContext = BANK_ACCOUNT_CONTEXT_RE.test(bankGap);
   if (
     bankMatch &&
     (bankGap.length === 0 || bankHasAccountContext) &&
     !GAP_VETO_RE.test(bankGap) &&
-    !COLUMN_OR_NUMERIC_GAP_VETO_RE.test(bankGap)
+    !COLUMN_GAP_VETO_RE.test(bankGap)
   ) {
     return {
       hasCue: true,
       minDigits: TRANSFER_ACCOUNT_MIN_DIGITS,
-      canWrap: bankHasAccountContext || TRANSFER_EVIDENCE_RE.test(clauseBefore),
+      canWrap: bankHasAccountContext || TRANSFER_EVIDENCE_RE.test(clauseAfterPriorAccount),
     };
   }
   if (!NON_TRANSFER_KE_TO_RE.test(clauseBefore)) {
@@ -278,13 +445,70 @@ function isValidIbanShape(raw: string): boolean {
   return compact.length >= 15 && compact.length <= 34 && digitsOnly(compact).length >= 10;
 }
 
-function overlaps(found: ReadonlyArray<IdPiiMatch>, index: number, length: number): boolean {
-  return found.some((item) => index < item.index + item.match.length && index + length > item.index);
+function mergeSortedMatches(existing: IdPiiMatch[], added: IdPiiMatch[]): IdPiiMatch[] {
+  if (added.length === 0) {
+    return existing;
+  }
+  if (existing.length === 0) {
+    return added;
+  }
+  const merged = new Array<IdPiiMatch>(existing.length + added.length);
+  let i = 0;
+  let j = 0;
+  let k = 0;
+  while (i < existing.length && j < added.length) {
+    if (existing[i].index <= added[j].index) {
+      merged[k++] = existing[i++];
+    } else {
+      merged[k++] = added[j++];
+    }
+  }
+  while (i < existing.length) {
+    merged[k++] = existing[i++];
+  }
+  while (j < added.length) {
+    merged[k++] = added[j++];
+  }
+  return merged;
 }
 
-function add(found: IdPiiMatch[], candidate: IdPiiMatch): void {
-  if (candidate.match.length > 0 && !overlaps(found, candidate.index, candidate.match.length)) {
-    found.push(candidate);
+/**
+ * Linear-time overlap checker for one monotonic `matchAll` pass against previously collected,
+ * non-overlapping, index-sorted matches.
+ */
+class PassCollector {
+  readonly added: IdPiiMatch[] = [];
+  private existingIdx = 0;
+  private lastAddedEnd = -1;
+
+  constructor(private readonly existing: ReadonlyArray<IdPiiMatch>) {}
+
+  overlaps(index: number, length: number): boolean {
+    if (length <= 0) {
+      return true;
+    }
+    if (index < this.lastAddedEnd) {
+      return (
+        this.added.some((item) => index < item.index + item.match.length && index + length > item.index) ||
+        this.existing.some((item) => index < item.index + item.match.length && index + length > item.index)
+      );
+    }
+    while (
+      this.existingIdx < this.existing.length &&
+      this.existing[this.existingIdx].index + this.existing[this.existingIdx].match.length <= index
+    ) {
+      this.existingIdx += 1;
+    }
+    return this.existingIdx < this.existing.length && this.existing[this.existingIdx].index < index + length;
+  }
+
+  add(candidate: IdPiiMatch): boolean {
+    if (candidate.match.length === 0 || this.overlaps(candidate.index, candidate.match.length)) {
+      return false;
+    }
+    this.added.push(candidate);
+    this.lastAddedEnd = Math.max(this.lastAddedEnd, candidate.index + candidate.match.length);
+    return true;
   }
 }
 
@@ -299,71 +523,120 @@ function capturedSpan(match: RegExpMatchArray): { text: string; index: number } 
   return offset < 0 ? null : { text: trimmed, index: match.index + offset };
 }
 
-function collectLabelled(text: string, found: IdPiiMatch[]): void {
+function collectLabelled(text: string, found: IdPiiMatch[]): IdPiiMatch[] {
+  let current = found;
+
+  const nikPass = new PassCollector(current);
   for (const match of text.matchAll(NIK_LABELLED_RE)) {
     const span = capturedSpan(match);
     if (span && isNikDigits(digitsOnly(span.text), { labelled: true })) {
-      add(found, { kind: "nik", match: span.text, index: span.index });
+      nikPass.add({ kind: "nik", match: span.text, index: span.index });
     }
   }
+  current = mergeSortedMatches(current, nikPass.added);
+
+  const npwpPass = new PassCollector(current);
   for (const match of text.matchAll(NPWP_LABELLED_RE)) {
     const span = capturedSpan(match);
     if (span && isNpwpDigits(digitsOnly(span.text))) {
-      add(found, { kind: "npwp", match: span.text, index: span.index });
+      npwpPass.add({ kind: "npwp", match: span.text, index: span.index });
     }
   }
-  for (const match of text.matchAll(ACCOUNT_LABELLED_RE)) {
+  current = mergeSortedMatches(current, npwpPass.added);
+
+  const accountPass = new PassCollector(current);
+  const accountLabelledRe = new RegExp(ACCOUNT_LABELLED_RE.source, ACCOUNT_LABELLED_RE.flags);
+  for (let match = accountLabelledRe.exec(text); match !== null; match = accountLabelledRe.exec(text)) {
     const span = capturedSpan(match);
-    const digits = span ? digitsOnly(span.text) : "";
-    const afterSpan = span ? text.slice(span.index + span.text.length) : "";
+    if (!span) {
+      continue;
+    }
+    const resolved = trimTrailingNonAccountSuffix(text, span.index, span.text, ACCOUNT_MAX_DIGITS);
+    if (resolved.length < span.text.length) {
+      accountLabelledRe.lastIndex = span.index + resolved.length;
+    }
+    if (accountPass.overlaps(span.index, resolved.length)) {
+      continue;
+    }
+    const digits = digitsOnly(resolved);
     if (
-      span &&
       digits.length >= ACCOUNT_MIN_DIGITS &&
       digits.length <= ACCOUNT_MAX_DIGITS &&
-      !hasExplicitAmountTail(afterSpan)
+      !hasExplicitAmountTail(text, span.index + resolved.length, resolved)
     ) {
-      add(found, { kind: "account", match: span.text, index: span.index });
+      accountPass.add({ kind: "account", match: resolved, index: span.index });
     }
   }
+  current = mergeSortedMatches(current, accountPass.added);
+
+  const ibanPass = new PassCollector(current);
   for (const match of text.matchAll(IBAN_LABELLED_RE)) {
     const span = capturedSpan(match);
     if (span && isValidIbanShape(span.text)) {
-      add(found, { kind: "account", match: span.text, index: span.index });
+      ibanPass.add({ kind: "account", match: span.text, index: span.index });
     }
   }
+  return mergeSortedMatches(current, ibanPass.added);
 }
 
-function collectUnlabelled(text: string, found: IdPiiMatch[]): void {
+function collectUnlabelled(text: string, found: IdPiiMatch[]): IdPiiMatch[] {
+  let current = found;
+
+  const npwpPass = new PassCollector(current);
   for (const match of text.matchAll(NPWP_DOTTED_RE)) {
     if (match.index !== undefined) {
-      add(found, { kind: "npwp", match: match[0], index: match.index });
+      npwpPass.add({ kind: "npwp", match: match[0], index: match.index });
     }
   }
+  current = mergeSortedMatches(current, npwpPass.added);
+
+  const nikPass = new PassCollector(current);
   for (const match of text.matchAll(NIK_BARE_RE)) {
-    if (match.index === undefined || !isNikDigits(match[0])) {
+    if (match.index === undefined || nikPass.overlaps(match.index, match[0].length) || !isNikDigits(match[0])) {
       continue;
     }
     const before = text.slice(Math.max(0, match.index - MONEY_CUE_LOOKBACK), match.index);
     if (!MONEY_CUE_RE.test(before)) {
-      add(found, { kind: "nik", match: match[0], index: match.index });
+      nikPass.add({ kind: "nik", match: match[0], index: match.index });
     }
   }
+  current = mergeSortedMatches(current, nikPass.added);
+
+  const phonePass = new PassCollector(current);
   for (const match of text.matchAll(LOCAL_PHONE_RE)) {
-    const digits = match.index === undefined ? "" : digitsOnly(match[0]);
-    if (match.index !== undefined && digits.length >= LOCAL_PHONE_MIN_DIGITS && digits.length <= LOCAL_PHONE_MAX_DIGITS) {
-      add(found, { kind: "phone", match: match[0], index: match.index });
-    }
-  }
-  for (const match of text.matchAll(IBAN_BARE_RE)) {
-    if (match.index !== undefined && isValidIbanShape(match[0])) {
-      add(found, { kind: "account", match: match[0], index: match.index });
-    }
-  }
-  for (const match of text.matchAll(UNLABELLED_ACCOUNT_RE)) {
-    if (match.index === undefined) {
+    if (match.index === undefined || phonePass.overlaps(match.index, match[0].length)) {
       continue;
     }
-    const raw = match[1] ?? match[0];
+    const digits = digitsOnly(match[0]);
+    if (digits.length >= LOCAL_PHONE_MIN_DIGITS && digits.length <= LOCAL_PHONE_MAX_DIGITS) {
+      phonePass.add({ kind: "phone", match: match[0], index: match.index });
+    }
+  }
+  current = mergeSortedMatches(current, phonePass.added);
+
+  const ibanPass = new PassCollector(current);
+  for (const match of text.matchAll(IBAN_BARE_RE)) {
+    if (match.index !== undefined && !ibanPass.overlaps(match.index, match[0].length) && isValidIbanShape(match[0])) {
+      ibanPass.add({ kind: "account", match: match[0], index: match.index });
+    }
+  }
+  current = mergeSortedMatches(current, ibanPass.added);
+
+  const accountPass = new PassCollector(current);
+  let priorAccountIdx = 0;
+  let lastExistingAccountEnd = -1;
+  let lastPassAccountEnd = -1;
+  const unlabelledAccountRe = new RegExp(UNLABELLED_ACCOUNT_RE.source, UNLABELLED_ACCOUNT_RE.flags);
+  for (let match = unlabelledAccountRe.exec(text); match !== null; match = unlabelledAccountRe.exec(text)) {
+    const rawMatched = match[1] ?? match[0];
+    const raw = trimTrailingNonAccountSuffix(text, match.index, rawMatched, UNLABELLED_ACCOUNT_MAX_DIGITS);
+    if (raw.length < rawMatched.length) {
+      unlabelledAccountRe.lastIndex = match.index + raw.length;
+    }
+    if (accountPass.overlaps(match.index, raw.length)) {
+      continue;
+    }
+    const compactHyphens = raw.includes("-") ? raw.replace(SPACED_HYPHEN_RE, "-") : raw;
     const digits = digitsOnly(raw);
     if (digits.length < ACCOUNT_MIN_DIGITS || digits.length > UNLABELLED_ACCOUNT_MAX_DIGITS) {
       continue;
@@ -371,44 +644,69 @@ function collectUnlabelled(text: string, found: IdPiiMatch[]): void {
     if (
       ROUND_TOTAL_TAIL_RE.test(digits) ||
       GROUPED_THOUSANDS_SPACE_RE.test(raw) ||
-      SSN_HYPHEN_RE.test(raw) ||
-      ISO_DATE_RE.test(raw)
+      SSN_HYPHEN_RE.test(compactHyphens) ||
+      ISO_DATE_RE.test(compactHyphens)
     ) {
       continue;
     }
     if (isNikDigits(digits) || looksLikeCard(raw, digits) || /^08/.test(digits)) {
       continue;
     }
-    const afterRaw = text.slice(match.index + raw.length);
-    if (hasExplicitAmountTail(afterRaw)) {
+    if (hasExplicitAmountTail(text, match.index + raw.length, raw)) {
       continue;
     }
     const immediateBefore = text.slice(Math.max(0, match.index - MONEY_CUE_LOOKBACK), match.index);
     if (MONEY_CUE_RE.test(immediateBefore)) {
       continue;
     }
-    const cueWindow = text.slice(Math.max(0, match.index - ACCOUNT_CUE_LOOKBACK), match.index);
+    const cueWindowStart = Math.max(0, match.index - ACCOUNT_CUE_LOOKBACK);
+    const cueWindow = text.slice(cueWindowStart, match.index);
     const normalizedCueWindow = cueWindow.replace(WRAPPED_BANK_NAME_RE, (wrapped) =>
       wrapped.replace(WRAPPED_BANK_BREAK_RE, " "),
     );
     const wrappedCueWindow = normalizedCueWindow.replace(WRAPPED_CUE_NEWLINE_RE, "$1 ");
     const newlineWrapped = wrappedCueWindow !== normalizedCueWindow;
     const clauseBefore = wrappedCueWindow.replace(/^[\s\S]*[\n\v\f\u0085\u2028\u2029;|!?]/, "");
-    const accountCue = matchAccountCueBefore(clauseBefore);
+
+    // `current` is index-sorted and non-overlapping, so advancing a single monotonic cursor gives
+    // the nearest earlier labelled account end offset in amortized O(1) per candidate.
+    while (
+      priorAccountIdx < current.length &&
+      current[priorAccountIdx].index + current[priorAccountIdx].match.length <= match.index
+    ) {
+      if (current[priorAccountIdx].kind === "account") {
+        lastExistingAccountEnd = current[priorAccountIdx].index + current[priorAccountIdx].match.length;
+      }
+      priorAccountIdx += 1;
+    }
+    const afterPriorAccountStart = Math.max(cueWindowStart, lastExistingAccountEnd, lastPassAccountEnd);
+    const clauseAfterPriorAccount =
+      afterPriorAccountStart === cueWindowStart
+        ? clauseBefore
+        : text
+            .slice(afterPriorAccountStart, match.index)
+            .replace(WRAPPED_BANK_NAME_RE, (wrapped) => wrapped.replace(WRAPPED_BANK_BREAK_RE, " "))
+            .replace(WRAPPED_CUE_NEWLINE_RE, "$1 ")
+            .replace(/^[\s\S]*[\n\v\f\u0085\u2028\u2029;|!?]/, "");
+    const accountCue = matchAccountCueBefore(clauseBefore, clauseAfterPriorAccount);
     const hasCue = accountCue.hasCue && (!newlineWrapped || accountCue.canWrap);
     const minDigits = accountCue.minDigits;
     const hasBankGrouping =
       digits.length >= UNLABELLED_ACCOUNT_MIN_DIGITS &&
-      BANK_HYPHEN_GROUPING_RE.test(raw) &&
-      !US_PHONE_HYPHEN_RE.test(raw);
+      BANK_HYPHEN_GROUPING_RE.test(compactHyphens) &&
+      !US_PHONE_HYPHEN_RE.test(compactHyphens) &&
+      !YEAR_SERIES_RE.test(compactHyphens);
     if (!hasBankGrouping && (!hasCue || digits.length < minDigits)) {
       continue;
     }
     if (hasCue && (LOCAL_PHONE_PREFIX_RE.test(raw) || US_PHONE_HYPHEN_RE.test(raw))) {
       continue;
     }
-    add(found, { kind: "account", match: raw, index: match.index });
+    if (accountPass.add({ kind: "account", match: raw, index: match.index })) {
+      lastPassAccountEnd = match.index + raw.length;
+    }
   }
+  return mergeSortedMatches(current, accountPass.added);
 }
 
 /**
@@ -419,8 +717,8 @@ export function scanIndonesianIds(text: string): IdPiiMatch[] {
   if (!text) {
     return [];
   }
-  const found: IdPiiMatch[] = [];
-  collectLabelled(text, found);
-  collectUnlabelled(text, found);
-  return [...found].sort((a, b) => a.index - b.index || a.kind.localeCompare(b.kind));
+  let found: IdPiiMatch[] = [];
+  found = collectLabelled(text, found);
+  found = collectUnlabelled(text, found);
+  return found;
 }

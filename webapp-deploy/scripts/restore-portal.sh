@@ -79,8 +79,14 @@ if ! backup_decrypt "$DUMP" "$TMP_PLAIN" "$FORMAT" "$SCRIPT_DIR/aead-crypt.mjs";
 	exit 1
 fi
 
+portal_db_exec() {
+	# Scrub portal.env secrets (PORTAL_OIDC_*, PORTAL_SIGNING_KEY, SMTP, passwords) that docker
+	# compose exec inherits from the container's config; utilities connect over the local Unix socket.
+	dc exec -T portal-db sh -c 'exec env -i PATH="$PATH" "$@"' -- "$@"
+}
+
 psql_owner() {
-	dc exec -T portal-db psql -U portal -v ON_ERROR_STOP=1 "$@"
+	portal_db_exec psql -U portal -v ON_ERROR_STOP=1 "$@"
 }
 
 # One line per table: name and exact row count, for the public schema of the database named in $1.
@@ -91,7 +97,7 @@ FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'B
 }
 
 echo "==> checking the dump opens before anything is touched"
-dc exec -T portal-db pg_restore --list <"$TMP_PLAIN" >/dev/null || {
+portal_db_exec pg_restore --list <"$TMP_PLAIN" >/dev/null || {
 	echo "error: could not read the decrypted $DUMP as a pg_dump archive - wrong BACKUP_KEY, or a truncated file" >&2
 	exit 1
 }
@@ -100,7 +106,7 @@ if [ "$MODE" = "--scratch" ]; then
 	echo "==> restoring into a scratch database (restore_drill); the live database is not touched"
 	psql_owner -d postgres -c "DROP DATABASE IF EXISTS restore_drill WITH (FORCE)" >/dev/null
 	psql_owner -d postgres -c "CREATE DATABASE restore_drill TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C'" >/dev/null
-	dc exec -T portal-db pg_restore -U portal -d restore_drill --exit-on-error <"$TMP_PLAIN"
+	portal_db_exec pg_restore -U portal -d restore_drill --exit-on-error <"$TMP_PLAIN"
 	RESTORED="$(counts restore_drill)"
 	LIVE="$(counts tokotoken_portal)"
 	psql_owner -d postgres -c "DROP DATABASE restore_drill WITH (FORCE)" >/dev/null
@@ -134,7 +140,7 @@ echo "==> dropping and recreating tokotoken_portal"
 psql_owner -d postgres -c "DROP DATABASE IF EXISTS tokotoken_portal WITH (FORCE)" >/dev/null
 psql_owner -d postgres -c "CREATE DATABASE tokotoken_portal TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C'" >/dev/null
 echo "==> restoring"
-dc exec -T portal-db pg_restore -U portal -d tokotoken_portal --exit-on-error <"$TMP_PLAIN"
+portal_db_exec pg_restore -U portal -d tokotoken_portal --exit-on-error <"$TMP_PLAIN"
 echo "==> starting the portal (its prepare step re-applies the migrations and the login role's password)"
 dc up -d portal
 echo "restored from $DUMP - check: sh webapp-deploy/scripts/logs.sh portal"

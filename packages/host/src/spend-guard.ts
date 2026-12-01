@@ -39,6 +39,7 @@ import {
   type BucketDecision,
   type RateLimiter,
 } from "./rate-limit";
+import { isApiKeyActor } from "./role-policy";
 import { tenantUsageTotals, type UsageQuery, type UsageTotals } from "./tenant-usage";
 import type { HostJsonResult, HostRequest } from "./types";
 
@@ -156,7 +157,7 @@ function tenantKey(tenant: Pick<TenantContext, "tenantId" | "organizationId">): 
 }
 
 function actorKindOf(tenant: TenantContext): AuditActorKind {
-  return tenant.userId?.startsWith("apikey:") ? "api_key" : "user";
+  return isApiKeyActor(tenant.userId) ? "api_key" : "user";
 }
 
 function roundUsd(value: number): number {

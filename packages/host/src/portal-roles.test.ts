@@ -96,6 +96,7 @@ const portalFetch = (async (input: Parameters<typeof fetch>[0], init?: RequestIn
 }) as typeof fetch;
 
 let counter = 0;
+let stateSeq = 0;
 type Company = { tenantId: string; orgId: string };
 
 /** A company nobody has signed in to: every case starts from its own, so none leaks into another. */
@@ -119,13 +120,14 @@ function errorCode(result: HostResult): string | undefined {
 /** One person signs in through the real route, as the portal's `role` says, and gets a cookie back. */
 async function signIn(company: Company, userId: string, role: unknown): Promise<string> {
   portalRole.set(userId, role);
+  const state = `${STATE}_${++stateSeq}`;
   const request: HostRequest = {
     method: "POST",
     path: "/api/v1/auth/login",
     query: {},
     params: {},
-    headers: { cookie: `${loginStateCookieName({ secure: true })}=${STATE}` },
-    body: { code: `code|${userId}|${company.tenantId}|${company.orgId}`, state: STATE },
+    headers: { cookie: `${loginStateCookieName({ secure: true })}=${state}` },
+    body: { code: `code|${userId}|${company.tenantId}|${company.orgId}`, state },
   };
   const result = json(await routes.handleLogin(request));
   expect(result.status).toBe(200);

@@ -12,9 +12,8 @@ import {
 } from "./app-updates-copy";
 import { freezeLocale, resetLocaleForTests, t } from "./i18n";
 
-const SUPPORTED_IDLE_STATUS_LINE = "New GitHub releases download here, then Nultron restarts.";
-const UNSUPPORTED_STATUS_LINE =
-  "Available in the installed Nultron app. New GitHub releases download and restart the app.";
+const SUPPORTED_IDLE_STATUS_LINE = "New releases load automatically when available.";
+const UNSUPPORTED_STATUS_LINE = "Updates are managed automatically on this web deployment.";
 
 const ELECTRON_UPDATER_DUMP = [
   "404 Not Found",
@@ -102,7 +101,7 @@ describe("shortUpdateMessage", () => {
 
 describe("updateStatusLine", () => {
   it("describes checking", () => {
-    expect(updateStatusLine(state({ status: "checking" }), true)).toBe("Checking GitHub Releases…");
+    expect(updateStatusLine(state({ status: "checking" }), true)).toBe("Checking for updates…");
   });
 
   it("describes current", () => {
@@ -111,9 +110,9 @@ describe("updateStatusLine", () => {
 
   it("describes available with and without a version", () => {
     expect(updateStatusLine(state({ status: "available", version: "0.14.2" }), true)).toBe(
-      "Version 0.14.2 is ready to download.",
+      "Version 0.14.2 is ready.",
     );
-    expect(updateStatusLine(state({ status: "available" }), true)).toBe("Version  is ready to download.");
+    expect(updateStatusLine(state({ status: "available" }), true)).toBe("Version  is ready.");
   });
 
   it("describes downloading with a rounded percent or an ellipsis", () => {
@@ -123,7 +122,7 @@ describe("updateStatusLine", () => {
 
   it("describes ready", () => {
     expect(updateStatusLine(state({ status: "ready", version: "0.14.2" }), true)).toBe(
-      "Version 0.14.2 is downloaded. Restart to finish.",
+      "Version 0.14.2 is ready. Reload to finish.",
     );
   });
 
@@ -134,35 +133,25 @@ describe("updateStatusLine", () => {
   });
 
   it("describes idle and unavailable based on support", () => {
-    expect(updateStatusLine(state({ status: "idle" }), true)).toBe(
-      "New GitHub releases download here, then Nultron restarts.",
-    );
-    expect(updateStatusLine(state({ status: "idle" }), false)).toBe(
-      "Available in the installed Nultron app. New GitHub releases download and restart the app.",
-    );
-    expect(updateStatusLine(state({ status: "unavailable" }), false)).toBe(
-      "Available in the installed Nultron app. New GitHub releases download and restart the app.",
-    );
+    expect(updateStatusLine(state({ status: "idle" }), true)).toBe(SUPPORTED_IDLE_STATUS_LINE);
+    expect(updateStatusLine(state({ status: "idle" }), false)).toBe(UNSUPPORTED_STATUS_LINE);
+    expect(updateStatusLine(state({ status: "unavailable" }), false)).toBe(UNSUPPORTED_STATUS_LINE);
   });
 
   it("shows the shell's own reason when updates are unsupported, never when supported", () => {
     const macReason = "Updates on macOS are manual for now. Download the new .dmg from GitHub Releases.";
     expect(updateStatusLine(state({ status: "unavailable", message: macReason }), false)).toBe(macReason);
-    expect(updateStatusLine(state({ status: "unavailable", message: "   " }), false)).toBe(
-      "Available in the installed Nultron app. New GitHub releases download and restart the app.",
-    );
-    expect(updateStatusLine(state({ status: "idle", message: macReason }), true)).toBe(
-      "New GitHub releases download here, then Nultron restarts.",
-    );
+    expect(updateStatusLine(state({ status: "unavailable", message: "   " }), false)).toBe(UNSUPPORTED_STATUS_LINE);
+    expect(updateStatusLine(state({ status: "idle", message: macReason }), true)).toBe(SUPPORTED_IDLE_STATUS_LINE);
   });
 
   it("reads the Indonesian catalog when the locale is id", () => {
     resetLocaleForTests();
     freezeLocale("id");
     expect(updateStatusLine(state({ status: "checking" }), true)).toBe(t("rail.updates.status.checking"));
-    expect(updateStatusLine(state({ status: "checking" }), true)).toBe("Memeriksa GitHub Releases…");
+    expect(updateStatusLine(state({ status: "checking" }), true)).toBe("Memeriksa pembaruan…");
     expect(updateStatusLine(state({ status: "ready", version: "0.14.26" }), true)).toBe(
-      "Versi 0.14.26 sudah diunduh. Mulai ulang untuk menyelesaikan.",
+      "Versi 0.14.26 sudah siap. Muat ulang untuk menyelesaikan.",
     );
     expect(updateStatusLine(state({ status: "downloading", percent: 42.6 }), true)).toBe("Mengunduh 43%");
   });
@@ -170,13 +159,13 @@ describe("updateStatusLine", () => {
 
 describe("updateVersionLine", () => {
   it("names the installed version", () => {
-    expect(updateVersionLine("0.14.1")).toBe("This install is 0.14.1.");
+    expect(updateVersionLine("0.14.1")).toBe("Current version is 0.14.1.");
   });
 
   it("names the installed version in Indonesian", () => {
     resetLocaleForTests();
     freezeLocale("id");
-    expect(updateVersionLine("0.14.1")).toBe("Instalasi ini versi 0.14.1.");
+    expect(updateVersionLine("0.14.1")).toBe("Versi saat ini 0.14.1.");
   });
 
   it("returns an empty string when the version is unknown", () => {
@@ -256,7 +245,7 @@ describe("updateButtonTitle", () => {
     expect(updateButtonTitle(state({ status: "idle" }), true)).toBe(`Updates: ${SUPPORTED_IDLE_STATUS_LINE}`);
     expect(updateButtonTitle(state({ status: "idle" }), false)).toBe(`Updates: ${UNSUPPORTED_STATUS_LINE}`);
     expect(updateButtonTitle(state({ status: "available", version: "0.14.21" }), true)).toBe(
-      "Updates: Version 0.14.21 is ready to download.",
+      "Updates: Version 0.14.21 is ready.",
     );
   });
 
@@ -264,7 +253,7 @@ describe("updateButtonTitle", () => {
     resetLocaleForTests();
     freezeLocale("id");
     expect(updateButtonTitle(state({ status: "available", version: "0.14.21" }), true)).toBe(
-      "Pembaruan: Versi 0.14.21 siap diunduh.",
+      "Pembaruan: Versi 0.14.21 siap diterapkan.",
     );
   });
 });

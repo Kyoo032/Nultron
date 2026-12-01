@@ -10,6 +10,7 @@ export function systemClock(): VoiceClock {
     now: () => Date.now(),
     after(ms, fn) {
       const timer = setTimeout(fn, ms);
+      timer.unref?.();
       return () => clearTimeout(timer);
     },
   };

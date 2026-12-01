@@ -391,6 +391,7 @@ export function EditStudio() {
     fileRef.current?.click();
   }
 
+  const rootRef = useRef<HTMLElement | null>(null);
   const playheadRef = useRef(playhead);
   playheadRef.current = playhead;
   const selectedRef = useRef(selectedClipId);
@@ -400,7 +401,7 @@ export function EditStudio() {
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (isInHiddenPane(document.querySelector<HTMLElement>("[data-testid='edit-studio']"))) {
+      if (isInHiddenPane(rootRef.current)) {
         return;
       }
       // A focused field, select, button or key-taking widget keeps its own keys (Space presses a
@@ -692,6 +693,7 @@ export function EditStudio() {
 
   return (
     <main
+      ref={rootRef}
       data-mode="edit"
       className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-app text-[var(--text)]"
       data-testid="edit-studio"

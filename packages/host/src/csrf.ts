@@ -219,12 +219,15 @@ export function mintActionNonce(
   sessionId: string | null | undefined,
   now: number = Date.now(),
 ): { readonly nonce: string; readonly expiresAt: number } {
+  const sid = sessionId?.trim();
+  if (!sid) {
+    throw new Error("Action confirmation nonce requires a non-empty session ID");
+  }
   for (const [key, entry] of actionNonces) {
     if (entry.expiresAt <= now) {
       actionNonces.delete(key);
     }
   }
-  const sid = sessionId ?? "";
   const sessionKeys: string[] = [];
   for (const [key, entry] of actionNonces) {
     if (entry.sessionId === sid) {
@@ -261,6 +264,10 @@ export function consumeActionNonce(
   if (!trimmed) {
     return { ok: false, code: "csrf_nonce_missing", message: NONCE_MISSING_MESSAGE };
   }
+  const sid = sessionId?.trim();
+  if (!sid) {
+    return { ok: false, code: "csrf_nonce_invalid", message: NONCE_INVALID_MESSAGE };
+  }
   const entry = actionNonces.get(trimmed);
   if (!entry) {
     return { ok: false, code: "csrf_nonce_invalid", message: NONCE_INVALID_MESSAGE };
@@ -269,7 +276,7 @@ export function consumeActionNonce(
     actionNonces.delete(trimmed);
     return { ok: false, code: "csrf_nonce_invalid", message: NONCE_INVALID_MESSAGE };
   }
-  if (!equalsInConstantTime(entry.sessionId, sessionId ?? "")) {
+  if (!equalsInConstantTime(entry.sessionId, sid)) {
     return { ok: false, code: "csrf_nonce_invalid", message: NONCE_INVALID_MESSAGE };
   }
   actionNonces.delete(trimmed);

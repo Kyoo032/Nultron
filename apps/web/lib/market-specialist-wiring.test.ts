@@ -44,12 +44,13 @@ describe("market studio specialist wiring", () => {
   });
 
   it("gives every agent its own board, stored per desk", () => {
-    expect(studio).toContain('import { loadWatchlist, saveWatchlist } from "@/lib/market-watchlists"');
+    expect(studio).toContain('import { loadWatchlist, saveWatchlist, subscribeWatchlist } from "@/lib/market-watchlists"');
     expect(studio).toContain('import { useWorkspaceScope } from "@/lib/workspace-scope"');
     expect(studio).toContain("const { id: workspaceId } = useWorkspaceScope()");
     expect(studio).toContain("useState<string[]>(() => loadWatchlist(workspaceId, specialist))");
     expect(studio).toContain("setTickers(loadWatchlist(workspaceId, specialist));");
     expect(studio).toContain("saveWatchlist(workspaceId, specialist, next);");
+    expect(studio).toContain("subscribeWatchlist(workspaceId, specialist,");
   });
 
   it("renders the provenance badge after the hint in the studio metadata strip", () => {
