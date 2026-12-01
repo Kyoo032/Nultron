@@ -156,8 +156,8 @@ const BANK_NAME_PART =
 const ACCOUNT_LABEL_PART =
   `(?:no\\.?[${HORIZONTAL_SPACE_CLASS}]*rek(?:ening)?|nomor[${HORIZONTAL_SPACE_CLASS}]*rek(?:ening)?|norek|rekening|a\\/c|acct\\.?|account(?:[${HORIZONTAL_SPACE_CLASS}]*(?:no\\.?|number|#))?)`;
 
-const SPACED_HYPHEN_PART = `(?:[${INLINE_SPACE_CLASS}]{1,2}-[${INLINE_SPACE_CLASS}]{0,2}|-[${INLINE_SPACE_CLASS}]{1,2})`;
-const GROUPED_HYPHEN_ACCOUNT_PART = `\\d{1,6}(?:${SPACED_HYPHEN_PART}\\d{1,8}){2,5}`;
+const HYPHEN_SEP_PART = `[${INLINE_SPACE_CLASS}]{0,2}-[${INLINE_SPACE_CLASS}]{0,2}`;
+const GROUPED_HYPHEN_ACCOUNT_PART = `\\d{1,8}(?:${HYPHEN_SEP_PART}\\d{1,8}){2,5}`;
 const SPACED_HYPHEN_RE = new RegExp(`[${INLINE_SPACE_CLASS}]*-[${INLINE_SPACE_CLASS}]*`, "g");
 
 const ACCOUNT_LABELLED_RE = new RegExp(
@@ -199,13 +199,16 @@ const LEDGER_ACCOUNT_VETO_RE =
 const NON_TRANSFER_KE_TO_RE =
   /\b(?:up|equal|close|rose|grew|fell|dropped|increased|decreased|naik|turun|meningkat|menurun|mencapai|sampai)\s+(?:ke|to)\s*[:#=-]?\s*$/i;
 const GAP_VETO_RE =
-  /\b(?:payable|receivable|balance|saldo|total|subtotal|jumlah|nilai|amount|revenue|pendapatan|profit|laba|loss|rugi|expense|expenses|beban|biaya|budget|anggaran|omzet|omset|kas|cash|equity|ekuitas|asset|assets|aset|liability|liabilities|liabilitas|utang|piutang|hutang|modal|koran|tax|pajak|margin|ebit|ebitda|gdp|cap|volume|price|harga|rate|tarif|fee|invoice|faktur)\b/i;
+  /\b(?:payable|receivable|balance|saldo|total|subtotal|jumlah|nilai|amount|revenue|pendapatan|profit|laba|loss|rugi|expense|expenses|beban|biaya|budget|anggaran|omzet|omset|kas|cash|equity|ekuitas|asset|assets|aset|liability|liabilities|liabilitas|utang|piutang|hutang|modal|koran|tax|pajak|margin|ebit|ebitda|gdp|cap|volume|price|harga|rate|tarif|fee|invoice|faktur|sebesar|senilai|nominal)\b/i;
 const COLUMN_GAP_VETO_RE = new RegExp(`\\t|[${INLINE_SPACE_CLASS}]{2,}`);
 const BANK_ACCOUNT_CONTEXT_RE = /\b(?:rek(?:ening)?|norek|a\/c|acct\.?|accounts?)\b/i;
 const CURRENCY_OR_SCALE_WORD_PART =
   "(?:rupiah|rp|idr|usd|dollars?|sgd|euros?|eur|myr|jpy|gbp|aud|cny|rmb|juta|miliar|milyar|ribu|triliun|thousand|million|billion|trillion)";
 const CURRENCY_OR_SCALE_AFTER_RE = new RegExp(`^[${INLINE_SPACE_CLASS}]?${CURRENCY_OR_SCALE_WORD_PART}\\b`, "i");
-const GROUPED_CURRENCY_OR_SCALE_AFTER_RE = new RegExp(`^[${INLINE_SPACE_CLASS}]*${CURRENCY_OR_SCALE_WORD_PART}\\b`, "i");
+const GROUPED_CURRENCY_OR_SCALE_AFTER_RE = new RegExp(
+  `^[${HORIZONTAL_SPACE_CLASS}]*${CURRENCY_OR_SCALE_WORD_PART}\\b`,
+  "i",
+);
 
 function hasExplicitAmountTail(afterRaw: string, raw?: string): boolean {
   const currencyTail =
@@ -249,16 +252,21 @@ const UNLABELLED_ACCOUNT_MAX_DIGITS = 16;
 const LOCAL_PHONE_MIN_DIGITS = 10;
 const LOCAL_PHONE_MAX_DIGITS = 13;
 
-function matchAccountCueBefore(clauseBefore: string): { hasCue: boolean; minDigits: number; canWrap: boolean } {
+function matchAccountCueBefore(
+  clauseBefore: string,
+  clauseAfterPriorAccount: string = clauseBefore,
+): { hasCue: boolean; minDigits: number; canWrap: boolean } {
   if (LEDGER_ACCOUNT_VETO_RE.test(clauseBefore)) {
     return { hasCue: false, minDigits: UNLABELLED_ACCOUNT_MIN_DIGITS, canWrap: false };
   }
-  const explicitMatch = EXPLICIT_ACCOUNT_GAP_CUE_RE.exec(clauseBefore);
+  // Explicit/bank cues stop at any earlier collected account so one cue cannot reach past its
+  // account number and mask a following amount (e.g. `No. Rekening: 1234567890 sebesar 125500123`).
+  const explicitMatch = EXPLICIT_ACCOUNT_GAP_CUE_RE.exec(clauseAfterPriorAccount);
   const explicitGap = explicitMatch?.[1] ?? "";
   if (explicitMatch && !GAP_VETO_RE.test(explicitGap) && !COLUMN_GAP_VETO_RE.test(explicitGap)) {
     return { hasCue: true, minDigits: ACCOUNT_MIN_DIGITS, canWrap: true };
   }
-  const bankMatch = BANK_GAP_CUE_RE.exec(clauseBefore);
+  const bankMatch = BANK_GAP_CUE_RE.exec(clauseAfterPriorAccount);
   const bankGap = bankMatch?.[1] ?? "";
   const bankHasAccountContext = BANK_ACCOUNT_CONTEXT_RE.test(bankGap);
   if (
@@ -270,7 +278,7 @@ function matchAccountCueBefore(clauseBefore: string): { hasCue: boolean; minDigi
     return {
       hasCue: true,
       minDigits: TRANSFER_ACCOUNT_MIN_DIGITS,
-      canWrap: bankHasAccountContext || TRANSFER_EVIDENCE_RE.test(clauseBefore),
+      canWrap: bankHasAccountContext || TRANSFER_EVIDENCE_RE.test(clauseAfterPriorAccount),
     };
   }
   if (!NON_TRANSFER_KE_TO_RE.test(clauseBefore)) {
@@ -397,14 +405,33 @@ function collectUnlabelled(text: string, found: IdPiiMatch[]): void {
     if (MONEY_CUE_RE.test(immediateBefore)) {
       continue;
     }
-    const cueWindow = text.slice(Math.max(0, match.index - ACCOUNT_CUE_LOOKBACK), match.index);
+    const cueWindowStart = Math.max(0, match.index - ACCOUNT_CUE_LOOKBACK);
+    const cueWindow = text.slice(cueWindowStart, match.index);
     const normalizedCueWindow = cueWindow.replace(WRAPPED_BANK_NAME_RE, (wrapped) =>
       wrapped.replace(WRAPPED_BANK_BREAK_RE, " "),
     );
     const wrappedCueWindow = normalizedCueWindow.replace(WRAPPED_CUE_NEWLINE_RE, "$1 ");
     const newlineWrapped = wrappedCueWindow !== normalizedCueWindow;
     const clauseBefore = wrappedCueWindow.replace(/^[\s\S]*[\n\v\f\u0085\u2028\u2029;|!?]/, "");
-    const accountCue = matchAccountCueBefore(clauseBefore);
+
+    let afterPriorAccountStart = cueWindowStart;
+    for (const item of found) {
+      if (item.kind === "account") {
+        const end = item.index + item.match.length;
+        if (end <= match.index && end > afterPriorAccountStart) {
+          afterPriorAccountStart = end;
+        }
+      }
+    }
+    const clauseAfterPriorAccount =
+      afterPriorAccountStart === cueWindowStart
+        ? clauseBefore
+        : text
+            .slice(afterPriorAccountStart, match.index)
+            .replace(WRAPPED_BANK_NAME_RE, (wrapped) => wrapped.replace(WRAPPED_BANK_BREAK_RE, " "))
+            .replace(WRAPPED_CUE_NEWLINE_RE, "$1 ")
+            .replace(/^[\s\S]*[\n\v\f\u0085\u2028\u2029;|!?]/, "");
+    const accountCue = matchAccountCueBefore(clauseBefore, clauseAfterPriorAccount);
     const hasCue = accountCue.hasCue && (!newlineWrapped || accountCue.canWrap);
     const minDigits = accountCue.minDigits;
     const hasBankGrouping =
