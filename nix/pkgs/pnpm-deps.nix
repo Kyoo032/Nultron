@@ -51,5 +51,5 @@ fetchPnpmDeps {
       export NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt
     fi
   '';
-  hash = "sha256-ipGFP5/daMKBkdYMzyJliFT0Ag7E6er/izpSqXYtrpo=";
+  hash = "sha256-lIxSPUSRPdZfB0tW6ACWNdqAE2oNVHcCZ1rFuE4kqGo=";
 }

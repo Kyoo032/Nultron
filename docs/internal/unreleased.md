@@ -50,6 +50,14 @@ Copied as they stood at `de95267`; the evidence is under `.cursor/skills/verify-
 
 Append below, newest first.
 
+## Clear deployed `cross-spawn` & `react-router` advisories and re-sync Nix `pnpm-deps` hash, 2026-12-01 (target `nultron-enterprise`, PR #305, `SR-263`, `SR-264`)
+
+Lanes: enterprise, tester
+
+- **Deployed dependency advisories cleared (`SR-263`, `SR-264`):** Added `"cross-spawn@7": "7.1.2"` to root `package.json` `pnpm.overrides` (clearing CRITICAL `GHSA-ghv9-86vm-4v8m` via `packages/host` → `yahoo-finance2@4.0.3` → `@modelcontextprotocol/sdk@1.32.1`) and bumped `apps/web/package.json` `react-router-dom` from `^7.8.2` to `^7.18.7` (resolving both `react-router-dom` and `react-router` from `7.18.3` to `7.18.7`, clearing HIGH `GHSA-2rq8-3rm6-2w8f`, HIGH `GHSA-qhgm-jj2j-75wj`, and MODERATE `GHSA-mjj8-rxh9-q8f5`). `pnpm audit --prod` now reports `0` vulnerabilities and `audit:deployed --level high` passes; the 4 remaining `audit:workspace` moderate advisories (`esbuild@0.18.20` via `packages/db` devDep `drizzle-kit@0.31.4`, and `vitest@3.2.7` / `@vitest/mocker@3.2.7`) are dev-only and out of the hosted image. (`SR-252`–`SR-262` are reserved on sibling PR #304.)
+- **Nix dependency store hash synced:** Updated `nix/pkgs/pnpm-deps.nix` fixed-output SRI hash to `sha256-lIxSPUSRPdZfB0tW6ACWNdqAE2oNVHcCZ1rFuE4kqGo=` to match the updated `pnpm-lock.yaml` (and prior lockfile additions since `ae72ebd0`), verified in WSL `NixOS` with real `nix build .#pnpm-deps` and `.#workspace-deps`.
+- **Verification:** `audit:deployed` (`--level high`) PASS, `pnpm audit --prod` PASS (0 vulnerabilities), `pnpm lint` PASS, `pnpm lane-guard --strict` PASS, `tsc --noEmit` 8/8 PASS, `apps/web` Vite production build PASS, `apps/web` Vitest PASS, and WSL `NixOS` Nix builds/checks verified. Pre-existing `origin/main` `tenant-state.test.ts` and Windows path/curl test failures in `ci:local` are addressed in sibling PR #304.
+
 ## Post-cutover E2E, security, tenancy, ops, and UI hardening wave, 2026-12-01 (target `nultron-enterprise`, `SR-252`–`SR-262`)
 
 Lanes: enterprise, tester
