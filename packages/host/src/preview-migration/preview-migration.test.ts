@@ -1314,6 +1314,22 @@ describe("preview migration engine", () => {
       importWave(manifest, { destDataDir, wrapKey, wave: "rest", stopAfterDbCommitForTest: true }),
     ).rejects.toThrow("simulated crash after db commit");
 
+    // Abrupt crash leaves the unfinished wave's stage on disk and records its name in the checkpoint.
+    const crashedStages = fs.readdirSync(destDataDir).filter((name) => name.startsWith(".migration-stage-"));
+    expect(crashedStages).toHaveLength(1);
+    const crashedStageName = crashedStages[0];
+    const preRetryDb = new Database(path.join(destDataDir, "agentforge.sqlite"), { readonly: true });
+    const preRetryCheckpoint = JSON.parse(
+      (
+        preRetryDb
+          .prepare("SELECT value FROM tenant_state WHERE tenant_id=? AND key=?")
+          .get(normalised.tenantId, "preview_migration:desk:tester02-org") as { value: string }
+      ).value,
+    ) as { stageName?: string | null; filesPublished?: boolean };
+    preRetryDb.close();
+    expect(preRetryCheckpoint.filesPublished).toBe(false);
+    expect(preRetryCheckpoint.stageName).toBe(crashedStageName);
+
     // Destination DB has rest-wave identities, but files and key export are incomplete -> verify fails G7 & G8.
     const editClip = path.join(destDataDir, "tenants", normalised.tenantId, "edit", "tester02-ws", "clip.mp4");
     expect(fs.existsSync(editClip)).toBe(false);
@@ -1326,22 +1342,41 @@ describe("preview migration engine", () => {
       "pusat03: assigned endpoint key export incomplete",
     );
 
-    // Retry resumes file publication + key export without touching owner's live file or reinserting DB rows.
+    // Retry reclaims the abandoned stage BEFORE staging a replacement (never duplicating staged files)
+    // and resumes file publication + key export without touching owner's live file or reinserting DB rows.
     const exportedKeys: Array<{ username: string; rawKey: string }> = [];
+    let stagesDuringRetry: string[] = [];
     const retry = await importWave(manifest, {
       destDataDir,
       wrapKey,
       wave: "all",
       onEndpointKeys: (keys) => {
+        stagesDuringRetry = fs.readdirSync(destDataDir).filter((name) => name.startsWith(".migration-stage-"));
         exportedKeys.push(...keys.map((k) => ({ username: k.username, rawKey: k.rawKey })));
       },
     });
     expect(retry.ok).toBe(true);
+    expect(stagesDuringRetry).toHaveLength(1);
+    expect(stagesDuringRetry[0]).not.toBe(crashedStageName);
+    expect(fs.readdirSync(destDataDir).filter((name) => name.startsWith(".migration-stage-"))).toEqual([]);
+    expect(fs.existsSync(path.join(destDataDir, ".migration.lock"))).toBe(false);
     expect(retry.skippedDesks).toEqual(["nultron"]);
     expect(retry.importedDesks.sort()).toEqual(["pusat03", "tester02", "tester03"]);
     expect(exportedKeys).toEqual([{ username: "pusat03", rawKey: PUSAT_KEY }]);
     expect(fs.existsSync(editClip)).toBe(true);
     expect(fs.readFileSync(ownerMedia, "utf8")).toBe("live-owner-bytes");
+
+    const postRetryDb = new Database(path.join(destDataDir, "agentforge.sqlite"), { readonly: true });
+    const postRetryCheckpoint = JSON.parse(
+      (
+        postRetryDb
+          .prepare("SELECT value FROM tenant_state WHERE tenant_id=? AND key=?")
+          .get(normalised.tenantId, "preview_migration:desk:tester02-org") as { value: string }
+      ).value,
+    ) as { stageName?: string | null; filesPublished?: boolean };
+    postRetryDb.close();
+    expect(postRetryCheckpoint.filesPublished).toBe(true);
+    expect(postRetryCheckpoint.stageName).toBeNull();
 
     const postRetryVerify = await verifyMigration(manifest, { destDataDir, wrapKey, wave: "rest" });
     expect(postRetryVerify.ok).toBe(true);
@@ -1403,5 +1438,73 @@ describe("preview migration engine", () => {
     const third = await importWave(manifest, { destDataDir, wrapKey, wave: "all" });
     expect(third.importedDesks).toEqual([]);
     expect(third.extractedEndpointKeys).toEqual([]);
+  });
+
+  it("reclaims orphaned .migration-stage-* directories and stale locks before staging while protecting an active import", async () => {
+    const manifest = fixture();
+    const destDataDir = temp("dest-stale-stage");
+    fs.mkdirSync(destDataDir, { recursive: true });
+
+    // Pre-create an orphaned stage from a prior SIGKILL plus a stale lock pointing to a dead PID.
+    const staleStage = path.join(destDataDir, ".migration-stage-stale-sigkill");
+    fs.mkdirSync(path.join(staleStage, "media", "tenants"), { recursive: true });
+    fs.writeFileSync(path.join(staleStage, "media", "tenants", "orphaned.bin"), "stale staged bytes");
+    fs.writeFileSync(path.join(staleStage, "__dest-backup.sqlite"), "stale backup");
+    const deadChild = spawnSync(process.execPath, ["-e", ""]);
+    expect(deadChild.pid).toBeTruthy();
+    fs.writeFileSync(
+      path.join(destDataDir, ".migration.lock"),
+      JSON.stringify({
+        version: 1,
+        pid: deadChild.pid,
+        token: "dead-sigkill-token",
+        stageName: ".migration-stage-stale-sigkill",
+        startedAt: Date.now() - 60_000,
+      }),
+    );
+
+    let stagesDuringImport: string[] = [];
+    const imported = await importWave(manifest, {
+      destDataDir,
+      wrapKey,
+      wave: "all",
+      onEndpointKeys: () => {
+        stagesDuringImport = fs.readdirSync(destDataDir).filter((name) => name.startsWith(".migration-stage-"));
+      },
+    });
+    expect(imported.ok).toBe(true);
+    expect(stagesDuringImport).toHaveLength(1);
+    expect(stagesDuringImport).not.toContain(".migration-stage-stale-sigkill");
+    expect(fs.existsSync(staleStage)).toBe(false);
+    expect(fs.readdirSync(destDataDir).filter((name) => name.startsWith(".migration-stage-"))).toEqual([]);
+    expect(fs.existsSync(path.join(destDataDir, ".migration.lock"))).toBe(false);
+
+    const verified = await verifyMigration(manifest, { destDataDir, wrapKey, wave: "all" });
+    expect(verified.ok).toBe(true);
+
+    // An active lock owned by a live PID must prevent a second invocation from reclaiming its stage.
+    const activeDest = temp("dest-active-lock");
+    const activeStage = path.join(activeDest, ".migration-stage-active-run");
+    const activeSentinel = path.join(activeStage, "in-flight.bin");
+    const activeLock = path.join(activeDest, ".migration.lock");
+    fs.mkdirSync(activeStage, { recursive: true });
+    fs.writeFileSync(activeSentinel, "active staged payload");
+    fs.writeFileSync(
+      activeLock,
+      JSON.stringify({
+        version: 1,
+        pid: process.pid,
+        token: "active-live-token",
+        stageName: ".migration-stage-active-run",
+        startedAt: Date.now(),
+      }),
+    );
+
+    await expect(importWave(manifest, { destDataDir: activeDest, wrapKey, wave: "owner" })).rejects.toThrow(
+      /already running/i,
+    );
+    expect(fs.existsSync(activeSentinel)).toBe(true);
+    expect(fs.readFileSync(activeSentinel, "utf8")).toBe("active staged payload");
+    expect(JSON.parse(fs.readFileSync(activeLock, "utf8"))).toMatchObject({ token: "active-live-token" });
   });
 });

@@ -517,6 +517,8 @@ describe("scanIndonesianIds", () => {
       ["No. Rekening: 123 - 456 - 7890  125500123", "123 - 456 - 7890"],
       ["No. Rekening: 123 - 456 - 7890\t125500123", "123 - 456 - 7890"],
       ["No. Rekening: 123 - 456 - 7890 - catatan", "123 - 456 - 7890"],
+      ["No. Rekening: 123 456-7890", "123 456-7890"],
+      ["No. Rekening: 123 - 456 - 7890 - 1234", "123 - 456 - 7890 - 1234"],
     ] as const;
     for (const [line, expected] of boundaryCases) {
       expect({ line, hits: scanIndonesianIds(line) }).toEqual({
@@ -524,6 +526,78 @@ describe("scanIndonesianIds", () => {
         hits: [{ kind: "account", match: expected, index: line.indexOf(expected) }],
       });
     }
+  });
+
+  it("separates adjacent phones and trailing financial figures from hyphenated and mixed accounts", () => {
+    // Adjacent phone across a single space masks BOTH the bank account and the phone (PR #304 R2).
+    const accountAndPhoneCases = [
+      ["No. Rekening: 123-456-7890 0812 3456 7890", "123-456-7890", "0812 3456 7890"],
+      ["No. Rekening: 123 - 456 - 7890 0812 3456 7890", "123 - 456 - 7890", "0812 3456 7890"],
+      ["No. Rekening: 123-456-7890 0812-3456-7890", "123-456-7890", "0812-3456-7890"],
+      ["No. Rekening: 123-456-7890 081234567890", "123-456-7890", "081234567890"],
+      ["No. Rekening: 123-456-789 0123 0812 3456 7890", "123-456-789 0123", "0812 3456 7890"],
+      ["No. Rekening: 123 456-7890 0812 3456 7890", "123 456-7890", "0812 3456 7890"],
+      ["No. Rekening: 1234567890 0812 3456 7890", "1234567890", "0812 3456 7890"],
+      ["No. Rekening: 123456789012345 0812 3456 7890", "123456789012345", "0812 3456 7890"],
+      ["Transfer ke 9000-1234-0001 0812 3456 7890", "9000-1234-0001", "0812 3456 7890"],
+      ["Transfer ke 123 - 456 - 7890 0812 3456 7890", "123 - 456 - 7890", "0812 3456 7890"],
+      ["9000-1234-0001 0812 3456 7890", "9000-1234-0001", "0812 3456 7890"],
+    ] as const;
+    for (const [line, expectedAccount, expectedPhone] of accountAndPhoneCases) {
+      expect({ line, hits: scanIndonesianIds(line) }).toEqual({
+        line,
+        hits: [
+          { kind: "account", match: expectedAccount, index: line.indexOf(expectedAccount) },
+          { kind: "phone", match: expectedPhone, index: line.indexOf(expectedPhone) },
+        ],
+      });
+    }
+
+    // Trailing single-space financial amounts stay unmasked while the preceding account is masked.
+    const accountAndAmountCases = [
+      ["No. Rekening: 123-456-7890 500000 (jumlah transfer)", "123-456-7890"],
+      ["No. Rekening: 123 - 456 - 7890 500000 (jumlah transfer)", "123 - 456 - 7890"],
+      ["No. Rekening: 123-456-7890 125500 (jumlah transfer)", "123-456-7890"],
+      ["No. Rekening: 123-456-7890 2500 (jumlah transfer)", "123-456-7890"],
+      ["No. Rekening: 123-456-7890 500000 rupiah", "123-456-7890"],
+      ["No. Rekening: 123-456-7890 500000 IDR", "123-456-7890"],
+      ["No. Rekening: 123-456-7890 1.500.000", "123-456-7890"],
+      ["No. Rekening: 123-456-7890 500000", "123-456-7890"],
+      ["No. Rekening: 123-456-7890 75000", "123-456-7890"],
+      ["No. Rekening: 123-456-7890 1 500 000", "123-456-7890"],
+      ["No. Rekening: 123-456-7890 125500123", "123-456-7890"],
+      ["No. Rekening: 123-456-789 0123 500000 (jumlah transfer)", "123-456-789 0123"],
+      ["No. Rekening: 123-456-7890 12 34 500000 (jumlah transfer)", "123-456-7890 12 34"],
+      ["No. Rekening: 123 456-7890 500000 (jumlah transfer)", "123 456-7890"],
+      ["No. Rekening: 1234567890 500000 (jumlah transfer)", "1234567890"],
+      ["No. Rekening: 1234567890 500000 rupiah", "1234567890"],
+      ["No. Rekening: 1234567890 1.500.000", "1234567890"],
+      ["Transfer ke 9000-1234-0001 500000 (jumlah transfer)", "9000-1234-0001"],
+      ["9000-1234-0001 500000 (jumlah transfer)", "9000-1234-0001"],
+    ] as const;
+    for (const [line, expectedAccount] of accountAndAmountCases) {
+      expect({ line, hits: scanIndonesianIds(line) }).toEqual({
+        line,
+        hits: [{ kind: "account", match: expectedAccount, index: line.indexOf(expectedAccount) }],
+      });
+    }
+
+    // Account + amount + phone on one single-spaced line masks account & phone and keeps the amount.
+    const triple = "No. Rekening: 123-456-7890 500000 0812 3456 7890";
+    expect(scanIndonesianIds(triple)).toEqual([
+      { kind: "account", match: "123-456-7890", index: triple.indexOf("123-456-7890") },
+      { kind: "phone", match: "0812 3456 7890", index: triple.indexOf("0812 3456 7890") },
+    ]);
+
+    // Back-to-back bank-grouped accounts separated by a single space mask both accounts cleanly.
+    const pair = "9000-1234-0001 9000-5678-0002";
+    expect(scanIndonesianIds(pair)).toEqual([
+      { kind: "account", match: "9000-1234-0001", index: 0 },
+      { kind: "account", match: "9000-5678-0002", index: pair.indexOf("9000-5678-0002") },
+    ]);
+
+    // Uniform space-grouped thousands amounts with currency suffix still stay completely unmasked.
+    expect(scanIndonesianIds("Rekening: 12 250 500 123 rupiah")).toEqual([]);
   });
 
   it("scans account-heavy documents in linear time without quadratic match-list scans or backtracking", () => {
@@ -542,7 +616,7 @@ describe("scanIndonesianIds", () => {
     expect(unlabelledMs).toBeLessThan(1_000);
 
     // Pathological digit/hyphen inputs must not trigger catastrophic regex backtracking.
-    const adversarial = `${"1 2 3 4 5 6 7 8 9 0 ".repeat(2_000)}\n${"1-2-3-4-5-6-7-8-9-0-1-2-3-4-5-6-7-8-9-0-1-2 ".repeat(500)}`;
+    const adversarial = `${"1 2 3 4 5 6 7 8 9 0 ".repeat(2_000)}\n${"1-2-3-4-5-6-7-8-9-0-1-2-3-4-5-6-7-8-9-0-1-2 ".repeat(500)}\n${"1 2-3 4-5 6-7 8-9 0-".repeat(500)}`;
     const t2 = performance.now();
     scanIndonesianIds(adversarial);
     const adversarialMs = performance.now() - t2;

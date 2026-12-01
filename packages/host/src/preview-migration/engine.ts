@@ -845,6 +845,142 @@ export async function preflightDesks(manifest: MigrationManifest, options: { wra
   return { ok: gates.every((g) => g.ok), gates, assignedEndpointKeyDesks };
 }
 
+const MIGRATION_STAGE_PREFIX = ".migration-stage-";
+const MIGRATION_LOCK_FILE = ".migration.lock";
+const MIGRATION_LOCK_RECLAIM_FILE = ".migration.lock.reclaim";
+const LOCK_INIT_GRACE_MS = 5_000;
+
+type MigrationLockPayload = {
+  readonly version: 1;
+  readonly pid: number;
+  readonly token: string;
+  readonly stageName: string;
+  readonly startedAt: number;
+};
+
+type MigrationLockHandle = {
+  readonly lockPath: string;
+  readonly token: string;
+};
+
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  if (pid === process.pid) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException)?.code === "EPERM";
+  }
+}
+
+function readLockPayload(lockPath: string): { payload: Partial<MigrationLockPayload> | null; mtimeMs: number } | null {
+  try {
+    const stat = fs.statSync(lockPath);
+    const raw = fs.readFileSync(lockPath, "utf8");
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return { payload: parsed as Partial<MigrationLockPayload>, mtimeMs: stat.mtimeMs };
+      }
+    } catch {
+      return { payload: null, mtimeMs: stat.mtimeMs };
+    }
+    return { payload: null, mtimeMs: stat.mtimeMs };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+function assertLockNotLive(destDataDir: string, info: { payload: Partial<MigrationLockPayload> | null; mtimeMs: number }): void {
+  const pid = info.payload?.pid;
+  if (typeof pid === "number" && isProcessAlive(pid)) {
+    throw new Error(`another preview migration is already running in ${destDataDir} (pid ${pid})`);
+  }
+  if (info.payload === null && Date.now() - info.mtimeMs < LOCK_INIT_GRACE_MS) {
+    throw new Error(`another preview migration is starting in ${destDataDir}`);
+  }
+}
+
+function acquireMigrationLock(destDataDir: string, stageName: string): MigrationLockHandle {
+  const lockPath = path.join(destDataDir, MIGRATION_LOCK_FILE);
+  const reclaimPath = path.join(destDataDir, MIGRATION_LOCK_RECLAIM_FILE);
+  const token = randomUUID();
+  const body = `${JSON.stringify({ version: 1, pid: process.pid, token, stageName, startedAt: Date.now() })}\n`;
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    let fd: number | null = null;
+    try {
+      fd = fs.openSync(lockPath, "wx", 0o600);
+      fs.writeFileSync(fd, body, "utf8");
+      return { lockPath, token };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") throw error;
+    } finally {
+      if (fd !== null) fs.closeSync(fd);
+    }
+
+    const existing = readLockPayload(lockPath);
+    if (!existing) continue;
+    assertLockNotLive(destDataDir, existing);
+
+    // Serialize stale-lock cleanup via an exclusive reclaim guard so two recovering runs cannot
+    // unlink a fresh lock just acquired by the winner.
+    let reclaimFd: number | null = null;
+    let ownsReclaim = false;
+    try {
+      reclaimFd = fs.openSync(reclaimPath, "wx", 0o600);
+      ownsReclaim = true;
+      fs.writeFileSync(reclaimFd, `${process.pid}\n`, "utf8");
+      fs.closeSync(reclaimFd);
+      reclaimFd = null;
+      const rechecked = readLockPayload(lockPath);
+      if (rechecked) {
+        assertLockNotLive(destDataDir, rechecked);
+        fs.rmSync(lockPath, { force: true });
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === "EEXIST") {
+        try {
+          const stat = fs.statSync(reclaimPath);
+          if (Date.now() - stat.mtimeMs < LOCK_INIT_GRACE_MS) {
+            throw new Error(`another preview migration is starting in ${destDataDir}`);
+          }
+          fs.rmSync(reclaimPath, { force: true });
+        } catch (statError) {
+          if ((statError as NodeJS.ErrnoException)?.code !== "ENOENT") throw statError;
+        }
+      } else {
+        throw error;
+      }
+    } finally {
+      if (reclaimFd !== null) fs.closeSync(reclaimFd);
+      if (ownsReclaim) fs.rmSync(reclaimPath, { force: true });
+    }
+  }
+  throw new Error(`could not acquire preview migration lock in ${destDataDir}`);
+}
+
+function releaseMigrationLock(handle: MigrationLockHandle): void {
+  const current = readLockPayload(handle.lockPath);
+  if (current?.payload?.token === handle.token) {
+    fs.rmSync(handle.lockPath, { force: true });
+  }
+}
+
+function reclaimAbandonedStages(destDataDir: string, activeStageName?: string): string[] {
+  const removed: string[] = [];
+  if (!fs.existsSync(destDataDir)) return removed;
+  for (const entry of fs.readdirSync(destDataDir, { withFileTypes: true })) {
+    if (!entry.name.startsWith(MIGRATION_STAGE_PREFIX)) continue;
+    if (activeStageName && entry.name === activeStageName) continue;
+    fs.rmSync(path.join(destDataDir, entry.name), { recursive: true, force: true });
+    removed.push(entry.name);
+  }
+  return removed;
+}
+
 type DeskImportCheckpoint = {
   readonly version: 1;
   readonly username: string;
@@ -852,6 +988,7 @@ type DeskImportCheckpoint = {
   readonly dbCommitted: boolean;
   readonly filesPublished: boolean;
   readonly keysExported: boolean;
+  readonly stageName?: string | null;
 };
 
 function deskCheckpointKey(desk: NormalisedDesk): string {
@@ -879,6 +1016,7 @@ function readDeskCheckpoint(dest: SourceDb, tenantId: string, desk: NormalisedDe
         dbCommitted: parsed.dbCommitted,
         filesPublished: parsed.filesPublished,
         keysExported: parsed.keysExported,
+        stageName: typeof parsed.stageName === "string" ? parsed.stageName : null,
       };
     }
   } catch {
@@ -1001,8 +1139,10 @@ export async function importWave(manifest: MigrationManifest, options: Migration
     };
   fs.mkdirSync(options.destDataDir, { recursive: true });
   const destDbPath = path.join(options.destDataDir, "agentforge.sqlite");
-  const stage = path.join(options.destDataDir, `.migration-stage-${randomUUID()}`);
+  const stageName = `${MIGRATION_STAGE_PREFIX}${randomUUID()}`;
+  const stage = path.join(options.destDataDir, stageName);
   const dbBackupPath = path.join(stage, "__dest-backup.sqlite");
+  const migrationLock = acquireMigrationLock(options.destDataDir, stageName);
   const destDbExisted = fs.existsSync(destDbPath);
   const extractedEndpointKeys: ExtractedEndpointKey[] = [];
   const importedDesks: string[] = [];
@@ -1043,6 +1183,10 @@ export async function importWave(manifest: MigrationManifest, options: Migration
     }
   };
   try {
+    // Reclaim any abandoned `.migration-stage-*` directories left behind by a prior killed run
+    // before allocating or copying into the replacement stage so retries never duplicate staged
+    // files on disk. The exclusive `.migration.lock` guarantees no active import's stage is touched.
+    reclaimAbandonedStages(options.destDataDir, stageName);
     fs.mkdirSync(stage, { recursive: true });
     if (destDbExisted) {
       await snapshotSqlite(destDbPath, dbBackupPath);
@@ -1147,6 +1291,7 @@ export async function importWave(manifest: MigrationManifest, options: Migration
               dbCommitted: true,
               filesPublished: false,
               keysExported: extracted === undefined,
+              stageName,
             });
           } finally {
             src.close();
@@ -1200,6 +1345,7 @@ export async function importWave(manifest: MigrationManifest, options: Migration
             dbCommitted: true,
             filesPublished: true,
             keysExported: current ? current.keysExported : !needsKeys,
+            stageName: null,
           });
         }
       });
@@ -1224,6 +1370,7 @@ export async function importWave(manifest: MigrationManifest, options: Migration
             dbCommitted: true,
             filesPublished: current ? current.filesPublished : true,
             keysExported: true,
+            stageName: current && !current.filesPublished ? (current.stageName ?? null) : null,
           });
         }
       });
@@ -1270,13 +1417,16 @@ export async function importWave(manifest: MigrationManifest, options: Migration
         }
       }
     }
-    fs.rmSync(stage, { recursive: true, force: true });
+    if (!skipRollback) {
+      fs.rmSync(stage, { recursive: true, force: true });
+    }
     throw error;
   } finally {
     if (dest && !destClosed) {
       dest.close();
       destClosed = true;
     }
+    releaseMigrationLock(migrationLock);
   }
 }
 

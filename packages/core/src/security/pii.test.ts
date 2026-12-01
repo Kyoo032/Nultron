@@ -202,6 +202,43 @@ describe("account cue regressions", () => {
     expect(maskPii("Rekening: 125 500 123  rupiah")).toBe("Rekening: 125 500 123  rupiah");
     expect(maskPii("Budget range 100000 - 500000")).toBe("Budget range 100000 - 500000");
   });
+
+  it("masks mixed-separator accounts and adjacent phones without deleting trailing transfer amounts", () => {
+    expect(maskPii("No. Rekening: 123-456-7890 0812 3456 7890")).toBe("No. Rekening: [account] [phone]");
+    expect(maskPii("No. Rekening: 123 - 456 - 7890 0812 3456 7890")).toBe("No. Rekening: [account] [phone]");
+    expect(maskPii("No. Rekening: 123-456-7890 415-555-2671")).toBe("No. Rekening: [account] [phone]");
+    expect(maskPii("No. Rekening: 123-456-7890 021-5551234")).toBe("No. Rekening: [account] [phone]");
+    expect(maskPii("No. Rekening: 123-456-7890 500000 (jumlah transfer)")).toBe(
+      "No. Rekening: [account] 500000 (jumlah transfer)",
+    );
+    expect(maskPii("No. Rekening: 123-456-7890 500000 rupiah")).toBe("No. Rekening: [account] 500000 rupiah");
+    expect(maskPii("No. Rekening: 123-456-7890 1.500.000")).toBe("No. Rekening: [account] 1.500.000");
+    expect(maskPii("No. Rekening: 123-456-7890 500000 0812 3456 7890")).toBe(
+      "No. Rekening: [account] 500000 [phone]",
+    );
+    expect(maskPii("No. Rekening: 123-456-789 0123")).toBe("No. Rekening: [account]");
+    expect(maskPii("No. Rekening: 123-456-789 0123 500000 (jumlah transfer)")).toBe(
+      "No. Rekening: [account] 500000 (jumlah transfer)",
+    );
+    expect(maskPii("No. Rekening: 123 456-7890")).toBe("No. Rekening: [account]");
+    expect(maskPii("No. Rekening: 123 456-7890 500000 (jumlah transfer)")).toBe(
+      "No. Rekening: [account] 500000 (jumlah transfer)",
+    );
+    // Spaced account followed by a parenthetical note must not expose trailing digits.
+    expect(maskPii("No. Rekening: 1234 5678 90 (jumlah transfer)")).toBe("No. Rekening: [account] (jumlah transfer)");
+    expect(maskPii("No. Rekening: 1234 5678 90 500000 (jumlah transfer)")).toBe(
+      "No. Rekening: [account] 500000 (jumlah transfer)",
+    );
+
+    // Linear-time maskPii on account-heavy documents (verifies PHONE_RE cursor does not go O(n^2)).
+    const bulk = "No. Rekening: 123-456-7890\n".repeat(10_000);
+    const t0 = performance.now();
+    const maskedBulk = maskPii(bulk);
+    const elapsedMs = performance.now() - t0;
+    expect(maskedBulk.startsWith("No. Rekening: [account]\n")).toBe(true);
+    expect(maskedBulk).not.toContain("123-456-7890");
+    expect(elapsedMs).toBeLessThan(1_000);
+  });
 });
 
 describe("money is never masked", () => {
