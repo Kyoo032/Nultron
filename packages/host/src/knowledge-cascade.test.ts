@@ -209,9 +209,22 @@ describe("knowledge delete cascade", () => {
     const { indexKnowledgeSource } = await import("./knowledge");
     const live = insertDataSource({
       tenantId: ctx.tenantId,
+      organizationId: ctx.organizationId,
+      workspaceId: ctx.workspaceId,
       kind: "s3",
       name: "Live bucket",
       config: { endpoint: "https://s3.example.com", region: "us-east-1", bucket: "b" },
+      secret: { s3AccessKeyId: "a", s3SecretAccessKey: "b" },
+      secretLast4: null,
+      tableAllowlist: null,
+      createdBy: null,
+    });
+    const otherOrgSource = insertDataSource({
+      tenantId: ctx.tenantId,
+      organizationId: `${ctx.organizationId}-other`,
+      kind: "s3",
+      name: "Other org bucket",
+      config: { endpoint: "https://s3.example.com", region: "us-east-1", bucket: "b2" },
       secret: { s3AccessKeyId: "a", s3SecretAccessKey: "b" },
       secretLast4: null,
       tableAllowlist: null,
@@ -231,9 +244,16 @@ describe("knowledge delete cascade", () => {
       text: "month,total\n2026-11,57\n",
       origin: { kind: "data_source", id: "ds-dead/notes/b.csv" },
     });
-    expect(listSources(ctx)).toHaveLength(2);
+    await indexKnowledgeSource(ctx, {
+      id: `data-source/${otherOrgSource.id}/notes/c.csv`,
+      name: "notes/c.csv",
+      type: "csv",
+      text: "month,total\n2026-12,99\n",
+      origin: { kind: "data_source", id: `${otherOrgSource.id}/notes/c.csv` },
+    });
+    expect(listSources(ctx)).toHaveLength(3);
 
-    expect(sweepOrphanSources(ctx)).toBe(1);
+    expect(sweepOrphanSources(ctx)).toBe(2);
     const left = listSources(ctx);
     expect(left).toHaveLength(1);
     expect(left[0]?.origin).toEqual({ kind: "data_source", id: `${live.id}/notes/a.csv` });

@@ -17,6 +17,7 @@
       "!!**/.cursor",
       "!!**/packages/db/drizzle",
       "!!**/apps/web/app",
+      "!!**/apps/desktop",
       "!!**/pnpm-lock.yaml"
     ]
   },

@@ -744,7 +744,8 @@ const ORIGIN_OWNERS: Readonly<Record<SourceOriginKind, { select: string; param: 
     thread: { select: "SELECT id FROM threads WHERE workspace_id = ?", param: (tenant) => tenant.workspaceId },
     artifact: { select: "SELECT id FROM artifacts WHERE workspace_id = ?", param: (tenant) => tenant.workspaceId },
     media: { select: "SELECT id FROM media WHERE organization_id = ?", param: (tenant) => tenant.organizationId },
-    // A deleted or disabled connector's cards die with it in the same sweep.
+    // A deleted or disabled connector's cards die with it in the same sweep (scoped by
+    // tenant_id + organization_id and composite `<id>/<key>` prefix in `orphansOfKind`).
     data_source: { select: "SELECT id FROM data_sources WHERE tenant_id = ?", param: (tenant) => tenant.tenantId },
   };
 
@@ -761,8 +762,8 @@ function orphansOfKind(tenant: TenantContext, kind: SourceOriginKind): OrphanRow
       // A synced object's origin is the composite `<source id>/<object key>`, so one connector can
       // hold many cards. Bare `origin_id NOT IN (SELECT id …)` never matches it, which swept every
       // synced card as an orphan on the next Knowledge read. The row is owned when the id itself or
-      // the id plus a `/` prefix is a live source — deleting or disabling the connector still
-      // sweeps its cards, as the comment on ORIGIN_OWNERS intends.
+      // the id plus a `/` prefix is a live source in the same tenant and organization — deleting
+      // or disabling the connector still sweeps its cards, as the comment on ORIGIN_OWNERS intends.
       return sql
         .prepare(
           `SELECT ks.id, ks.external_id FROM knowledge_sources ks
@@ -770,10 +771,11 @@ function orphansOfKind(tenant: TenantContext, kind: SourceOriginKind): OrphanRow
              AND NOT EXISTS (
                SELECT 1 FROM data_sources ds
                WHERE ds.tenant_id = ?
+                 AND ds.organization_id = ?
                  AND (ks.origin_id = ds.id OR substr(ks.origin_id, 1, length(ds.id) + 1) = ds.id || '/')
              )`,
         )
-        .all(workspaceId(tenant), tenant.tenantId) as OrphanRow[];
+        .all(workspaceId(tenant), tenant.tenantId, tenant.organizationId) as OrphanRow[];
     }
     return sql
       .prepare(

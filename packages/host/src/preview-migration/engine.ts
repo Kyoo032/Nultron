@@ -371,6 +371,12 @@ function validatePrivateUploadPaths(src: SourceDb, desk: NormalisedDesk, wrapKey
 function rewriteRow(table: string, input: Row, tenantId: string, desk: NormalisedDesk, wrapKey: Buffer): Row {
   const row = { ...input };
   if (TENANT_ID_TABLES.has(table) && row.tenant_id === "local-tenant") row.tenant_id = tenantId;
+  if (
+    (table === "data_sources" || table === "data_source_sync_runs") &&
+    (row.organization_id === undefined || row.organization_id === null || row.organization_id === "")
+  ) {
+    row.organization_id = desk.orgId;
+  }
   for (const col of USER_ID_COLUMNS[table as keyof typeof USER_ID_COLUMNS] ?? [])
     if (row[col] === "local-owner") row[col] = desk.userId;
   const prefix = `tenants/${tenantId}/`;

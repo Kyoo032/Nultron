@@ -1215,4 +1215,86 @@ describe("preview migration engine", () => {
     expect(unrewrittenNote.ok).toBe(false);
     expect(unrewrittenNote.mismatches.join("\n")).toContain("thread messages t-ws1");
   });
+
+  it("populates organization_id on migrated data_sources and data_source_sync_runs rows and passes G6", async () => {
+    const manifest = fixture();
+    const deskA = manifest.desks.find((d) => d.username === "nultron");
+    const deskB = manifest.desks.find((d) => d.username === "tester02");
+    if (!deskA || !deskB) throw new Error("expected nultron and tester02 in fixture");
+
+    for (const [desk, id] of [
+      [deskA, "ds-nultron"],
+      [deskB, "ds-tester02"],
+    ] as const) {
+      const db = new Database(path.join(desk.dataDir, "agentforge.sqlite"));
+      put(db, "data_sources", {
+        id,
+        tenant_id: "local-tenant",
+        organization_id: null,
+        workspace_id: null,
+        kind: "s3",
+        name: `Bucket ${desk.username}`,
+        config_sealed: JSON.stringify(sealPayload({ kind: "s3", endpoint: "https://s3.example.com", region: "us-east-1", bucket: id }, wrapKey)),
+        secret_sealed: JSON.stringify(sealPayload({ kind: "s3", s3AccessKeyId: "ak", s3SecretAccessKey: "sk-1234" }, wrapKey)),
+        secret_last4: "1234",
+        status: "active",
+        table_allowlist_sealed: null,
+        last_sync_at: null,
+        last_sync_result: null,
+        created_by: "local-owner",
+        created_at: 1_700_000_000_000,
+        updated_at: 1_700_000_000_000,
+      });
+      put(db, "data_source_sync_runs", {
+        id: `${id}-run1`,
+        tenant_id: "local-tenant",
+        organization_id: null,
+        data_source_id: id,
+        started_at: 1_700_000_000_100,
+        finished_at: 1_700_000_000_200,
+        files_ok: 2,
+        files_failed: 0,
+        error_code: null,
+      });
+      db.close();
+    }
+
+    const destDataDir = temp("dest-data-sources");
+    const imp = await importWave(manifest, { destDataDir, wrapKey, wave: "all" });
+    expect(imp.ok).toBe(true);
+
+    const ver = await verifyMigration(manifest, { destDataDir, wrapKey, wave: "all" });
+    expect(ver.ok).toBe(true);
+    expect(ver.gates.find((g) => g.gate === "G6")?.ok).toBe(true);
+
+    const dest = new Database(path.join(destDataDir, "agentforge.sqlite"), { readonly: true });
+    try {
+      const dsRows = dest
+        .prepare("SELECT id, tenant_id, organization_id, created_by FROM data_sources ORDER BY id")
+        .all() as Array<{ id: string; tenant_id: string; organization_id: string | null; created_by: string | null }>;
+      expect(dsRows).toEqual([
+        {
+          id: "ds-nultron",
+          tenant_id: normaliseManifest(manifest).tenantId,
+          organization_id: "nultron-org",
+          created_by: deriveUserId(manifest.tenantSlug, "nultron"),
+        },
+        {
+          id: "ds-tester02",
+          tenant_id: normaliseManifest(manifest).tenantId,
+          organization_id: "tester02-org",
+          created_by: deriveUserId(manifest.tenantSlug, "tester02"),
+        },
+      ]);
+      const runRows = dest
+        .prepare("SELECT id, organization_id FROM data_source_sync_runs ORDER BY id")
+        .all() as Array<{ id: string; organization_id: string | null }>;
+      expect(runRows).toEqual([
+        { id: "ds-nultron-run1", organization_id: "nultron-org" },
+        { id: "ds-tester02-run1", organization_id: "tester02-org" },
+      ]);
+    } finally {
+      dest.close();
+    }
+  });
 });
