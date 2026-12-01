@@ -37,25 +37,111 @@ const EMPTY_FORM = {
   tableAllowlist: "",
 };
 
+export type DataSourceForm = typeof EMPTY_FORM;
+
+function isValidHttpUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+/** Friendly client-side validation before posting so empty/invalid forms never hit raw schema errors. */
+export function validateDataSourceForm(form: DataSourceForm): string | null {
+  const missing: string[] = [];
+  if (!form.name.trim()) {
+    missing.push(t("settings.dataSources.name"));
+  }
+  if (form.kind === "s3") {
+    if (!form.endpoint.trim()) {
+      missing.push(t("settings.dataSources.endpoint"));
+    }
+    if (!form.region.trim()) {
+      missing.push(t("settings.dataSources.region"));
+    }
+    if (!form.bucket.trim()) {
+      missing.push(t("settings.dataSources.bucket"));
+    }
+    if (!form.s3AccessKeyId.trim()) {
+      missing.push(t("settings.dataSources.accessKeyId"));
+    }
+    if (form.s3SecretAccessKey.length === 0) {
+      missing.push(t("settings.dataSources.secretAccessKey"));
+    }
+    if (missing.length > 0) {
+      return t("settings.dataSources.missingFields", { fields: missing.join(", ") });
+    }
+    if (!isValidHttpUrl(form.endpoint.trim())) {
+      return t("settings.dataSources.invalidEndpoint");
+    }
+    return null;
+  }
+  if (!form.host.trim()) {
+    missing.push(t("settings.dataSources.host"));
+  }
+  if (!form.port.trim()) {
+    missing.push(t("settings.dataSources.port"));
+  }
+  if (!form.database.trim()) {
+    missing.push(t("settings.dataSources.database"));
+  }
+  if (!form.user.trim()) {
+    missing.push(t("settings.dataSources.user"));
+  }
+  if (form.secret.length === 0) {
+    missing.push(t("settings.dataSources.password"));
+  }
+  if (missing.length > 0) {
+    return t("settings.dataSources.missingFields", { fields: missing.join(", ") });
+  }
+  const port = Number(form.port.trim());
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return t("settings.dataSources.invalidPort");
+  }
+  return null;
+}
+
+/** Never dump raw serialized JSON arrays/objects (such as Zod issue lists) into the UI banner. */
+export function formatDataSourceError(err: unknown, fallbackKey = "settings.dataSources.actionFailed"): string {
+  const raw = err instanceof Error ? err.message.trim() : typeof err === "string" ? err.trim() : "";
+  if (!raw) {
+    return t(fallbackKey);
+  }
+  if (raw.startsWith("[") || raw.startsWith("{")) {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed) || (parsed && typeof parsed === "object")) {
+        return t("settings.dataSources.validationFailed");
+      }
+    } catch {
+      // Not valid JSON; fall through to display plain message.
+    }
+  }
+  return raw;
+}
+
 function inputFor(kind: Kind, f: typeof EMPTY_FORM): CreateDataSourceInput {
-  const base = { name: f.name, kind };
+  const base = { name: f.name.trim(), kind };
   if (kind === "s3") {
+    const prefix = f.prefix.trim();
     return {
       ...base,
-      endpoint: f.endpoint,
-      region: f.region,
-      bucket: f.bucket,
-      ...(f.prefix ? { prefix: f.prefix } : {}),
-      s3AccessKeyId: f.s3AccessKeyId,
+      endpoint: f.endpoint.trim(),
+      region: f.region.trim(),
+      bucket: f.bucket.trim(),
+      ...(prefix ? { prefix } : {}),
+      s3AccessKeyId: f.s3AccessKeyId.trim(),
       s3SecretAccessKey: f.s3SecretAccessKey,
     };
   }
   return {
     ...base,
-    host: f.host,
-    port: Number(f.port),
-    database: f.database,
-    user: f.user,
+    host: f.host.trim(),
+    port: Number(f.port.trim()),
+    database: f.database.trim(),
+    user: f.user.trim(),
     secret: f.secret,
     tableAllowlist: f.tableAllowlist
       .split(",")
@@ -75,7 +161,7 @@ export function DataSourcesPage() {
     try {
       setState({ status: "ready", sources: await listDataSources() });
     } catch (e) {
-      setState({ status: "failed", message: e instanceof Error ? e.message : "Failed to load" });
+      setState({ status: "failed", message: formatDataSourceError(e, "settings.dataSources.loadFailed") });
     }
   }, []);
 
@@ -94,7 +180,7 @@ export function DataSourcesPage() {
       setNotice(done(await action()));
       await reload();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Action failed");
+      setError(formatDataSourceError(e));
     } finally {
       setBusy(null);
     }
@@ -102,6 +188,12 @@ export function DataSourcesPage() {
 
   async function onCreate(event: FormEvent) {
     event.preventDefault();
+    const validationError = validateDataSourceForm(form);
+    if (validationError) {
+      setNotice(null);
+      setError(validationError);
+      return;
+    }
     await run(
       "create",
       () => createDataSource(inputFor(form.kind, form)),
@@ -115,15 +207,16 @@ export function DataSourcesPage() {
   const field = (
     key: keyof typeof EMPTY_FORM,
     labelKey: string,
-    opts: { type?: string; placeholder?: string } = {},
+    opts: { type?: string; placeholder?: string; required?: boolean } = {},
   ) => (
-    <label className="flex flex-col gap-1 text-xs text-[var(--muted)]" key={key}>
+    <label className="flex flex-col gap-1 text-xs text-[var(--text-3)]" key={key}>
       {t(labelKey)}
       <input
         className="rounded border border-[var(--line)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
         type={opts.type ?? "text"}
         value={form[key]}
         placeholder={opts.placeholder}
+        aria-required={opts.required ? "true" : undefined}
         onChange={set(key)}
       />
     </label>
@@ -136,13 +229,13 @@ export function DataSourcesPage() {
     >
       <section className="flex flex-col gap-3">
         <h2 className="text-sm font-semibold text-[var(--text)]">{t("settings.dataSources.title")}</h2>
-        <p className="text-xs text-[var(--muted)]">{t("settings.dataSources.hint")}</p>
+        <p className="text-xs text-[var(--text-3)]">{t("settings.dataSources.hint")}</p>
         {state.status === "loading" && (
-          <p className="text-xs text-[var(--muted)]">{t("settings.dataSources.loading")}</p>
+          <p className="text-xs text-[var(--text-3)]">{t("settings.dataSources.loading")}</p>
         )}
         {state.status === "failed" && <p className="text-xs text-[var(--danger)]">{state.message}</p>}
         {state.status === "ready" && state.sources.length === 0 && (
-          <p className="text-xs text-[var(--muted)]">{t("settings.dataSources.empty")}</p>
+          <p className="text-xs text-[var(--text-3)]">{t("settings.dataSources.empty")}</p>
         )}
         {state.status === "ready" &&
           state.sources.map((source) => (
@@ -152,9 +245,9 @@ export function DataSourcesPage() {
             >
               <div className="flex flex-col gap-0.5">
                 <span className="text-sm font-medium text-[var(--text)]">
-                  {source.name} <span className="text-xs text-[var(--muted)]">({source.kind})</span>
+                  {source.name} <span className="text-xs text-[var(--text-3)]">({source.kind})</span>
                 </span>
-                <span className="text-xs text-[var(--muted)]">
+                <span className="text-xs text-[var(--text-3)]">
                   {source.status}
                   {source.secretLast4 ? ` · ····${source.secretLast4}` : ""}
                   {source.lastSyncResult ? ` · ${source.lastSyncResult}` : ""}
@@ -227,13 +320,21 @@ export function DataSourcesPage() {
               </div>
             </div>
           ))}
-        {notice && <p className="text-xs text-[var(--success)]">{notice}</p>}
-        {error && <p className="text-xs text-[var(--danger)]">{error}</p>}
+        {notice && (
+          <p className="text-xs text-[var(--ok)]" role="status" data-testid="data-sources-notice">
+            {notice}
+          </p>
+        )}
+        {error && (
+          <p className="text-xs text-[var(--danger)]" role="alert" data-testid="data-sources-error">
+            {error}
+          </p>
+        )}
       </section>
 
-      <form className="flex flex-col gap-3 rounded border border-[var(--line)] p-4" onSubmit={onCreate}>
+      <form className="flex flex-col gap-3 rounded border border-[var(--line)] p-4" onSubmit={onCreate} noValidate>
         <h3 className="text-sm font-semibold text-[var(--text)]">{t("settings.dataSources.add")}</h3>
-        <label className="flex flex-col gap-1 text-xs text-[var(--muted)]">
+        <label className="flex flex-col gap-1 text-xs text-[var(--text-3)]">
           {t("settings.dataSources.kind")}
           <select
             className="rounded border border-[var(--line)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
@@ -251,24 +352,24 @@ export function DataSourcesPage() {
             </option>
           </select>
         </label>
-        {field("name", "settings.dataSources.name")}
+        {field("name", "settings.dataSources.name", { required: true })}
         {form.kind === "s3" && (
           <>
-            {field("endpoint", "settings.dataSources.endpoint", { placeholder: "https://s3.example.com" })}
-            {field("region", "settings.dataSources.region", { placeholder: "us-east-1" })}
-            {field("bucket", "settings.dataSources.bucket")}
+            {field("endpoint", "settings.dataSources.endpoint", { placeholder: "https://s3.example.com", required: true })}
+            {field("region", "settings.dataSources.region", { placeholder: "us-east-1", required: true })}
+            {field("bucket", "settings.dataSources.bucket", { required: true })}
             {field("prefix", "settings.dataSources.prefix")}
-            {field("s3AccessKeyId", "settings.dataSources.accessKeyId")}
-            {field("s3SecretAccessKey", "settings.dataSources.secretAccessKey", { type: "password" })}
+            {field("s3AccessKeyId", "settings.dataSources.accessKeyId", { required: true })}
+            {field("s3SecretAccessKey", "settings.dataSources.secretAccessKey", { type: "password", required: true })}
           </>
         )}
         {(form.kind === "postgres" || form.kind === "mysql") && (
           <>
-            {field("host", "settings.dataSources.host")}
-            {field("port", "settings.dataSources.port")}
-            {field("database", "settings.dataSources.database")}
-            {field("user", "settings.dataSources.user")}
-            {field("secret", "settings.dataSources.password", { type: "password" })}
+            {field("host", "settings.dataSources.host", { required: true })}
+            {field("port", "settings.dataSources.port", { required: true })}
+            {field("database", "settings.dataSources.database", { required: true })}
+            {field("user", "settings.dataSources.user", { required: true })}
+            {field("secret", "settings.dataSources.password", { type: "password", required: true })}
             {field("tableAllowlist", "settings.dataSources.tableAllowlist", { placeholder: "orders, customers" })}
           </>
         )}

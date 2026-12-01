@@ -328,3 +328,15 @@ describe.each(LOCALES)("the mic in the composer (%s)", (locale) => {
     expect(html).not.toContain("aria-disabled");
   });
 });
+
+describe("voice view layout containment", () => {
+  it("keeps the voice view scrollable and protects the saved caption from clipping over the composer border", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    const css = readFileSync(resolve(process.cwd(), "components/voice/voice-view.css"), "utf8");
+    const viewBlock = css.match(/\.voice-view\s*\{[^}]*\}/)?.[0] ?? "";
+    const savedBlock = css.match(/\.voice-saved\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(viewBlock).toContain("overflow-y: auto");
+    expect(savedBlock).toContain("flex-shrink: 0");
+  });
+});

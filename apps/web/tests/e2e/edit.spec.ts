@@ -44,6 +44,11 @@ test("edit stub agent card keep undo and review gate", async ({ page, request })
   expect(projects.ok()).toBeTruthy();
   const fixturePath = path.join(process.cwd(), "tests", "fixtures", "edit", "talk-60s.mp4");
   test.skip(!existsSync(fixturePath), "fixtures missing — run node scripts/edit-fixtures.mjs");
+  const doctorRes = await request.get("/api/v1/edit/doctor");
+  const doctor = doctorRes.ok()
+    ? ((await doctorRes.json().catch(() => null)) as { ffmpeg?: { found?: boolean } } | null)
+    : null;
+  test.skip(doctor?.ffmpeg?.found === false, "ffmpeg/ffprobe unavailable on this machine");
 
   const runName = `Loop 1 ${Date.now()}`;
   await page.goto("/edit");

@@ -47,8 +47,8 @@
     "gone": "This change was already decided."
   },
   "error": {
-    "folder_unavailable": "Folders can only be opened in the desktop app, on your own computer.",
-    "folder_mount_ipc_only": "Pick the folder from the desktop app's window. It cannot be opened from here.",
+    "folder_unavailable": "Local folders are not available in this web session.",
+    "folder_mount_ipc_only": "Opening local folders directly from the browser is not supported.",
     "folder_mount_refused": "That folder cannot be opened. A whole drive, your whole home folder, system folders, and folders that hold keys or this app's own data are not allowed. Pick a different folder.",
     "folder_not_mounted": "No folder is open. Open a folder first.",
     "network": "Could not reach the app. Try again.",

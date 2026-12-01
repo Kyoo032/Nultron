@@ -559,7 +559,7 @@ export function KnowledgePage() {
                   .map((row) => (
                     <li key={row.id} className="flex items-center justify-between gap-2">
                       <span className="truncate">{row.name}</span>
-                      <span className="text-xs text-[var(--muted)]">
+                      <span className="text-xs text-[var(--text-3)]">
                         {row.chunks} {t("knowledge.sources.chunks")} · {row.status}
                       </span>
                     </li>

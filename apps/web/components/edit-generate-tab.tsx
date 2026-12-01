@@ -19,6 +19,7 @@ import { EditPromptTemplates } from "@/components/edit-prompt-templates";
 import { ModelSelect } from "@/components/model-select";
 import { SettingsLinkHint } from "@/components/settings-link-hint";
 import { apiFetch } from "@/lib/api-client";
+import { activeCostConfirm, editCostSignature, type CostConfirmPrompt } from "@/lib/cost-confirm";
 import { EDIT_GENERATE_NEEDS_KEY_NOTE_ID, editKeyGuard, editKeyHint } from "@/lib/edit-key-guard";
 import { t } from "@/lib/i18n";
 import { hostedKeyBlock } from "@/lib/use-desk-needs-key";
@@ -48,13 +49,6 @@ const STUB_IMAGE: StudioModel[] = [
 ];
 
 const TIERS = ["draft", "standard", "cinematic"] as const;
-
-type CostConfirmPrompt = {
-  message: string;
-  estimatedUsd?: number;
-  thresholdUsd?: number;
-  model?: string;
-};
 
 type Props = {
   project: { id: string; fps?: number } | null;
@@ -153,6 +147,7 @@ export function EditGenerateTab({
   useEffect(() => {
     if (tierProp === "draft" || tierProp === "standard" || tierProp === "cinematic") {
       setTier(tierProp);
+      setCostConfirm(null);
     }
   }, [tierProp]);
 
@@ -216,6 +211,36 @@ export function EditGenerateTab({
     resolution: editPriceTier(videoSpec.resolution ? videoPick.resolution : ""),
   });
 
+  const costSignature = editCostSignature({
+    sub,
+    tier,
+    model: activeModel,
+    seconds: videoPick.seconds,
+    resolution: videoPick.resolution,
+    audio: videoPick.audio,
+    imageQuality: imagePick.quality,
+    imageTier: imagePick.tier,
+    imageCount: imagePick.count,
+    imageFormat: imagePick.format,
+    hasReference: sub === "video" && (Boolean(clipStill) || Boolean(stillUrl.trim())),
+  });
+  const shownCostConfirm = activeCostConfirm(costConfirm, costSignature);
+
+  function changeSub(next: "image" | "video" | "storyboard") {
+    setSub(next);
+    setCostConfirm(null);
+  }
+
+  function changeVideoPick(next: VideoPick) {
+    setVideoPick(next);
+    setCostConfirm(null);
+  }
+
+  function changeImagePick(next: ImagePick) {
+    setImagePick(next);
+    setCostConfirm(null);
+  }
+
   function pickTemplate(template: PromptTemplate) {
     setPrompt(template.prompt);
     // A template asks for a length; the model's own values decide what it gets.
@@ -223,11 +248,13 @@ export function EditGenerateTab({
     setVideoPick(result.pick);
     setNote(adjustedNote("videos", activeModel, result.moved));
     setTemplateId(template.id);
+    setCostConfirm(null);
   }
 
   function changePrompt(next: string) {
     setPrompt(next);
     setTemplateId(null);
+    setCostConfirm(null);
   }
 
   function changeTier(next: (typeof TIERS)[number]) {
@@ -283,6 +310,7 @@ export function EditGenerateTab({
             estimatedUsd,
             thresholdUsd: typeof data.error.thresholdUsd === "number" ? data.error.thresholdUsd : undefined,
             model: typeof data.error.model === "string" ? data.error.model : activeModel || undefined,
+            signature: costSignature,
           });
           return;
         }
@@ -312,7 +340,7 @@ export function EditGenerateTab({
           type="button"
           className={`btn w-full whitespace-nowrap px-2 py-1.5 text-xs ${sub === "image" ? "btn-primary" : "btn-secondary"}`}
           data-testid="edit-generate-image"
-          onClick={() => setSub("image")}
+          onClick={() => changeSub("image")}
         >
           Image
         </button>
@@ -320,7 +348,7 @@ export function EditGenerateTab({
           type="button"
           className={`btn w-full whitespace-nowrap px-2 py-1.5 text-xs ${sub === "video" ? "btn-primary" : "btn-secondary"}`}
           data-testid="edit-generate-video"
-          onClick={() => setSub("video")}
+          onClick={() => changeSub("video")}
         >
           Video from image
         </button>
@@ -328,7 +356,7 @@ export function EditGenerateTab({
           type="button"
           className={`btn w-full whitespace-nowrap px-2 py-1.5 text-xs ${sub === "storyboard" ? "btn-primary" : "btn-secondary"}`}
           data-testid="edit-generate-storyboard"
-          onClick={() => setSub("storyboard")}
+          onClick={() => changeSub("storyboard")}
         >
           Storyboard
         </button>
@@ -383,7 +411,7 @@ export function EditGenerateTab({
             <VideoControls
               spec={videoSpec}
               pick={videoPick}
-              onChange={setVideoPick}
+              onChange={changeVideoPick}
               testIdPrefix="edit-generate"
               selectClassName={RAIL_SELECT}
               showAspect={false}
@@ -394,7 +422,7 @@ export function EditGenerateTab({
               spec={imageSpec}
               pick={imagePick}
               shape={imagePick.shape}
-              onChange={setImagePick}
+              onChange={changeImagePick}
               testIdPrefix="edit-generate"
               selectClassName={RAIL_SELECT}
               showShape={false}
@@ -404,7 +432,14 @@ export function EditGenerateTab({
           <MediaControlsNote kind={sub === "image" ? "images" : "videos"} note={note} made={null} />
           {sub === "video" && imageToVideo && stillClip ? (
             <label className="flex items-center gap-2 text-xs" data-testid="edit-generate-still-clip">
-              <input type="checkbox" checked={useClipStill} onChange={(event) => setUseClipStill(event.target.checked)} />
+              <input
+                type="checkbox"
+                checked={useClipStill}
+                onChange={(event) => {
+                  setUseClipStill(event.target.checked);
+                  setCostConfirm(null);
+                }}
+              />
               Animate the image clip under the playhead
             </label>
           ) : null}
@@ -414,7 +449,10 @@ export function EditGenerateTab({
               className="min-w-0 w-full rounded-md border border-[var(--line)] bg-transparent px-2 py-1 text-xs"
               placeholder={stillClip ? "…or paste a still image URL" : "Still image URL, or move the playhead onto an image clip"}
               value={stillUrl}
-              onChange={(event) => setStillUrl(event.target.value)}
+              onChange={(event) => {
+                setStillUrl(event.target.value);
+                setCostConfirm(null);
+              }}
               data-testid="edit-generate-still"
             />
           ) : sub === "video" && !imageToVideo ? (
@@ -428,14 +466,14 @@ export function EditGenerateTab({
             data-testid="edit-generate-prompt"
             {...editKeyHint(hostedKeyMissing, EDIT_GENERATE_NEEDS_KEY_NOTE_ID)}
           />
-          {costConfirm ? (
+          {shownCostConfirm ? (
             <div
               className="space-y-2 rounded-md border border-[var(--line)] bg-[var(--surface)] p-2 text-xs text-[var(--text)]"
               role="alert"
               data-testid="edit-generate-cost-confirm"
             >
               <p className="font-medium text-[var(--text)]">{t("edit.generate.costConfirm.title")}</p>
-              <p className="text-[var(--text-2)]">{costConfirm.message}</p>
+              <p className="text-[var(--text-2)]">{shownCostConfirm.message}</p>
               <div className="flex flex-wrap gap-1">
                 <button
                   type="button"

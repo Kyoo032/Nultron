@@ -112,7 +112,7 @@
     "noneStated": "None stated."
   },
   "errors": {
-    "stub": "Finance needs a live gateway. Paste a Toko Token API key in Settings, then try again.",
+    "stub": "Finance needs a live gateway. Paste a {gatewayName} API key in Settings, then try again.",
     "addItems": "Add line items first: paste figures and parse them, add rows by hand, or pick a saved dataset.",
     "parse": "Could not read those figures",
     "parseRequired": "figures text is required",
@@ -159,7 +159,7 @@
   "stub": {
     "heading": "Computed figures",
     "empty": "No metrics could be computed from these line items.",
-    "assumption": "Stub brief: paste a Toko Token API key in Settings for a model-written narrative."
+    "assumption": "Stub brief: paste a {gatewayName} API key in Settings for a model-written narrative."
   },
   "metrics": {
     "revenue": "Revenue",

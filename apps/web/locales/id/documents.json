@@ -19,7 +19,7 @@
     "generate": "Dokumen gagal dibuat",
     "regen": "Bagian itu gagal dibuat ulang",
     "docx": "File DOCX gagal dibuat",
-    "runtimeStub": "Dokumen butuh gateway yang aktif. Tempel kunci API Toko Token di Pengaturan, lalu coba lagi."
+    "runtimeStub": "Dokumen butuh gateway yang aktif. Tempel kunci API {gatewayName} di Pengaturan, lalu coba lagi."
   },
   "source": {
     "add": "Tambah materi sumber",

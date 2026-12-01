@@ -5,6 +5,7 @@ import {
   UsagePanel,
   deskModelRowLabel,
   deskPricingLine,
+  thisKeyLine,
   type AccountUsage,
   type DeskModelRow,
 } from "@/components/usage-panel";
@@ -86,5 +87,48 @@ describe("UsagePanel & desk pricing labels (PRD-3)", () => {
     };
     expect(deskModelRowLabel(unpricedRow)).toBe("hy3: ditagih setelah selesai · 2 proses");
     expect(deskModelRowLabel(estimatedRow)).toBe("flux-2-pro: ~$0.08 (perkiraan) · 2 proses");
+  });
+
+  it("localizes key-read usage errors in EN and ID and interpolates active gatewayName", () => {
+    const coded: AccountUsage = {
+      thisKey: {
+        status: "error",
+        code: "usage_forbidden",
+        message: "This key could not read usage. Open the Toko Token dashboard for billed spend.",
+      },
+    };
+    const legacy: AccountUsage = {
+      thisKey: {
+        status: "error",
+        message: "This key could not read usage. Open the Toko Token dashboard for billed spend.",
+      },
+    };
+
+    applyLocale("en");
+    expect(thisKeyLine(coded, "Pusat Token")).toBe(
+      "This key could not read usage. Open the Pusat Token dashboard for billed spend.",
+    );
+    expect(thisKeyLine(legacy, "Pusat Token")).toBe(
+      "This key could not read usage. Open the Pusat Token dashboard for billed spend.",
+    );
+
+    applyLocale("id");
+    expect(thisKeyLine(coded, "Pusat Token")).toBe(
+      "Kunci ini tidak bisa membaca pemakaian. Buka dasbor Pusat Token untuk melihat biaya tertagih.",
+    );
+    expect(thisKeyLine(legacy, "Pusat Token")).toBe(
+      "Kunci ini tidak bisa membaca pemakaian. Buka dasbor Pusat Token untuk melihat biaya tertagih.",
+    );
+    expect(thisKeyLine(coded, "Pusat Token")).not.toContain("Toko Token");
+    expect(thisKeyLine(coded, "Pusat Token")).not.toContain("This key could not read usage");
+
+    const unreachable: AccountUsage = {
+      thisKey: {
+        status: "error",
+        code: "gateway_unreachable",
+        message: "Gateway unreachable. Local features keep working; usage updates when the connection is back.",
+      },
+    };
+    expect(thisKeyLine(unreachable, "Pusat Token")).toContain("Gateway tidak bisa dihubungi");
   });
 });

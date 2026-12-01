@@ -3,11 +3,14 @@
 import { formatUsd } from "@agentforge/core/gateway";
 import { Link } from "@/lib/nav";
 import { t } from "@/lib/i18n";
+import { DEFAULT_PRODUCT_BRAND, useProductBrand } from "@/lib/product-brand";
+
+export type ThisKeyErrorCode = "usage_forbidden" | "gateway_unreachable" | "usage_read_failed";
 
 export type ThisKeyStatus =
   | { status: "needs_key" }
   | { status: "ok"; data: { usedUsd: number; remainingUsd: number | null; unlimited: boolean } }
-  | { status: "error"; message: string };
+  | { status: "error"; message: string; code?: ThisKeyErrorCode };
 
 export type DeskModelRow = {
   model: string;
@@ -71,12 +74,19 @@ export const BAR_COLORS = [
   "var(--mark)",
 ];
 
-export function thisKeyLine(usage: { thisKey?: ThisKeyStatus } | null): string {
+export function thisKeyLine(usage: { thisKey?: ThisKeyStatus } | null, gatewayName?: string): string {
   const thisKey = usage?.thisKey;
   if (!thisKey || thisKey.status === "needs_key") {
     return t("usage.thisKey.needsKey");
   }
   if (thisKey.status === "error") {
+    const activeGateway = gatewayName?.trim() || DEFAULT_PRODUCT_BRAND.gatewayName;
+    if (thisKey.code === "usage_forbidden" || /^This key could not read usage\./i.test(thisKey.message)) {
+      return t("usage.thisKey.forbidden", { gatewayName: activeGateway });
+    }
+    if (thisKey.code === "gateway_unreachable" || /^Gateway unreachable\./i.test(thisKey.message)) {
+      return t("usage.thisKey.unreachable");
+    }
     return thisKey.message;
   }
   const used = formatUsd(thisKey.data.usedUsd);
@@ -163,13 +173,14 @@ export function KeyQuotaMeter({ usage }: { usage: { thisKey?: ThisKeyStatus } | 
 
 /** Compact Settings strip: this-key + desk spend status + Open Usage. */
 export function UsagePanel({ usage }: { usage: AccountUsage | null }) {
+  const { gatewayName } = useProductBrand();
   const deskSummary = deskPricingLine(usage?.desk);
   const notableRows = (usage?.desk?.byModel ?? []).filter((row) => row.unknown || row.estimated);
   return (
     <div className="raise rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4" data-testid="usage-panel">
       <p className="panel-label">{t("usage.title")}</p>
       <p className="mt-2 text-sm text-inkbase" data-testid="usage-this-key">
-        {t("usage.thisKey.label")}: {thisKeyLine(usage)}
+        {t("usage.thisKey.label")}: {thisKeyLine(usage, gatewayName)}
       </p>
       <KeyQuotaMeter usage={usage} />
       {deskSummary ? (

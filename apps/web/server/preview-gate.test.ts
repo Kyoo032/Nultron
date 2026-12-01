@@ -786,6 +786,98 @@ describe("SEC-01: clock injection, progressive backoff, desk-wide lockout, and a
     expect(events.at(-1)?.outcome).toBe("success");
   });
 
+  it("scopes single-IP login spam to that IP and exempts authenticated /login/reauth and sessions from unauthenticated lockouts", async () => {
+    let now = 25_000_000;
+    const port = await listen(gate({ burst: 20, rpm: 600, now: () => now }));
+    const wrong = new URLSearchParams({ username: USER, password: "wrong" }).toString();
+    const valid = new URLSearchParams({ username: USER, password: PASSWORD }).toString();
+
+    // Legitimate user signs in first from their own IP.
+    const signedIn = await request(port, {
+      method: "POST",
+      path: "/login",
+      headers: { "x-forwarded-for": "198.51.100.20" },
+      body: valid,
+    });
+    expect(signedIn.status).toBe(303);
+    const cookie = cookieHeader(setCookie(signedIn.headers));
+
+    // One unauthenticated attacker IP spams 5 bad logins (advancing past per-IP backoff).
+    for (let i = 1; i <= 5; i += 1) {
+      const res = await request(port, {
+        method: "POST",
+        path: "/login",
+        headers: { "x-forwarded-for": "198.51.100.99" },
+        body: wrong,
+      });
+      if (i < 5) {
+        expect(res.status).toBe(401);
+        now += 10_000;
+      } else {
+        expect(res.status).toBe(429);
+        expect(Number(res.headers["retry-after"])).toBe(900);
+      }
+    }
+
+    // The attacker IP is locked out for 15 minutes...
+    const attackerLocked = await request(port, {
+      method: "POST",
+      path: "/login",
+      headers: { "x-forwarded-for": "198.51.100.99" },
+      body: valid,
+    });
+    expect(attackerLocked.status).toBe(429);
+
+    // ...but another legitimate IP can still sign in cleanly without being DoS'd!
+    const otherUserLogin = await request(port, {
+      method: "POST",
+      path: "/login",
+      headers: { "x-forwarded-for": "203.0.113.42" },
+      body: valid,
+    });
+    expect(otherUserLogin.status).toBe(303);
+
+    // Now simulate a distributed 5-IP unauthenticated attack triggering desk-wide lockout.
+    for (let i = 1; i <= 5; i += 1) {
+      await request(port, {
+        method: "POST",
+        path: "/login",
+        headers: { "x-forwarded-for": `203.0.113.${10 + i}` },
+        body: wrong,
+      });
+    }
+
+    // Even under desk-wide unauthenticated lockout, an active valid session stays alive...
+    const activeDesk = await request(port, {
+      path: "/chat",
+      headers: { cookie, "x-forwarded-for": "198.51.100.20" },
+    });
+    expect(activeDesk.status).toBe(200);
+
+    // ...and authenticated POST /login/reauth is NOT DoS'd by unauthenticated login failures!
+    const reauthOk = await request(port, {
+      method: "POST",
+      path: "/login/reauth",
+      headers: {
+        cookie,
+        "x-forwarded-for": "198.51.100.20",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ password: PASSWORD }),
+    });
+    expect(reauthOk.status).toBe(200);
+    expect(JSON.parse(reauthOk.body)).toEqual({ ok: true, reauthAt: now });
+
+    // Unauthenticated /login remains locked until expiry (reauth did not disarm login lockout).
+    const stillLocked = await request(port, {
+      method: "POST",
+      path: "/login",
+      headers: { "x-forwarded-for": "203.0.113.88" },
+      body: valid,
+    });
+    expect(stillLocked.status).toBe(429);
+  });
+
   it("emits structured JSON auth logs with hashed username and never raw password or cookie", async () => {
     const now = 30_000_000;
     const lines: string[] = [];
@@ -928,6 +1020,8 @@ describe("SEC-09: PreviewGate login page uses static SHA-256 CSP hashes with zer
     const csp = String(res.headers["content-security-policy"] ?? "");
     expect(csp).toBe(PreviewGate.PAGE_CSP);
     expect(csp).not.toContain("unsafe-inline");
+    // Allow own public favicons (/brand/favicon.ico, /brand/favicon-32.png) without CSP violations.
+    expect(csp).toContain("img-src 'self' data:");
 
     const scripts = [...res.body.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1] ?? "");
     const styles = [...res.body.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1] ?? "");

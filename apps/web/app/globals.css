@@ -66,12 +66,15 @@
   --text: #0b1020;
   --text-2: #2c3244;
   --text-3: #5a6072;
+  --muted: var(--text-3);
   --accent: #0e58f0;
+  --accent-contrast: var(--on-mode);
   --accent-soft: #e8f0ff;
   --mark: #0e58f0;
   --teal: #2f7957;
   --danger: #b42318;
   --ok: var(--teal);
+  --success: var(--ok);
 
   --font: "DM Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-heading: var(--font);
