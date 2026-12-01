@@ -71,9 +71,13 @@ function minutesBetween(start: number, end: number): number {
   return Math.round(minutes * 1000) / 1000;
 }
 
+/** How long an ended session stays addressable for idempotent `/end` checks before pruning. */
+export const ENDED_VOICE_SESSION_TTL_MS = 10 * 60_000;
+
 class SessionRegistry {
   private readonly sessions = new Map<string, VoiceSession>();
   private readonly cancels = new Map<string, () => void>();
+  private readonly pruneCancels = new Map<string, () => void>();
   private clock: VoiceClock;
 
   constructor(clock: VoiceClock) {
@@ -86,8 +90,20 @@ class SessionRegistry {
     return this.clock;
   }
 
+  /** Evict ended sessions whose retention window has elapsed so `sessions` cannot grow unbounded. */
+  private pruneEnded(now: number): void {
+    for (const [id, session] of this.sessions) {
+      if (session.endedAt !== null && now - session.endedAt >= ENDED_VOICE_SESSION_TTL_MS) {
+        this.sessions.delete(id);
+        this.pruneCancels.get(id)?.();
+        this.pruneCancels.delete(id);
+      }
+    }
+  }
+
   /** True when a new person would pass `maxOpenPerProcess`. Replacing one's own session does not. */
   atCap(tenant: TenantContext): boolean {
+    this.pruneEnded(this.useClock().now());
     const open = this.openSessions();
     if (open.length < VOICE_LIMITS.maxOpenPerProcess) return false;
     const key = ownerKey(tenant);
@@ -96,6 +112,7 @@ class SessionRegistry {
 
   open(input: OpenVoiceSession): { ok: true; session: VoiceSession; replacedId: string | null } | { ok: false } {
     const clock = this.useClock();
+    this.pruneEnded(clock.now());
     if (this.atCap(input.tenant)) return { ok: false };
     const key = ownerKey(input.tenant);
     let replacedId: string | null = null;
@@ -139,12 +156,13 @@ class SessionRegistry {
   }
 
   get(id: string): VoiceSession | null {
+    this.pruneEnded(this.useClock().now());
     return this.sessions.get(id) ?? null;
   }
 
   /** Bind the socket. False when the session is gone, ended, or already has one. */
   attach(id: string, live: VoiceLive): boolean {
-    const session = this.sessions.get(id);
+    const session = this.get(id);
     if (!session || session.endedReason || session.attached) return false;
     session.attached = true;
     session.live = live;
@@ -156,10 +174,12 @@ class SessionRegistry {
    * Unknown ids return null. The owner check is the caller's.
    */
   end(id: string, reason: VoiceEndReason): { minutes: number } | null {
+    const clock = this.useClock();
+    this.pruneEnded(clock.now());
     const session = this.sessions.get(id);
     if (!session) return null;
     if (session.endedReason) return { minutes: session.minutes };
-    const endedAt = this.useClock().now();
+    const endedAt = clock.now();
     session.endedReason = reason;
     session.endedAt = endedAt;
     session.minutes = minutesBetween(session.createdAt, endedAt);
@@ -176,6 +196,15 @@ class SessionRegistry {
     } else {
       this.meter(session);
     }
+    this.pruneCancels.get(id)?.();
+    const cancelPrune = clock.after(ENDED_VOICE_SESSION_TTL_MS, () => {
+      this.pruneCancels.delete(id);
+      const current = this.sessions.get(id);
+      if (current?.endedReason) {
+        this.sessions.delete(id);
+      }
+    });
+    this.pruneCancels.set(id, cancelPrune);
     return { minutes: session.minutes };
   }
 
@@ -189,7 +218,14 @@ class SessionRegistry {
   }
 
   openCount(): number {
+    this.pruneEnded(this.useClock().now());
     return this.openSessions().length;
+  }
+
+  /** Total entries currently retained in the registry (open + within-TTL ended). */
+  retainedCount(): number {
+    this.pruneEnded(this.useClock().now());
+    return this.sessions.size;
   }
 
   private openSessions(): VoiceSession[] {
@@ -204,6 +240,8 @@ class SessionRegistry {
     this.sessions.clear();
     for (const cancel of this.cancels.values()) cancel();
     this.cancels.clear();
+    for (const cancel of this.pruneCancels.values()) cancel();
+    this.pruneCancels.clear();
   }
 }
 

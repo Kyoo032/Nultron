@@ -8,6 +8,7 @@ import { requireGatewayAllowedFor } from "../gateway-gate";
 import { listOpenSlideDecks, readOpenSlideDeck, saveOpenSlideDeck } from "../open-slide-decks";
 import { generateOpenSlideDeck } from "../open-slide-generate";
 import { buildOpenSlidePptx } from "../open-slide-pptx";
+import { enforceGenerativeRouteGuard, spendGuardErrorResult, withGenerativeGuardScope } from "../spend-guard";
 import { getTenant } from "../tenant";
 import type { HostRequest, HostResult } from "../types";
 
@@ -23,30 +24,62 @@ function readDeck(input: unknown): OpenSlideDeck {
 }
 
 export async function handlePostOpenSlide(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     requireGatewayAllowedFor(tenant);
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    releaseSpend = guard.release;
     return jsonOk(
       await withRunSlot(tenant, () =>
-        generateOpenSlideDeck(tenant, request.body ?? null, undefined, request.abortSignal),
+        withGenerativeGuardScope(tenant, "text", () =>
+          generateOpenSlideDeck(tenant, request.body ?? null, undefined, request.abortSignal),
+        ),
       ),
+      200,
+      undefined,
+      guard.headers,
     );
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 
 /** Same deck as POST /api/v1/presentations/open-slide, with job.phase progress. */
 export async function handlePostOpenSlideStream(request: HostRequest): Promise<HostResult> {
+  let releaseSpend: (() => void) | undefined;
   try {
     const tenant = await getTenant(request);
     requireGatewayAllowedFor(tenant);
-    return streamJob((emit, abortSignal) => generateOpenSlideDeck(tenant, request.body ?? null, emit, abortSignal), {
-      abortSignal: request.abortSignal,
-      tenant,
-    });
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    const spendRelease = guard.release;
+    releaseSpend = spendRelease;
+    const stream = streamJob(
+      async (emit, abortSignal) => {
+        try {
+          return await withGenerativeGuardScope(tenant, "text", () =>
+            generateOpenSlideDeck(tenant, request.body ?? null, emit, abortSignal),
+          );
+        } finally {
+          spendRelease();
+        }
+      },
+      { abortSignal: request.abortSignal, tenant },
+    );
+    releaseSpend = undefined;
+    return stream;
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
+  } finally {
+    releaseSpend?.();
   }
 }
 
