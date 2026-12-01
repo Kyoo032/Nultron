@@ -845,127 +845,151 @@ export async function preflightDesks(manifest: MigrationManifest, options: { wra
   return { ok: gates.every((g) => g.ok), gates, assignedEndpointKeyDesks };
 }
 
-const MIGRATION_STAGE_PREFIX = ".migration-stage-";
-const MIGRATION_LOCK_FILE = ".migration.lock";
-const MIGRATION_LOCK_RECLAIM_FILE = ".migration.lock.reclaim";
-const LOCK_INIT_GRACE_MS = 5_000;
+export const MIGRATION_STAGE_PREFIX = ".migration-stage-";
+export const MIGRATION_STAGE_MARKER_FILE = ".nultron-migration-stage-marker";
+export const MIGRATION_LOCK_FILE = ".migration.lock.sqlite";
+const MIGRATION_STAGE_MARKER_KIND = "preview-migration-stage";
 
-type MigrationLockPayload = {
+type MigrationStageMarker = {
   readonly version: 1;
-  readonly pid: number;
-  readonly token: string;
+  readonly kind: typeof MIGRATION_STAGE_MARKER_KIND;
   readonly stageName: string;
-  readonly startedAt: number;
 };
 
 type MigrationLockHandle = {
   readonly lockPath: string;
-  readonly token: string;
+  readonly lockKey: string;
+  readonly db: SourceDb;
 };
 
-function isProcessAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  if (pid === process.pid) return true;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException)?.code === "EPERM";
-  }
+const activeMigrationLocks = new Set<string>();
+
+function canonicalLockKey(destDataDir: string): string {
+  const realDir = fs.realpathSync(destDataDir);
+  const lockPath = path.join(realDir, MIGRATION_LOCK_FILE);
+  return process.platform === "win32" ? lockPath.toLowerCase() : lockPath;
 }
 
-function readLockPayload(lockPath: string): { payload: Partial<MigrationLockPayload> | null; mtimeMs: number } | null {
-  try {
-    const stat = fs.statSync(lockPath);
-    const raw = fs.readFileSync(lockPath, "utf8");
+function isSqliteLockContentionError(error: unknown): boolean {
+  const code = typeof (error as { code?: unknown })?.code === "string" ? String((error as { code: string }).code) : "";
+  if (code.startsWith("SQLITE_BUSY") || code.startsWith("SQLITE_LOCKED")) return true;
+  const message = error instanceof Error ? error.message.toLowerCase() : "";
+  return message.includes("database is locked") || message.includes("database table is locked");
+}
+
+function assertSafeLockPath(lockPath: string): void {
+  for (const candidate of [lockPath, `${lockPath}-journal`, `${lockPath}-wal`, `${lockPath}-shm`]) {
     try {
-      const parsed = JSON.parse(raw) as unknown;
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        return { payload: parsed as Partial<MigrationLockPayload>, mtimeMs: stat.mtimeMs };
+      const stat = fs.lstatSync(candidate);
+      if (stat.isSymbolicLink() || stat.isDirectory() || !stat.isFile()) {
+        throw new Error(`refusing to use non-regular preview migration lock path: ${candidate}`);
       }
-    } catch {
-      return { payload: null, mtimeMs: stat.mtimeMs };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
     }
-    return { payload: null, mtimeMs: stat.mtimeMs };
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return null;
-    throw error;
-  }
-}
-
-function assertLockNotLive(destDataDir: string, info: { payload: Partial<MigrationLockPayload> | null; mtimeMs: number }): void {
-  const pid = info.payload?.pid;
-  if (typeof pid === "number" && isProcessAlive(pid)) {
-    throw new Error(`another preview migration is already running in ${destDataDir} (pid ${pid})`);
-  }
-  if (info.payload === null && Date.now() - info.mtimeMs < LOCK_INIT_GRACE_MS) {
-    throw new Error(`another preview migration is starting in ${destDataDir}`);
   }
 }
 
 function acquireMigrationLock(destDataDir: string, stageName: string): MigrationLockHandle {
   const lockPath = path.join(destDataDir, MIGRATION_LOCK_FILE);
-  const reclaimPath = path.join(destDataDir, MIGRATION_LOCK_RECLAIM_FILE);
-  const token = randomUUID();
-  const body = `${JSON.stringify({ version: 1, pid: process.pid, token, stageName, startedAt: Date.now() })}\n`;
-
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    let fd: number | null = null;
-    try {
-      fd = fs.openSync(lockPath, "wx", 0o600);
-      fs.writeFileSync(fd, body, "utf8");
-      return { lockPath, token };
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") throw error;
-    } finally {
-      if (fd !== null) fs.closeSync(fd);
-    }
-
-    const existing = readLockPayload(lockPath);
-    if (!existing) continue;
-    assertLockNotLive(destDataDir, existing);
-
-    // Serialize stale-lock cleanup via an exclusive reclaim guard so two recovering runs cannot
-    // unlink a fresh lock just acquired by the winner.
-    let reclaimFd: number | null = null;
-    let ownsReclaim = false;
-    try {
-      reclaimFd = fs.openSync(reclaimPath, "wx", 0o600);
-      ownsReclaim = true;
-      fs.writeFileSync(reclaimFd, `${process.pid}\n`, "utf8");
-      fs.closeSync(reclaimFd);
-      reclaimFd = null;
-      const rechecked = readLockPayload(lockPath);
-      if (rechecked) {
-        assertLockNotLive(destDataDir, rechecked);
-        fs.rmSync(lockPath, { force: true });
-      }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code === "EEXIST") {
-        try {
-          const stat = fs.statSync(reclaimPath);
-          if (Date.now() - stat.mtimeMs < LOCK_INIT_GRACE_MS) {
-            throw new Error(`another preview migration is starting in ${destDataDir}`);
-          }
-          fs.rmSync(reclaimPath, { force: true });
-        } catch (statError) {
-          if ((statError as NodeJS.ErrnoException)?.code !== "ENOENT") throw statError;
-        }
-      } else {
-        throw error;
-      }
-    } finally {
-      if (reclaimFd !== null) fs.closeSync(reclaimFd);
-      if (ownsReclaim) fs.rmSync(reclaimPath, { force: true });
-    }
+  assertSafeLockPath(lockPath);
+  const lockKey = canonicalLockKey(destDataDir);
+  if (activeMigrationLocks.has(lockKey)) {
+    throw new Error(`another preview migration is already running in ${destDataDir}`);
   }
-  throw new Error(`could not acquire preview migration lock in ${destDataDir}`);
+  activeMigrationLocks.add(lockKey);
+  let db: SourceDb | null = null;
+  try {
+    // Hold an OS-kernel-enforced SQLite exclusive transaction lock on `.migration.lock.sqlite`
+    // (`timeout: 0` fails closed immediately on contention, and the kernel releases the lock
+    // automatically on SIGKILL with no pathname stat-then-unlink recovery race).
+    db = new Database(lockPath, { timeout: 0 });
+    db.pragma("busy_timeout = 0");
+    db.pragma("journal_mode = DELETE");
+    db.pragma("locking_mode = EXCLUSIVE");
+    db.exec("BEGIN EXCLUSIVE");
+    db.exec(
+      "CREATE TABLE IF NOT EXISTS migration_lock (id INTEGER PRIMARY KEY CHECK (id = 1), pid INTEGER NOT NULL, stage_name TEXT NOT NULL, started_at INTEGER NOT NULL)",
+    );
+    db.prepare("INSERT OR REPLACE INTO migration_lock (id, pid, stage_name, started_at) VALUES (1, ?, ?, ?)").run(
+      process.pid,
+      stageName,
+      Date.now(),
+    );
+    return { lockPath, lockKey, db };
+  } catch (error) {
+    activeMigrationLocks.delete(lockKey);
+    if (db?.open) {
+      if (db.inTransaction) {
+        try {
+          db.exec("ROLLBACK");
+        } catch {
+          // Best-effort rollback before closing failed lock handle.
+        }
+      }
+      try {
+        db.close();
+      } catch {
+        // Ignore secondary close error.
+      }
+    }
+    if (isSqliteLockContentionError(error)) {
+      throw new Error(`another preview migration is already running in ${destDataDir}`);
+    }
+    throw error;
+  }
 }
 
 function releaseMigrationLock(handle: MigrationLockHandle): void {
-  const current = readLockPayload(handle.lockPath);
-  if (current?.payload?.token === handle.token) {
-    fs.rmSync(handle.lockPath, { force: true });
+  try {
+    if (handle.db.open) {
+      if (handle.db.inTransaction) {
+        try {
+          handle.db.exec("COMMIT");
+        } catch {
+          try {
+            handle.db.exec("ROLLBACK");
+          } catch {
+            // Best-effort transaction end before closing the lock handle.
+          }
+        }
+      }
+      handle.db.close();
+    }
+  } finally {
+    activeMigrationLocks.delete(handle.lockKey);
+  }
+}
+
+function writeStageMarker(stageDir: string, stageName: string): void {
+  const markerPath = path.join(stageDir, MIGRATION_STAGE_MARKER_FILE);
+  const payload: MigrationStageMarker = {
+    version: 1,
+    kind: MIGRATION_STAGE_MARKER_KIND,
+    stageName,
+  };
+  fs.writeFileSync(markerPath, `${JSON.stringify(payload)}\n`, { flag: "wx", mode: 0o600 });
+}
+
+function isOwnedMigrationStage(destDataDir: string, entryName: string): boolean {
+  const stagePath = path.join(destDataDir, entryName);
+  try {
+    const stageStat = fs.lstatSync(stagePath);
+    if (!stageStat.isDirectory() || stageStat.isSymbolicLink()) return false;
+    const markerPath = path.join(stagePath, MIGRATION_STAGE_MARKER_FILE);
+    const markerStat = fs.lstatSync(markerPath);
+    if (!markerStat.isFile() || markerStat.isSymbolicLink()) return false;
+    const parsed = JSON.parse(fs.readFileSync(markerPath, "utf8")) as Partial<MigrationStageMarker>;
+    return (
+      Boolean(parsed) &&
+      typeof parsed === "object" &&
+      !Array.isArray(parsed) &&
+      parsed.version === 1 &&
+      parsed.kind === MIGRATION_STAGE_MARKER_KIND &&
+      parsed.stageName === entryName
+    );
+  } catch {
+    return false;
   }
 }
 
@@ -975,6 +999,8 @@ function reclaimAbandonedStages(destDataDir: string, activeStageName?: string): 
   for (const entry of fs.readdirSync(destDataDir, { withFileTypes: true })) {
     if (!entry.name.startsWith(MIGRATION_STAGE_PREFIX)) continue;
     if (activeStageName && entry.name === activeStageName) continue;
+    if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+    if (!isOwnedMigrationStage(destDataDir, entry.name)) continue;
     fs.rmSync(path.join(destDataDir, entry.name), { recursive: true, force: true });
     removed.push(entry.name);
   }
@@ -1142,8 +1168,6 @@ export async function importWave(manifest: MigrationManifest, options: Migration
   const stageName = `${MIGRATION_STAGE_PREFIX}${randomUUID()}`;
   const stage = path.join(options.destDataDir, stageName);
   const dbBackupPath = path.join(stage, "__dest-backup.sqlite");
-  const migrationLock = acquireMigrationLock(options.destDataDir, stageName);
-  const destDbExisted = fs.existsSync(destDbPath);
   const extractedEndpointKeys: ExtractedEndpointKey[] = [];
   const importedDesks: string[] = [];
   const skippedDesks: string[] = [];
@@ -1152,6 +1176,8 @@ export async function importWave(manifest: MigrationManifest, options: Migration
   const fileBackups: Array<{ finalPath: string; backupPath: string | null }> = [];
   const recordedBackups = new Set<string>();
   let dest: SourceDb | null = null;
+  let destDbExisted = false;
+  let stageCreated = false;
   let committed = false;
   let filesPublishedCommitted = false;
   let skipRollback = false;
@@ -1182,12 +1208,18 @@ export async function importWave(manifest: MigrationManifest, options: Migration
       throw renameErr;
     }
   };
+  const migrationLock = acquireMigrationLock(options.destDataDir, stageName);
   try {
-    // Reclaim any abandoned `.migration-stage-*` directories left behind by a prior killed run
-    // before allocating or copying into the replacement stage so retries never duplicate staged
-    // files on disk. The exclusive `.migration.lock` guarantees no active import's stage is touched.
+    destDbExisted = fs.existsSync(destDbPath);
+    // Reclaim any abandoned importer-owned `.migration-stage-*` directories left behind by a prior
+    // killed run before allocating or copying into the replacement stage so retries never duplicate
+    // staged files on disk. The exclusive `.migration.lock.sqlite` lock guarantees no active
+    // import's stage is touched, and marker verification ensures regular files (e.g. key exports)
+    // and non-stage directories are never deleted.
     reclaimAbandonedStages(options.destDataDir, stageName);
-    fs.mkdirSync(stage, { recursive: true });
+    fs.mkdirSync(stage, { recursive: false });
+    stageCreated = true;
+    writeStageMarker(stage, stageName);
     if (destDbExisted) {
       await snapshotSqlite(destDbPath, dbBackupPath);
     }
@@ -1417,7 +1449,7 @@ export async function importWave(manifest: MigrationManifest, options: Migration
         }
       }
     }
-    if (!skipRollback) {
+    if (!skipRollback && stageCreated) {
       fs.rmSync(stage, { recursive: true, force: true });
     }
     throw error;

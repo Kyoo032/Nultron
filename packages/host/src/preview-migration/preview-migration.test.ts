@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync, spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import { spawn } from "node:child_process";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { decryptJson, encryptJson, keyFingerprintOrNull, sealPayload, wrappingKeyFromSecret } from "@agentforge/core";
@@ -10,6 +12,9 @@ import { isFileRefusal, MAX_PATH_CHARS, parseDeskPath } from "@agentforge/core/t
 import { ensureSchema } from "@agentforge/db";
 import { appendAuditEvent } from "../audit/store";
 import {
+  MIGRATION_LOCK_FILE,
+  MIGRATION_STAGE_MARKER_FILE,
+  MIGRATION_STAGE_PREFIX,
   foldEditMetrics,
   gateSlot,
   importWave,
@@ -432,9 +437,10 @@ function makeDesk(
     });
     fs.mkdirSync(path.join(dataDir, "edit", ws), { recursive: true });
     fs.writeFileSync(path.join(dataDir, "edit", ws, "clip.mp4"), "clip bytes");
+    const metricAt = new Date().toISOString();
     fs.writeFileSync(
       path.join(dataDir, "edit", "metrics.jsonl"),
-      `${JSON.stringify({ event: "edit.cut", at: new Date().toISOString(), tenantId: "local-tenant" })}\n${JSON.stringify({ event: "edit.cut", at: new Date().toISOString() })}\n`,
+      `${JSON.stringify({ event: "edit.cut", at: metricAt, tenantId: "local-tenant" })}\n${JSON.stringify({ event: "edit.cut", at: metricAt })}\n`,
     );
   }
   if (spec.kind !== "empty") {
@@ -733,43 +739,52 @@ describe("preview migration engine", () => {
     }
   }, 120000);
 
-  it("operator CLI runs inventory, preflight, import, and verify without leaking secrets", () => {
+  it("operator CLI runs inventory, preflight, import, and verify without leaking secrets", async () => {
     const manifest = fixture();
     const manifestPath = path.join(root, "manifest.json");
     fs.writeFileSync(manifestPath, JSON.stringify(manifest));
     const repoRoot = path.resolve(process.cwd(), "../..");
     const tsxCli = path.resolve(process.cwd(), "../../node_modules/tsx/dist/cli.mjs");
     const env = { ...process.env, TEST_WRAP: SECRET };
-    const runCli = (args: string[]) =>
-      spawnSync(process.execPath, [tsxCli, "scripts/migrate-preview-desks.ts", ...args], {
-        cwd: repoRoot,
-        env,
-        encoding: "utf8",
+    const runCli = (args: string[]): Promise<{ status: number | null; stdout: string; stderr: string }> =>
+      new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, [tsxCli, "scripts/migrate-preview-desks.ts", ...args], {
+          cwd: repoRoot,
+          env,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        let stdout = "";
+        let stderr = "";
+        child.stdout?.on("data", (chunk) => {
+          stdout += String(chunk);
+        });
+        child.stderr?.on("data", (chunk) => {
+          stderr += String(chunk);
+        });
+        child.once("error", reject);
+        child.once("close", (status) => resolve({ status, stdout, stderr }));
       });
 
     // Usage documents --endpoint-keys-out.
-    const usageRun = runCli([]);
+    const usageRun = await runCli([]);
     expect(usageRun.status).toBe(2);
     expect(usageRun.stderr).toContain("--endpoint-keys-out");
 
     // Inventory works without --endpoint-keys-out and leaks no secrets.
-    const invOutput = execFileSync(
-      process.execPath,
-      [tsxCli, "scripts/migrate-preview-desks.ts", "inventory", "--manifest", manifestPath, "--wrap-key-env", "TEST_WRAP"],
-      { cwd: repoRoot, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
-    );
-    expect(invOutput).not.toContain(TOKO_KEY);
-    expect(invOutput).not.toContain(PUSAT_KEY);
-    expect(invOutput).not.toContain(SECRET);
+    const invRun = await runCli(["inventory", "--manifest", manifestPath, "--wrap-key-env", "TEST_WRAP"]);
+    expect(invRun.status).toBe(0);
+    expect(invRun.stdout).not.toContain(TOKO_KEY);
+    expect(invRun.stdout).not.toContain(PUSAT_KEY);
+    expect(invRun.stdout).not.toContain(SECRET);
 
     // Preflight and import MUST fail when assigned keys exist and --endpoint-keys-out is omitted.
     const cliDest = path.join(root, "cli-dest");
-    const preflightMissing = runCli(["preflight", "--manifest", manifestPath, "--wrap-key-env", "TEST_WRAP"]);
+    const preflightMissing = await runCli(["preflight", "--manifest", manifestPath, "--wrap-key-env", "TEST_WRAP"]);
     expect(preflightMissing.status).not.toBe(0);
     expect(preflightMissing.stderr).toContain("--endpoint-keys-out");
     expect(preflightMissing.stderr).toContain("pusat03");
 
-    const importMissing = runCli([
+    const importMissing = await runCli([
       "import",
       "--manifest",
       manifestPath,
@@ -785,7 +800,7 @@ describe("preview migration engine", () => {
     expect(fs.existsSync(cliDest)).toBe(false);
 
     // A wave without assigned endpoint keys succeeds without --endpoint-keys-out.
-    const ownerPreflight = runCli([
+    const ownerPreflight = await runCli([
       "preflight",
       "--manifest",
       manifestPath,
@@ -796,43 +811,52 @@ describe("preview migration engine", () => {
     ]);
     expect(ownerPreflight.status).toBe(0);
 
-    // Unusable --endpoint-keys-out (missing parent dir or existing directory) must fail BEFORE mutating cliDest.
+    // Unusable --endpoint-keys-out (missing parent dir, existing directory, path inside any `.migration-stage-*`
+    // directory, or migration lock path) must fail BEFORE mutating cliDest.
     const missingParentKeys = path.join(root, "does-not-exist", "keys.json");
-    for (const badTarget of [missingParentKeys, root]) {
-      const badPreflight = runCli([
-        "preflight",
-        "--manifest",
-        manifestPath,
-        "--endpoint-keys-out",
-        badTarget,
-        "--wrap-key-env",
-        "TEST_WRAP",
-      ]);
-      expect(badPreflight.status).not.toBe(0);
-      expect(badPreflight.stderr).toContain("--endpoint-keys-out");
-
-      const badImport = runCli([
-        "import",
-        "--manifest",
-        manifestPath,
-        "--dest",
-        cliDest,
-        "--wave",
-        "all",
-        "--endpoint-keys-out",
-        badTarget,
-        "--wrap-key-env",
-        "TEST_WRAP",
-      ]);
-      expect(badImport.status).not.toBe(0);
-      expect(badImport.stderr).toContain("--endpoint-keys-out");
-      expect(fs.existsSync(cliDest)).toBe(false);
-    }
+    const forbiddenStageDir = path.join(root, `${MIGRATION_STAGE_PREFIX}forbidden`);
+    fs.mkdirSync(path.join(forbiddenStageDir, "nested"), { recursive: true });
+    const stageChildKeys = path.join(forbiddenStageDir, "keys.json");
+    const stageNestedKeys = path.join(forbiddenStageDir, "nested", "keys.json");
+    const lockFileKeys = path.join(root, MIGRATION_LOCK_FILE);
+    await Promise.all(
+      [missingParentKeys, root, stageChildKeys, stageNestedKeys, lockFileKeys].map(async (badTarget) => {
+        const [badPreflight, badImport] = await Promise.all([
+          runCli([
+            "preflight",
+            "--manifest",
+            manifestPath,
+            "--endpoint-keys-out",
+            badTarget,
+            "--wrap-key-env",
+            "TEST_WRAP",
+          ]),
+          runCli([
+            "import",
+            "--manifest",
+            manifestPath,
+            "--dest",
+            cliDest,
+            "--wave",
+            "all",
+            "--endpoint-keys-out",
+            badTarget,
+            "--wrap-key-env",
+            "TEST_WRAP",
+          ]),
+        ]);
+        expect(badPreflight.status).not.toBe(0);
+        expect(badPreflight.stderr).toContain("--endpoint-keys-out");
+        expect(badImport.status).not.toBe(0);
+        expect(badImport.stderr).toContain("--endpoint-keys-out");
+      }),
+    );
+    expect(fs.existsSync(cliDest)).toBe(false);
 
     // Providing --endpoint-keys-out succeeds (even replacing a pre-existing loose-mode file atomically),
     // writes 0600 key file with no leftover temp sibling, and keeps stdout secret-free.
     const keysOut = path.join(root, "extracted-endpoint-keys.json");
-    const preflightWithOut = runCli([
+    const preflightWithOut = await runCli([
       "preflight",
       "--manifest",
       manifestPath,
@@ -848,27 +872,22 @@ describe("preview migration engine", () => {
     fs.writeFileSync(keysOut, "stale", { mode: 0o644 });
 
     for (const command of ["import", "verify"]) {
-      const output = execFileSync(
-        process.execPath,
-        [
-          tsxCli,
-          "scripts/migrate-preview-desks.ts",
-          command,
-          "--manifest",
-          manifestPath,
-          "--dest",
-          cliDest,
-          "--wave",
-          "all",
-          ...(command === "import" ? ["--endpoint-keys-out", keysOut] : []),
-          "--wrap-key-env",
-          "TEST_WRAP",
-        ],
-        { cwd: repoRoot, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
-      );
-      expect(output).not.toContain(TOKO_KEY);
-      expect(output).not.toContain(PUSAT_KEY);
-      expect(output).not.toContain(SECRET);
+      const res = await runCli([
+        command,
+        "--manifest",
+        manifestPath,
+        "--dest",
+        cliDest,
+        "--wave",
+        "all",
+        ...(command === "import" ? ["--endpoint-keys-out", keysOut] : []),
+        "--wrap-key-env",
+        "TEST_WRAP",
+      ]);
+      expect(res.status).toBe(0);
+      expect(res.stdout).not.toContain(TOKO_KEY);
+      expect(res.stdout).not.toContain(PUSAT_KEY);
+      expect(res.stdout).not.toContain(SECRET);
     }
     const writtenKeys = JSON.parse(fs.readFileSync(keysOut, "utf8")) as Array<{ username: string; rawKey: string }>;
     expect(writtenKeys).toHaveLength(1);
@@ -878,6 +897,33 @@ describe("preview migration engine", () => {
     if (process.platform !== "win32") {
       expect(fs.statSync(keysOut).mode & 0o777).toBe(0o600);
     }
+
+    // Placing --endpoint-keys-out inside destDataDir with a `.migration-stage-*` filename must survive reruns.
+    const stageNamedDest = temp("cli-dest-stage-filename");
+    const stageNamedKeys = path.join(stageNamedDest, `${MIGRATION_STAGE_PREFIX}keys.json`);
+    for (let run = 0; run < 2; run += 1) {
+      const res = await runCli([
+        "import",
+        "--manifest",
+        manifestPath,
+        "--dest",
+        stageNamedDest,
+        "--wave",
+        "all",
+        "--endpoint-keys-out",
+        stageNamedKeys,
+        "--wrap-key-env",
+        "TEST_WRAP",
+      ]);
+      expect(res.status).toBe(0);
+    }
+    expect(fs.existsSync(stageNamedKeys)).toBe(true);
+    const rerunKeys = JSON.parse(fs.readFileSync(stageNamedKeys, "utf8")) as Array<{
+      username: string;
+      rawKey: string;
+    }>;
+    expect(rerunKeys).toHaveLength(1);
+    expect(rerunKeys[0]).toMatchObject({ username: "pusat03", rawKey: PUSAT_KEY });
   }, 120_000);
 
   it("rewrites host attachment/figure notes in sealed messages.content and preserves knowledge/ upload prefix", async () => {
@@ -1314,10 +1360,18 @@ describe("preview migration engine", () => {
       importWave(manifest, { destDataDir, wrapKey, wave: "rest", stopAfterDbCommitForTest: true }),
     ).rejects.toThrow("simulated crash after db commit");
 
-    // Abrupt crash leaves the unfinished wave's stage on disk and records its name in the checkpoint.
-    const crashedStages = fs.readdirSync(destDataDir).filter((name) => name.startsWith(".migration-stage-"));
+    // Abrupt crash leaves the unfinished wave's stage on disk with its ownership marker and checkpoint.
+    const crashedStages = fs.readdirSync(destDataDir).filter((name) => name.startsWith(MIGRATION_STAGE_PREFIX));
     expect(crashedStages).toHaveLength(1);
     const crashedStageName = crashedStages[0];
+    const crashedMarker = JSON.parse(
+      fs.readFileSync(path.join(destDataDir, crashedStageName, MIGRATION_STAGE_MARKER_FILE), "utf8"),
+    ) as { version?: number; kind?: string; stageName?: string };
+    expect(crashedMarker).toEqual({
+      version: 1,
+      kind: "preview-migration-stage",
+      stageName: crashedStageName,
+    });
     const preRetryDb = new Database(path.join(destDataDir, "agentforge.sqlite"), { readonly: true });
     const preRetryCheckpoint = JSON.parse(
       (
@@ -1351,15 +1405,15 @@ describe("preview migration engine", () => {
       wrapKey,
       wave: "all",
       onEndpointKeys: (keys) => {
-        stagesDuringRetry = fs.readdirSync(destDataDir).filter((name) => name.startsWith(".migration-stage-"));
+        stagesDuringRetry = fs.readdirSync(destDataDir).filter((name) => name.startsWith(MIGRATION_STAGE_PREFIX));
         exportedKeys.push(...keys.map((k) => ({ username: k.username, rawKey: k.rawKey })));
       },
     });
     expect(retry.ok).toBe(true);
     expect(stagesDuringRetry).toHaveLength(1);
     expect(stagesDuringRetry[0]).not.toBe(crashedStageName);
-    expect(fs.readdirSync(destDataDir).filter((name) => name.startsWith(".migration-stage-"))).toEqual([]);
-    expect(fs.existsSync(path.join(destDataDir, ".migration.lock"))).toBe(false);
+    expect(fs.readdirSync(destDataDir).filter((name) => name.startsWith(MIGRATION_STAGE_PREFIX))).toEqual([]);
+    expect(fs.existsSync(path.join(destDataDir, `${MIGRATION_LOCK_FILE}-journal`))).toBe(false);
     expect(retry.skippedDesks).toEqual(["nultron"]);
     expect(retry.importedDesks.sort()).toEqual(["pusat03", "tester02", "tester03"]);
     expect(exportedKeys).toEqual([{ username: "pusat03", rawKey: PUSAT_KEY }]);
@@ -1440,71 +1494,421 @@ describe("preview migration engine", () => {
     expect(third.extractedEndpointKeys).toEqual([]);
   });
 
-  it("reclaims orphaned .migration-stage-* directories and stale locks before staging while protecting an active import", async () => {
+  it("reclaims only importer-owned .migration-stage-* directories and preserves non-stage files, unmarked dirs, and symlinks", async () => {
     const manifest = fixture();
-    const destDataDir = temp("dest-stale-stage");
+    const destDataDir = temp("dest-stage-ownership");
     fs.mkdirSync(destDataDir, { recursive: true });
 
-    // Pre-create an orphaned stage from a prior SIGKILL plus a stale lock pointing to a dead PID.
-    const staleStage = path.join(destDataDir, ".migration-stage-stale-sigkill");
-    fs.mkdirSync(path.join(staleStage, "media", "tenants"), { recursive: true });
-    fs.writeFileSync(path.join(staleStage, "media", "tenants", "orphaned.bin"), "stale staged bytes");
-    fs.writeFileSync(path.join(staleStage, "__dest-backup.sqlite"), "stale backup");
-    const deadChild = spawnSync(process.execPath, ["-e", ""]);
-    expect(deadChild.pid).toBeTruthy();
+    // Regular file with a `.migration-stage-*` name (e.g. --endpoint-keys-out inside destDataDir) must survive reruns.
+    const keysFile = path.join(destDataDir, `${MIGRATION_STAGE_PREFIX}keys.json`);
+    const keysPayload = JSON.stringify([{ username: "pusat03", rawKey: PUSAT_KEY }], null, 2);
+    fs.writeFileSync(keysFile, keysPayload, "utf8");
+
+    // Unmarked directory and mismatched-marker directory must never be deleted.
+    const unmarkedDir = path.join(destDataDir, `${MIGRATION_STAGE_PREFIX}user-backup`);
+    fs.mkdirSync(unmarkedDir, { recursive: true });
+    fs.writeFileSync(path.join(unmarkedDir, "keep.txt"), "do not delete");
+
+    const mismatchedDir = path.join(destDataDir, `${MIGRATION_STAGE_PREFIX}mismatched`);
+    fs.mkdirSync(mismatchedDir, { recursive: true });
     fs.writeFileSync(
-      path.join(destDataDir, ".migration.lock"),
+      path.join(mismatchedDir, MIGRATION_STAGE_MARKER_FILE),
       JSON.stringify({
         version: 1,
-        pid: deadChild.pid,
-        token: "dead-sigkill-token",
-        stageName: ".migration-stage-stale-sigkill",
-        startedAt: Date.now() - 60_000,
+        kind: "preview-migration-stage",
+        stageName: `${MIGRATION_STAGE_PREFIX}other-name`,
       }),
     );
+    fs.writeFileSync(path.join(mismatchedDir, "keep.txt"), "keep mismatched");
 
-    let stagesDuringImport: string[] = [];
+    // Symlink pointing to a directory with a valid marker must never be followed or removed.
+    const symlinkTarget = temp("symlink-stage-target");
+    const symlinkName = `${MIGRATION_STAGE_PREFIX}symlink`;
+    fs.writeFileSync(
+      path.join(symlinkTarget, MIGRATION_STAGE_MARKER_FILE),
+      JSON.stringify({ version: 1, kind: "preview-migration-stage", stageName: symlinkName }),
+    );
+    fs.writeFileSync(path.join(symlinkTarget, "keep.txt"), "symlink target payload");
+    const symlinkPath = path.join(destDataDir, symlinkName);
+    let symlinkCreated = false;
+    try {
+      fs.symlinkSync(symlinkTarget, symlinkPath, process.platform === "win32" ? "junction" : "dir");
+      symlinkCreated = true;
+    } catch {
+      // Unprivileged Windows runners may disallow symlink creation; regular/unmarked checks still run.
+    }
+
+    // Real orphaned importer-owned stage directory containing a valid matching marker MUST be reclaimed.
+    const staleStageName = `${MIGRATION_STAGE_PREFIX}stale-sigkill`;
+    const staleStage = path.join(destDataDir, staleStageName);
+    fs.mkdirSync(path.join(staleStage, "media", "tenants"), { recursive: true });
+    fs.writeFileSync(
+      path.join(staleStage, MIGRATION_STAGE_MARKER_FILE),
+      JSON.stringify({ version: 1, kind: "preview-migration-stage", stageName: staleStageName }),
+    );
+    fs.writeFileSync(path.join(staleStage, "media", "tenants", "orphaned.bin"), "stale staged bytes");
+    fs.writeFileSync(path.join(staleStage, "__dest-backup.sqlite"), "stale backup");
+
+    let ownedStagesDuringImport: string[] = [];
     const imported = await importWave(manifest, {
       destDataDir,
       wrapKey,
       wave: "all",
       onEndpointKeys: () => {
-        stagesDuringImport = fs.readdirSync(destDataDir).filter((name) => name.startsWith(".migration-stage-"));
+        ownedStagesDuringImport = fs
+          .readdirSync(destDataDir, { withFileTypes: true })
+          .filter(
+            (entry) =>
+              entry.isDirectory() &&
+              !entry.isSymbolicLink() &&
+              entry.name.startsWith(MIGRATION_STAGE_PREFIX) &&
+              fs.existsSync(path.join(destDataDir, entry.name, MIGRATION_STAGE_MARKER_FILE)),
+          )
+          .map((entry) => entry.name);
       },
     });
     expect(imported.ok).toBe(true);
-    expect(stagesDuringImport).toHaveLength(1);
-    expect(stagesDuringImport).not.toContain(".migration-stage-stale-sigkill");
+    expect(ownedStagesDuringImport).not.toContain(staleStageName);
     expect(fs.existsSync(staleStage)).toBe(false);
-    expect(fs.readdirSync(destDataDir).filter((name) => name.startsWith(".migration-stage-"))).toEqual([]);
-    expect(fs.existsSync(path.join(destDataDir, ".migration.lock"))).toBe(false);
+    expect(fs.existsSync(keysFile)).toBe(true);
+    expect(fs.readFileSync(keysFile, "utf8")).toBe(keysPayload);
+    expect(fs.readFileSync(path.join(unmarkedDir, "keep.txt"), "utf8")).toBe("do not delete");
+    expect(fs.readFileSync(path.join(mismatchedDir, "keep.txt"), "utf8")).toBe("keep mismatched");
+    if (symlinkCreated) {
+      expect(fs.lstatSync(symlinkPath).isSymbolicLink()).toBe(true);
+      expect(fs.readFileSync(path.join(symlinkTarget, "keep.txt"), "utf8")).toBe("symlink target payload");
+    }
+
+    // Rerun after completion must still preserve the `.migration-stage-keys.json` regular file and unmarked dirs.
+    const rerun = await importWave(manifest, { destDataDir, wrapKey, wave: "all" });
+    expect(rerun.ok).toBe(true);
+    expect(rerun.importedDesks).toEqual([]);
+    expect(fs.existsSync(keysFile)).toBe(true);
+    expect(fs.readFileSync(keysFile, "utf8")).toBe(keysPayload);
+    expect(fs.readFileSync(path.join(unmarkedDir, "keep.txt"), "utf8")).toBe("do not delete");
+    expect(fs.readFileSync(path.join(mismatchedDir, "keep.txt"), "utf8")).toBe("keep mismatched");
 
     const verified = await verifyMigration(manifest, { destDataDir, wrapKey, wave: "all" });
     expect(verified.ok).toBe(true);
+  });
 
-    // An active lock owned by a live PID must prevent a second invocation from reclaiming its stage.
-    const activeDest = temp("dest-active-lock");
-    const activeStage = path.join(activeDest, ".migration-stage-active-run");
-    const activeSentinel = path.join(activeStage, "in-flight.bin");
-    const activeLock = path.join(activeDest, ".migration.lock");
-    fs.mkdirSync(activeStage, { recursive: true });
-    fs.writeFileSync(activeSentinel, "active staged payload");
-    fs.writeFileSync(
-      activeLock,
-      JSON.stringify({
-        version: 1,
-        pid: process.pid,
-        token: "active-live-token",
-        stageName: ".migration-stage-active-run",
-        startedAt: Date.now(),
-      }),
-    );
+  it("enforces exclusive SQLite migration locking across concurrent calls, separate processes, and SIGKILL recovery", async () => {
+    const manifest = fixture();
+    const req = createRequire(import.meta.url);
+    const betterSqlitePath = req.resolve("better-sqlite3");
+    const tsxCli = path.join(path.dirname(req.resolve("tsx/package.json")), "dist", "cli.mjs");
+    const repoRoot = path.resolve(process.cwd(), "../..");
 
-    await expect(importWave(manifest, { destDataDir: activeDest, wrapKey, wave: "owner" })).rejects.toThrow(
+    // 1. Same-process concurrent importWave overlap fails closed without touching the active stage.
+    const overlapDest = temp("dest-overlap-lock");
+    let markEntered!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      markEntered = resolve;
+    });
+    let releaseFirst!: () => void;
+    const gateFirst = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let activeStageDuringOverlap = "";
+    const firstRun = importWave(manifest, {
+      destDataDir: overlapDest,
+      wrapKey,
+      wave: "all",
+      onEndpointKeys: async () => {
+        activeStageDuringOverlap =
+          fs.readdirSync(overlapDest).find((name) => name.startsWith(MIGRATION_STAGE_PREFIX)) ?? "";
+        markEntered();
+        await gateFirst;
+      },
+    });
+    await entered;
+    expect(activeStageDuringOverlap).toMatch(/^\.migration-stage-/);
+    await expect(importWave(manifest, { destDataDir: overlapDest, wrapKey, wave: "owner" })).rejects.toThrow(
       /already running/i,
     );
-    expect(fs.existsSync(activeSentinel)).toBe(true);
-    expect(fs.readFileSync(activeSentinel, "utf8")).toBe("active staged payload");
-    expect(JSON.parse(fs.readFileSync(activeLock, "utf8"))).toMatchObject({ token: "active-live-token" });
-  });
+    expect(fs.existsSync(path.join(overlapDest, activeStageDuringOverlap, MIGRATION_STAGE_MARKER_FILE))).toBe(true);
+    releaseFirst();
+    const firstRes = await firstRun;
+    expect(firstRes.ok).toBe(true);
+    expect(fs.readdirSync(overlapDest).filter((name) => name.startsWith(MIGRATION_STAGE_PREFIX))).toEqual([]);
+    expect(fs.existsSync(path.join(overlapDest, `${MIGRATION_LOCK_FILE}-journal`))).toBe(false);
+
+    // 2. Direct SQLite exclusive lock holder blocks importWave until released, then importWave succeeds.
+    const directDest = temp("dest-direct-sqlite-lock");
+    const directStageName = `${MIGRATION_STAGE_PREFIX}active-holder`;
+    const directStage = path.join(directDest, directStageName);
+    const directSentinel = path.join(directStage, "in-flight.bin");
+    fs.mkdirSync(directStage, { recursive: true });
+    fs.writeFileSync(
+      path.join(directStage, MIGRATION_STAGE_MARKER_FILE),
+      JSON.stringify({ version: 1, kind: "preview-migration-stage", stageName: directStageName }),
+    );
+    fs.writeFileSync(directSentinel, "active staged payload");
+    const holderDb = new Database(path.join(directDest, MIGRATION_LOCK_FILE), { timeout: 0 });
+    try {
+      holderDb.pragma("busy_timeout = 0");
+      holderDb.pragma("journal_mode = DELETE");
+      holderDb.pragma("locking_mode = EXCLUSIVE");
+      holderDb.exec("BEGIN EXCLUSIVE");
+      holderDb.exec(
+        "CREATE TABLE IF NOT EXISTS migration_lock (id INTEGER PRIMARY KEY CHECK (id = 1), pid INTEGER NOT NULL, stage_name TEXT NOT NULL, started_at INTEGER NOT NULL)",
+      );
+      holderDb
+        .prepare("INSERT OR REPLACE INTO migration_lock (id, pid, stage_name, started_at) VALUES (1, ?, ?, ?)")
+        .run(process.pid, directStageName, Date.now());
+
+      await expect(importWave(manifest, { destDataDir: directDest, wrapKey, wave: "owner" })).rejects.toThrow(
+        /already running/i,
+      );
+      expect(fs.existsSync(directSentinel)).toBe(true);
+      expect(fs.readFileSync(directSentinel, "utf8")).toBe("active staged payload");
+    } finally {
+      if (holderDb.open) {
+        if (holderDb.inTransaction) holderDb.exec("COMMIT");
+        holderDb.close();
+      }
+    }
+    const afterDirectRelease = await importWave(manifest, { destDataDir: directDest, wrapKey, wave: "owner" });
+    expect(afterDirectRelease.ok).toBe(true);
+    expect(fs.existsSync(directStage)).toBe(false);
+
+    // 3. Separate OS process holds the exclusive SQLite lock -> blocked while alive -> SIGKILL drops kernel lock
+    //    (leaving hot -journal + abandoned marked stage) -> 3 concurrent recovery processes race behind a barrier
+    //    and strictly one wins while the other two fail closed.
+    const procDest = temp("dest-proc-sigkill-lock");
+    const killedStageName = `${MIGRATION_STAGE_PREFIX}killed-child`;
+    const killedStage = path.join(procDest, killedStageName);
+    const killedSentinel = path.join(killedStage, "orphaned.bin");
+    const procLockPath = path.join(procDest, MIGRATION_LOCK_FILE);
+
+    const children: Array<ReturnType<typeof spawn>> = [];
+    const killAllChildren = async () => {
+      await Promise.all(
+        children.map(
+          (child) =>
+            new Promise<void>((resolve) => {
+              if (child.exitCode !== null || child.signalCode !== null) {
+                resolve();
+                return;
+              }
+              child.once("exit", () => resolve());
+              try {
+                child.kill("SIGKILL");
+              } catch {
+                resolve();
+              }
+            }),
+        ),
+      );
+    };
+
+    try {
+      const holderCode = `
+        const fs = require("node:fs");
+        const path = require("node:path");
+        const Database = require(${JSON.stringify(betterSqlitePath)});
+        fs.mkdirSync(${JSON.stringify(killedStage)}, { recursive: true });
+        fs.writeFileSync(
+          ${JSON.stringify(path.join(killedStage, MIGRATION_STAGE_MARKER_FILE))},
+          JSON.stringify({ version: 1, kind: "preview-migration-stage", stageName: ${JSON.stringify(killedStageName)} }),
+        );
+        fs.writeFileSync(${JSON.stringify(killedSentinel)}, "killed child staged payload");
+        const db = new Database(${JSON.stringify(procLockPath)}, { timeout: 0 });
+        db.pragma("busy_timeout = 0");
+        db.pragma("journal_mode = DELETE");
+        db.pragma("locking_mode = EXCLUSIVE");
+        db.exec("BEGIN EXCLUSIVE");
+        db.exec("CREATE TABLE IF NOT EXISTS migration_lock (id INTEGER PRIMARY KEY CHECK (id = 1), pid INTEGER NOT NULL, stage_name TEXT NOT NULL, started_at INTEGER NOT NULL)");
+        db.prepare("INSERT OR REPLACE INTO migration_lock (id, pid, stage_name, started_at) VALUES (1, ?, ?, ?)").run(process.pid, ${JSON.stringify(killedStageName)}, Date.now());
+        process.stdout.write("LOCKED\\n");
+        setInterval(() => {}, 10_000);
+      `;
+      const holderChild = spawn(process.execPath, ["-e", holderCode], { stdio: ["ignore", "pipe", "pipe"] });
+      children.push(holderChild);
+      await new Promise<void>((resolve, reject) => {
+        let out = "";
+        let err = "";
+        holderChild.stdout?.on("data", (chunk) => {
+          out += String(chunk);
+          if (out.includes("LOCKED")) resolve();
+        });
+        holderChild.stderr?.on("data", (chunk) => {
+          err += String(chunk);
+        });
+        holderChild.once("exit", (code) => {
+          if (!out.includes("LOCKED")) reject(new Error(`holder exited early (${code}): ${err}`));
+        });
+      });
+
+      // While holder child is alive, importWave fails closed and does not touch its stage.
+      await expect(importWave(manifest, { destDataDir: procDest, wrapKey, wave: "owner" })).rejects.toThrow(
+        /already running/i,
+      );
+      expect(fs.existsSync(killedSentinel)).toBe(true);
+
+      // Abrupt SIGKILL drops the OS lock while leaving the hot journal and orphaned marked stage.
+      await new Promise<void>((resolve) => {
+        holderChild.once("exit", () => resolve());
+        holderChild.kill("SIGKILL");
+      });
+
+      // Launch 3 separate import processes behind a synchronized start barrier to prove concurrent crash recovery
+      // admits strictly one winner and blocks all contenders without pathname-unlink lock races.
+      const procManifestPath = path.join(root, "concurrent-manifest.json");
+      fs.writeFileSync(procManifestPath, JSON.stringify(manifest));
+      const engineModuleUrl = pathToFileURL(path.resolve(__dirname, "index.ts")).href;
+      const workerScriptPath = path.join(root, "concurrent-import-worker.ts");
+      fs.writeFileSync(
+        workerScriptPath,
+        `
+import fs from "node:fs";
+import readline from "node:readline";
+import { importWave } from ${JSON.stringify(engineModuleUrl)};
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+const queue: string[] = [];
+const waiters: Array<(line: string) => void> = [];
+rl.on("line", (line) => {
+  const trimmed = line.trim();
+  const waiter = waiters.shift();
+  if (waiter) waiter(trimmed);
+  else queue.push(trimmed);
+});
+const nextLine = (): Promise<string> =>
+  queue.length > 0 ? Promise.resolve(queue.shift() as string) : new Promise((resolve) => waiters.push(resolve));
+
+async function main() {
+  const manifest = JSON.parse(fs.readFileSync(process.env.PM_MANIFEST as string, "utf8"));
+  const wrapKey = Buffer.from(process.env.PM_WRAP_KEY_HEX as string, "hex");
+  const destDataDir = process.env.PM_DEST as string;
+  process.stdout.write("READY\\n");
+  const cmd = await nextLine();
+  if (cmd !== "GO") process.exit(2);
+  try {
+    const res = await importWave(manifest, {
+      destDataDir,
+      wrapKey,
+      wave: "all",
+      onEndpointKeys: async () => {
+        process.stdout.write("WINNER\\n");
+        await nextLine();
+      },
+    });
+    if (!res.ok) {
+      process.stdout.write("ERROR:not_ok\\n");
+      process.exit(1);
+    }
+    process.stdout.write("DONE\\n");
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (/already running/i.test(msg)) {
+      process.stdout.write("BLOCKED\\n");
+    } else {
+      process.stdout.write("ERROR:" + msg + "\\n");
+      process.exit(1);
+    }
+  } finally {
+    rl.close();
+  }
+}
+main();
+`,
+      );
+
+      const contenderCount = 3;
+      const contenders: Array<{
+        child: ReturnType<typeof spawn>;
+        ready: Promise<void>;
+        outcome: Promise<{ status: "WINNER" | "BLOCKED" | "ERROR"; detail: string }>;
+        exit: Promise<number | null>;
+      }> = [];
+
+      for (let i = 0; i < contenderCount; i += 1) {
+        const child = spawn(process.execPath, [tsxCli, workerScriptPath], {
+          cwd: repoRoot,
+          env: {
+            ...process.env,
+            PM_MANIFEST: procManifestPath,
+            PM_WRAP_KEY_HEX: wrapKey.toString("hex"),
+            PM_DEST: procDest,
+          },
+          stdio: ["pipe", "pipe", "pipe"],
+        });
+        children.push(child);
+        let resolveReady!: () => void;
+        let rejectReady!: (err: Error) => void;
+        const ready = new Promise<void>((res, rej) => {
+          resolveReady = res;
+          rejectReady = rej;
+        });
+        let resolveOutcome!: (val: { status: "WINNER" | "BLOCKED" | "ERROR"; detail: string }) => void;
+        const outcome = new Promise<{ status: "WINNER" | "BLOCKED" | "ERROR"; detail: string }>((res) => {
+          resolveOutcome = res;
+        });
+        let settledReady = false;
+        let settledOutcome = false;
+        let stdoutBuf = "";
+        let stderrBuf = "";
+        child.stderr?.on("data", (chunk) => {
+          stderrBuf += String(chunk);
+        });
+        child.stdout?.on("data", (chunk) => {
+          stdoutBuf += String(chunk);
+          for (const line of stdoutBuf.split(/\r?\n/)) {
+            const trimmed = line.trim();
+            if (!settledReady && trimmed === "READY") {
+              settledReady = true;
+              resolveReady();
+            }
+            if (!settledOutcome && (trimmed === "WINNER" || trimmed === "BLOCKED" || trimmed.startsWith("ERROR:"))) {
+              settledOutcome = true;
+              resolveOutcome({
+                status: trimmed === "WINNER" ? "WINNER" : trimmed === "BLOCKED" ? "BLOCKED" : "ERROR",
+                detail: trimmed,
+              });
+            }
+          }
+        });
+        const exit = new Promise<number | null>((resolve) => {
+          child.once("exit", (code) => {
+            if (!settledReady) {
+              settledReady = true;
+              rejectReady(new Error(`contender exited before READY (${code}): ${stderrBuf}`));
+            }
+            if (!settledOutcome) {
+              settledOutcome = true;
+              resolveOutcome({ status: "ERROR", detail: `exited(${code}): ${stdoutBuf} ${stderrBuf}` });
+            }
+            resolve(code);
+          });
+        });
+        contenders.push({ child, ready, outcome, exit });
+      }
+
+      await Promise.all(contenders.map((c) => c.ready));
+      // Release all 3 separate processes at once right after SIGKILL.
+      for (const c of contenders) c.child.stdin?.write("GO\n");
+
+      const outcomes = await Promise.all(contenders.map((c) => c.outcome));
+      const winners = contenders.filter((_, idx) => outcomes[idx].status === "WINNER");
+      const blocked = contenders.filter((_, idx) => outcomes[idx].status === "BLOCKED");
+      expect(outcomes.filter((o) => o.status === "ERROR")).toEqual([]);
+      expect(winners).toHaveLength(1);
+      expect(blocked).toHaveLength(contenderCount - 1);
+
+      // Let the sole winner finish cleanly.
+      winners[0].child.stdin?.write("RELEASE\n");
+      const exitCodes = await Promise.all(contenders.map((c) => c.exit));
+      expect(exitCodes).toEqual([0, 0, 0]);
+
+      expect(fs.existsSync(killedStage)).toBe(false);
+      expect(fs.readdirSync(procDest).filter((name) => name.startsWith(MIGRATION_STAGE_PREFIX))).toEqual([]);
+      expect(fs.existsSync(path.join(procDest, `${MIGRATION_LOCK_FILE}-journal`))).toBe(false);
+
+      const verified = await verifyMigration(manifest, { destDataDir: procDest, wrapKey, wave: "all" });
+      expect(verified.ok).toBe(true);
+    } finally {
+      await killAllChildren();
+    }
+  }, 120_000);
 });

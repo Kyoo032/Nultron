@@ -10,9 +10,23 @@ function argValue(args: string[], name: string): string | undefined {
   return value && !value.startsWith("--") ? value : undefined;
 }
 
-function validateEndpointKeysOutPath(keysOut: string): string {
+function hasStageDirectorySegment(dirPath: string, stagePrefix: string): boolean {
+  const prefix = process.platform === "win32" ? stagePrefix.toLowerCase() : stagePrefix;
+  return path
+    .resolve(dirPath)
+    .split(path.sep)
+    .some((segment) => (process.platform === "win32" ? segment.toLowerCase() : segment).startsWith(prefix));
+}
+
+function validateEndpointKeysOutPath(
+  keysOut: string,
+  options: { readonly stagePrefix: string; readonly lockFile: string; readonly destDataDir?: string },
+): string {
   const resolved = path.resolve(keysOut);
   const parent = path.dirname(resolved);
+  if (hasStageDirectorySegment(parent, options.stagePrefix)) {
+    throw new Error(`--endpoint-keys-out must not be inside a ${options.stagePrefix}* directory: ${resolved}`);
+  }
   try {
     if (!fs.statSync(parent).isDirectory()) {
       throw new Error(`--endpoint-keys-out parent is not a directory: ${parent}`);
@@ -21,6 +35,39 @@ function validateEndpointKeysOutPath(keysOut: string): string {
   } catch (error) {
     if (error instanceof Error && error.message.startsWith("--endpoint-keys-out")) throw error;
     throw new Error(`--endpoint-keys-out parent directory is missing or not writable: ${parent}`);
+  }
+  const realParent = fs.realpathSync(parent);
+  if (hasStageDirectorySegment(realParent, options.stagePrefix)) {
+    throw new Error(`--endpoint-keys-out must not be inside a ${options.stagePrefix}* directory: ${resolved}`);
+  }
+  const fileName = path.basename(resolved);
+  const normalizedName = process.platform === "win32" ? fileName.toLowerCase() : fileName;
+  const normalizedLock = process.platform === "win32" ? options.lockFile.toLowerCase() : options.lockFile;
+  if (
+    normalizedName === normalizedLock ||
+    normalizedName === `${normalizedLock}-journal` ||
+    normalizedName === `${normalizedLock}-wal` ||
+    normalizedName === `${normalizedLock}-shm`
+  ) {
+    throw new Error(`--endpoint-keys-out must not target migration lock file: ${resolved}`);
+  }
+  if (options.destDataDir) {
+    const destResolved = fs.existsSync(options.destDataDir)
+      ? fs.realpathSync(options.destDataDir)
+      : path.resolve(options.destDataDir);
+    const sameDir =
+      process.platform === "win32"
+        ? realParent.toLowerCase() === destResolved.toLowerCase()
+        : realParent === destResolved;
+    if (
+      sameDir &&
+      (normalizedName === "agentforge.sqlite" ||
+        normalizedName === "agentforge.sqlite-wal" ||
+        normalizedName === "agentforge.sqlite-shm" ||
+        normalizedName === "agentforge.sqlite-journal")
+    ) {
+      throw new Error(`--endpoint-keys-out must not overwrite destination SQLite file: ${resolved}`);
+    }
   }
   try {
     const stat = fs.lstatSync(resolved);
@@ -73,7 +120,13 @@ async function main(): Promise<void> {
   const destDataDir = argValue(args, "--dest");
   const keysOut = argValue(args, "--endpoint-keys-out");
   const resolvedKeysOut =
-    keysOut && (command === "preflight" || command === "import") ? validateEndpointKeysOutPath(keysOut) : undefined;
+    keysOut && (command === "preflight" || command === "import")
+      ? validateEndpointKeysOutPath(keysOut, {
+          stagePrefix: engine.MIGRATION_STAGE_PREFIX,
+          lockFile: engine.MIGRATION_LOCK_FILE,
+          destDataDir,
+        })
+      : undefined;
 
   let result: {
     ok?: boolean;
