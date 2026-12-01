@@ -1,9 +1,11 @@
 /**
- * Hashing and checking a password: `scrypt` from `node:crypto`, and nothing else.
+ * Hashing and checking a password: `scrypt` from `node:crypto` for every new password, plus the
+ * legacy bcrypt form an operator may import and the first successful sign-in upgrades away from.
  *
- * No new dependency and no native module: scrypt ships with Node, runs on the libuv thread pool (so
- * the event loop is never blocked by a comparison), and is a memory-hard function that OWASP's
- * password storage guidance lists as an accepted choice.
+ * scrypt ships with Node, runs on the libuv thread pool (so the event loop is never blocked by a
+ * comparison), and is a memory-hard function that OWASP's password storage guidance lists as an
+ * accepted choice. bcrypt verification uses the pure-JavaScript `bcryptjs` implementation and is
+ * serialised because that work is CPU-bound.
  *
  * **The cost parameters are stored beside every hash** (`user_credentials.scrypt_n/r/p`, and the key
  * length is the hash's own), which is what makes raising them later an edit to `CURRENT_SCRYPT` and
@@ -15,10 +17,13 @@
  * (`docs/internal/portal/device-code-login.md`, "Password sign-in", records the measurement). The
  * point of the cost is the attacker's: a stolen table has to pay it once per guess per account.
  *
- * A password is normalised to NFKC before it is hashed, so the same string typed on two keyboards (a
- * composed and a decomposed accent) is one password. This module does it, so no caller can forget.
+ * A scrypt password is normalised to NFKC before it is hashed, so the same string typed on two
+ * keyboards (a composed and a decomposed accent) is one password. This module does it, so no caller
+ * can forget. Legacy bcrypt is the exception: it compares the exact bytes the old Basic Auth
+ * verifier compared.
  */
 import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import bcrypt from "bcryptjs";
 
 export interface ScryptParams {
   /** CPU/memory cost: a power of two. */
@@ -59,16 +64,41 @@ export interface DerivationPermit {
  */
 export const MAX_VERIFY_MEMORY_BYTES = 256 * 1024 * 1024;
 
-/** A hash and everything needed to check a password against it later. */
-export interface PasswordHash {
+export interface ScryptPasswordHash {
+  readonly algo: "scrypt";
   readonly hash: Buffer;
   readonly salt: Buffer;
   readonly params: ScryptParams;
 }
 
+export interface BcryptPasswordHash {
+  readonly algo: "bcrypt";
+  /** The exact 60 ASCII bytes of the Modular Crypt Format string. */
+  readonly hash: Buffer;
+}
+
+/** A hash and everything needed to check a password against it later. */
+export type PasswordHash = ScryptPasswordHash | BcryptPasswordHash;
+
+export const BCRYPT_MIN_COST = 10;
+export const BCRYPT_MAX_COST = 14;
+export const BCRYPT_HASH_PATTERN = /^\$2[aby]\$(1[0-4])\$[./A-Za-z0-9]{53}$/;
+
+export function isValidBcryptHash(raw: string): boolean {
+  return Buffer.byteLength(raw, "utf8") === 60 && BCRYPT_HASH_PATTERN.test(raw);
+}
+
+export function parseBcryptHash(raw: string): BcryptPasswordHash | null {
+  const trimmed = raw.trim();
+  if (!isValidBcryptHash(trimmed)) {
+    return null;
+  }
+  return Object.freeze({ algo: "bcrypt" as const, hash: Buffer.from(trimmed, "ascii") });
+}
+
 export interface PasswordHasher {
   /** A fresh random salt every time, and the current parameters. */
-  hash(password: string): Promise<PasswordHash>;
+  hash(password: string): Promise<ScryptPasswordHash>;
   /** Constant-time against the stored hash, under the parameters that hash was made with. */
   verify(password: string, stored: PasswordHash): Promise<boolean>;
   /**
@@ -145,6 +175,16 @@ export function createPasswordHasher(options: PasswordHasherOptions = {}): Passw
   // Fixed for the life of the process, so the dummy derivation costs exactly what a real one does.
   const dummySalt = randomBytes(SALT_BYTES);
   const dummyTarget = randomBytes(current.keyLength);
+  let bcryptQueue: Promise<void> = Promise.resolve();
+
+  function enqueueBcrypt<T>(work: () => Promise<T>): Promise<T> {
+    const run = bcryptQueue.then(work, work);
+    bcryptQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
 
   return Object.freeze({
     admit(): DerivationPermit | null {
@@ -163,13 +203,29 @@ export function createPasswordHasher(options: PasswordHasherOptions = {}): Passw
       });
     },
 
-    async hash(password: string): Promise<PasswordHash> {
+    async hash(password: string): Promise<ScryptPasswordHash> {
       const salt = randomBytes(SALT_BYTES);
       const hash = await derive(password, salt, current);
-      return Object.freeze({ hash, salt, params: current });
+      return Object.freeze({ algo: "scrypt" as const, hash, salt, params: current });
     },
 
     async verify(password: string, stored: PasswordHash): Promise<boolean> {
+      if (stored.algo === "bcrypt") {
+        const encoded = stored.hash.toString("ascii");
+        if (
+          stored.hash.length !== 60 ||
+          !isValidBcryptHash(encoded) ||
+          // Go's x/crypto/bcrypt (Caddy's verifier) silently truncates at 72 bytes. Refusing the
+          // whole class here prevents a longer portal password meaning only its first 72 bytes.
+          Buffer.byteLength(password, "utf8") > 72
+        ) {
+          await derive(password, dummySalt, current);
+          return false;
+        }
+        // Legacy Basic Auth compared the exact bytes typed, not the NFKC-normalised password scrypt
+        // uses, so this comparison deliberately gets the raw string.
+        return enqueueBcrypt(() => bcrypt.compare(password, encoded));
+      }
       if (!paramsUsable(stored.params) || stored.hash.length !== stored.params.keyLength) {
         // Not a hash this process can check. Pay the same cost a real comparison would, and refuse.
         await derive(password, dummySalt, current);
@@ -186,7 +242,7 @@ export function createPasswordHasher(options: PasswordHasherOptions = {}): Passw
     },
 
     needsRehash(stored: PasswordHash): boolean {
-      return !paramsEqual(stored.params, current);
+      return stored.algo === "bcrypt" || !paramsEqual(stored.params, current);
     },
   });
 }

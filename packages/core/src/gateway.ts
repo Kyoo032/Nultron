@@ -1,9 +1,16 @@
-import { assignedGatewayEndpoint, assignedGatewayKey, gatewayUrlOverride, PINNED_GATEWAY_BASE_URL } from "./gateway/pinned";
+import {
+  assignedGatewayEndpoint,
+  assignedGatewayKey,
+  gatewayUrlOverride,
+  PINNED_GATEWAY_BASE_URL,
+} from "./gateway/pinned";
 export { assignedGatewayEndpoint, assignedGatewayKey };
 import { assertAllowedEndpointUrl } from "./security/tls";
 
 /** Toko Token OpenAI-compatible gateway. Public Nultron’s home inference path. */
 export const GATEWAY_NAME = "Toko Token";
+/** JSON object mapping endpoint URLs to the display names their assigned users see. */
+export const GATEWAY_NAMES_ENV = "AGENTFORGE_GATEWAY_NAMES";
 export const GATEWAY_HOST = "api.tokotokenai.com";
 /** Pinned: see `gateway/pinned.ts`. Settings cannot change it. */
 export const GATEWAY_BASE_URL = PINNED_GATEWAY_BASE_URL;
@@ -23,8 +30,48 @@ export function resolvedProductName(): string {
   return envTrim("AGENTFORGE_PRODUCT_NAME") || DEFAULT_PRODUCT_NAME;
 }
 
-export function resolvedGatewayName(): string {
-  return envTrim("AGENTFORGE_GATEWAY_NAME") || GATEWAY_NAME;
+function endpointKey(raw: string): string {
+  return raw.trim().replace(/\/+$/, "").toLowerCase();
+}
+
+/**
+ * The display name configured for one assigned endpoint, or null when the map does not name it.
+ * Malformed JSON, non-objects, blank names and non-string values are ignored rather than fatal:
+ * this is operator branding metadata, never a gate.
+ */
+export function gatewayNameForEndpoint(
+  endpoint?: string | null,
+  env: Record<string, string | undefined> = process.env,
+): string | null {
+  const raw = env[GATEWAY_NAMES_ENV];
+  const asked = endpoint?.trim();
+  if (!raw || !asked) {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return null;
+  }
+  const wanted = endpointKey(asked);
+  for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+    if (endpointKey(key) !== wanted || typeof value !== "string") {
+      continue;
+    }
+    const name = value.trim();
+    return name ? name.slice(0, 80) : null;
+  }
+  return null;
+}
+
+export function resolvedGatewayName(endpoint?: string | null): string {
+  return (
+    gatewayNameForEndpoint(endpoint ?? assignedGatewayEndpoint()) || envTrim("AGENTFORGE_GATEWAY_NAME") || GATEWAY_NAME
+  );
 }
 
 /**

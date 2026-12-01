@@ -51,15 +51,38 @@ describe("set-endpoint --key-stdin", () => {
 
   it("has no meaning next to --clear", () => {
     expect(() =>
-      parseAccountArgs([
-        "set-endpoint",
-        "--tenant",
-        "acme",
-        "--email",
-        "person@acme.test",
-        "--clear",
-        "--key-stdin",
-      ]),
+      parseAccountArgs(["set-endpoint", "--tenant", "acme", "--email", "person@acme.test", "--clear", "--key-stdin"]),
     ).toThrow(AccountArgsError);
+  });
+});
+
+describe("import-legacy arguments", () => {
+  const IMPORT_ARGS = [
+    "import-legacy",
+    "--tenant",
+    "acme",
+    "--username",
+    "legacy.person",
+    "--email",
+    "legacy@acme.test",
+    "--role",
+    "member",
+    "--org-slug",
+    "legacy-org",
+    "--hash-stdin",
+  ];
+
+  it("accepts any well-formed Postgres UUID for explicit ids, not only v1 through v5", () => {
+    const orgId = "ffffffff-ffff-ffff-ffff-ffffffffffff";
+    const userId = "018f3d3c-7d2a-7abc-8def-0123456789ab";
+    const command = parseAccountArgs([...IMPORT_ARGS, "--org-id", orgId, "--user-id", userId]);
+    expect(command).toMatchObject({ command: "import-legacy", orgId, userId, hashFromStdin: true });
+  });
+
+  it("requires --hash-stdin as a bare flag", () => {
+    expect(() => parseAccountArgs(IMPORT_ARGS.filter((arg) => arg !== "--hash-stdin"))).toThrow(AccountArgsError);
+    expect(() => parseAccountArgs([...IMPORT_ARGS.slice(0, -1), "--hash-stdin=$2b$10$not-argv"])).toThrow(
+      AccountArgsError,
+    );
   });
 });

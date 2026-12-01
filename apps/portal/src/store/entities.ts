@@ -60,6 +60,7 @@ export interface TenantFeatureFlags {
   readonly allow_byo_key?: boolean;
   /** The one non-boolean flag: null = no SSO, a string names the tenant's OIDC provider. */
   readonly sso_provider?: string | null;
+  readonly grandfathered_preview?: boolean;
 }
 
 export interface Tenant {
@@ -133,6 +134,7 @@ export interface Credential {
   readonly tenantId: string;
   /** Lower case, unique per tenant, never containing `@`. */
   readonly username: string;
+  readonly hashAlgo: "scrypt" | "bcrypt";
   /** An operator-issued password: the person must choose their own before a session is issued. */
   readonly mustChange: boolean;
   /** Attempts counted since the last success or the last lock expiry, 0 to 5. */

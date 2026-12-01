@@ -51,7 +51,10 @@ export async function runSeed(store: PortalStore, args: SeedArgs): Promise<SeedR
   // The tenant id has to exist before the transaction that inserts it: the RLS policy on `tenants`
   // is `WITH CHECK (id = app_tenant_id())`, so the scope and the row are the same value.
   const existingTenantId = await store.resolve.bySlug(args.tenantSlug);
-  const tenantId = existingTenantId ?? randomUUID();
+  if (existingTenantId && args.tenantId && existingTenantId !== args.tenantId) {
+    throw new Error(`Tenant ${args.tenantSlug} already exists with a different id.`);
+  }
+  const tenantId = existingTenantId ?? args.tenantId ?? randomUUID();
 
   return store.tx(tenantId, async (ops) => {
     // A new tenant with no --tenant-name keeps the slug as its display name. `otp/product-name.ts`
@@ -94,12 +97,16 @@ export async function runSeed(store: PortalStore, args: SeedArgs): Promise<SeedR
     }
 
     const existingOrg = await ops.orgs.findBySlug(tenant.id, args.orgSlug);
+    if (existingOrg && args.orgId && existingOrg.id !== args.orgId) {
+      throw new Error(`Org ${args.orgSlug} already exists with a different id.`);
+    }
     const org =
       existingOrg ??
       (await ops.orgs.create({
         tenantId: tenant.id,
         name: args.orgName,
         slug: args.orgSlug,
+        id: args.orgId ?? undefined,
         seatCap: args.seatCap,
       }));
     // A re-run with a different --seat-cap is a deliberate change, not a collision.
@@ -109,11 +116,15 @@ export async function runSeed(store: PortalStore, args: SeedArgs): Promise<SeedR
         : org;
 
     const existingUser = await ops.users.findByEmail(tenant.id, email);
+    if (existingUser && args.userId && existingUser.id !== args.userId) {
+      throw new Error(`User ${email} already exists with a different id.`);
+    }
     const user =
       existingUser ??
       (await ops.users.create({
         tenantId: tenant.id,
         orgId: seatedOrg.id,
+        id: args.userId ?? undefined,
         email,
         // Seeded users are active, so the first user needs no invite. Everyone after them comes in
         // through `pnpm portal:invite`, which creates the `invited` member this never does.
@@ -205,11 +216,7 @@ export async function runSeed(store: PortalStore, args: SeedArgs): Promise<SeedR
 
 /** What the CLI prints. Kept here so the seed's one-time-secret rule is testable. */
 export function formatSeedReport(result: SeedResult): string {
-  const tenantState = result.created.tenant
-    ? "  [created]"
-    : result.tenantRenamed
-      ? "  [renamed]"
-      : "  [existing]";
+  const tenantState = result.created.tenant ? "  [created]" : result.tenantRenamed ? "  [renamed]" : "  [existing]";
   const lines: string[] = [
     `tenant  ${result.tenantSlug}  (${result.tenantId})${tenantState}`,
     `        name: ${result.tenantName}`,

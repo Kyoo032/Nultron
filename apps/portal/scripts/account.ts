@@ -31,6 +31,7 @@ import {
   formatCreated,
   formatList,
   formatReset,
+  importLegacyAccount,
   listAccounts,
   parseAccountArgs,
   resetPassword,
@@ -41,6 +42,7 @@ import {
   type CreateAccountRefusal,
   type DisableRefusal,
   type EnableRefusal,
+  type ImportLegacyRefusal,
   type ListRefusal,
   type PersonRefusal,
   type SetEndpointRefusal,
@@ -48,7 +50,7 @@ import {
 } from "../src/accounts";
 import { migrateAsOwner } from "../src/boot";
 import { loadConfig, PortalConfigError } from "../src/config";
-import { createPasswordHasher } from "../src/password";
+import { createPasswordHasher, parseBcryptHash } from "../src/password";
 import { keyFromSeed } from "../src/jwt/keys";
 import { sealGatewayKey } from "../src/gateway-key";
 import { openStore } from "../src/store";
@@ -148,6 +150,24 @@ const ENDPOINT_REFUSALS: Readonly<Record<SetEndpointRefusal, Refusal>> = {
   },
 };
 
+const IMPORT_REFUSALS: Readonly<Record<ImportLegacyRefusal, Refusal>> = {
+  unknown_tenant: UNKNOWN_TENANT,
+  invalid_hash: { code: 2, message: "stdin did not contain exactly one valid legacy bcrypt hash." },
+  invalid_gateway_endpoint: CREATE_REFUSALS.invalid_gateway_endpoint,
+  org_id_mismatch: { code: 4, message: "That org slug already exists with a different id." },
+  org_id_conflict: { code: 4, message: "That org id already belongs to another org." },
+  username_taken: CREATE_REFUSALS.username_taken,
+  email_taken: { code: 4, message: "That address already belongs to another person." },
+  user_id_conflict: { code: 4, message: "That user id already belongs to another person." },
+  org_mismatch: CREATE_REFUSALS.org_mismatch,
+  role_mismatch: CREATE_REFUSALS.role_mismatch,
+  hash_conflict: { code: 4, message: "That person already has a different legacy password hash." },
+  user_disabled: { code: 4, message: "That person is disabled. Use enable to let them back in." },
+  user_invited: { code: 4, message: "That address is an invited person left over from the e-mailed-code sign-in." },
+  endpoint_mismatch: { code: 4, message: "That person already has a different gateway endpoint." },
+  seat_cap_reached: SEAT_CAP,
+};
+
 function say(text: string): void {
   process.stdout.write(`${text}\n`);
 }
@@ -225,6 +245,25 @@ async function run(command: AccountCommand, deps: AccountDeps): Promise<void> {
       }
       return;
     }
+    case "import-legacy": {
+      const bcryptHash = await readStdinBcryptHash();
+      if (bcryptHash === null) {
+        return;
+      }
+      const result = await importLegacyAccount(deps, { ...command, bcryptHash });
+      if (result.ok) {
+        say(
+          result.imported
+            ? `${result.username} (${result.email}) imported with a legacy password. First sign-in upgrades it transparently.`
+            : result.alreadyUpgraded
+              ? `${result.username} (${result.email}) is already imported and upgraded.`
+              : `${result.username} (${result.email}) is already imported with the same legacy password.`,
+        );
+      } else {
+        refuse(IMPORT_REFUSALS[result.reason]);
+      }
+      return;
+    }
     case "list": {
       const result = await listAccounts(deps, command);
       if (result.ok) {
@@ -273,8 +312,10 @@ async function main(): Promise<void> {
       // key) has no stable key to seal under, so the script refuses to seal rather than strand it.
       sealEndpointKey: config.signingKey
         ? (raw) => sealGatewayKey(raw, keyFromSeed(config.signingKey as Buffer))
-        : (raw) => {
-            throw new PortalConfigError(["PORTAL_SIGNING_KEY is unset: there is no stable key to seal the endpoint key under."]);
+        : (_raw) => {
+            throw new PortalConfigError([
+              "PORTAL_SIGNING_KEY is unset: there is no stable key to seal the endpoint key under.",
+            ]);
           },
     });
   } finally {
@@ -295,6 +336,21 @@ main().catch((error: unknown) => {
  * `--key-stdin`: the key arrives on stdin and nowhere else — never an argument, a URL or a log line.
  * Trimmed once; anything empty or multi-line is refused, because a pasted block is not a key.
  */
+async function readStdinBcryptHash(): Promise<string | null> {
+  const rl = createInterface({ input: process.stdin, terminal: false });
+  let text = "";
+  for await (const line of rl) {
+    text += `${line}\n`;
+  }
+  const lines = text.split(/\r?\n/).filter((line) => line.trim().length > 0);
+  const hash = lines.length === 1 ? lines[0].trim() : "";
+  if (!parseBcryptHash(hash)) {
+    refuse({ code: 3, message: "Pass exactly one valid legacy bcrypt hash on stdin." });
+    return null;
+  }
+  return hash;
+}
+
 async function readStdinKey(): Promise<string | null> {
   const rl = createInterface({ input: process.stdin, terminal: false });
   let text = "";

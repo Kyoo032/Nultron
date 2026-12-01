@@ -31,7 +31,8 @@ before working here. It is the plan of record and it names the lanes.
    `0014_user_gateway_endpoint.sql` (an operator-assigned gateway endpoint per member),
    `0015_auditor_role.sql` (widening the role checks for `auditor`) and
    `0017_oidc_identities.sql` (OIDC identity bindings, the single-use login states and
-   `orgs.sso_required`).
+   `orgs.sso_required`), and `0019_legacy_password_hash.sql` (legacy bcrypt hashes imported
+   from the preview edge and transparently upgraded to scrypt at first sign-in).
    Same style: one transaction per file,
    `IF NOT EXISTS`, `DROP POLICY` before `CREATE POLICY`, and every new table placed explicitly
    into one of the three RLS shapes `0004_rls.sql` defines.
@@ -130,7 +131,8 @@ eighteen screens so the default cannot drift. Any other value than `code` and `p
 **The operator command.** There is no sign-up and no self-service reset. `pnpm --filter @agentforge/portal
 account <command>`, or `sh webapp-deploy/scripts/portal.sh account <command>` on the box: `create`
 (a username, an address, a role; prints a generated initial password **once**), `reset-password`, `disable`,
-`enable`, `set-role`, `list`. An initial or reset password must be replaced before a session exists. The code
+`enable`, `set-role`, `set-endpoint`, `import-legacy` (bcrypt hash only over `--hash-stdin`, never argv),
+`list`. An initial or reset password must be replaced before a session exists. The code
 is `src/accounts/`; the command refuses to run unless the portal is in password mode.
 
 **Where it lives.** `src/flows/password-sign-in.ts` holds the steps (identify, verify, change; a second

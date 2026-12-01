@@ -71,19 +71,58 @@ const JWT_PATTERN = /\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,
  * token, a device code or an authorization code; nothing the portal wants to read is.
  */
 const LONG_TOKEN_PATTERN = /\b[A-Za-z0-9_-]{40,}\b/g;
+const BCRYPT_PATTERN = /\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}/g;
 
 /** Scrubs a string of anything token-shaped, wherever in it that appears. */
 export function redactSecrets(value: string): string {
-  return value.replace(JWT_PATTERN, REDACTED_MARKER).replace(LONG_TOKEN_PATTERN, REDACTED_MARKER);
+  return value
+    .replace(BCRYPT_PATTERN, REDACTED_MARKER)
+    .replace(JWT_PATTERN, REDACTED_MARKER)
+    .replace(LONG_TOKEN_PATTERN, REDACTED_MARKER);
 }
 
 const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
 const NPWP_DOTTED_RE = /\b\d{2}\.\d{3}\.\d{3}\.\d-\d{3}\.\d{3}\b/g;
 const NIK_PROVINCES = new Set([
-  "11", "12", "13", "14", "15", "16", "17", "18", "19", "21",
-  "31", "32", "33", "34", "35", "36", "51", "52", "53",
-  "61", "62", "63", "64", "65", "71", "72", "73", "74", "75", "76",
-  "81", "82", "91", "92", "93", "94", "95", "96", "99",
+  "11",
+  "12",
+  "13",
+  "14",
+  "15",
+  "16",
+  "17",
+  "18",
+  "19",
+  "21",
+  "31",
+  "32",
+  "33",
+  "34",
+  "35",
+  "36",
+  "51",
+  "52",
+  "53",
+  "61",
+  "62",
+  "63",
+  "64",
+  "65",
+  "71",
+  "72",
+  "73",
+  "74",
+  "75",
+  "76",
+  "81",
+  "82",
+  "91",
+  "92",
+  "93",
+  "94",
+  "95",
+  "96",
+  "99",
 ]);
 const NIK_DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
 const NIK_BARE_RE = /(?<![\d.,-])\d{16}(?![\d.,-])/g;

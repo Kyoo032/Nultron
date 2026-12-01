@@ -7,7 +7,7 @@
  * caller has to branch on -- `device-code-login.md`, "Login checks and reason codes".
  */
 
-import type { PasswordHash } from "../password/hash";
+import type { PasswordHash, ScryptPasswordHash } from "../password/hash";
 import type {
   ActorKind,
   AuthCode,
@@ -30,7 +30,6 @@ import type {
 } from "./entities";
 
 export * from "./entities";
-
 
 // ---------------------------------------------------------------------------
 // Inputs
@@ -57,6 +56,7 @@ export interface UpsertTenantConfigInput {
 }
 
 export interface CreateOrgInput {
+  readonly id?: string;
   readonly tenantId: string;
   readonly name: string;
   readonly slug: string;
@@ -69,6 +69,7 @@ export interface CreateOrgInput {
 }
 
 export interface CreateUserInput {
+  readonly id?: string;
   readonly tenantId: string;
   readonly orgId: string;
   readonly email: string;
@@ -374,7 +375,7 @@ export interface RecordSuccessInput {
   readonly userId: string;
   readonly now: Date;
   /** The same password under the current cost parameters, when the stored ones are out of date. */
-  readonly rehash?: PasswordHash;
+  readonly rehash?: ScryptPasswordHash;
   /**
    * The hash that was compared and found right. Nothing is written unless the stored hash is still
    * this one: a reset that landed while the password was being compared must not be undone by the
@@ -386,7 +387,7 @@ export interface RecordSuccessInput {
 
 export interface SetPasswordInput {
   readonly userId: string;
-  readonly secret: PasswordHash;
+  readonly secret: ScryptPasswordHash;
   readonly mustChange: boolean;
   readonly now: Date;
   /**
@@ -422,12 +423,7 @@ export type ConsumeAuthCodeResult =
   | { readonly ok: true; readonly code: AuthCode }
   | {
       readonly ok: false;
-      readonly reason:
-        | "invalid_grant"
-        | "expired"
-        | "already_used"
-        | "client_mismatch"
-        | "redirect_mismatch";
+      readonly reason: "invalid_grant" | "expired" | "already_used" | "client_mismatch" | "redirect_mismatch";
     };
 
 export interface CreateOAuthClientInput {
@@ -470,4 +466,3 @@ export interface LoginPrecheckInput {
   /** NULL on a brand-new session, which is the only path that charges a seat. */
   readonly sessionId?: string | null;
 }
-

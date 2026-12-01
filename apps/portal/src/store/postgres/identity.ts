@@ -31,10 +31,10 @@ export function tenantsOps(client: PoolClient): PortalOps["tenants"] {
       return row ? toTenant(row) : null;
     },
     async setName(id, name) {
-      const { rows } = await client.query<Row>(
-        `UPDATE tenants SET name = $2::text WHERE id = $1 RETURNING *`,
-        [id, name],
-      );
+      const { rows } = await client.query<Row>(`UPDATE tenants SET name = $2::text WHERE id = $1 RETURNING *`, [
+        id,
+        name,
+      ]);
       const row = first(rows);
       return row ? toTenant(row) : null;
     },
@@ -56,9 +56,7 @@ export function tenantsOps(client: PoolClient): PortalOps["tenants"] {
 export function tenantConfigOps(client: PoolClient): PortalOps["tenantConfig"] {
   return {
     async get(tenantId) {
-      const { rows } = await client.query<Row>(`SELECT * FROM tenant_config WHERE tenant_id = $1`, [
-        tenantId,
-      ]);
+      const { rows } = await client.query<Row>(`SELECT * FROM tenant_config WHERE tenant_id = $1`, [tenantId]);
       const row = first(rows);
       return row ? toTenantConfig(row) : null;
     },
@@ -92,11 +90,11 @@ export function orgsOps(client: PoolClient): PortalOps["orgs"] {
     async create(input) {
       const seatCap = input.seatCap ?? 20;
       const { rows } = await client.query<Row>(
-        `INSERT INTO orgs (tenant_id, name, slug, plan, seat_cap, seat_band, currency,
+        `INSERT INTO orgs (id, tenant_id, name, slug, plan, seat_cap, seat_band, currency,
                            billing_email, feature_flags)
          -- Every parameter that appears in more than one expression is cast explicitly: Postgres
          -- otherwise deduces a type per use site and refuses the mismatch.
-         VALUES ($1::uuid, $2, $3, COALESCE($4, 'free'), $5::integer,
+         VALUES ($10::uuid, $1::uuid, $2, $3, COALESCE($4, 'free'), $5::integer,
                  GREATEST($5::integer, COALESCE($6::integer, $5::integer)),
                  COALESCE($7, 'USD'), $8, COALESCE($9::jsonb, '{}'::jsonb))
          RETURNING *`,
@@ -110,6 +108,7 @@ export function orgsOps(client: PoolClient): PortalOps["orgs"] {
           input.currency ?? null,
           input.billingEmail ?? null,
           input.featureFlags ? JSON.stringify(input.featureFlags) : null,
+          input.id ?? randomUUID(),
         ],
       );
       return toOrg(rows[0]);
@@ -120,10 +119,10 @@ export function orgsOps(client: PoolClient): PortalOps["orgs"] {
       return row ? toOrg(row) : null;
     },
     async findBySlug(tenantId, slug) {
-      const { rows } = await client.query<Row>(
-        `SELECT * FROM orgs WHERE tenant_id = $1 AND slug = $2`,
-        [tenantId, slug],
-      );
+      const { rows } = await client.query<Row>(`SELECT * FROM orgs WHERE tenant_id = $1 AND slug = $2`, [
+        tenantId,
+        slug,
+      ]);
       const row = first(rows);
       return row ? toOrg(row) : null;
     },
@@ -159,10 +158,10 @@ export function orgsOps(client: PoolClient): PortalOps["orgs"] {
       return row ? toOrg(row) : null;
     },
     async setSsoRequired(id, required) {
-      const { rows } = await client.query<Row>(
-        `UPDATE orgs SET sso_required = $2 WHERE id = $1 RETURNING *`,
-        [id, required],
-      );
+      const { rows } = await client.query<Row>(`UPDATE orgs SET sso_required = $2 WHERE id = $1 RETURNING *`, [
+        id,
+        required,
+      ]);
       const row = first(rows);
       return row ? toOrg(row) : null;
     },
@@ -201,8 +200,8 @@ export function usersOps(client: PoolClient): PortalOps["users"] {
   return {
     async create(input) {
       const { rows } = await client.query<Row>(
-        `INSERT INTO users (tenant_id, org_id, email, display_name, status, role, gateway_endpoint)
-         VALUES ($1, $2, $3, $4, COALESCE($5, 'invited'), COALESCE($6, 'member'), $7)
+        `INSERT INTO users (id, tenant_id, org_id, email, display_name, status, role, gateway_endpoint)
+         VALUES ($8::uuid, $1, $2, $3, $4, COALESCE($5, 'invited'), COALESCE($6, 'member'), $7)
          RETURNING *`,
         [
           input.tenantId,
@@ -212,6 +211,7 @@ export function usersOps(client: PoolClient): PortalOps["users"] {
           input.status ?? null,
           input.role ?? null,
           input.gatewayEndpoint ?? null,
+          input.id ?? randomUUID(),
         ],
       );
       return toUser(rows[0]);
@@ -222,15 +222,18 @@ export function usersOps(client: PoolClient): PortalOps["users"] {
       return row ? toUser(row) : null;
     },
     async findByEmail(tenantId, email) {
-      const { rows } = await client.query<Row>(
-        `SELECT * FROM users WHERE tenant_id = $1 AND email = $2`,
-        [tenantId, normaliseEmail(email)],
-      );
+      const { rows } = await client.query<Row>(`SELECT * FROM users WHERE tenant_id = $1 AND email = $2`, [
+        tenantId,
+        normaliseEmail(email),
+      ]);
       const row = first(rows);
       return row ? toUser(row) : null;
     },
     async setRole(id, role) {
-      const { rows } = await client.query<Row>(`UPDATE users SET role = $2::text WHERE id = $1 RETURNING *`, [id, role]);
+      const { rows } = await client.query<Row>(`UPDATE users SET role = $2::text WHERE id = $1 RETURNING *`, [
+        id,
+        role,
+      ]);
       const row = first(rows);
       return row ? toUser(row) : null;
     },

@@ -355,7 +355,9 @@ describe("POST /api/v1/settings audit rows (F2)", () => {
     const { sql } = await import("@agentforge/db");
     const { auditRefKey } = await import("../audit/ref-key");
     const digest = (value: unknown) =>
-      createHmac("sha256", auditRefKey()).update(JSON.stringify(value ?? null)).digest("hex");
+      createHmac("sha256", auditRefKey())
+        .update(JSON.stringify(value ?? null))
+        .digest("hex");
 
     await json("POST", "/api/v1/settings", { locale: "en" });
     const response = await json("POST", "/api/v1/settings", { locale: "id" });
@@ -957,9 +959,9 @@ describe("SEC-02 rollback, PreviewGate re-auth, SEC-03/D8 policy, SEC-07/13 trim
         { isServerMode: () => true },
       );
       expect(hostedPolicy.type === "json" && hostedPolicy.status).toBe(200);
-      expect(hostedPolicy.type === "json" && (hostedPolicy.body as { disabledTools: string[] }).disabledTools).toContain(
-        "run_code",
-      );
+      expect(
+        hostedPolicy.type === "json" && (hostedPolicy.body as { disabledTools: string[] }).disabledTools,
+      ).toContain("run_code");
     } finally {
       if (prevCodeRuns === undefined) delete process.env.AGENTFORGE_CODE_RUNS;
       else process.env.AGENTFORGE_CODE_RUNS = prevCodeRuns;
@@ -1053,5 +1055,33 @@ describe("SEC-02 rollback, PreviewGate re-auth, SEC-03/D8 policy, SEC-07/13 trim
 
       await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
     });
+  });
+});
+
+describe("GET /api/v1/settings gateway branding", () => {
+  it("returns the mapped name and base URL for an assigned endpoint, and the defaults without one", async () => {
+    const endpoint = "https://assigned-gateway.example/v1/";
+    const previousMap = process.env.AGENTFORGE_GATEWAY_NAMES;
+    process.env.AGENTFORGE_GATEWAY_NAMES = JSON.stringify({
+      "https://ASSIGNED-GATEWAY.example/v1/": "Assigned Gateway",
+    });
+    const scope = await import("../gateway-endpoint-scope");
+    try {
+      const assigned = await scope.withAssignedGatewayEndpoint(endpoint, () => json("GET", "/api/v1/settings"));
+      expect(assigned.status).toBe(200);
+      expect(assigned.body.gatewayName).toBe("Assigned Gateway");
+      expect(assigned.body.gatewayBaseUrl).toBe("https://assigned-gateway.example/v1");
+
+      const unassigned = await scope.withAssignedGatewayEndpoint(null, () => json("GET", "/api/v1/settings"));
+      expect(unassigned.status).toBe(200);
+      expect(unassigned.body.gatewayName).toBe("Toko Token");
+      expect(unassigned.body.gatewayBaseUrl).toBe("https://api.tokotokenai.com/v1");
+    } finally {
+      if (previousMap === undefined) {
+        delete process.env.AGENTFORGE_GATEWAY_NAMES;
+      } else {
+        process.env.AGENTFORGE_GATEWAY_NAMES = previousMap;
+      }
+    }
   });
 });

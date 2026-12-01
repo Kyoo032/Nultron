@@ -33,6 +33,22 @@ describe("parseSeedArgs", () => {
     expect(args.redirectUris).toEqual(["https://localhost:3443/auth/callback"]);
   });
 
+  it("accepts any well-formed Postgres UUID for explicit ids, not only v1 through v5", () => {
+    const args = parseSeedArgs([
+      "--email",
+      "kyo@example.test",
+      "--tenant-id",
+      "ffffffff-ffff-ffff-ffff-ffffffffffff",
+      "--org-id",
+      "018f3d3c-7d2a-7abc-8def-0123456789ab",
+      "--user-id",
+      "00000000-0000-0000-0000-000000000001",
+    ]);
+    expect(args.tenantId).toBe("ffffffff-ffff-ffff-ffff-ffffffffffff");
+    expect(args.orgId).toBe("018f3d3c-7d2a-7abc-8def-0123456789ab");
+    expect(args.userId).toBe("00000000-0000-0000-0000-000000000001");
+  });
+
   it("takes --redirect more than once", () => {
     const args = parseSeedArgs([
       ...ARGS,
@@ -54,9 +70,7 @@ describe("parseSeedArgs", () => {
       /tenants_slug_format_chk/,
     );
     expect(() => parseSeedArgs(["--email", "kyo@example.test", "--seat-cap", "0"])).toThrow(/seat-cap/);
-    expect(() => parseSeedArgs(["--email", "kyo@example.test", "--redirect", "not a uri"])).toThrow(
-      /absolute URI/,
-    );
+    expect(() => parseSeedArgs(["--email", "kyo@example.test", "--redirect", "not a uri"])).toThrow(/absolute URI/);
   });
 
   /**

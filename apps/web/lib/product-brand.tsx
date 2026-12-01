@@ -96,11 +96,9 @@ export function brandFromUnknown(payload: unknown, fallback: ProductBrand): Prod
 export function mergePingBrand(current: ProductBrand, payload: unknown): ProductBrand {
   const next = brandFromUnknown(payload, current);
   const keepPreloadName =
-    current.productName !== DEFAULT_PRODUCT_BRAND.productName &&
-    next.productName === DEFAULT_PRODUCT_BRAND.productName;
+    current.productName !== DEFAULT_PRODUCT_BRAND.productName && next.productName === DEFAULT_PRODUCT_BRAND.productName;
   const keepPreloadGateway =
-    current.gatewayName !== DEFAULT_PRODUCT_BRAND.gatewayName &&
-    next.gatewayName === DEFAULT_PRODUCT_BRAND.gatewayName;
+    current.gatewayName !== DEFAULT_PRODUCT_BRAND.gatewayName && next.gatewayName === DEFAULT_PRODUCT_BRAND.gatewayName;
   const { assistantName: pingAssistant, ...rest } = next;
   const assistantName = keepPreloadName ? current.assistantName : pingAssistant;
   return {
@@ -113,24 +111,69 @@ export function mergePingBrand(current: ProductBrand, payload: unknown): Product
   };
 }
 
+/** Settings carry the signed-in person's assigned endpoint branding; ping carries deployment branding. */
+export function mergeSettingsBrand(current: ProductBrand, payload: unknown): ProductBrand {
+  if (!payload || typeof payload !== "object") {
+    return current;
+  }
+  const record = payload as Record<string, unknown>;
+  const gatewayName = typeof record.gatewayName === "string" ? record.gatewayName.trim() : "";
+  const gatewayBaseUrl = typeof record.gatewayBaseUrl === "string" ? record.gatewayBaseUrl.trim() : "";
+  return {
+    ...current,
+    ...(gatewayName ? { gatewayName } : {}),
+    ...(gatewayBaseUrl ? { gatewayBaseUrl } : {}),
+  };
+}
+
+type SessionBrandListener = (payload: unknown) => void;
+const sessionBrandListeners = new Set<SessionBrandListener>();
+let sessionBrandPayload: unknown = null;
+
+export function publishSessionBrand(payload: unknown): void {
+  sessionBrandPayload = payload;
+  for (const listener of sessionBrandListeners) {
+    listener(payload);
+  }
+}
+
+export function resetSessionBrand(): void {
+  sessionBrandPayload = null;
+  for (const listener of sessionBrandListeners) {
+    listener(null);
+  }
+}
+
+function subscribeSessionBrand(listener: SessionBrandListener): () => void {
+  sessionBrandListeners.add(listener);
+  return () => {
+    sessionBrandListeners.delete(listener);
+  };
+}
+
 function preloadBrand(): ProductBrand {
   return { ...DEFAULT_PRODUCT_BRAND, logoSrc: WEB_LOGO_SRC };
 }
 
 export function ProductBrandProvider({ children }: { children: ReactNode }) {
-  const [brand, setBrand] = useState(preloadBrand);
+  const [pingBrand, setPingBrand] = useState(preloadBrand);
+  const [sessionPayload, setSessionPayload] = useState<unknown>(() => sessionBrandPayload);
 
-  useEffect(() => {
-    document.title = brand.productName;
-  }, [brand.productName]);
+  useEffect(() => subscribeSessionBrand(setSessionPayload), []);
 
   useEffect(() => {
     void pingOnce().then((payload) => {
       if (payload !== null) {
-        setBrand((current) => mergePingBrand(current, payload));
+        setPingBrand((current) => mergePingBrand(current, payload));
       }
     });
   }, []);
+
+  const brand = sessionPayload ? mergeSettingsBrand(pingBrand, sessionPayload) : pingBrand;
+
+  useEffect(() => {
+    document.title = brand.productName;
+  }, [brand.productName]);
 
   return <BrandContext.Provider value={brand}>{children}</BrandContext.Provider>;
 }

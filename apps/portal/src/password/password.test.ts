@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import bcrypt from "bcryptjs";
+import { describe, expect, it, vi } from "vitest";
 import {
   CURRENT_SCRYPT,
   MAX_CONCURRENT_DERIVATIONS,
@@ -11,6 +12,7 @@ import {
   isValidUsername,
   memoryFor,
   normaliseUsername,
+  parseBcryptHash,
   type PasswordHash,
 } from "./index";
 
@@ -67,11 +69,15 @@ describe("hashing", () => {
   it("refuses, without throwing, a stored hash whose parameters it cannot or must not run", async () => {
     const real = await hasher.hash(FAKE);
     const hostile: PasswordHash = {
+      algo: "scrypt",
       hash: real.hash,
       salt: real.salt,
       params: { n: 2 ** 20, r: 32, p: 16, keyLength: 32 },
     };
-    expect(memoryFor(hostile.params)).toBeGreaterThan(MAX_VERIFY_MEMORY_BYTES);
+    expect(hostile.algo).toBe("scrypt");
+    if (hostile.algo === "scrypt") {
+      expect(memoryFor(hostile.params)).toBeGreaterThan(MAX_VERIFY_MEMORY_BYTES);
+    }
     expect(await hasher.verify(FAKE, hostile)).toBe(false);
 
     const wrongLength: PasswordHash = { ...real, hash: randomBytes(20) };
@@ -82,6 +88,99 @@ describe("hashing", () => {
 
   it("runs the dummy derivation for a nonexistent account without a result to leak", async () => {
     await expect(hasher.verifyDummy(FAKE)).resolves.toBeUndefined();
+  }, 30_000);
+});
+
+describe("legacy bcrypt verification", () => {
+  const hasher = createPasswordHasher({ params: { n: 2 ** 14, r: 8, p: 1, keyLength: 32 } });
+  const legacyPassword = "legacy-fake-password";
+
+  async function bcryptStored(password: string, cost = 10, prefix: "a" | "b" | "y" = "b") {
+    const made = await bcrypt.hash(password, cost);
+    const encoded = `$2${prefix}${made.slice(3)}`;
+    const parsed = parseBcryptHash(encoded);
+    if (!parsed) {
+      throw new Error("a generated bcrypt hash did not parse");
+    }
+    return { encoded, parsed };
+  }
+
+  it("verifies real $2a, $2b and $2y bcrypt hashes", async () => {
+    for (const prefix of ["a", "b", "y"] as const) {
+      const { encoded, parsed } = await bcryptStored(`${legacyPassword}-${prefix}`);
+      expect(encoded).toMatch(/^\$2[aby]\$10\$/);
+      expect(await hasher.verify(`${legacyPassword}-${prefix}`, parsed)).toBe(true);
+      expect(await hasher.verify(`${legacyPassword}-${prefix}-wrong`, parsed)).toBe(false);
+    }
+  }, 30_000);
+
+  it("verifies a cost-14 bcrypt hash", async () => {
+    const { parsed } = await bcryptStored(legacyPassword, 14, "a");
+    expect(await hasher.verify(legacyPassword, parsed)).toBe(true);
+  }, 30_000);
+
+  it("compares the exact bytes typed, without the NFKC normalisation scrypt uses", async () => {
+    const fullwidth = "ａｂｃｄｅｆｇｈｉｊｋｌ";
+    const ascii = "abcdefghijkl";
+    const { parsed } = await bcryptStored(fullwidth);
+    expect(await hasher.verify(fullwidth, parsed)).toBe(true);
+    expect(await hasher.verify(ascii, parsed)).toBe(false);
+  }, 30_000);
+
+  it("refuses passwords over 72 UTF-8 bytes rather than silently truncating them", async () => {
+    const first72 = `${"a".repeat(71)}X`;
+    const sharesPrefix = `${"a".repeat(71)}Y${"z".repeat(20)}`;
+    const { parsed } = await bcryptStored(first72);
+    expect(await hasher.verify(sharesPrefix, parsed)).toBe(false);
+  }, 30_000);
+
+  it("rejects malformed bcrypt strings and costs outside ten to fourteen", async () => {
+    const { encoded, parsed } = await bcryptStored(legacyPassword);
+    for (const bad of [
+      encoded.replace("$2b$10$", "$2a$09$"),
+      encoded.replace("$2b$10$", "$2a$15$"),
+      encoded.slice(0, -1),
+      `${encoded}x`,
+      encoded.replace("$2b$", "$2z$"),
+    ]) {
+      expect(parseBcryptHash(bad)).toBeNull();
+      expect(await hasher.verify(legacyPassword, { algo: "bcrypt", hash: Buffer.from(bad, "ascii") })).toBe(false);
+    }
+    expect(parsed.algo).toBe("bcrypt");
+  }, 30_000);
+
+  it("always asks for bcrypt to be rehashed, unlike current scrypt", async () => {
+    const { parsed } = await bcryptStored(legacyPassword);
+    expect(hasher.needsRehash(parsed)).toBe(true);
+    expect(hasher.needsRehash(await hasher.hash(legacyPassword))).toBe(false);
+  }, 30_000);
+
+  it("serialises concurrent bcrypt comparisons in FIFO order", async () => {
+    const one = await bcryptStored(`${legacyPassword}-one`);
+    const two = await bcryptStored(`${legacyPassword}-two`);
+    const original = bcrypt.compare.bind(bcrypt);
+    let active = 0;
+    let mostActive = 0;
+    const started: string[] = [];
+    const spy = vi.spyOn(bcrypt, "compare").mockImplementation((async (password: string, encoded: string) => {
+      active += 1;
+      mostActive = Math.max(mostActive, active);
+      started.push(password.endsWith("one") ? "first" : "second");
+      try {
+        return await original(password, encoded);
+      } finally {
+        active -= 1;
+      }
+    }) as typeof bcrypt.compare);
+    try {
+      const first = hasher.verify(`${legacyPassword}-one`, one.parsed);
+      const second = hasher.verify(`${legacyPassword}-two`, two.parsed);
+      expect(await Promise.all([first, second])).toEqual([true, true]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(started).toEqual(["first", "second"]);
+    expect(mostActive).toBe(1);
   }, 30_000);
 });
 

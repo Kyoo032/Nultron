@@ -1,6 +1,7 @@
 import type { VoiceSettings } from "@agentforge/core/voice";
 import { apiFetch, subscribeToWrites } from "./api-client";
 import { publishGate } from "./gate-state";
+import { publishSessionBrand } from "./product-brand";
 import { parseGatewayGate } from "./gateway-gate";
 
 /**
@@ -65,6 +66,7 @@ async function fetchSettings(): Promise<SettingsRead> {
   if (response.ok && body) {
     // Every pane that shows "add your key" hears the host's newest gate (hosted only; a no-op elsewhere).
     publishGate(parseGatewayGate(body.gateway));
+    publishSessionBrand(body);
   }
   return { ok: response.ok, status: response.status, body };
 }
