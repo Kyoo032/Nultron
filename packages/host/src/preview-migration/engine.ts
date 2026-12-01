@@ -917,13 +917,7 @@ export async function importWave(manifest: MigrationManifest, options: Migration
   const destDbPath = path.join(options.destDataDir, "agentforge.sqlite");
   const stage = path.join(options.destDataDir, `.migration-stage-${randomUUID()}`);
   const dbBackupPath = path.join(stage, "__dest-backup.sqlite");
-  fs.mkdirSync(stage, { recursive: true });
   const destDbExisted = fs.existsSync(destDbPath);
-  if (destDbExisted) {
-    await snapshotSqlite(destDbPath, dbBackupPath);
-  }
-  const dest = new Database(destDbPath);
-  ensureSchema(dest);
   const extractedEndpointKeys: ExtractedEndpointKey[] = [];
   const importedDesks: string[] = [];
   const skippedDesks: string[] = [];
@@ -931,6 +925,7 @@ export async function importWave(manifest: MigrationManifest, options: Migration
   const plans = new Map<string, ReturnType<typeof filePlan>>();
   const fileBackups: Array<{ finalPath: string; backupPath: string | null }> = [];
   const recordedBackups = new Set<string>();
+  let dest: SourceDb | null = null;
   let committed = false;
   let destClosed = false;
   const publishFile = (srcPath: string, finalPath: string): void => {
@@ -950,7 +945,14 @@ export async function importWave(manifest: MigrationManifest, options: Migration
     fs.copyFileSync(srcPath, finalPath);
   };
   try {
-    const pendingDesks = desks.filter((desk) => !isDeskImported(dest, tenantId, desk));
+    fs.mkdirSync(stage, { recursive: true });
+    if (destDbExisted) {
+      await snapshotSqlite(destDbPath, dbBackupPath);
+    }
+    const db = new Database(destDbPath);
+    dest = db;
+    ensureSchema(db);
+    const pendingDesks = desks.filter((desk) => !isDeskImported(db, tenantId, desk));
     for (const desk of pendingDesks) {
       const plan = filePlan(desk, tenantId);
       plans.set(desk.username, plan);
@@ -964,14 +966,15 @@ export async function importWave(manifest: MigrationManifest, options: Migration
     const stagedStudioMeta = stageMergedStudioMeta(stage, options.destDataDir, tenantId, pendingDesks);
     const stagedEditMetrics = stageMergedEditMetrics(stage, options.destDataDir, tenantId, pendingDesks);
     if (!destDbExisted) {
-      dest
-        .prepare("DELETE FROM tenants WHERE id=? AND NOT EXISTS (SELECT 1 FROM organizations WHERE tenant_id=?)")
-        .run("local-tenant", "local-tenant");
-      await dest.backup(dbBackupPath);
+      db.prepare("DELETE FROM tenants WHERE id=? AND NOT EXISTS (SELECT 1 FROM organizations WHERE tenant_id=?)").run(
+        "local-tenant",
+        "local-tenant",
+      );
+      await db.backup(dbBackupPath);
     }
-    const tx = dest.transaction(() => {
+    const tx = db.transaction(() => {
       const mergedSettings = { version: 2, workspaces: {} as Record<string, Row>, users: {} as Record<string, Row> };
-      const settingsRow = dest
+      const settingsRow = db
         .prepare("SELECT value FROM tenant_state WHERE tenant_id=? AND key='settings'")
         .get(tenantId) as { value: string } | undefined;
       if (settingsRow)
@@ -979,13 +982,13 @@ export async function importWave(manifest: MigrationManifest, options: Migration
       for (const desk of desks) {
         const src = openSource(desk);
         try {
-          const inserted = insertIdentity(dest, tenantId, desk, src);
+          const inserted = insertIdentity(db, tenantId, desk, src);
           if (!inserted) {
             skippedDesks.push(desk.username);
             continue;
           }
-          copyContent(src, dest, tenantId, desk, options.wrapKey);
-          auditHeads[desk.username] = appendAudit(src, dest, tenantId, desk);
+          copyContent(src, db, tenantId, desk, options.wrapKey);
+          auditHeads[desk.username] = appendAudit(src, db, tenantId, desk);
           importedDesks.push(desk.username);
           const sourceWorkspaces = workspaceRows(src);
           const homeWorkspaceId = String(
@@ -999,9 +1002,12 @@ export async function importWave(manifest: MigrationManifest, options: Migration
             const extracted = extractedEndpointKeys.find((k) => k.username === desk.username);
             const rawGate = fs.readFileSync(gateFile, "utf8");
             const migratedGate = resaltGateState(rawGate, parts.rawOpenaiKey, options.wrapKey, desk.orgId);
-            dest
-              .prepare("INSERT OR REPLACE INTO tenant_state (tenant_id,key,value,updated_at) VALUES (?,?,?,?)")
-              .run(tenantId, endpointGateKey(desk, extracted), migratedGate, Date.now());
+            db.prepare("INSERT OR REPLACE INTO tenant_state (tenant_id,key,value,updated_at) VALUES (?,?,?,?)").run(
+              tenantId,
+              endpointGateKey(desk, extracted),
+              migratedGate,
+              Date.now(),
+            );
           }
         } finally {
           src.close();
@@ -1009,14 +1015,18 @@ export async function importWave(manifest: MigrationManifest, options: Migration
       }
       if (importedDesks.length > 0) {
         const envelope = encryptJson(mergedSettings, options.wrapKey);
-        dest
-          .prepare("INSERT OR REPLACE INTO tenant_state (tenant_id,key,value,updated_at) VALUES (?,?,?,?)")
-          .run(tenantId, "settings", `${JSON.stringify(envelope)}\n`, Date.now());
+        db.prepare("INSERT OR REPLACE INTO tenant_state (tenant_id,key,value,updated_at) VALUES (?,?,?,?)").run(
+          tenantId,
+          "settings",
+          `${JSON.stringify(envelope)}\n`,
+          Date.now(),
+        );
       }
-      dest
-        .prepare("DELETE FROM tenants WHERE id=? AND NOT EXISTS (SELECT 1 FROM organizations WHERE tenant_id=?)")
-        .run("local-tenant", "local-tenant");
-      const violations = dest.prepare("PRAGMA foreign_key_check").all();
+      db.prepare("DELETE FROM tenants WHERE id=? AND NOT EXISTS (SELECT 1 FROM organizations WHERE tenant_id=?)").run(
+        "local-tenant",
+        "local-tenant",
+      );
+      const violations = db.prepare("PRAGMA foreign_key_check").all();
       if (violations.length)
         throw new Error(`foreign_key_check found ${violations.length} violations: ${JSON.stringify(violations[0])}`);
       if (options.failAfterSqlForTest) throw new Error("injected migration failure");
@@ -1063,8 +1073,8 @@ export async function importWave(manifest: MigrationManifest, options: Migration
         }
       }
     }
-    if (committed || destDbExisted) {
-      if (!destClosed) {
+    if (committed || (destDbExisted && fs.existsSync(dbBackupPath))) {
+      if (dest && !destClosed) {
         dest.close();
         destClosed = true;
       }
@@ -1078,7 +1088,10 @@ export async function importWave(manifest: MigrationManifest, options: Migration
     fs.rmSync(stage, { recursive: true, force: true });
     throw error;
   } finally {
-    if (!destClosed) dest.close();
+    if (dest && !destClosed) {
+      dest.close();
+      destClosed = true;
+    }
   }
 }
 

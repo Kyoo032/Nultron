@@ -796,7 +796,41 @@ describe("preview migration engine", () => {
     ]);
     expect(ownerPreflight.status).toBe(0);
 
-    // Providing --endpoint-keys-out succeeds, writes 0600 key file, and keeps stdout secret-free.
+    // Unusable --endpoint-keys-out (missing parent dir or existing directory) must fail BEFORE mutating cliDest.
+    const missingParentKeys = path.join(root, "does-not-exist", "keys.json");
+    for (const badTarget of [missingParentKeys, root]) {
+      const badPreflight = runCli([
+        "preflight",
+        "--manifest",
+        manifestPath,
+        "--endpoint-keys-out",
+        badTarget,
+        "--wrap-key-env",
+        "TEST_WRAP",
+      ]);
+      expect(badPreflight.status).not.toBe(0);
+      expect(badPreflight.stderr).toContain("--endpoint-keys-out");
+
+      const badImport = runCli([
+        "import",
+        "--manifest",
+        manifestPath,
+        "--dest",
+        cliDest,
+        "--wave",
+        "all",
+        "--endpoint-keys-out",
+        badTarget,
+        "--wrap-key-env",
+        "TEST_WRAP",
+      ]);
+      expect(badImport.status).not.toBe(0);
+      expect(badImport.stderr).toContain("--endpoint-keys-out");
+      expect(fs.existsSync(cliDest)).toBe(false);
+    }
+
+    // Providing --endpoint-keys-out succeeds (even replacing a pre-existing loose-mode file atomically),
+    // writes 0600 key file with no leftover temp sibling, and keeps stdout secret-free.
     const keysOut = path.join(root, "extracted-endpoint-keys.json");
     const preflightWithOut = runCli([
       "preflight",
@@ -809,6 +843,9 @@ describe("preview migration engine", () => {
     ]);
     expect(preflightWithOut.status).toBe(0);
     expect(fs.existsSync(keysOut)).toBe(false);
+
+    // Pre-create keysOut with loose permissions to prove atomic temp+rename replaces it at 0o600 cleanly.
+    fs.writeFileSync(keysOut, "stale", { mode: 0o644 });
 
     for (const command of ["import", "verify"]) {
       const output = execFileSync(
@@ -837,6 +874,7 @@ describe("preview migration engine", () => {
     expect(writtenKeys).toHaveLength(1);
     expect(writtenKeys[0].username).toBe("pusat03");
     expect(writtenKeys[0].rawKey).toBe(PUSAT_KEY);
+    expect(fs.readdirSync(root).filter((name) => name.includes(".tmp-"))).toEqual([]);
     if (process.platform !== "win32") {
       expect(fs.statSync(keysOut).mode & 0o777).toBe(0o600);
     }
@@ -916,6 +954,14 @@ describe("preview migration engine", () => {
     db.close();
     const verified = await verifyMigration(manifest, { destDataDir, wrapKey, wave: "owner" });
     expect(verified.ok).toBe(true);
+
+    // Setup failure (corrupt existing destination DB failing snapshotSqlite inside try) must not leak .migration-stage-*.
+    const corruptDest = temp("dest-setup-fail");
+    const corruptDb = path.join(corruptDest, "agentforge.sqlite");
+    fs.writeFileSync(corruptDb, "not a valid sqlite file");
+    await expect(importWave(manifest, { destDataDir: corruptDest, wrapKey, wave: "owner" })).rejects.toThrow();
+    expect(fs.readdirSync(corruptDest).filter((name) => name.startsWith(".migration-stage-"))).toEqual([]);
+    expect(fs.readFileSync(corruptDb, "utf8")).toBe("not a valid sqlite file");
   });
 
   it("skips settings, gateway_gate, and file publication on reruns for already-imported desks", async () => {
