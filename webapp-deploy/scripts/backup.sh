@@ -102,20 +102,23 @@ desk_projects() {
 
 # Which desk an archive belongs to travels INSIDE it, never only in its name: a COS writer
 # could otherwise rename one desk's valid archive over another's and have it restored into
-# the wrong desk. restore.sh refuses a meta/desk mismatch.
+# the wrong desk. restore.sh refuses a meta/desk mismatch. Kept inside THIS run's private
+# $SNAP_DIR so overlapping backups never overwrite a shared /data/backup-meta.json.
 write_desk_meta() {
 	_cid="$1"
 	_desk="$2"
 	_snap="${3:-}"
-	docker exec "$_cid" sh -c '
+	docker exec -e SNAP_DIR="$SNAP_DIR" "$_cid" sh -c '
+		root="${AGENTFORGE_DATA_DIR:-/data}"
+		mkdir -p "$root/$4"
 		if [ -n "$3" ]; then
 			printf "{\"desk\":\"%s\",\"createdAt\":\"%s\",\"snapDir\":\"%s\"}\n" "$1" "$2" "$3" \
-				> "${AGENTFORGE_DATA_DIR:-/data}/backup-meta.json"
+				> "$root/$4/backup-meta.json"
 		else
 			printf "{\"desk\":\"%s\",\"createdAt\":\"%s\"}\n" "$1" "$2" \
-				> "${AGENTFORGE_DATA_DIR:-/data}/backup-meta.json"
+				> "$root/$4/backup-meta.json"
 		fi
-	' sh "$_desk" "$STAMP" "$_snap"
+	' sh "$_desk" "$STAMP" "$_snap" "$SNAP_DIR"
 }
 
 desk_container() {
@@ -220,7 +223,9 @@ INNER
 	# archiver does it: the consistent copy in .backup-staging/ replaces them on restore,
 	# and a half-read WAL beside a snapshot is exactly what restore discards anyway.
 	# Enumerate top-level entries explicitly so any overlapping backup run's .backup-staging-*
-	# dir is excluded while this run's own ./$SNAP_DIR is included cleanly.
+	# dir and any legacy top-level /data/backup-meta.json are excluded while this run's own
+	# ./$SNAP_DIR and private ./$SNAP_DIR/backup-meta.json (mapped to top-level ./backup-meta.json)
+	# are archived cleanly.
 	if ! docker exec -e SNAP_DIR="$SNAP_DIR" "$_cid" sh -c '
 		root="${AGENTFORGE_DATA_DIR:-/data}"
 		set --
@@ -228,8 +233,8 @@ INNER
 			[ -e "$_entry" ] || continue
 			_base="${_entry##*/}"
 			case "$_base" in
-			components | logs | .master-key | agentforge.sqlite | agentforge.sqlite-wal | agentforge.sqlite-shm) continue ;;
-			.backup-staging*) [ "$_base" = "$SNAP_DIR" ] || continue ;;
+			components | logs | .master-key | backup-meta.json | agentforge.sqlite | agentforge.sqlite-wal | agentforge.sqlite-shm) continue ;;
+			.backup-staging*) [ "$_base" = "$SNAP_DIR" ] && [ -f "$root/$SNAP_DIR/agentforge.sqlite" ] || continue ;;
 			esac
 			set -- "$@" "./$_base"
 		done
@@ -237,7 +242,9 @@ INNER
 			--exclude=./components --exclude=./logs \
 			--exclude=./.master-key \
 			--exclude=./agentforge.sqlite --exclude=./agentforge.sqlite-wal \
-			--exclude=./agentforge.sqlite-shm "$@"
+			--exclude=./agentforge.sqlite-shm \
+			--exclude="./$SNAP_DIR/backup-meta.json" "$@" \
+			-C "$root/$SNAP_DIR" ./backup-meta.json
 		echo "tar_exit=$?" >&2
 	' 2>"$_tarlog" | node "$AEAD_CRYPT" encrypt --out "$_out" ||
 		! grep -q 'tar_exit=0' "$_tarlog"; then
@@ -258,25 +265,41 @@ INNER
 	# not restorable under its name either: a nested tenant file named backup-meta.json must never
 	# satisfy verification. Decrypt to a temp file first so AEAD verification runs to the final
 	# chunk before tar reads it (DFIND-204: a pipe with `|| true` would hide a corrupt tail once
-	# early entries listed). When the desk staged a snapshot the archive must carry THIS run's exact
-	# snapshot member too.
+	# early entries listed). Verify that embedded backup-meta.json's snapDir matches THIS run's
+	# $SNAP_DIR and that its snapshot member is present in the tar.
 	if [ "$(setting BACKUP_VERIFY 1)" = "1" ]; then
 		echo "==> [$_desk] verifying (decrypt + list)"
 		_verify_tmp="$(mktemp "${TMPDIR:-/tmp}/nultron-backup-verify.XXXXXX")"
 		_ok=1
 		_listing=""
+		_meta_member=""
+		_meta_json=""
 		if ! node "$AEAD_CRYPT" decrypt --in "$_out" --out "$_verify_tmp"; then
 			_ok=""
-		elif ! _listing="$(tar -tzf "$_verify_tmp")"; then
+		elif ! _listing="$(tar -tzf - < "$_verify_tmp")"; then
 			_ok=""
+		fi
+		if [ -n "$_ok" ]; then
+			_meta_member="$(printf '%s\n' "$_listing" | grep -xF -e './backup-meta.json' -e 'backup-meta.json' | head -n 1 || true)"
+			if [ -z "$_meta_member" ]; then
+				_ok=""
+			else
+				_meta_json="$(tar -xzf - -O "$_meta_member" < "$_verify_tmp" 2>/dev/null || true)"
+			fi
 		fi
 		rm -f "$_verify_tmp"
-		if [ -n "$_ok" ] && ! printf '%s\n' "$_listing" | grep -qxF -e './backup-meta.json' -e 'backup-meta.json'; then
-			_ok=""
-		fi
-		if [ -n "$_ok" ] && [ -n "$_has_snap" ]; then
-			if ! printf '%s\n' "$_listing" | grep -qxF -e "./${SNAP_DIR}/agentforge.sqlite" -e "${SNAP_DIR}/agentforge.sqlite"; then
-				_ok=""
+		if [ -n "$_ok" ]; then
+			_meta_snap="$(printf '%s\n' "$_meta_json" | sed -n 's/.*"snapDir"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+			if [ -n "$_has_snap" ]; then
+				if [ "$_meta_snap" != "$SNAP_DIR" ]; then
+					_ok=""
+				elif ! printf '%s\n' "$_listing" | grep -qxF -e "./${SNAP_DIR}/agentforge.sqlite" -e "${SNAP_DIR}/agentforge.sqlite"; then
+					_ok=""
+				fi
+			elif [ -n "$_meta_snap" ]; then
+				if ! printf '%s\n' "$_listing" | grep -qxF -e "./${_meta_snap}/agentforge.sqlite" -e "${_meta_snap}/agentforge.sqlite"; then
+					_ok=""
+				fi
 			fi
 		fi
 		if [ -z "$_ok" ]; then
@@ -342,7 +365,7 @@ if [ "$(setting BACKUP_PORTAL 1)" = "1" ] && [ -n "$(dc ps -q portal-db 2>/dev/n
 	_pg_enc_ok=1
 	{
 		_rc=0
-		dc exec -T portal-db pg_dump -U portal -d tokotoken_portal -Fc || _rc=$?
+		dc exec -T portal-db sh -c 'exec env -i PATH="$PATH" "$@"' -- pg_dump -U portal -d tokotoken_portal -Fc || _rc=$?
 		printf '%s\n' "$_rc" > "$_pg_rc"
 	} | node "$AEAD_CRYPT" encrypt --out "$PORTAL_OUT" || _pg_enc_ok=""
 	_pg_status="$(cat "$_pg_rc" 2>/dev/null || true)"
@@ -363,7 +386,7 @@ if [ "$(setting BACKUP_PORTAL 1)" = "1" ] && [ -n "$(dc ps -q portal-db 2>/dev/n
 		_portal_ok=1
 		if ! node "$AEAD_CRYPT" decrypt --in "$PORTAL_OUT" --out "$_portal_tmp"; then
 			_portal_ok=""
-		elif ! dc exec -T portal-db pg_restore --list < "$_portal_tmp" >/dev/null; then
+		elif ! dc exec -T portal-db sh -c 'exec env -i PATH="$PATH" "$@"' -- pg_restore --list < "$_portal_tmp" >/dev/null; then
 			_portal_ok=""
 		fi
 		rm -f "$_portal_tmp"

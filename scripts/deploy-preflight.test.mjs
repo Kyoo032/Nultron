@@ -513,23 +513,39 @@ function gateFixture({ app = appEnvText(), portal = portalEnvText() } = {}) {
   return { repo, deploy, bin, log: join(root, "docker.log"), state: join(root, "state") };
 }
 
+function toPosixPath(input) {
+  if (process.platform !== "win32") return input;
+  const normalized = input.replace(/\\/g, "/");
+  const drive = /^([A-Za-z]):\/(.*)$/.exec(normalized);
+  return drive ? `/${drive[1].toLowerCase()}/${drive[2]}` : normalized;
+}
+
 /** Runs deploy.sh --no-pull on a fixture. `fake` sets the FAKE_* answers. Returns status, output and the call log. */
 function runGate(fixture, fake = {}, extraEnv = {}) {
+  const fakeBin = toPosixPath(fixture.bin);
+  const deployScript = toPosixPath(join(fixture.deploy, "scripts", "deploy.sh"));
   const env = {
     ...process.env,
     PATH: `${fixture.bin}${delimiter}${process.env.PATH ?? ""}`,
-    FAKE_DOCKER_LOG: fixture.log,
-    FAKE_STATE: fixture.state,
+    FAKE_BIN: fakeBin,
+    FAKE_DOCKER_LOG: toPosixPath(fixture.log),
+    FAKE_STATE: toPosixPath(fixture.state),
     DEPLOY_WHO: "test",
     ...fake,
     ...extraEnv,
   };
-  const result = spawnSync("sh", [join(fixture.deploy, "scripts", "deploy.sh"), "--no-pull"], {
-    cwd: fixture.repo,
-    env,
-    encoding: "utf8",
-    timeout: 180_000,
-  });
+  // Prepend FAKE_BIN inside sh so Git Bash on Windows (which prepends /ucrt64/bin:/mingw64/bin:/usr/bin
+  // on startup) cannot shadow our stub curl with the bundled curl binary.
+  const result = spawnSync(
+    "sh",
+    ["-c", 'PATH="$FAKE_BIN:$PATH"; export PATH; exec "$(command -v sh)" "$1" --no-pull', "driver", deployScript],
+    {
+      cwd: fixture.repo,
+      env,
+      encoding: "utf8",
+      timeout: 180_000,
+    },
+  );
   const calls = readFileSync(fixture.log, "utf8").split("\n").filter(Boolean);
   return { status: result.status, out: result.stdout, err: result.stderr, calls };
 }

@@ -5,6 +5,7 @@ import Database from "better-sqlite3";
 import { encryptJson, keyFingerprintOrNull, sealPayload, wrappingKeyFromSecret } from "@agentforge/core";
 import { ensureSchema } from "@agentforge/db";
 import { appendAuditEvent } from "../audit/store";
+import { TENANT_STATE_FILENAMES } from "../tenant-state-store";
 import { PREVIEW_MIGRATION_NAMESPACE, deterministicUuid, type DeskSourceSpec, type MigrationManifest } from "./types";
 
 export const E2E_WRAP_SECRET = "7f3a91c5e08b42d6a1f09c834e65bd27ca931f08e2b4765d90a4c1e8f6b3d209";
@@ -44,7 +45,7 @@ function writeSettings(
   if (key) slice.openaiApiKey = key;
   if (key === PUSAT_KEY) slice.openaiBaseUrl = PUSAT_ENDPOINT;
   fs.writeFileSync(
-    path.join(dir, "settings.enc"),
+    path.join(dir, TENANT_STATE_FILENAMES.settings),
     `${JSON.stringify(encryptJson({ version: 2, locale, users: { "local-owner": { locale } }, workspaces: { [workspaceId]: slice, ...(extraWorkspaceId ? { [extraWorkspaceId]: { guideCompleted: true } } : {}) } }, wrapKey))}\n`,
   );
 }
@@ -394,7 +395,7 @@ function makeDesk(
     const key = spec.kind === "pusat" ? PUSAT_KEY : TOKO_KEY;
     writeSettings(dataDir, ws, key, "id", spec.kind === "owner" ? `${spec.username}-ws2` : undefined);
     fs.writeFileSync(
-      path.join(dataDir, "gateway-gate.json"),
+      path.join(dataDir, TENANT_STATE_FILENAMES.gateway_gate),
       JSON.stringify({
         version: 1,
         fingerprint: keyFingerprintOrNull(key),
