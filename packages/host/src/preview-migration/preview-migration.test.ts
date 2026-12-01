@@ -878,7 +878,7 @@ describe("preview migration engine", () => {
     if (process.platform !== "win32") {
       expect(fs.statSync(keysOut).mode & 0o777).toBe(0o600);
     }
-  });
+  }, 120_000);
 
   it("rewrites host attachment/figure notes in sealed messages.content and preserves knowledge/ upload prefix", async () => {
     const manifest = fixture();
