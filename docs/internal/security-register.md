@@ -8210,7 +8210,7 @@ Gate: closed in session-level tests — `scripts/pilot-deploy.test.mjs` asserts 
 
 ### SR-250 {#sr-250}
 
-**Legacy bcrypt credential import and transparent scrypt upgrade in `apps/portal`.** Added 2026-12-01 on `feat/preview-to-main-migration`. High. Status: fixed in tree, unit-tested and end-to-end verified in session; not driven against the live server.
+**Legacy bcrypt credential import and transparent scrypt upgrade in `apps/portal`.** Added 2026-12-01 on `feat/preview-to-main-migration` (PR #302, `47b09970`). High. Status: Closed and verified live on `43.165.195.135` (2026-12-01, `nultron-enterprise`).
 
 Evidence & fix:
 - `apps/portal/migrations/0019_legacy_password_hash.sql` widens `user_credentials.hash_algo` to `scrypt | bcrypt` while preserving the stored-hash byte shape and the credential invariants from `0012_password_signin.sql`.
@@ -8222,7 +8222,7 @@ Gate: `apps/portal/src/password/password.test.ts`, `apps/portal/src/accounts/acc
 
 ### SR-251 {#sr-251}
 
-**Preview-to-main data migration tool.** Added 2026-12-01 on `feat/preview-to-main-migration`. High. Status: fixed in tree, unit-tested and end-to-end verified in session; not driven against the live server.
+**Preview-to-main data migration tool.** Added 2026-12-01 on `feat/preview-to-main-migration` (PR #302, `47b09970`). High. Status: Closed and verified live on `43.165.195.135` (2026-12-01, `nultron-enterprise`; all 16 desks migrated with Gates G1–G15 green, including private chat-upload path rewriting `uploads/~local-owner/...` → `uploads/~<userId>/...` and SEC-13 `gateway_gate` fingerprint re-salting).
 
 Evidence & fix:
 - `packages/host/src/preview-migration/rules.ts` explicitly classifies identity, content, FTS, FTS-shadow, cache, hosted-only and system tables, plus every migratable file class. `packages/host/src/preview-migration/engine.ts:572-650` fails closed on unknown tables with rows, hosted-only rows, unknown files, or settings that do not open under the rehearsal wrap key.

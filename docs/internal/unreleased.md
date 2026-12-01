@@ -50,6 +50,14 @@ Copied as they stood at `de95267`; the evidence is under `.cursor/skills/verify-
 
 Append below, newest first.
 
+## Live production cutover: main hosted Nultron app + separated portal with zero-friction 16-account migration, 2026-12-01 (target `nultron-enterprise`, `47b09970`, PR #302, `SR-250`, `SR-251`)
+
+Lanes: enterprise, tester
+
+- **Live deployment (`43.165.195.135`, 2026-12-01 06:31 UTC):** Built clean `git archive 47b09970` images (`nultron-web:47b09970`, `nultron-portal:47b09970`) and cut over `https://app.nultron-ai.xyz` + `https://portal.nultron-ai.xyz` onto fresh `nultron-main-*` volumes with `https://nultron-ai.xyz` keeping its static landing page and redirecting `/login` and `/app` (`302`) to `https://app.nultron-ai.xyz` (Option 1).
+- **Zero-friction credential & data migration:** Imported all 16 existing bcrypt hashes (`nultron`, `tester01`–`tester10`, `pusat01`–`pusat05`) via `account import-legacy --hash-stdin` (`must_change = false`, `grandfathered_preview: true`, transparent CAS-guarded `bcrypt` → `scrypt` upgrade on first sign-in), migrated all 16 SQLite desks & tenant files (including private chat-upload paths `uploads/~local-owner/...` → `uploads/~<userId>/...` and SEC-13 `gateway_gate` fingerprint re-salting), bound `pusat01`–`pusat05` to `https://www.pusattokenai.com/v1` (`AGENTFORGE_GATEWAY_NAMES` → `"Pusat Token"`) with the 3 saved Pusat keys sealed via `--key-stdin`, narrowed fail2ban to Basic Auth `401`s only, enabled hourly encrypted backups (`nultron-backup.timer`), and preserved all 16 stopped preview volumes untouched as cold reference copies.
+- **Verification:** `apps/portal` 54/54 files (828/828 tests on real Postgres), `packages/host` migration + settings + role-matrix 74/74 tests, `scripts/verify-preview-migration-e2e.ts` real Postgres/Portal/Host E2E, full Phase 2 real-box rehearsal (16/16 real issued passwords upgraded `bcrypt` → `scrypt`, cost-10 `225–471 ms`, cost-14 `1.56–1.77 s`, 191/191 old-image vs new-image HTTP A/B checks with `0` mismatches, G1–G15 green, `0` secret leaks), and live HTTPS/OWASP/SR-249/co-hosted site probes all green.
+
 ## Hotfix: allow isolated preview desks (`pusat01`–`pusat05`) to use their own saved key on an assigned endpoint, 2026-11-30 (target `nultron-enterprise`, `SR-216`)
 
 Lanes: enterprise, tester
