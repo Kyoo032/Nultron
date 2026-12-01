@@ -41,7 +41,7 @@ let sql: typeof import("@agentforge/db").sql;
 type DataSourceBody = {
   dataSource?: { id: string };
   dataSources?: Array<{ id: string }>;
-  error?: { code?: string };
+  error?: { code?: string; message?: string };
 };
 
 function body(result: HostResult): DataSourceBody {
@@ -193,5 +193,47 @@ describe("F1 data sources cross-organization isolation & audit orgId", () => {
       code: "not_found",
       status: 404,
     });
+  });
+
+  it("returns 400 invalid_request with a human-readable message on invalid POST bodies instead of 500 raw Zod JSON", async () => {
+    const cases: Array<{ label: string; payload: Record<string, unknown> }> = [
+      { label: "empty body", payload: {} },
+      { label: "blank name", payload: { name: "   ", kind: "s3" } },
+      {
+        label: "invalid s3 config",
+        payload: { name: "Bad S3", kind: "s3", endpoint: "not-a-url", region: "", bucket: "" },
+      },
+      {
+        label: "missing s3 secret",
+        payload: {
+          name: "No Secret S3",
+          kind: "s3",
+          endpoint: "https://s3.alpha.example.com",
+          region: "us-east-1",
+          bucket: "reports",
+          s3AccessKeyId: "AKIAONLY",
+        },
+      },
+      {
+        label: "missing postgres password",
+        payload: {
+          name: "No Pass PG",
+          kind: "postgres",
+          host: "db.alpha.example.com",
+          port: 5432,
+          database: "app",
+          user: "reader",
+        },
+      },
+    ];
+    for (const { label, payload } of cases) {
+      const res = await call("orgA", "POST", "/api/v1/data-sources", payload);
+      expect(status(res), label).toBe(400);
+      const parsed = body(res);
+      expect(parsed.error?.code, label).toBe("invalid_request");
+      const msg = parsed.error?.message ?? "";
+      expect(msg, label).toMatch(/^Invalid data source input:/);
+      expect(msg.trimStart().startsWith("["), `${label} must not dump raw Zod JSON array`).toBe(false);
+    }
   });
 });

@@ -22,6 +22,7 @@ import { createMemorySessionStore, type SessionStore } from "../../auth/session-
 import { listAuditEvents } from "../../audit/store";
 import { dispatch } from "../../router";
 import type { HostJsonResult, HostRequest, HostResult } from "../../types";
+import { createEmailStore } from "./store";
 
 const T0 = Date.UTC(2026, 11, 1, 10, 0, 0);
 const PARTNER = "email-routes-partner";
@@ -116,5 +117,46 @@ describe("POST /api/v1/channels/email agentId validation", () => {
       expect(res.status, `agentId=${badAgentId}`).toBe(400);
       expect(res.body.error?.code, `agentId=${badAgentId}`).toBe("invalid_agent");
     }
+  });
+
+  it("returns 409 pattern_taken on duplicate allowlist patterns (including normalized aliases) without leaking SQLite errors", async () => {
+    const created = await postChannel({
+      address: "allowlist-bot@mail.example.com",
+      agentId: agentInWorkspaceA1,
+      unknownSenderPolicy: "ignore",
+    });
+    expect(created.status).toBe(201);
+    const channelId = String(created.body.id ?? "");
+
+    const addPattern = async (pattern: string) =>
+      jsonOf(
+        await dispatch(
+          {
+            method: "POST",
+            path: `/api/v1/channels/email/${channelId}/allowlist`,
+            query: {},
+            params: {},
+            headers: { cookie: cookieA },
+            body: { pattern },
+          },
+          { serverMode: true, sessionStore: sessions, now: () => T0 },
+        ),
+      );
+
+    const first = await addPattern("@trusted.example");
+    expect(first.status).toBe(201);
+
+    for (const duplicate of ["@trusted.example", "*@trusted.example", "  @TRUSTED.EXAMPLE  "]) {
+      const dup = await addPattern(duplicate);
+      expect(dup.status, duplicate).toBe(409);
+      expect(dup.body.error?.code, duplicate).toBe("pattern_taken");
+      expect(dup.body.error?.message ?? "", duplicate).not.toMatch(/UNIQUE|email_sender_allowlist/i);
+    }
+
+    // Store-level race guard: direct duplicate insert also raises 409 pattern_taken, never raw SqliteError.
+    const store = createEmailStore(sql);
+    expect(() => store.addAllowlistEntry(channelId, "@trusted.example", null)).toThrow(
+      expect.objectContaining({ code: "pattern_taken", status: 409 }),
+    );
   });
 });

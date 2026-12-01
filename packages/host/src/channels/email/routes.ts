@@ -171,6 +171,9 @@ export function handleAddEmailAllowlist(request: HostRequest, deps: EmailRouteDe
         throw new ApiError("user_not_member", "The allowlist maps senders to members of this desk.", 400);
       }
     }
+    if (store.listAllowlist(channel.id).some((existing) => existing.pattern === pattern)) {
+      throw new ApiError("pattern_taken", "That sender pattern is already on this channel's allowlist.", 409);
+    }
     const entry = store.addAllowlistEntry(channel.id, pattern, userId);
     reportAuditEvent({
       tenantId: tenant.tenantId,
