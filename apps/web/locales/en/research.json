@@ -42,7 +42,7 @@
       "resultSummary": "A sourced diligence note with a fit verdict and ‘not published’ gaps — not a brochure rewrite."
     }
   },
-  "errorGateway": "Research needs a live gateway. Paste a Toko Token API key in Settings, then try again.",
+  "errorGateway": "Research needs a live gateway. Paste a {gatewayName} API key in Settings, then try again.",
   "errorSearch": "Web search did not return results. Try again in a moment.",
   "errorNoHttps": "Search returned no readable HTTPS results for this question",
   "errorNoPassage": "No page kept a sentence that can be cited.",

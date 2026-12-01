@@ -42,7 +42,7 @@
       "resultSummary": "Catatan uji tuntas bersumber dengan putusan kecocokan dan celah “tidak dipublikasikan”, bukan tulisan ulang brosur."
     }
   },
-  "errorGateway": "Riset butuh gateway yang aktif. Tempel kunci API Toko Token di Pengaturan, lalu coba lagi.",
+  "errorGateway": "Riset butuh gateway yang aktif. Tempel kunci API {gatewayName} di Pengaturan, lalu coba lagi.",
   "errorSearch": "Pencarian web tidak membuahkan hasil. Coba lagi sebentar lagi.",
   "errorNoHttps": "Tidak ada hasil HTTPS yang bisa dibaca untuk pertanyaan ini",
   "errorNoPassage": "Tidak ada halaman yang memuat kalimat yang bisa dikutip.",

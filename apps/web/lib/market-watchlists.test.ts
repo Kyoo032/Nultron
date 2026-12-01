@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it } from "vitest";
 import { MARKET_SPECIALIST_META } from "@agentforge/core/market";
 import {
@@ -9,6 +12,7 @@ import {
   parseWatchlist,
   saveWatchlist,
   starterWatchlist,
+  subscribeWatchlist,
   watchlistKey,
   type WatchlistStore,
 } from "./market-watchlists";
@@ -155,5 +159,46 @@ describe("starterWatchlist", () => {
   it("defaults to the default agent's board", () => {
     expect(starterWatchlist()).toEqual([...MARKET_SPECIALIST_META.saham.starterTickers]);
     expect(starterWatchlist("indices")).toEqual([...MARKET_SPECIALIST_META.indices.starterTickers]);
+  });
+});
+
+describe("subscribeWatchlist (dual MarketStudio sync)", () => {
+  it("syncs saved and cleared watchlists across mounted instances for the same workspace and specialist", () => {
+    const marketUpdates: string[][] = [];
+    const dashboardUpdates: string[][] = [];
+    const otherSpecialistUpdates: string[][] = [];
+    const otherDeskUpdates: string[][] = [];
+
+    const unsub1 = subscribeWatchlist("ws-1", "crypto", (next) => marketUpdates.push(next));
+    const unsub2 = subscribeWatchlist("ws-1", "crypto", (next) => dashboardUpdates.push(next));
+    const unsub3 = subscribeWatchlist("ws-1", "gold", (next) => otherSpecialistUpdates.push(next));
+    const unsub4 = subscribeWatchlist("ws-2", "crypto", (next) => otherDeskUpdates.push(next));
+
+    try {
+      saveWatchlist("ws-1", "crypto", ["BTC-USD", "SOL-USD"], store);
+      expect(marketUpdates).toEqual([["BTC-USD", "SOL-USD"]]);
+      expect(dashboardUpdates).toEqual([["BTC-USD", "SOL-USD"]]);
+      expect(otherSpecialistUpdates).toEqual([]);
+      expect(otherDeskUpdates).toEqual([]);
+
+      // Unsubscribing one instance stops deliveries to it without breaking the other.
+      unsub1();
+      clearWatchlist("ws-1", "crypto", store);
+      expect(marketUpdates).toHaveLength(1);
+      expect(dashboardUpdates.at(-1)).toEqual([...MARKET_SPECIALIST_META.crypto.starterTickers]);
+    } finally {
+      unsub1();
+      unsub2();
+      unsub3();
+      unsub4();
+    }
+  });
+
+  it("is wired into MarketStudio so /market and /dashboard/market never overwrite each other", () => {
+    const studio = readFileSync(
+      resolve(dirname(fileURLToPath(import.meta.url)), "../components/market-studio.tsx"),
+      "utf8",
+    );
+    expect(studio).toContain("subscribeWatchlist(workspaceId, specialist,");
   });
 });

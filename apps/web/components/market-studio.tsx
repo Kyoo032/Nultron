@@ -52,7 +52,7 @@ import {
   type WatchLanguage,
 } from "@/lib/market-client";
 import { specialistSourcesLine } from "@/lib/market-specialist";
-import { loadWatchlist, saveWatchlist } from "@/lib/market-watchlists";
+import { loadWatchlist, saveWatchlist, subscribeWatchlist } from "@/lib/market-watchlists";
 import { modelPickBody, regenModelPick, studioModelPick } from "@/lib/model-choice";
 import { usePathname, useSearchParams } from "@/lib/nav";
 import { useProductBrand } from "@/lib/product-brand";
@@ -138,6 +138,16 @@ export function MarketStudio() {
       setDepth((current) => nextDepth({ depth: current, specialist }));
     }
   }, [scopeKey, specialist, workspaceId, language]);
+
+  useEffect(
+    () =>
+      subscribeWatchlist(workspaceId, specialist, (next) => {
+        setTickers((current) =>
+          current.length === next.length && current.every((ticker, index) => ticker === next[index]) ? current : next,
+        );
+      }),
+    [workspaceId, specialist],
+  );
 
   function changeTickers(next: string[]): void {
     setTickers(next);

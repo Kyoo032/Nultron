@@ -59,12 +59,19 @@ export function FinanceStudio() {
   const { id: workspaceId } = useWorkspaceScope();
   const uiLocale = getLocale();
 
-  // The rail owns the task via the URL. Off Finance, keep the last task rather than the default.
+  // The rail owns the task via the URL. Off Finance (hidden under KeepAlive), keep both the last
+  // chooser visibility and the last task so `<FinanceAuto />` and task drafts stay mounted intact.
   const onFinance = pathname === FINANCE_PATH || pathname === DASHBOARD_FINANCE_PATH;
   const taskQuery = searchParams.get("task");
-  const showChooser = onFinance && (taskQuery == null || taskQuery.trim() === "");
+  const urlChooser = taskQuery == null || taskQuery.trim() === "";
   const urlTask = taskFromParam(taskQuery);
+  const lastChooserRef = useRef(urlChooser);
   const lastTaskRef = useRef<FinanceTask>(urlTask);
+  if (onFinance) {
+    lastChooserRef.current = urlChooser;
+    lastTaskRef.current = urlTask;
+  }
+  const showChooser = onFinance ? urlChooser : lastChooserRef.current;
   const task = onFinance ? urlTask : lastTaskRef.current;
 
   const available = financeTaskAvailable(task);

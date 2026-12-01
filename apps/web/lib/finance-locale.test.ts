@@ -33,9 +33,12 @@ describe("finance locale JSON", () => {
     expect(keys(load("id")).sort()).toEqual(keys(load("en")).sort());
   });
 
-  it("keeps brand names untranslated in id", () => {
-    const raw = readFileSync(resolve(localesDir, "id", "finance.json"), "utf8");
-    expect(raw).toContain("Toko Token");
+  it("interpolates gatewayName instead of hard-coding a gateway brand", () => {
+    for (const locale of ["en", "id"] as const) {
+      const raw = readFileSync(resolve(localesDir, locale, "finance.json"), "utf8");
+      expect(raw).not.toContain("Toko Token");
+      expect(raw).toContain("{gatewayName}");
+    }
   });
 
   it("translates all preview literals out of id while keeping preview in en", () => {

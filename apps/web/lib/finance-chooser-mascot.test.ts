@@ -14,7 +14,8 @@ describe("finance chooser mascot", () => {
     const studio = source("components/finance-studio.tsx");
     const view = source("components/finance-studio-view.tsx");
     const auto = source("components/finance-auto.tsx");
-    expect(studio).toContain('const showChooser = onFinance && (taskQuery == null || taskQuery.trim() === "");');
+    expect(studio).toContain('const urlChooser = taskQuery == null || taskQuery.trim() === "";');
+    expect(studio).toContain("const showChooser = onFinance ? urlChooser : lastChooserRef.current;");
     // The view hands the no-task branch to the prompt-first page; it no longer draws the chooser itself.
     const branch = view.slice(view.indexOf("showChooser ? ("), view.indexOf(") : ("));
     expect(branch).toContain("chooser");

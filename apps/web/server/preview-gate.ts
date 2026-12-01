@@ -44,6 +44,16 @@ type StoredPreviewSession = {
 type IpFailureState = {
   readonly count: number;
   readonly backoffUntil: number;
+  readonly lockedUntil: number;
+  readonly lockoutStrikes: number;
+  readonly lastFailedAt: number;
+};
+
+type ReauthFailureState = {
+  readonly count: number;
+  readonly backoffUntil: number;
+  readonly lockedUntil: number;
+  readonly lockoutStrikes: number;
   readonly lastFailedAt: number;
 };
 
@@ -395,13 +405,14 @@ export class PreviewGate {
 
   /**
    * Inline document only: both scripts and the stylesheet are static strings pinned by SHA-256
-   * hashes (zero `'unsafe-inline'`), the mark and DM Sans are data URLs, and the bundle stays private.
+   * hashes (zero `'unsafe-inline'`), the mark and DM Sans are data URLs, `'self'` allows the
+   * public favicons in `PUBLIC_ASSETS`, and the bundle stays private.
    */
   static readonly PAGE_CSP = [
     "default-src 'none'",
     `style-src ${PAGE_STYLE_HASH}`,
     `script-src ${THEME_SCRIPT_HASH} ${FORM_SCRIPT_HASH}`,
-    "img-src data:",
+    "img-src 'self' data:",
     "font-src data:",
     "form-action 'self'",
     "base-uri 'none'",
@@ -421,12 +432,14 @@ export class PreviewGate {
   readonly #secure: boolean;
   readonly #key: Buffer;
   readonly #attempts: RateLimiter;
+  readonly #reauthAttempts: RateLimiter;
   readonly #now: () => number;
   readonly #onAuthEvent?: (event: PreviewAuthEvent) => void;
   readonly #logSink: (line: string, outcome: PreviewAuthOutcome) => void;
   readonly #sessions = new Map<string, StoredPreviewSession>();
   readonly #ipFailures = new Map<string, IpFailureState>();
-  #consecutiveFailures = 0;
+  readonly #reauthFailures = new Map<string, ReauthFailureState>();
+  readonly #distinctFailedIps = new Set<string>();
   #lockoutStrikes = 0;
   #lockedUntil = 0;
 
@@ -445,6 +458,7 @@ export class PreviewGate {
     this.#key = PreviewGate.processKey();
     this.#attempts =
       options.limiter ?? createRateLimiter({ rpm: PreviewGate.ATTEMPT_RPM, burst: PreviewGate.ATTEMPT_BURST });
+    this.#reauthAttempts = createRateLimiter({ rpm: PreviewGate.ATTEMPT_RPM, burst: PreviewGate.ATTEMPT_BURST });
     this.#now = options.now ?? Date.now;
     this.#onAuthEvent = options.onAuthEvent;
     this.#logSink = options.logSink ?? defaultLogSink;
@@ -936,6 +950,16 @@ export class PreviewGate {
       } {
     const now = this.#now();
     const ip = PreviewGate.clientKey(req);
+    const ipState = this.#ipFailures.get(ip);
+    if (ipState && now < ipState.lockedUntil) {
+      return {
+        ok: false,
+        outcome: "locked",
+        retryAfterSeconds: Math.max(1, Math.ceil((ipState.lockedUntil - now) / 1000)),
+        ip,
+        now,
+      };
+    }
     if (now < this.#lockedUntil) {
       return {
         ok: false,
@@ -945,7 +969,6 @@ export class PreviewGate {
         now,
       };
     }
-    const ipState = this.#ipFailures.get(ip);
     if (ipState && now < ipState.backoffUntil) {
       return {
         ok: false,
@@ -969,11 +992,60 @@ export class PreviewGate {
     return { ok: true, ip, now };
   }
 
+  private checkReauthLockAndRate(
+    req: Request,
+    sessionId: string,
+  ):
+    | { readonly ok: true; readonly ip: string; readonly now: number }
+    | {
+        readonly ok: false;
+        readonly outcome: "locked" | "rate_limited";
+        readonly retryAfterSeconds: number;
+        readonly ip: string;
+        readonly now: number;
+      } {
+    const now = this.#now();
+    const ip = PreviewGate.clientKey(req);
+    const state = this.#reauthFailures.get(sessionId);
+    if (state && now < state.lockedUntil) {
+      return {
+        ok: false,
+        outcome: "locked",
+        retryAfterSeconds: Math.max(1, Math.ceil((state.lockedUntil - now) / 1000)),
+        ip,
+        now,
+      };
+    }
+    if (state && now < state.backoffUntil) {
+      return {
+        ok: false,
+        outcome: "rate_limited",
+        retryAfterSeconds: Math.max(1, Math.ceil((state.backoffUntil - now) / 1000)),
+        ip,
+        now,
+      };
+    }
+    const decision = this.#reauthAttempts.take(sessionId, now);
+    if (!decision.allowed) {
+      return {
+        ok: false,
+        outcome: "rate_limited",
+        retryAfterSeconds: decision.retryAfterSeconds,
+        ip,
+        now,
+      };
+    }
+    return { ok: true, ip, now };
+  }
+
   private recordFailure(ip: string, now: number): { readonly locked: boolean; readonly retryAfterSeconds?: number } {
-    this.#consecutiveFailures += 1;
     if (this.#ipFailures.size >= PreviewGate.MAX_IP_FAILURE_RECORDS && !this.#ipFailures.has(ip)) {
       for (const [key, state] of this.#ipFailures) {
-        if (now >= state.backoffUntil && now - state.lastFailedAt > PreviewGate.DESK_LOCKOUT_BASE_SECONDS * 1000) {
+        if (
+          now >= state.backoffUntil &&
+          now >= state.lockedUntil &&
+          now - state.lastFailedAt > PreviewGate.DESK_LOCKOUT_BASE_SECONDS * 1000
+        ) {
           this.#ipFailures.delete(key);
         }
       }
@@ -995,9 +1067,31 @@ export class PreviewGate {
       );
       backoffUntil = now + seconds * 1000;
     }
-    this.#ipFailures.set(ip, { count, backoffUntil, lastFailedAt: now });
+    let ipLockedUntil = prev?.lockedUntil ?? 0;
+    let ipLockoutStrikes = prev?.lockoutStrikes ?? 0;
+    let ipLockSeconds: number | undefined;
+    if (count >= PreviewGate.DESK_LOCKOUT_THRESHOLD) {
+      ipLockSeconds = Math.min(
+        PreviewGate.DESK_LOCKOUT_MAX_SECONDS,
+        PreviewGate.DESK_LOCKOUT_BASE_SECONDS * 2 ** ipLockoutStrikes,
+      );
+      ipLockoutStrikes += 1;
+      ipLockedUntil = now + ipLockSeconds * 1000;
+    }
+    this.#ipFailures.set(ip, {
+      count,
+      backoffUntil,
+      lockedUntil: ipLockedUntil,
+      lockoutStrikes: ipLockoutStrikes,
+      lastFailedAt: now,
+    });
 
-    if (this.#consecutiveFailures >= PreviewGate.DESK_LOCKOUT_THRESHOLD) {
+    // Desk-wide lockout requires failures across multiple distinct IPs so one unauthenticated
+    // source spamming bad credentials only locks itself out instead of DoS'ing legitimate IPs.
+    if (this.#distinctFailedIps.size < PreviewGate.DESK_LOCKOUT_THRESHOLD) {
+      this.#distinctFailedIps.add(ip);
+    }
+    if (this.#distinctFailedIps.size >= PreviewGate.DESK_LOCKOUT_THRESHOLD) {
       const lockSeconds = Math.min(
         PreviewGate.DESK_LOCKOUT_MAX_SECONDS,
         PreviewGate.DESK_LOCKOUT_BASE_SECONDS * 2 ** this.#lockoutStrikes,
@@ -1006,14 +1100,73 @@ export class PreviewGate {
       this.#lockedUntil = now + lockSeconds * 1000;
       return { locked: true, retryAfterSeconds: lockSeconds };
     }
+    if (ipLockSeconds !== undefined) {
+      return { locked: true, retryAfterSeconds: ipLockSeconds };
+    }
     return { locked: false };
   }
 
   private recordSuccess(ip: string): void {
-    this.#consecutiveFailures = 0;
+    this.#distinctFailedIps.clear();
     this.#lockoutStrikes = 0;
     this.#lockedUntil = 0;
     this.#ipFailures.delete(ip);
+  }
+
+  private recordReauthFailure(
+    sessionId: string,
+    now: number,
+  ): { readonly locked: boolean; readonly retryAfterSeconds?: number } {
+    if (this.#reauthFailures.size >= PreviewGate.MAX_SESSIONS && !this.#reauthFailures.has(sessionId)) {
+      for (const [key] of this.#reauthFailures) {
+        if (!this.#sessions.has(key)) {
+          this.#reauthFailures.delete(key);
+        }
+      }
+      if (this.#reauthFailures.size >= PreviewGate.MAX_SESSIONS) {
+        const oldest = this.#reauthFailures.keys().next().value;
+        if (oldest) {
+          this.#reauthFailures.delete(oldest);
+        }
+      }
+    }
+    const prev = this.#reauthFailures.get(sessionId);
+    const count = (prev?.count ?? 0) + 1;
+    let backoffUntil = 0;
+    if (count >= PreviewGate.IP_BACKOFF_AFTER) {
+      const exponent = count - PreviewGate.IP_BACKOFF_AFTER;
+      const seconds = Math.min(
+        PreviewGate.IP_BACKOFF_MAX_SECONDS,
+        PreviewGate.IP_BACKOFF_BASE_SECONDS * 2 ** exponent,
+      );
+      backoffUntil = now + seconds * 1000;
+    }
+    let lockedUntil = prev?.lockedUntil ?? 0;
+    let lockoutStrikes = prev?.lockoutStrikes ?? 0;
+    let lockSeconds: number | undefined;
+    if (count >= PreviewGate.DESK_LOCKOUT_THRESHOLD) {
+      lockSeconds = Math.min(
+        PreviewGate.DESK_LOCKOUT_MAX_SECONDS,
+        PreviewGate.DESK_LOCKOUT_BASE_SECONDS * 2 ** lockoutStrikes,
+      );
+      lockoutStrikes += 1;
+      lockedUntil = now + lockSeconds * 1000;
+    }
+    this.#reauthFailures.set(sessionId, {
+      count,
+      backoffUntil,
+      lockedUntil,
+      lockoutStrikes,
+      lastFailedAt: now,
+    });
+    if (lockSeconds !== undefined) {
+      return { locked: true, retryAfterSeconds: lockSeconds };
+    }
+    return { locked: false };
+  }
+
+  private recordReauthSuccess(sessionId: string): void {
+    this.#reauthFailures.delete(sessionId);
   }
 
   private hashUsername(username: string | null): string | null {
@@ -1068,6 +1221,7 @@ export class PreviewGate {
     const current = this.session(req);
     if (current) {
       this.#sessions.delete(current.id);
+      this.#reauthFailures.delete(current.id);
     }
     this.emitAuthEvent(req, PreviewGate.clientKey(req), this.#now(), "logout", current ? this.#user : null);
     this.writeCookie(res, "", 0);
@@ -1084,7 +1238,7 @@ export class PreviewGate {
       this.sendJson(res, 401, { error: { code: "preview_auth_required", message: "Sign in required." } });
       return;
     }
-    const gate = this.checkLockAndRate(req);
+    const gate = this.checkReauthLockAndRate(req, current.id);
     if (!gate.ok) {
       this.emitAuthEvent(req, gate.ip, gate.now, gate.outcome, this.#user);
       this.discard(req, res);
@@ -1142,7 +1296,7 @@ export class PreviewGate {
     }
     const match = givenPassword.length > 0 && PreviewGate.fixedEqual(givenPassword, this.#password);
     if (!match) {
-      const fail = this.recordFailure(gate.ip, gate.now);
+      const fail = this.recordReauthFailure(current.id, gate.now);
       if (fail.locked) {
         this.emitAuthEvent(req, gate.ip, gate.now, "locked", this.#user);
         this.sendJson(
@@ -1162,7 +1316,7 @@ export class PreviewGate {
       this.sendJson(res, 401, { error: { code: "reauth_failed", message: "Incorrect password." } });
       return;
     }
-    this.recordSuccess(gate.ip);
+    this.recordReauthSuccess(current.id);
     this.#sessions.set(current.id, { exp: current.exp, reauthAt: gate.now });
     this.emitAuthEvent(req, gate.ip, gate.now, "reauth_ok", this.#user);
     this.sendJson(res, 200, { ok: true, reauthAt: gate.now });
@@ -1244,12 +1398,14 @@ export class PreviewGate {
     for (const [key, entry] of this.#sessions) {
       if (entry.exp <= now) {
         this.#sessions.delete(key);
+        this.#reauthFailures.delete(key);
       }
     }
     if (this.#sessions.size >= PreviewGate.MAX_SESSIONS) {
       const oldest = this.#sessions.keys().next().value;
       if (oldest) {
         this.#sessions.delete(oldest);
+        this.#reauthFailures.delete(oldest);
       }
     }
     this.#sessions.set(id, { exp, reauthAt: null });
@@ -1293,6 +1449,7 @@ export class PreviewGate {
     const now = this.#now();
     if (record.exp <= now || record.exp > now + PreviewGate.MAX_AGE_SECONDS * 1000 + 60_000) {
       this.#sessions.delete(record.id);
+      this.#reauthFailures.delete(record.id);
       return null;
     }
     const stored = this.#sessions.get(record.id);

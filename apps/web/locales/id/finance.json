@@ -112,7 +112,7 @@
     "noneStated": "Tidak ada yang dinyatakan."
   },
   "errors": {
-    "stub": "Keuangan butuh gateway yang aktif. Tempel kunci API Toko Token di Pengaturan, lalu coba lagi.",
+    "stub": "Keuangan butuh gateway yang aktif. Tempel kunci API {gatewayName} di Pengaturan, lalu coba lagi.",
     "addItems": "Tambahkan pos dulu: tempel angka lalu baca, tambah baris sendiri, atau pilih dataset tersimpan.",
     "parse": "Angka itu gagal dibaca",
     "parseRequired": "teks angka wajib diisi",
@@ -159,7 +159,7 @@
   "stub": {
     "heading": "Angka yang sudah dihitung",
     "empty": "Tidak ada metrik yang bisa dihitung dari pos ini.",
-    "assumption": "Brief stub: tempel kunci API Toko Token di Pengaturan untuk mendapatkan narasi yang ditulis model."
+    "assumption": "Brief stub: tempel kunci API {gatewayName} di Pengaturan untuk mendapatkan narasi yang ditulis model."
   },
   "metrics": {
     "revenue": "Pendapatan",

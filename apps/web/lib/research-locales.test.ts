@@ -23,11 +23,13 @@ describe("research locale JSON", () => {
     expect(keys(load("id")).sort()).toEqual(keys(load("en")).sort());
   });
 
-  it("keeps brand names untranslated in id", () => {
+  it("interpolates gatewayName and keeps product brand parity across en and id", () => {
     const read = (locale: string) => readFileSync(resolve(localesDir, locale, "research.json"), "utf8");
     const count = (text: string, name: string) => text.split(name).length - 1;
-    for (const name of ["Nultron", "Toko Token"]) {
-      expect(count(read("id"), name), name).toBe(count(read("en"), name));
+    expect(count(read("id"), "Nultron")).toBe(count(read("en"), "Nultron"));
+    for (const locale of ["en", "id"] as const) {
+      expect(read(locale)).not.toContain("Toko Token");
+      expect(read(locale)).toContain("{gatewayName}");
     }
   });
 });

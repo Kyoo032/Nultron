@@ -20,6 +20,7 @@ import { StudioEmptyDesk } from "@/components/studio-empty-desk";
 import { VideoExamples } from "@/components/video-examples";
 import { WorkingStatus } from "@/components/working-status";
 import { apiFetch, mediaSrc } from "@/lib/api-client";
+import { activeCostConfirm, videoCostSignature, type CostConfirmPrompt } from "@/lib/cost-confirm";
 import { isGatewayBlockedText, messageUnlessBlocked } from "@/lib/gateway-blocked";
 import { t } from "@/lib/i18n";
 import { useLocale } from "@/lib/locale-context";
@@ -68,13 +69,6 @@ type GalleryResponse = {
   models: StudioModel[];
   defaultModel: string;
   ready: boolean;
-};
-
-type CostConfirmPrompt = {
-  message: string;
-  estimatedUsd?: number;
-  thresholdUsd?: number;
-  model?: string;
 };
 
 export function VideosStudio() {
@@ -196,6 +190,22 @@ export function VideosStudio() {
     ? t("videos.noModels.body", { gateway: gatewayName, settings: t("rail.settings") })
     : undefined;
 
+  const hasReference = Boolean(savedPicture || stillUrl.trim());
+  const costSignature = videoCostSignature({
+    model,
+    aspect: pick.aspect,
+    seconds: pick.seconds,
+    resolution: pick.resolution,
+    audio: pick.audio,
+    hasReference,
+  });
+  const shownCostConfirm = activeCostConfirm(costConfirm, costSignature);
+
+  function changePick(next: VideoPick) {
+    setPick(next);
+    setCostConfirm(null);
+  }
+
   function pickTemplate(template: PromptTemplate) {
     setPrompt(template.prompt);
     const result = fitVideoPick(spec, { ...pick, aspect: template.aspect, seconds: template.seconds });
@@ -203,11 +213,13 @@ export function VideosStudio() {
     setNote(adjustedNote("videos", model, result.moved));
     setTemplateId(template.id);
     setShowTemplates(false);
+    setCostConfirm(null);
   }
 
   function changePrompt(next: string) {
     setPrompt(next);
     setTemplateId(null);
+    setCostConfirm(null);
   }
 
   async function submitVideo(options?: { confirmCost?: boolean }) {
@@ -253,6 +265,7 @@ export function VideosStudio() {
             estimatedUsd,
             thresholdUsd: typeof data.error.thresholdUsd === "number" ? data.error.thresholdUsd : undefined,
             model: typeof data.error.model === "string" ? data.error.model : model || undefined,
+            signature: costSignature,
           });
           return;
         }
@@ -301,7 +314,6 @@ export function VideosStudio() {
     await submitVideo();
   }
 
-  const hasReference = Boolean(savedPicture || stillUrl.trim());
   const hasNotes = Boolean(
     noModels || (model && spec.unverified.length > 0) || note || made || keyMissing || (!ready && !loading),
   );
@@ -329,7 +341,7 @@ export function VideosStudio() {
         </button>
       </header>
 
-      {costConfirm ? (
+      {shownCostConfirm ? (
         <div
           className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-sm text-[var(--text)]"
           role="alert"
@@ -337,7 +349,7 @@ export function VideosStudio() {
         >
           <div className="min-w-0 flex-1">
             <p className="font-medium text-[var(--text)]">{t("videos.costConfirm.title")}</p>
-            <p className="mt-0.5 text-xs text-[var(--text-2)]">{costConfirm.message}</p>
+            <p className="mt-0.5 text-xs text-[var(--text-2)]">{shownCostConfirm.message}</p>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             <button
@@ -388,7 +400,7 @@ export function VideosStudio() {
             surface="videos"
             disabled={generating}
             testId="videos-enhance"
-            onApply={setPrompt}
+            onApply={changePrompt}
           />
           {generating ? <MascotSlot mode="videos" placement="beside" busy decorative /> : null}
           <button
@@ -424,7 +436,7 @@ export function VideosStudio() {
               ariaLabel={t("videos.modelLabel")}
             />
           )}
-          {model ? <VideoControls spec={spec} pick={pick} onChange={setPick} disabled={generating} variant="pill" /> : null}
+          {model ? <VideoControls spec={spec} pick={pick} onChange={changePick} disabled={generating} variant="pill" /> : null}
           <button
             type="button"
             className={`studio-pill-toggle ${showReference || hasReference ? "studio-pill-toggle-active" : ""}`}
@@ -465,6 +477,7 @@ export function VideosStudio() {
                   onChange={(event) => {
                     setStillUrl(event.target.value);
                     setSavedPicture(null);
+                    setCostConfirm(null);
                   }}
                   disabled={generating}
                   data-testid="videos-studio-still"
@@ -483,7 +496,10 @@ export function VideosStudio() {
                       type="button"
                       className="shrink-0 text-xs text-[var(--text-2)] underline disabled:opacity-50"
                       disabled={generating}
-                      onClick={() => setSavedPicture(null)}
+                      onClick={() => {
+                        setSavedPicture(null);
+                        setCostConfirm(null);
+                      }}
                       data-testid="videos-studio-saved-remove"
                     >
                       {t("videos.savedPicture.remove")}
@@ -495,6 +511,7 @@ export function VideosStudio() {
                   onPick={(picture) => {
                     setSavedPicture(picture);
                     setStillUrl("");
+                    setCostConfirm(null);
                   }}
                 />
               </div>

@@ -37,7 +37,7 @@
     "readFile": "File itu tidak terbaca sebagai tabel",
     "list": "Daftar dataset gagal dimuat",
     "delete": "Dataset itu gagal dihapus",
-    "stubNeedsKey": "Analisis data butuh gateway yang aktif. Tempel kunci API Toko Token di Pengaturan, lalu coba lagi.",
+    "stubNeedsKey": "Analisis data butuh gateway yang aktif. Tempel kunci API {gatewayName} di Pengaturan, lalu coba lagi.",
     "emptyAnalysis": "Model mengembalikan analisis kosong",
     "invalidJson": "Model mengembalikan JSON yang tidak valid untuk analisis",
     "noFindings": "Model tidak mengembalikan temuan",

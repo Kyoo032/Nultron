@@ -248,6 +248,34 @@ describe("loadThisKeyState", () => {
   it("is needs_key without a secret", async () => {
     expect(await loadThisKeyState({})).toEqual({ status: "needs_key" });
   });
+
+  it("tags 401/403 key-read failures with usage_forbidden and uses explicit gatewayName when provided", async () => {
+    const state = await loadThisKeyState({
+      baseURL: "https://www.pusattokenai.com/v1",
+      apiKey: "sk-not-a-real-key",
+      gatewayName: "Pusat Token",
+      fetch: async () => new Response(JSON.stringify({ message: "denied" }), { status: 403 }),
+    });
+    expect(state).toEqual({
+      status: "error",
+      code: "usage_forbidden",
+      message: "This key could not read usage. Open the Pusat Token dashboard for billed spend.",
+    });
+  });
+
+  it("tags unreachable errors with gateway_unreachable", async () => {
+    const state = await loadThisKeyState({
+      baseURL: GATEWAY_BASE_URL,
+      apiKey: "sk-not-a-real-key",
+      fetch: async () => {
+        throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } });
+      },
+    });
+    expect(state).toMatchObject({
+      status: "error",
+      code: "gateway_unreachable",
+    });
+  });
 });
 
 describe("usage bucketing", () => {

@@ -34,6 +34,50 @@ export type WatchlistStore = Pick<Storage, "getItem" | "setItem" | "removeItem">
 /** Used only when the browser has no usable storage (private mode, SSR, vitest). */
 const memory = new Map<string, string>();
 
+type WatchlistListener = (key: string, tickers: string[]) => void;
+
+const listeners = new Set<WatchlistListener>();
+
+function emitWatchlistChange(key: string, tickers: readonly string[]): void {
+  for (const listener of listeners) {
+    listener(key, [...tickers]);
+  }
+}
+
+/**
+ * Subscribe to watchlist updates for one desk + specialist so dual mounted `MarketStudio`
+ * instances (`/market` and `/dashboard/market`) stay in sync instead of overwriting each other.
+ */
+export function subscribeWatchlist(
+  workspaceId: string | null | undefined,
+  specialist: MarketSpecialist,
+  onChange: (tickers: string[]) => void,
+): () => void {
+  const key = watchlistKey(workspaceId, specialist);
+  const listener: WatchlistListener = (changedKey, tickers) => {
+    if (changedKey === key) {
+      onChange(tickers);
+    }
+  };
+  listeners.add(listener);
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== key) {
+      return;
+    }
+    const parsed = parseWatchlist(event.newValue);
+    onChange(parsed ?? specialistStarterTickers(specialist));
+  };
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("storage", onStorage);
+  }
+  return () => {
+    listeners.delete(listener);
+    if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+      window.removeEventListener("storage", onStorage);
+    }
+  };
+}
+
 /** The storage key one desk's copy of one agent's board is written to. */
 export function watchlistKey(workspaceId: string | null | undefined, specialist: MarketSpecialist): string {
   const scope = workspaceId && workspaceId.trim() ? workspaceId.trim() : HOME_WATCHLIST_SCOPE;
@@ -137,7 +181,9 @@ export function saveWatchlist(
     .map((ticker) => ticker.trim())
     .filter((ticker, index, all) => ticker !== "" && all.indexOf(ticker) === index)
     .slice(0, WATCHLIST_MAX);
-  writeRaw(store, watchlistKey(workspaceId, specialist), JSON.stringify(clean));
+  const key = watchlistKey(workspaceId, specialist);
+  writeRaw(store, key, JSON.stringify(clean));
+  emitWatchlistChange(key, clean);
 }
 
 /** Forget one agent's board, so it opens from its starters again. */
@@ -146,7 +192,9 @@ export function clearWatchlist(
   specialist: MarketSpecialist,
   store: WatchlistStore | undefined = browserWatchlistStore(),
 ): void {
-  removeRaw(store, watchlistKey(workspaceId, specialist));
+  const key = watchlistKey(workspaceId, specialist);
+  removeRaw(store, key);
+  emitWatchlistChange(key, specialistStarterTickers(specialist));
 }
 
 /** The starter board behind an agent that was never opened. */

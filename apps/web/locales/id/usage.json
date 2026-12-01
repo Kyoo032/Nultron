@@ -13,7 +13,9 @@
     "unlimited": "{used} terpakai · Tanpa batas",
     "metered": "{used} terpakai · sisa {left}",
     "meterUnlimited": "Kunci ini sudah memakai {used}; tidak ada batasnya",
-    "meterLimited": "Kunci ini sudah memakai {used} dari {total}"
+    "meterLimited": "Kunci ini sudah memakai {used} dari {total}",
+    "forbidden": "Kunci ini tidak bisa membaca pemakaian. Buka dasbor {gatewayName} untuk melihat biaya tertagih.",
+    "unreachable": "Gateway tidak bisa dihubungi. Fitur lokal tetap berjalan; pemakaian akan diperbarui saat koneksi kembali."
   },
   "desk": {
     "label": "Meja kerja ini",

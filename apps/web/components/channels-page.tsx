@@ -25,8 +25,9 @@ import {
   type EmailAllowlistEntry,
   type EmailChannel,
 } from "@/lib/email-channels-client";
-import { fetchVirtualAgents, type VirtualAgentInfo } from "@/lib/virtual-agents";
+import { fetchVirtualAgents, virtualAgentName, type VirtualAgentInfo } from "@/lib/virtual-agents";
 import { t } from "@/lib/i18n";
+import { assistantNameOf, useProductBrand } from "@/lib/product-brand";
 import { useMayDeleteDesk } from "@/lib/desk-delete-access";
 import { ModeHeader } from "@/components/mode-header";
 
@@ -183,6 +184,7 @@ function EmailCard({
   const [pattern, setPattern] = useState("");
   // Mutations are administer-gated host-side; members see the same card with the controls off.
   const canAdminister = useMayDeleteDesk();
+  const assistantName = assistantNameOf(useProductBrand());
 
   const refresh = useCallback(async () => {
     try {
@@ -274,7 +276,7 @@ function EmailCard({
           <option value="">{t("channels.email.agentPlaceholder")}</option>
           {hiredAgents.map((agent) => (
             <option key={agent.agentId} value={agent.agentId ?? ""}>
-              {agent.id}
+              {virtualAgentName(agent, assistantName)}
             </option>
           ))}
         </select>

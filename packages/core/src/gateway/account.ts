@@ -42,10 +42,22 @@ export type ThisKeyUsage = {
   expiresAt: number;
 };
 
+export type ThisKeyErrorCode = "usage_forbidden" | "gateway_unreachable" | "usage_read_failed";
+
+export class KeyUsageReadError extends Error {
+  readonly code: ThisKeyErrorCode;
+
+  constructor(code: ThisKeyErrorCode, message: string) {
+    super(message);
+    this.name = "KeyUsageReadError";
+    this.code = code;
+  }
+}
+
 export type ThisKeyState =
   | { status: "needs_key" }
   | { status: "ok"; data: ThisKeyUsage }
-  | { status: "error"; message: string };
+  | { status: "error"; message: string; code?: ThisKeyErrorCode };
 
 export type DeskEstimate = {
   usd: number;
@@ -398,9 +410,11 @@ export async function fetchPricingCatalog(input: { baseURL?: string; fetch?: typ
 export async function fetchThisKeyUsage(input: {
   baseURL?: string;
   apiKey: string;
+  gatewayName?: string;
   fetch?: typeof fetch;
 }): Promise<ThisKeyUsage> {
   const origin = gatewayOriginFromBaseUrl(input.baseURL ?? resolvedGatewayBaseUrl());
+  const gatewayName = input.gatewayName?.trim() || resolvedGatewayName();
   const headers = {
     Accept: "application/json",
     Authorization: `Bearer ${input.apiKey}`,
@@ -414,7 +428,10 @@ export async function fetchThisKeyUsage(input: {
     }
   }
   if (primary.status === 401 || primary.status === 403) {
-    throw new Error(`This key could not read usage. Open the ${resolvedGatewayName()} dashboard for billed spend.`);
+    throw new KeyUsageReadError(
+      "usage_forbidden",
+      `This key could not read usage. Open the ${gatewayName} dashboard for billed spend.`,
+    );
   }
   if (primary.status === 404 || !primary.ok) {
     const subscription = await getJson(`${origin}/v1/dashboard/billing/subscription`, headers, fetchFn);
@@ -428,12 +445,13 @@ export async function fetchThisKeyUsage(input: {
     typeof asRecord(primary.body)?.message === "string"
       ? String(asRecord(primary.body)?.message)
       : `Could not read this key’s usage (${primary.status})`;
-  throw new Error(redactSecrets(detail));
+  throw new KeyUsageReadError("usage_read_failed", redactSecrets(detail));
 }
 
 export async function loadThisKeyState(input: {
   baseURL?: string;
   apiKey?: string;
+  gatewayName?: string;
   fetch?: typeof fetch;
 }): Promise<ThisKeyState> {
   if (!input.apiKey || input.apiKey.trim().length === 0) {
@@ -443,14 +461,21 @@ export async function loadThisKeyState(input: {
     const data = await fetchThisKeyUsage({
       baseURL: input.baseURL,
       apiKey: input.apiKey,
+      gatewayName: input.gatewayName,
       fetch: input.fetch,
     });
     return { status: "ok", data };
   } catch (error) {
-    const message = isNetworkUnreachableError(error)
-      ? "Gateway unreachable. Local features keep working; usage updates when the connection is back."
-      : redactSecrets(error instanceof Error ? error.message : "Could not read this key’s usage");
-    return { status: "error", message };
+    if (isNetworkUnreachableError(error)) {
+      return {
+        status: "error",
+        code: "gateway_unreachable",
+        message: "Gateway unreachable. Local features keep working; usage updates when the connection is back.",
+      };
+    }
+    const code: ThisKeyErrorCode = error instanceof KeyUsageReadError ? error.code : "usage_read_failed";
+    const message = redactSecrets(error instanceof Error ? error.message : "Could not read this key’s usage");
+    return { status: "error", code, message };
   }
 }
 

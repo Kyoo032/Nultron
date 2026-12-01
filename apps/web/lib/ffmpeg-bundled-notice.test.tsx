@@ -108,11 +108,21 @@ describe("the Edit banner and the onboarding setup check", () => {
     }
   });
 
-  it("a desk (no bundled flag) still gets the install command", () => {
-    const html = render(DESK, "compact");
+  it("a non-bundled desk never shows manual winget/CLI install commands and localizes EN/ID", () => {
+    const enHtml = render(DESK, "compact");
+    expect(enHtml).toContain(t("edit.ffmpeg.unavailable"));
+    expect(enHtml).toContain('data-testid="ffmpeg-recheck"');
+    for (const advice of INSTALL_ADVICE) {
+      expect(enHtml, `en ${advice}`).not.toMatch(advice);
+    }
 
-    expect(html).toContain("winget install --id Gyan.FFmpeg -e");
-    expect(html).toContain('data-testid="ffmpeg-install-command"');
+    applyLocale("id");
+    const idHtml = render(DESK, "compact");
+    expect(idHtml).toContain(t("edit.ffmpeg.unavailable"));
+    expect(idHtml).toContain("Periksa lagi");
+    for (const advice of INSTALL_ADVICE) {
+      expect(idHtml, `id ${advice}`).not.toMatch(advice);
+    }
   });
 });
 

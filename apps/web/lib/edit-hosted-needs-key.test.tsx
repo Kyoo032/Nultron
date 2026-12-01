@@ -241,26 +241,35 @@ describe("the ffmpeg install guide", () => {
     });
   });
 
-  describe("Personal", () => {
-    // Captured from the component before the change.
-    const ROW =
-      '<div class="flex flex-wrap items-center gap-2"><span><strong>Linux setup:</strong> ffmpeg was not found.</span><code class="rounded bg-[var(--surface)] px-2 py-0.5 font-mono text-xs" data-testid="ffmpeg-install-command">sudo apt install ffmpeg</code><button type="button" class="btn btn-ghost px-2 py-0.5 text-xs">Copy</button><button type="button" class="btn btn-secondary px-2 py-0.5 text-xs" data-testid="ffmpeg-recheck">Check again</button><a class="underline" href="https://ffmpeg.org/download.html" target="_blank" rel="noopener noreferrer">Install guide</a></div>';
-    const WRAP =
-      '<div class="border-b border-[var(--line)] bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] px-4 py-2 text-xs text-[var(--text-2)]" data-testid="edit-needs-ffmpeg" role="status">';
-
-    it("keeps the guide, the command, Copy, Check again and the link, byte for byte", () => {
-      expect(notice("compact")).toBe(`${WRAP}${ROW}</div>`);
+  describe("non-hosted desk", () => {
+    it("shows localized unavailable copy with Check again and never asks users to run manual CLI commands", () => {
+      for (const variant of ["compact", "full"] as const) {
+        const html = notice(variant);
+        expect(html, variant).toContain(t("edit.ffmpeg.unavailable"));
+        expect(html, variant).toContain('data-testid="ffmpeg-recheck"');
+        expect(html, variant).not.toContain("sudo apt");
+        expect(html, variant).not.toContain("winget");
+        expect(html, variant).not.toContain("ffmpeg-install-command");
+        expect(html, variant).not.toContain("ffmpeg-setup-steps");
+        expect(html, variant).not.toContain("Install guide");
+      }
     });
 
-    it("keeps the onboarding steps list in the full variant", () => {
-      expect(notice("full")).toBe(
-        `${WRAP}${ROW}<ol class="mt-2 list-decimal space-y-1 pl-5" data-testid="ffmpeg-setup-steps"><li>Run the command</li><li>Press Check again</li></ol></div>`,
-      );
+    it("localizes the non-hosted notice and button into Bahasa Indonesia", () => {
+      applyLocale("id");
+      const html = notice("compact");
+      expect(html).toContain(t("edit.ffmpeg.unavailable"));
+      expect(html).toContain(t("edit.ffmpeg.checkAgain"));
+      expect(html).not.toContain("Check again");
+      expect(html).not.toContain("sudo apt");
     });
 
     it("is not affected by the shared gate store", () => {
       publishGate(CLOSED);
-      expect(notice("compact")).toBe(`${WRAP}${ROW}</div>`);
+      const html = notice("compact");
+      expect(html).toContain(t("edit.ffmpeg.unavailable"));
+      expect(html).toContain('data-testid="ffmpeg-recheck"');
+      expect(html).not.toContain("sudo apt");
     });
   });
 
@@ -474,11 +483,12 @@ describe("the ffmpeg notice with no setup hint (the hosted server omits it)", ()
     }
   });
 
-  it("a desk talking to an older host: falls back to generic words and does not throw", () => {
+  it("a desk talking to an older host: shows localized unavailable notice without manual install advice", () => {
     for (const variant of ["compact", "full"] as const) {
       const html = render(variant);
-      expect(html, variant).toContain("install ffmpeg 6 or newer");
-      expect(html, variant).toContain("<strong>Setup:</strong>");
+      expect(html, variant).toContain(t("edit.ffmpeg.unavailable"));
+      expect(html, variant).toContain('data-testid="ffmpeg-recheck"');
+      expect(html, variant).not.toContain("install ffmpeg 6 or newer");
       expect(html, variant).not.toContain("ffmpeg-setup-steps");
       expect(html, variant).not.toContain("Install guide");
     }

@@ -95,27 +95,45 @@ export function SignInScreen() {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const autoStarted = useRef(false);
+  const inFlight = useRef(false);
 
   // What the portal sent us back with, until the button produces something newer to say.
   const arrivedWith = new URLSearchParams(location.search).get("reason");
   const reason = failure ?? arrivedWith;
 
   const onStart = useCallback(async (): Promise<void> => {
+    if (inFlight.current) {
+      return;
+    }
+    inFlight.current = true;
     setBusy(true);
     setFailure(null);
     const result = await startSignIn();
     if (result.ok) {
       // Top-level navigation, not a fetch: the portal has its own page and its own cookie, and the
-      // code comes back to `/auth/callback` in this app's address bar.
+      // code comes back to `/auth/callback` in this app's address bar. Keep `inFlight` latched so
+      // a duplicate click or re-render cannot mint a second state token while navigating away.
       window.location.assign(result.url);
       return;
     }
+    inFlight.current = false;
     setFailure(result.reason);
     setBusy(false);
   }, []);
 
   useEffect(() => {
-    if (!shouldAutoStartSignIn(arrivedWith) || autoStarted.current) {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        inFlight.current = false;
+        setBusy(false);
+      }
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
+
+  useEffect(() => {
+    if (!shouldAutoStartSignIn(arrivedWith) || autoStarted.current || inFlight.current) {
       return;
     }
     autoStarted.current = true;

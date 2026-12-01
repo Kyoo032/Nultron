@@ -172,10 +172,10 @@
   "reset.pending": "Penyetelan ulang menyeluruh akan dijalankan saat aplikasi dibuka berikutnya.",
   "reset.pendingCancel": "Simpan data saya",
   "reset.pendingCancelled": "Penyetelan ulang yang dijadwalkan dibatalkan. Tidak ada yang akan dihapus.",
-  "reset.pendingRestart": "Mulai ulang sekarang",
-  "reset.restartNeeded": "Mulai ulang {productName} untuk menyelesaikan penyetelan ulang. Di server pengembangan, hentikan lalu jalankan kembali.",
-  "reset.restartRefused": "{productName} belum bisa dimulai ulang saat ini ({reason}). Tutup lalu buka lagi untuk menyelesaikan penyetelan ulang.",
-  "reset.restarting": "{productName} sedang dimulai ulang. Penyetelan ulang selesai begitu aplikasi terbuka kembali.",
+  "reset.pendingRestart": "Muat ulang sekarang",
+  "reset.restartNeeded": "Muat ulang {productName} untuk menyelesaikan penyetelan ulang.",
+  "reset.restartRefused": "{productName} belum bisa dimuat ulang saat ini ({reason}). Segarkan halaman untuk menyelesaikan penyetelan ulang.",
+  "reset.restarting": "{productName} sedang dimuat ulang. Penyetelan ulang selesai begitu halaman terbuka kembali.",
   "reset.signOut": "Keluar dari gateway",
   "reset.signOutConfirm": "Keluar dari gateway? Kunci yang tersimpan akan dihapus dari semua meja kerja, dan Anda akan diminta memasukkan kunci lagi. Tidak ada data lain yang dihapus.",
   "reset.signOutHelp": "Menghapus kunci tersimpan di semua meja kerja dan mengembalikan Anda ke layar setup awal. Obrolan, meja kerja, pengetahuan, dan file tetap ada.",
@@ -264,5 +264,11 @@
   "dataSources.disabled": "Sumber dinonaktifkan.",
   "dataSources.removeCreds": "Hapus kredensial",
   "dataSources.credsRemoved": "Kredensial dihapus.",
-  "dataSources.pendingW3": "hadir di W3"
+  "dataSources.pendingW3": "hadir di W3",
+  "dataSources.loadFailed": "Sumber data gagal dimuat.",
+  "dataSources.actionFailed": "Tindakan itu gagal diselesaikan. Coba lagi sebentar lagi.",
+  "dataSources.validationFailed": "Periksa kolom yang wajib diisi lalu coba lagi.",
+  "dataSources.missingFields": "Lengkapi semua kolom wajib: {fields}.",
+  "dataSources.invalidEndpoint": "Masukkan URL endpoint http:// atau https:// yang valid.",
+  "dataSources.invalidPort": "Port harus berupa bilangan bulat antara 1 dan 65535."
 }
