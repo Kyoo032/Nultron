@@ -36,7 +36,7 @@ import { matchAllowlist, senderAddressOf } from "./identity";
 import { isAutoSubmitted, SenderCap, maxPerSenderHour, senderHash } from "./loop-guard";
 import { readThreadHeaders, replyHeaders } from "./threading";
 import { createMailer, replySubject, type Mailer } from "./outbound";
-import { resolveEmailActor, resolveTenantId } from "./tenant";
+import { resolveEmailActor, resolveWorkspaceScope } from "./tenant";
 import { runEmailReply } from "./run";
 import { createThread } from "../../threads";
 import { sql } from "@agentforge/db";
@@ -161,8 +161,10 @@ const audit = (
   refHash: string,
 ) => {
   try {
+    const scope = resolveWorkspaceScope(db, channel.workspaceId);
     reportAuditEvent({
-      tenantId: resolveTenantId(db, channel.workspaceId) ?? channel.workspaceId,
+      tenantId: scope?.tenantId ?? channel.workspaceId,
+      orgId: scope?.organizationId ?? null,
       event: "channel.trigger",
       actorKind: "system",
       agentId: channel.agentId,
@@ -175,6 +177,23 @@ const audit = (
     // Audit is written where the desk can write it; a read-only desk never blocks mail.
   }
 };
+
+let defaultSenderCap: { limit: number; cap: SenderCap } | null = null;
+
+/** Process-scoped hourly sender cap, re-keyed when `AGENTFORGE_EMAIL_MAX_PER_SENDER_HOUR` changes. */
+function defaultSenderCapFor(env: NodeJS.ProcessEnv): SenderCap {
+  const limit = maxPerSenderHour(env);
+  if (defaultSenderCap && defaultSenderCap.limit === limit) {
+    return defaultSenderCap.cap;
+  }
+  defaultSenderCap = { limit, cap: new SenderCap(limit) };
+  return defaultSenderCap.cap;
+}
+
+/** Test hook: clears the process-scoped default per-sender hourly cap between tests. */
+export function resetDefaultEmailSenderCap(): void {
+  defaultSenderCap = null;
+}
 
 export function handleEmailWebhook(request: HostRequest, deps: EmailWebhookDeps): Promise<HostResult> {
   return handleEmailWebhookInner(request, deps).catch((error: unknown) => {
@@ -206,7 +225,7 @@ async function handleEmailWebhookInner(request: HostRequest, deps: EmailWebhookD
   const deliveries = Array.isArray(payload) ? payload : [payload];
   const store = deps.store;
   const db = deps.db ?? sql;
-  const cap = deps.cap ?? new SenderCap(maxPerSenderHour(env));
+  const cap = deps.cap ?? defaultSenderCapFor(env);
   const tally: EmailWebhookTally = {
     delivered: 0,
     duplicates: 0,
@@ -297,10 +316,12 @@ async function handleEmailWebhookInner(request: HostRequest, deps: EmailWebhookD
     }
 
     // The reply runs outside the request — the 200 below is already the answer the provider needs.
+    let turnCommitted = false;
     void (async () => {
       const actor = resolveEmailActor(db, channel.workspaceId, entry.userId, channel.agentId);
       if (!actor) {
         // The allowlisted user left the desk — a redelivery cannot fix that, so the mark stays.
+        turnCommitted = true;
         audit(db, channel, "failed", "no_actor", hash);
         return;
       }
@@ -347,6 +368,7 @@ async function handleEmailWebhookInner(request: HostRequest, deps: EmailWebhookD
       const retry = () => store.unmarkInboundSeen(delivery.providerMessageId, channel.id);
       const mailer = deps.mailer === undefined ? createMailer(env) : deps.mailer;
       if (!mailer) {
+        turnCommitted = true;
         retry();
         audit(db, channel, "failed", "unconfigured", hash);
         return;
@@ -358,12 +380,20 @@ async function handleEmailWebhookInner(request: HostRequest, deps: EmailWebhookD
         body: text,
       });
       if (result.kind === "refused") {
-        if (result.reason !== "injection") {
+        turnCommitted = true;
+        if (result.reason !== "injection" && !result.turnSaved) {
           retry();
         }
-        audit(db, channel, result.reason === "injection" ? "denied" : "failed", result.reason, hash);
+        audit(
+          db,
+          channel,
+          result.reason === "injection" || result.reason === "spend_quota" ? "denied" : "failed",
+          result.reason,
+          hash,
+        );
         return;
       }
+      turnCommitted = true;
       const headers = replyHeaders({
         fromDomain: channel.address.split("@")[1] ?? "",
         inReplyTo: threadHeaders.messageId,
@@ -386,8 +416,17 @@ async function handleEmailWebhookInner(request: HostRequest, deps: EmailWebhookD
       } catch {
         audit(db, channel, "failed", "send_failed", hash);
       }
-    })().catch(() => {
-      // The async reply never fails the delivery.
+    })().catch((error: unknown) => {
+      // Unexpected failures before a turn is committed must unmark dedupe so the provider can
+      // retry and must still emit a `channel.trigger` audit record instead of disappearing silently.
+      if (!turnCommitted) {
+        store.unmarkInboundSeen(delivery.providerMessageId, channel.id);
+      }
+      audit(db, channel, "failed", "run_failed", hash);
+      log.warn("email_async_reply_failed", {
+        channelId: channel.id,
+        detail: error instanceof Error ? error.name : "unknown",
+      });
     });
   }
 

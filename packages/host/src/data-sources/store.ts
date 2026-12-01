@@ -11,7 +11,7 @@ import { hkdfSync } from "node:crypto";
 import { randomUUID } from "node:crypto";
 import { sql } from "@agentforge/db";
 import { getLocalVaultKey } from "@agentforge/db/vault-key";
-import { ApiError, openPayload, sealPayload } from "@agentforge/core";
+import { ApiError, openPayload, sealPayload, type TenantContext } from "@agentforge/core";
 import { z } from "zod";
 
 const SEALING_INFO = "data-source-v1";
@@ -87,9 +87,14 @@ export function secretLast4(input: SourceSecretInput): string | null {
   return raw.length > 4 ? raw.slice(-4) : "••••";
 }
 
+/** Scope required for every data-source read and mutation (partner + organization isolation). */
+export type DataSourceScope = Pick<TenantContext, "tenantId" | "organizationId">;
+
 export type DataSourceRow = {
   id: string;
   tenant_id: string;
+  organization_id: string | null;
+  workspace_id: string | null;
   kind: SourceKind;
   name: string;
   config_sealed: string;
@@ -110,20 +115,31 @@ function decode(row: Stored): DataSourceRow {
   return { ...row, kind: row.kind as SourceKind, status: row.status as "active" | "disabled" };
 }
 
-export function getDataSource(tenantId: string, id: string): DataSourceRow {
-  const row = sql.prepare("SELECT * FROM data_sources WHERE id = ? AND tenant_id = ?").get(id, tenantId) as
-    | Stored
-    | undefined;
+function resolveSoleOrganizationId(tenantId: string): string | null {
+  try {
+    const rows = sql
+      .prepare("SELECT id FROM organizations WHERE tenant_id = ? LIMIT 2")
+      .all(tenantId) as Array<{ id: string }>;
+    return rows.length === 1 ? (rows[0]?.id ?? null) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getDataSource(scope: DataSourceScope, id: string): DataSourceRow {
+  const row = sql
+    .prepare("SELECT * FROM data_sources WHERE id = ? AND tenant_id = ? AND organization_id = ?")
+    .get(id, scope.tenantId, scope.organizationId) as Stored | undefined;
   if (!row) {
     throw new ApiError("not_found", "Data source not found", 404);
   }
   return decode(row);
 }
 
-export function listDataSources(tenantId: string): DataSourceRow[] {
+export function listDataSources(scope: DataSourceScope): DataSourceRow[] {
   const rows = sql
-    .prepare("SELECT * FROM data_sources WHERE tenant_id = ? ORDER BY created_at")
-    .all(tenantId) as Stored[];
+    .prepare("SELECT * FROM data_sources WHERE tenant_id = ? AND organization_id = ? ORDER BY created_at")
+    .all(scope.tenantId, scope.organizationId) as Stored[];
   return rows.map(decode);
 }
 
@@ -143,6 +159,8 @@ export function openTableAllowlist(row: DataSourceRow): string[] {
 
 export function insertDataSource(input: {
   tenantId: string;
+  organizationId?: string | null;
+  workspaceId?: string | null;
   kind: SourceKind;
   name: string;
   config: unknown;
@@ -154,16 +172,21 @@ export function insertDataSource(input: {
   const key = dataSourceSealingKey();
   const id = `ds-${randomUUID()}`;
   const now = Date.now();
+  const organizationId =
+    input.organizationId !== undefined ? input.organizationId : resolveSoleOrganizationId(input.tenantId);
+  const workspaceId = input.workspaceId ?? null;
   sql
     .prepare(
       `INSERT INTO data_sources
-     (id, tenant_id, kind, name, config_sealed, secret_sealed, secret_last4, status,
+     (id, tenant_id, organization_id, workspace_id, kind, name, config_sealed, secret_sealed, secret_last4, status,
       table_allowlist_sealed, created_by, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)`,
     )
     .run(
       id,
       input.tenantId,
+      organizationId,
+      workspaceId,
       input.kind,
       input.name,
       JSON.stringify(sealPayload(input.config, key)),
@@ -174,28 +197,44 @@ export function insertDataSource(input: {
       now,
       now,
     );
-  return getDataSource(input.tenantId, id);
+  if (organizationId !== null) {
+    return getDataSource({ tenantId: input.tenantId, organizationId }, id);
+  }
+  const row = sql
+    .prepare("SELECT * FROM data_sources WHERE id = ? AND tenant_id = ?")
+    .get(id, input.tenantId) as Stored | undefined;
+  if (!row) {
+    throw new ApiError("not_found", "Data source not found", 404);
+  }
+  return decode(row);
 }
 
-export function markSourceStatus(tenantId: string, id: string, status: "active" | "disabled"): void {
+export function markSourceStatus(scope: DataSourceScope, id: string, status: "active" | "disabled"): void {
   sql
-    .prepare("UPDATE data_sources SET status = ?, updated_at = ? WHERE id = ? AND tenant_id = ?")
-    .run(status, Date.now(), id, tenantId);
+    .prepare("UPDATE data_sources SET status = ?, updated_at = ? WHERE id = ? AND tenant_id = ? AND organization_id = ?")
+    .run(status, Date.now(), id, scope.tenantId, scope.organizationId);
 }
 
-export function recordSourceSync(tenantId: string, id: string, result: "ok" | "failed"): void {
+export function recordSourceSync(scope: DataSourceScope, id: string, result: "ok" | "failed"): void {
   sql
     .prepare(
-      "UPDATE data_sources SET last_sync_at = ?, last_sync_result = ?, updated_at = ? WHERE id = ? AND tenant_id = ?",
+      "UPDATE data_sources SET last_sync_at = ?, last_sync_result = ?, updated_at = ? WHERE id = ? AND tenant_id = ? AND organization_id = ?",
     )
-    .run(Date.now(), result, Date.now(), id, tenantId);
+    .run(Date.now(), result, Date.now(), id, scope.tenantId, scope.organizationId);
 }
 
-export function insertSyncRun(input: { tenantId: string; dataSourceId: string; startedAt: number }): string {
+export function insertSyncRun(input: {
+  tenantId: string;
+  organizationId?: string | null;
+  dataSourceId: string;
+  startedAt: number;
+}): string {
   const id = `dsrun-${randomUUID()}`;
   sql
-    .prepare("INSERT INTO data_source_sync_runs (id, tenant_id, data_source_id, started_at) VALUES (?, ?, ?, ?)")
-    .run(id, input.tenantId, input.dataSourceId, input.startedAt);
+    .prepare(
+      "INSERT INTO data_source_sync_runs (id, tenant_id, organization_id, data_source_id, started_at) VALUES (?, ?, ?, ?, ?)",
+    )
+    .run(id, input.tenantId, input.organizationId ?? null, input.dataSourceId, input.startedAt);
   return id;
 }
 
@@ -207,14 +246,14 @@ export function finishSyncRun(id: string, filesOk: number, filesFailed: number, 
     .run(Date.now(), filesOk, filesFailed, errorCode, id);
 }
 
-export function deleteSourceCredentials(tenantId: string, id: string): void {
-  const row = getDataSource(tenantId, id);
+export function deleteSourceCredentials(scope: DataSourceScope, id: string): void {
+  const row = getDataSource(scope, id);
   const key = dataSourceSealingKey();
   sql
     .prepare(
-      "UPDATE data_sources SET secret_sealed = ?, secret_last4 = NULL, status = 'disabled', updated_at = ? WHERE id = ?",
+      "UPDATE data_sources SET secret_sealed = ?, secret_last4 = NULL, status = 'disabled', updated_at = ? WHERE id = ? AND tenant_id = ? AND organization_id = ?",
     )
-    .run(JSON.stringify(sealPayload({ removed: true }, key)), Date.now(), row.id);
+    .run(JSON.stringify(sealPayload({ removed: true }, key)), Date.now(), row.id, scope.tenantId, scope.organizationId);
 }
 
 /** What the API returns — the fields a member may see. `secret_sealed` never leaves. */

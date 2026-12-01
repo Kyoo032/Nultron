@@ -31,13 +31,21 @@ export async function syncDataSource(
   row: DataSourceRow,
   actor: { actorKind: "user" | "system"; actorId?: string | null },
 ): Promise<SyncResult> {
+  if (row.tenant_id !== tenant.tenantId || row.organization_id !== tenant.organizationId) {
+    throw new ApiError("not_found", "Data source not found", 404);
+  }
   if (row.kind !== "s3") {
     throw new ApiError("invalid_request", "Only s3 sources sync in W1", 400);
   }
   if (row.status !== "active") {
     throw new ApiError("invalid_request", "Data source is disabled", 400);
   }
-  const runId = insertSyncRun({ tenantId: tenant.tenantId, dataSourceId: row.id, startedAt: Date.now() });
+  const runId = insertSyncRun({
+    tenantId: tenant.tenantId,
+    organizationId: tenant.organizationId,
+    dataSourceId: row.id,
+    startedAt: Date.now(),
+  });
   let ok = 0;
   let failed = 0;
   let errorCode: string | null = null;
@@ -88,10 +96,11 @@ export async function syncDataSource(
   }
   finishSyncRun(runId, ok, failed, errorCode);
   const outcome = failed === 0 && !errorCode ? "ok" : "failed";
-  recordSourceSync(tenant.tenantId, row.id, outcome === "ok" ? "ok" : "failed");
+  recordSourceSync(tenant, row.id, outcome === "ok" ? "ok" : "failed");
   // Counts only — the row already holds nothing but numbers.
   reportAuditEvent({
     tenantId: tenant.tenantId,
+    orgId: tenant.organizationId,
     event: "data_source.access",
     actorKind: actor.actorKind,
     actorId: actor.actorId ?? null,

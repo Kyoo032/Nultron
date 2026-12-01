@@ -5,7 +5,7 @@
  * reports `data_source.add` / `data_source.change` / `data_source.access` — actor, agent, source,
  * outcome, counts; never content, never a credential.
  */
-import { ApiError, reportAuditEvent } from "@agentforge/core";
+import { ApiError, reportAuditEvent, type TenantContext } from "@agentforge/core";
 import { z } from "zod";
 import { jsonError, jsonOk } from "../errors";
 import { getTenant } from "../tenant";
@@ -50,14 +50,19 @@ function subset(body: Record<string, unknown>, fields: readonly string[]): Recor
   return Object.fromEntries(fields.filter((key) => key in body).map((key) => [key, body[key]]));
 }
 
-function auditActor(request: HostRequest, tenantId: string) {
-  return { tenantId, actorKind: "user" as const, actorId: request.session?.userId ?? null };
+function auditActor(request: HostRequest, tenant: Pick<TenantContext, "tenantId" | "organizationId">) {
+  return {
+    tenantId: tenant.tenantId,
+    orgId: tenant.organizationId,
+    actorKind: "user" as const,
+    actorId: request.session?.userId ?? null,
+  };
 }
 
 export async function handleGetDataSources(request: HostRequest): Promise<HostResult> {
   try {
     const tenant = await getTenant(request);
-    return jsonOk({ dataSources: listDataSources(tenant.tenantId).map(publicSource) });
+    return jsonOk({ dataSources: listDataSources(tenant).map(publicSource) });
   } catch (error) {
     return jsonError(error);
   }
@@ -75,6 +80,8 @@ export async function handlePostDataSources(request: HostRequest): Promise<HostR
     const secret = secretInput.parse(subset(raw, SECRET_FIELDS[config.kind]));
     const row = insertDataSource({
       tenantId: tenant.tenantId,
+      organizationId: tenant.organizationId,
+      workspaceId: tenant.workspaceId,
       kind: config.kind,
       name: body.name,
       config,
@@ -84,7 +91,7 @@ export async function handlePostDataSources(request: HostRequest): Promise<HostR
       createdBy: request.session?.userId ?? null,
     });
     reportAuditEvent({
-      ...auditActor(request, tenant.tenantId),
+      ...auditActor(request, tenant),
       event: "data_source.add",
       targetKind: "data_source",
       targetId: row.id,
@@ -100,12 +107,12 @@ export async function handlePostDataSources(request: HostRequest): Promise<HostR
 export async function handlePostDataSourceTest(request: HostRequest): Promise<HostResult> {
   try {
     const tenant = await getTenant(request);
-    const row = getDataSource(tenant.tenantId, request.params.id ?? "");
+    const row = getDataSource(tenant, request.params.id ?? "");
     try {
       await testDataSourceConnection(row);
     } catch (error) {
       reportAuditEvent({
-        ...auditActor(request, tenant.tenantId),
+        ...auditActor(request, tenant),
         event: "data_source.access",
         targetKind: "data_source",
         targetId: row.id,
@@ -115,7 +122,7 @@ export async function handlePostDataSourceTest(request: HostRequest): Promise<Ho
       throw error;
     }
     reportAuditEvent({
-      ...auditActor(request, tenant.tenantId),
+      ...auditActor(request, tenant),
       event: "data_source.access",
       targetKind: "data_source",
       targetId: row.id,
@@ -131,8 +138,8 @@ export async function handlePostDataSourceTest(request: HostRequest): Promise<Ho
 export async function handlePostDataSourceSync(request: HostRequest): Promise<HostResult> {
   try {
     const tenant = await getTenant(request);
-    const row = getDataSource(tenant.tenantId, request.params.id ?? "");
-    const result = await syncDataSource(tenant, row, auditActor(request, tenant.tenantId));
+    const row = getDataSource(tenant, request.params.id ?? "");
+    const result = await syncDataSource(tenant, row, auditActor(request, tenant));
     return jsonOk(result);
   } catch (error) {
     return jsonError(error);
@@ -142,17 +149,17 @@ export async function handlePostDataSourceSync(request: HostRequest): Promise<Ho
 export async function handlePostDataSourceDisable(request: HostRequest): Promise<HostResult> {
   try {
     const tenant = await getTenant(request);
-    const row = getDataSource(tenant.tenantId, request.params.id ?? "");
-    markSourceStatus(tenant.tenantId, row.id, "disabled");
+    const row = getDataSource(tenant, request.params.id ?? "");
+    markSourceStatus(tenant, row.id, "disabled");
     reportAuditEvent({
-      ...auditActor(request, tenant.tenantId),
+      ...auditActor(request, tenant),
       event: "data_source.change",
       targetKind: "data_source",
       targetId: row.id,
       outcome: "ok",
       rule: "disabled",
     });
-    return jsonOk({ dataSource: publicSource(getDataSource(tenant.tenantId, row.id)) });
+    return jsonOk({ dataSource: publicSource(getDataSource(tenant, row.id)) });
   } catch (error) {
     return jsonError(error);
   }
@@ -161,17 +168,17 @@ export async function handlePostDataSourceDisable(request: HostRequest): Promise
 export async function handleDeleteDataSourceCredentials(request: HostRequest): Promise<HostResult> {
   try {
     const tenant = await getTenant(request);
-    const row = getDataSource(tenant.tenantId, request.params.id ?? "");
-    deleteSourceCredentials(tenant.tenantId, row.id);
+    const row = getDataSource(tenant, request.params.id ?? "");
+    deleteSourceCredentials(tenant, row.id);
     reportAuditEvent({
-      ...auditActor(request, tenant.tenantId),
+      ...auditActor(request, tenant),
       event: "data_source.change",
       targetKind: "data_source",
       targetId: row.id,
       outcome: "ok",
       rule: "credentials_removed",
     });
-    return jsonOk({ dataSource: publicSource(getDataSource(tenant.tenantId, row.id)) });
+    return jsonOk({ dataSource: publicSource(getDataSource(tenant, row.id)) });
   } catch (error) {
     return jsonError(error);
   }

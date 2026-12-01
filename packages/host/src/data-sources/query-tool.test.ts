@@ -18,21 +18,31 @@ delete process.env.AGENTFORGE_SETTINGS_PATH;
 delete process.env.DATABASE_URL;
 
 import type { ApiError } from "@agentforge/core";
+import { listAuditEvents } from "../audit/store";
 import { dataSourceQueryTool } from "./query-tool";
 import { insertDataSource } from "./store";
 
-const TENANT = { tenantId: "qt-tenant", workspaceId: "qt-desk" } as any;
+const TENANT_A = { tenantId: "qt-tenant", organizationId: "qt-org-a", workspaceId: "qt-desk-a" } as any;
+const TENANT_B = { tenantId: "qt-tenant", organizationId: "qt-org-b", workspaceId: "qt-desk-b" } as any;
 
-afterAll(() => rmSync(dataDir, { recursive: true, force: true }));
+afterAll(async () => {
+  const { sql } = await import("@agentforge/db");
+  sql.close();
+  rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
 
-describe("query_data_source source resolution", () => {
+describe("query_data_source source resolution & org isolation", () => {
   beforeAll(async () => {
     await import("@agentforge/db"); // opening the database ensures the schema
+    await import("../audit/install");
   });
 
-  it("resolves a unique source name as well as its id", async () => {
-    insertDataSource({
-      tenantId: TENANT.tenantId,
+  it("resolves a unique source name as well as its id, isolates across orgs, and writes org-scoped audit events", async () => {
+    const { sql } = await import("@agentforge/db");
+    const row = insertDataSource({
+      tenantId: TENANT_A.tenantId,
+      organizationId: TENANT_A.organizationId,
+      workspaceId: TENANT_A.workspaceId,
       kind: "postgres",
       name: "Warehouse",
       config: { host: "db.invalid", port: 5432, database: "d", user: "u" },
@@ -43,16 +53,37 @@ describe("query_data_source source resolution", () => {
     });
     // The name lookup gets past resolution: the failure is the unreachable database, never
     // `not_found`. The id path behaves the same.
-    for (const idOrName of ["Warehouse", "warehouse"]) {
+    for (const idOrName of [row.id, "Warehouse", "warehouse"]) {
       const failure = await dataSourceQueryTool
-        .execute({ sourceId: idOrName, sql: "SELECT 1 FROM orders" }, TENANT)
+        .execute({ sourceId: idOrName, sql: "SELECT 1 FROM orders" }, TENANT_A)
         .catch((error: unknown) => error);
       expect(failure).toBeInstanceOf(Error);
       expect((failure as ApiError).code).not.toBe("not_found");
     }
+    // Another organization under the same partner tenant cannot resolve Org A's source by id or name.
+    for (const idOrName of [row.id, "Warehouse", "warehouse"]) {
+      await expect(
+        dataSourceQueryTool.execute({ sourceId: idOrName, sql: "SELECT 1 FROM orders" }, TENANT_B),
+      ).rejects.toMatchObject({ code: "not_found" });
+    }
+    // Audit events recorded for Org A queries carry org_id and appear in Org A's org-scoped audit log only.
+    const orgAEvents = listAuditEvents(sql, {
+      tenantId: TENANT_A.tenantId,
+      orgId: TENANT_A.organizationId,
+      event: "data_source.access",
+    });
+    expect(orgAEvents.length).toBeGreaterThanOrEqual(3);
+    expect(orgAEvents.every((e) => e.org_id === TENANT_A.organizationId && e.target_id === row.id)).toBe(true);
+    const orgBEvents = listAuditEvents(sql, {
+      tenantId: TENANT_B.tenantId,
+      orgId: TENANT_B.organizationId,
+      event: "data_source.access",
+    });
+    expect(orgBEvents).toHaveLength(0);
+
     // An unknown name still answers not_found.
     await expect(
-      dataSourceQueryTool.execute({ sourceId: "no-such-source", sql: "SELECT 1" }, TENANT),
+      dataSourceQueryTool.execute({ sourceId: "no-such-source", sql: "SELECT 1" }, TENANT_A),
     ).rejects.toMatchObject({ code: "not_found" });
   });
 });

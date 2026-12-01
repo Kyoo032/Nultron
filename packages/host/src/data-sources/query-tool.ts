@@ -8,7 +8,7 @@
 import { defineTool, reportAuditEvent } from "@agentforge/core";
 import { z } from "zod";
 import { ApiError } from "@agentforge/core";
-import { type DataSourceRow, getDataSource, listDataSources } from "./store";
+import { type DataSourceRow, type DataSourceScope, getDataSource, listDataSources } from "./store";
 import { runSourceQuery } from "./sql-query";
 
 const schema = z
@@ -25,13 +25,13 @@ const schema = z
  * The model never sees a source's id — Settings shows names only — so accept the unique source
  * name (case-insensitive) as well as the id, else `query_data_source` could never be aimed.
  */
-function resolveSource(tenantId: string, idOrName: string): DataSourceRow {
+function resolveSource(scope: DataSourceScope, idOrName: string): DataSourceRow {
   try {
-    return getDataSource(tenantId, idOrName);
+    return getDataSource(scope, idOrName);
   } catch {
     // fall through to the name lookup
   }
-  const matches = listDataSources(tenantId).filter((row) => row.name.toLowerCase() === idOrName.toLowerCase());
+  const matches = listDataSources(scope).filter((row) => row.name.toLowerCase() === idOrName.toLowerCase());
   if (matches.length === 1) {
     return matches[0]!;
   }
@@ -51,11 +51,12 @@ export const dataSourceQueryTool = defineTool({
   trust: "user_content",
   execute: async (args, tenant) => {
     const parsed = schema.parse(args);
-    const row = resolveSource(tenant.tenantId, parsed.sourceId);
+    const row = resolveSource(tenant, parsed.sourceId);
     try {
       const result = await runSourceQuery(row, parsed.sql);
       reportAuditEvent({
         tenantId: tenant.tenantId,
+        orgId: tenant.organizationId,
         event: "data_source.access",
         actorKind: "system",
         agentId: tenant.workspaceId,
@@ -73,6 +74,7 @@ export const dataSourceQueryTool = defineTool({
     } catch (error) {
       reportAuditEvent({
         tenantId: tenant.tenantId,
+        orgId: tenant.organizationId,
         event: "data_source.access",
         actorKind: "system",
         agentId: tenant.workspaceId,
