@@ -48,6 +48,7 @@
       "@ai-sdk/provider-utils>undici": "6.29.1",
       "@hono/node-server": "2.1.9",
       "builder-util-runtime": "9.7.1",
+      "cross-spawn@7": "7.1.2",
       "fast-uri": "3.1.9",
       "hono": "4.13.19",
       "ip-address": "10.7.6",
