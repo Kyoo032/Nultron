@@ -101,8 +101,6 @@ function fakeDocker(dir, appRunning) {
   const data = join(dir, "data");
   mkdirSync(data, { recursive: true });
   writeFileSync(join(data, "file.txt"), "payload");
-  // backup.sh's verify step requires the embedded desk meta in every archive.
-  writeFileSync(join(data, "backup-meta.json"), '{"desk":"nultron-web","createdAt":"stub"}\n');
   const bin = join(dir, "bin");
   mkdirSync(bin, { recursive: true });
   const docker = join(bin, "docker");
@@ -117,11 +115,13 @@ case "$*" in
   *"ps --filter"*) ${appRunning ? "echo nultron-web" : "true"} ;;
   *"ps -q --filter"*) ${appRunning ? "echo fake-app-id" : "true"} ;;
   *"exec -i "*" sh -s"*)
-    # Emulate the snapshot step: stage a fake agentforge.sqlite under the per-run dir
-    # named in -e SNAP_DIR=, so the tar below carries a .backup-staging* member and
-    # backup.sh's test -f probe and snapshot-required verify run for real.
+    # Emulate the snapshot step: stage a fake agentforge.sqlite and private backup-meta.json
+    # under the per-run dir named in -e SNAP_DIR=, so the tar below carries both the matching
+    # snapDir meta and .backup-staging* snapshot for backup.sh's verify step.
     _snap="$(printf '%s\\n' "$*" | sed -n 's/.*SNAP_DIR=\\([^ ]*\\).*/\\1/p')"
     mkdir -p "${toPosix(data)}/$_snap" && : > "${toPosix(data)}/$_snap/agentforge.sqlite"
+    printf '{"desk":"nultron-web","createdAt":"stub","snapDir":"%s"}\\n' "$_snap" > "${toPosix(data)}/$_snap/backup-meta.json"
+    printf '{"desk":"nultron-web","createdAt":"stub","snapDir":"%s"}\\n' "$_snap" > "${toPosix(data)}/backup-meta.json"
     cat >/dev/null 2>&1 || true ;;
   *"tar -czf"*) tar -czf - -C "${toPosix(data)}" . ; echo "tar_exit=0" >&2 ;;
   *exec*)
