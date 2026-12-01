@@ -103,7 +103,18 @@ async function main(): Promise<void> {
           );
         }
       }
-      result = await engine.importWave(manifest, { destDataDir: requiredDestDataDir, wrapKey, wave });
+      result = await engine.importWave(manifest, {
+        destDataDir: requiredDestDataDir,
+        wrapKey,
+        wave,
+        ...(resolvedKeysOut
+          ? {
+              onEndpointKeys: (keys) => {
+                if (keys.length > 0) writeEndpointKeysAtomic(resolvedKeysOut, keys);
+              },
+            }
+          : {}),
+      });
       if (result.extractedEndpointKeys?.length && !resolvedKeysOut) {
         throw new Error("assigned endpoint keys were extracted but --endpoint-keys-out was not provided");
       }
@@ -112,9 +123,6 @@ async function main(): Promise<void> {
     }
   }
 
-  if (resolvedKeysOut && result.extractedEndpointKeys?.length) {
-    writeEndpointKeysAtomic(resolvedKeysOut, result.extractedEndpointKeys);
-  }
   const clean = { ...result };
   delete clean.extractedEndpointKeys;
   console.log(JSON.stringify(clean, null, 2));

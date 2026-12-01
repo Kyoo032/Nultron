@@ -1297,4 +1297,111 @@ describe("preview migration engine", () => {
       dest.close();
     }
   });
+
+  it("resumes unfinished file publication and endpoint key export after a post-commit crash without overwriting completed desks", async () => {
+    const manifest = fixture();
+    const normalised = normaliseManifest(manifest);
+    const destDataDir = temp("dest-resume-crash");
+
+    // Wave 1 (owner) finishes completely, then receives live edits that retries must preserve.
+    const first = await importWave(manifest, { destDataDir, wrapKey, wave: "owner" });
+    expect(first.ok).toBe(true);
+    const ownerMedia = path.join(destDataDir, "media", "tenants", normalised.tenantId, "nultron-org", "image.png");
+    fs.writeFileSync(ownerMedia, "live-owner-bytes");
+
+    // Wave 2 (rest) stops abruptly right after SQLite commit, before publishing files or exporting keys.
+    await expect(
+      importWave(manifest, { destDataDir, wrapKey, wave: "rest", stopAfterDbCommitForTest: true }),
+    ).rejects.toThrow("simulated crash after db commit");
+
+    // Destination DB has rest-wave identities, but files and key export are incomplete -> verify fails G7 & G8.
+    const editClip = path.join(destDataDir, "tenants", normalised.tenantId, "edit", "tester02-ws", "clip.mp4");
+    expect(fs.existsSync(editClip)).toBe(false);
+    const preRetryVerify = await verifyMigration(manifest, { destDataDir, wrapKey, wave: "rest" });
+    expect(preRetryVerify.ok).toBe(false);
+    expect(preRetryVerify.gates.find((g) => g.gate === "G7")?.details?.join("\n")).toContain(
+      "tester02: file publication incomplete",
+    );
+    expect(preRetryVerify.gates.find((g) => g.gate === "G8")?.details?.join("\n")).toContain(
+      "pusat03: assigned endpoint key export incomplete",
+    );
+
+    // Retry resumes file publication + key export without touching owner's live file or reinserting DB rows.
+    const exportedKeys: Array<{ username: string; rawKey: string }> = [];
+    const retry = await importWave(manifest, {
+      destDataDir,
+      wrapKey,
+      wave: "all",
+      onEndpointKeys: (keys) => {
+        exportedKeys.push(...keys.map((k) => ({ username: k.username, rawKey: k.rawKey })));
+      },
+    });
+    expect(retry.ok).toBe(true);
+    expect(retry.skippedDesks).toEqual(["nultron"]);
+    expect(retry.importedDesks.sort()).toEqual(["pusat03", "tester02", "tester03"]);
+    expect(exportedKeys).toEqual([{ username: "pusat03", rawKey: PUSAT_KEY }]);
+    expect(fs.existsSync(editClip)).toBe(true);
+    expect(fs.readFileSync(ownerMedia, "utf8")).toBe("live-owner-bytes");
+
+    const postRetryVerify = await verifyMigration(manifest, { destDataDir, wrapKey, wave: "rest" });
+    expect(postRetryVerify.ok).toBe(true);
+
+    // A subsequent rerun sees all desks complete and skips everything cleanly.
+    const third = await importWave(manifest, { destDataDir, wrapKey, wave: "all" });
+    expect(third.ok).toBe(true);
+    expect(third.importedDesks).toEqual([]);
+    expect(third.skippedDesks.sort()).toEqual(["nultron", "pusat03", "tester02", "tester03"]);
+    expect(third.extractedEndpointKeys).toEqual([]);
+  });
+
+  it("replays only assigned endpoint key export when key file writing fails after commit and file publication", async () => {
+    const manifest = fixture();
+    const normalised = normaliseManifest(manifest);
+    const destDataDir = temp("dest-resume-keys");
+
+    await expect(
+      importWave(manifest, {
+        destDataDir,
+        wrapKey,
+        wave: "all",
+        onEndpointKeys: () => {
+          throw new Error("ENOSPC: no space left on device");
+        },
+      }),
+    ).rejects.toThrow("ENOSPC");
+
+    // Files are published, but verify flags pusat03's missing key export in G8.
+    const pusatMedia = path.join(destDataDir, "media", "tenants", normalised.tenantId, "pusat03-org", "image.png");
+    expect(fs.existsSync(pusatMedia)).toBe(true);
+    const preRetryVerify = await verifyMigration(manifest, { destDataDir, wrapKey, wave: "all" });
+    expect(preRetryVerify.ok).toBe(false);
+    expect(preRetryVerify.gates.find((g) => g.gate === "G7")?.ok).toBe(true);
+    expect(preRetryVerify.gates.find((g) => g.gate === "G8")?.details?.join("\n")).toContain(
+      "pusat03: assigned endpoint key export incomplete",
+    );
+
+    // Mutate pusat03's published file to prove key-only retry does not re-publish files or rewrite DB rows.
+    fs.writeFileSync(pusatMedia, "live-pusat-bytes");
+    const exportedKeys: Array<{ username: string; rawKey: string }> = [];
+    const retry = await importWave(manifest, {
+      destDataDir,
+      wrapKey,
+      wave: "all",
+      onEndpointKeys: (keys) => {
+        exportedKeys.push(...keys.map((k) => ({ username: k.username, rawKey: k.rawKey })));
+      },
+    });
+    expect(retry.ok).toBe(true);
+    expect(retry.importedDesks).toEqual(["pusat03"]);
+    expect(retry.skippedDesks.sort()).toEqual(["nultron", "tester02", "tester03"]);
+    expect(exportedKeys).toEqual([{ username: "pusat03", rawKey: PUSAT_KEY }]);
+    expect(fs.readFileSync(pusatMedia, "utf8")).toBe("live-pusat-bytes");
+
+    const postRetryVerify = await verifyMigration(manifest, { destDataDir, wrapKey, wave: "all" });
+    expect(postRetryVerify.gates.find((g) => g.gate === "G8")?.ok).toBe(true);
+
+    const third = await importWave(manifest, { destDataDir, wrapKey, wave: "all" });
+    expect(third.importedDesks).toEqual([]);
+    expect(third.extractedEndpointKeys).toEqual([]);
+  });
 });

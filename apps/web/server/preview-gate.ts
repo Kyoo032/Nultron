@@ -386,10 +386,11 @@ export class PreviewGate {
   static readonly ATTEMPT_BURST = 5;
   static readonly ATTEMPT_RPM = 10;
 
-  /** Desk-wide lockout after 5 consecutive failures (15 minutes, doubling up to 60 minutes). */
+  /** Desk-wide lockout after 5 distinct failing IPs in 15 minutes (15 minutes, doubling up to 60 minutes). */
   static readonly DESK_LOCKOUT_THRESHOLD = 5;
   static readonly DESK_LOCKOUT_BASE_SECONDS = 15 * 60;
   static readonly DESK_LOCKOUT_MAX_SECONDS = 60 * 60;
+  static readonly DESK_LOCKOUT_WINDOW_MS = PreviewGate.DESK_LOCKOUT_BASE_SECONDS * 1000;
 
   /** Per-IP progressive backoff starting after 3 consecutive failures (2s, 4s, ... capped at 60s). */
   static readonly IP_BACKOFF_AFTER = 3;
@@ -439,7 +440,7 @@ export class PreviewGate {
   readonly #sessions = new Map<string, StoredPreviewSession>();
   readonly #ipFailures = new Map<string, IpFailureState>();
   readonly #reauthFailures = new Map<string, ReauthFailureState>();
-  readonly #distinctFailedIps = new Set<string>();
+  readonly #distinctFailedIps = new Map<string, number>();
   #lockoutStrikes = 0;
   #lockedUntil = 0;
 
@@ -1086,11 +1087,23 @@ export class PreviewGate {
       lastFailedAt: now,
     });
 
-    // Desk-wide lockout requires failures across multiple distinct IPs so one unauthenticated
-    // source spamming bad credentials only locks itself out instead of DoS'ing legitimate IPs.
-    if (this.#distinctFailedIps.size < PreviewGate.DESK_LOCKOUT_THRESHOLD) {
-      this.#distinctFailedIps.add(ip);
+    // Desk-wide lockout requires failures across multiple distinct IPs within the sliding window so
+    // one unauthenticated source spamming bad credentials (or old failures surviving lockout expiry)
+    // cannot DoS legitimate IPs.
+    const windowCutoff = now - PreviewGate.DESK_LOCKOUT_WINDOW_MS;
+    for (const [key, failedAt] of this.#distinctFailedIps) {
+      if (failedAt <= windowCutoff) {
+        this.#distinctFailedIps.delete(key);
+      }
     }
+    if (this.#distinctFailedIps.size >= PreviewGate.MAX_IP_FAILURE_RECORDS && !this.#distinctFailedIps.has(ip)) {
+      const oldest = this.#distinctFailedIps.keys().next().value;
+      if (oldest) {
+        this.#distinctFailedIps.delete(oldest);
+      }
+    }
+    this.#distinctFailedIps.delete(ip);
+    this.#distinctFailedIps.set(ip, now);
     if (this.#distinctFailedIps.size >= PreviewGate.DESK_LOCKOUT_THRESHOLD) {
       const lockSeconds = Math.min(
         PreviewGate.DESK_LOCKOUT_MAX_SECONDS,
@@ -1098,6 +1111,7 @@ export class PreviewGate {
       );
       this.#lockoutStrikes += 1;
       this.#lockedUntil = now + lockSeconds * 1000;
+      this.#distinctFailedIps.clear();
       return { locked: true, retryAfterSeconds: lockSeconds };
     }
     if (ipLockSeconds !== undefined) {

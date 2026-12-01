@@ -59,8 +59,12 @@ export interface MigrationOptions {
   readonly destDataDir: string;
   readonly wrapKey: Buffer;
   readonly wave?: string;
+  /** Invoked before a desk's assigned endpoint key export is checkpointed as complete. */
+  readonly onEndpointKeys?: (keys: readonly ExtractedEndpointKey[]) => void | Promise<void>;
   readonly failAfterSqlForTest?: boolean;
   readonly failDuringPublishForTest?: boolean;
+  /** Simulates an abrupt process stop immediately after DB commit (before file publication). */
+  readonly stopAfterDbCommitForTest?: boolean;
 }
 
 type Row = Record<string, unknown>;
@@ -217,6 +221,29 @@ function stripGatewayKeys(slice: Row): Row {
   delete clean.previousOpenaiKeyReplacedAt;
   delete clean.openaiBaseUrl;
   return clean;
+}
+
+function extractDeskEndpointKey(desk: NormalisedDesk, wrapKey: Buffer): ExtractedEndpointKey | null {
+  if (!desk.gatewayEndpoint) return null;
+  const source = decryptSettings(desk, wrapKey);
+  if (!source) return null;
+  let key = "";
+  for (const slice of Object.values((source.workspaces ?? {}) as Record<string, Row>)) {
+    const candidate = typeof slice.openaiApiKey === "string" ? slice.openaiApiKey.trim() : "";
+    if (candidate) key = candidate;
+  }
+  if (!key) return null;
+  const fingerprint = keyFingerprintOrNull(key);
+  if (!fingerprint) throw new Error("assigned endpoint key fingerprint could not be derived");
+  return {
+    username: desk.username,
+    email: portalPlaceholderEmail(desk.userId),
+    userId: desk.userId,
+    orgId: desk.orgId,
+    gatewayEndpoint: desk.gatewayEndpoint,
+    rawKey: key,
+    keyFingerprint: fingerprint,
+  };
 }
 
 function deskSettings(
@@ -818,6 +845,59 @@ export async function preflightDesks(manifest: MigrationManifest, options: { wra
   return { ok: gates.every((g) => g.ok), gates, assignedEndpointKeyDesks };
 }
 
+type DeskImportCheckpoint = {
+  readonly version: 1;
+  readonly username: string;
+  readonly orgId: string;
+  readonly dbCommitted: boolean;
+  readonly filesPublished: boolean;
+  readonly keysExported: boolean;
+};
+
+function deskCheckpointKey(desk: NormalisedDesk): string {
+  return `preview_migration:desk:${desk.orgId}`;
+}
+
+function readDeskCheckpoint(dest: SourceDb, tenantId: string, desk: NormalisedDesk): DeskImportCheckpoint | null {
+  const row = dest
+    .prepare("SELECT value FROM tenant_state WHERE tenant_id=? AND key=?")
+    .get(tenantId, deskCheckpointKey(desk)) as { value: string } | undefined;
+  if (!row) return null;
+  try {
+    const parsed = JSON.parse(row.value) as Partial<DeskImportCheckpoint>;
+    if (
+      parsed &&
+      parsed.version === 1 &&
+      typeof parsed.dbCommitted === "boolean" &&
+      typeof parsed.filesPublished === "boolean" &&
+      typeof parsed.keysExported === "boolean"
+    ) {
+      return {
+        version: 1,
+        username: typeof parsed.username === "string" ? parsed.username : desk.username,
+        orgId: typeof parsed.orgId === "string" ? parsed.orgId : desk.orgId,
+        dbCommitted: parsed.dbCommitted,
+        filesPublished: parsed.filesPublished,
+        keysExported: parsed.keysExported,
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function writeDeskCheckpoint(
+  dest: SourceDb,
+  tenantId: string,
+  desk: NormalisedDesk,
+  checkpoint: DeskImportCheckpoint,
+): void {
+  dest
+    .prepare("INSERT OR REPLACE INTO tenant_state (tenant_id,key,value,updated_at) VALUES (?,?,?,?)")
+    .run(tenantId, deskCheckpointKey(desk), `${JSON.stringify(checkpoint)}\n`, Date.now());
+}
+
 function isDeskImported(dest: SourceDb, tenantId: string, desk: NormalisedDesk): boolean {
   const orgExists = dest.prepare("SELECT id FROM organizations WHERE id=? AND tenant_id=?").get(desk.orgId, tenantId);
   const memberExists = dest
@@ -933,6 +1013,8 @@ export async function importWave(manifest: MigrationManifest, options: Migration
   const recordedBackups = new Set<string>();
   let dest: SourceDb | null = null;
   let committed = false;
+  let filesPublishedCommitted = false;
+  let skipRollback = false;
   let destClosed = false;
   const publishFile = (srcPath: string, finalPath: string): void => {
     const resolvedFinal = path.resolve(finalPath);
@@ -948,7 +1030,17 @@ export async function importWave(manifest: MigrationManifest, options: Migration
       }
     }
     fs.mkdirSync(path.dirname(finalPath), { recursive: true });
-    fs.copyFileSync(srcPath, finalPath);
+    const tmpPath = path.join(
+      path.dirname(finalPath),
+      `.${path.basename(finalPath)}.mig-${process.pid}-${randomUUID()}`,
+    );
+    fs.copyFileSync(srcPath, tmpPath);
+    try {
+      fs.renameSync(tmpPath, finalPath);
+    } catch (renameErr) {
+      fs.rmSync(tmpPath, { force: true });
+      throw renameErr;
+    }
   };
   try {
     fs.mkdirSync(stage, { recursive: true });
@@ -958,8 +1050,39 @@ export async function importWave(manifest: MigrationManifest, options: Migration
     const db = new Database(destDbPath);
     dest = db;
     ensureSchema(db);
-    const pendingDesks = desks.filter((desk) => !isDeskImported(db, tenantId, desk));
-    for (const desk of pendingDesks) {
+    db.prepare("DELETE FROM tenants WHERE id=? AND NOT EXISTS (SELECT 1 FROM organizations WHERE tenant_id=?)").run(
+      "local-tenant",
+      "local-tenant",
+    );
+    // Track completion separately from identity creation so an interrupted run after SQL commit
+    // (before file publication or before assigned-endpoint key export) resumes cleanly on retry
+    // without reinserting DB rows or overwriting already-completed desks.
+    const deskPlans = new Map<
+      string,
+      {
+        readonly needsDb: boolean;
+        readonly needsFiles: boolean;
+        readonly needsKeys: boolean;
+      }
+    >();
+    const desksNeedingDb: NormalisedDesk[] = [];
+    const desksNeedingFiles: NormalisedDesk[] = [];
+    const desksNeedingKeys: NormalisedDesk[] = [];
+    for (const desk of desks) {
+      const checkpoint = readDeskCheckpoint(db, tenantId, desk);
+      const dbImported = isDeskImported(db, tenantId, desk);
+      const needsDb = !dbImported;
+      const needsFiles = needsDb || (checkpoint !== null && !checkpoint.filesPublished);
+      const hasAssignedKey = extractDeskEndpointKey(desk, options.wrapKey) !== null;
+      const needsKeys = needsDb ? hasAssignedKey : checkpoint !== null && !checkpoint.keysExported && hasAssignedKey;
+      deskPlans.set(desk.username, { needsDb, needsFiles, needsKeys });
+      if (needsDb) desksNeedingDb.push(desk);
+      if (needsFiles) desksNeedingFiles.push(desk);
+      if (needsKeys) desksNeedingKeys.push(desk);
+      if (needsDb || needsFiles || needsKeys) importedDesks.push(desk.username);
+      else skippedDesks.push(desk.username);
+    }
+    for (const desk of desksNeedingFiles) {
       const plan = filePlan(desk, tenantId);
       plans.set(desk.username, plan);
       for (const file of plan) {
@@ -969,8 +1092,8 @@ export async function importWave(manifest: MigrationManifest, options: Migration
         if (sha256File(target) !== file.digest) throw new Error(`staged digest mismatch for ${file.rel}`);
       }
     }
-    const stagedStudioMeta = stageMergedStudioMeta(stage, options.destDataDir, tenantId, pendingDesks);
-    const stagedEditMetrics = stageMergedEditMetrics(stage, options.destDataDir, tenantId, pendingDesks);
+    const stagedStudioMeta = stageMergedStudioMeta(stage, options.destDataDir, tenantId, desksNeedingFiles);
+    const stagedEditMetrics = stageMergedEditMetrics(stage, options.destDataDir, tenantId, desksNeedingFiles);
     if (!destDbExisted) {
       db.prepare("DELETE FROM tenants WHERE id=? AND NOT EXISTS (SELECT 1 FROM organizations WHERE tenant_id=?)").run(
         "local-tenant",
@@ -978,80 +1101,134 @@ export async function importWave(manifest: MigrationManifest, options: Migration
       );
       await db.backup(dbBackupPath);
     }
-    const tx = db.transaction(() => {
-      const mergedSettings = { version: 2, workspaces: {} as Record<string, Row>, users: {} as Record<string, Row> };
-      const settingsRow = db
-        .prepare("SELECT value FROM tenant_state WHERE tenant_id=? AND key='settings'")
-        .get(tenantId) as { value: string } | undefined;
-      if (settingsRow)
-        Object.assign(mergedSettings, decryptJson(JSON.parse(settingsRow.value), options.wrapKey) as object);
-      for (const desk of desks) {
-        const src = openSource(desk);
-        try {
-          const inserted = insertIdentity(db, tenantId, desk, src);
-          if (!inserted) {
-            skippedDesks.push(desk.username);
-            continue;
-          }
-          copyContent(src, db, tenantId, desk, options.wrapKey);
-          auditHeads[desk.username] = appendAudit(src, db, tenantId, desk);
-          importedDesks.push(desk.username);
-          const sourceWorkspaces = workspaceRows(src);
-          const homeWorkspaceId = String(
-            (sourceWorkspaces.find((ws) => ws.slug === "home") ?? sourceWorkspaces[0])?.id ?? "",
-          );
-          const parts = deskSettings(desk, options.wrapKey, extractedEndpointKeys, homeWorkspaceId);
-          Object.assign(mergedSettings.workspaces, parts.workspaces);
-          Object.assign(mergedSettings.users, parts.users);
-          const gateFile = path.join(desk.dataDir, TENANT_STATE_FILENAMES.gateway_gate);
-          if (fs.existsSync(gateFile)) {
-            const extracted = extractedEndpointKeys.find((k) => k.username === desk.username);
-            const rawGate = fs.readFileSync(gateFile, "utf8");
-            const migratedGate = resaltGateState(rawGate, parts.rawOpenaiKey, options.wrapKey, desk.orgId);
-            db.prepare("INSERT OR REPLACE INTO tenant_state (tenant_id,key,value,updated_at) VALUES (?,?,?,?)").run(
-              tenantId,
-              endpointGateKey(desk, extracted),
-              migratedGate,
-              Date.now(),
+    const extractedByDesk = new Map<string, ExtractedEndpointKey>();
+    if (desksNeedingDb.length > 0) {
+      const dbInsertedDesks: string[] = [];
+      const tx = db.transaction(() => {
+        const mergedSettings = { version: 2, workspaces: {} as Record<string, Row>, users: {} as Record<string, Row> };
+        const settingsRow = db
+          .prepare("SELECT value FROM tenant_state WHERE tenant_id=? AND key='settings'")
+          .get(tenantId) as { value: string } | undefined;
+        if (settingsRow)
+          Object.assign(mergedSettings, decryptJson(JSON.parse(settingsRow.value), options.wrapKey) as object);
+        for (const desk of desksNeedingDb) {
+          const src = openSource(desk);
+          try {
+            const inserted = insertIdentity(db, tenantId, desk, src);
+            if (!inserted) continue;
+            copyContent(src, db, tenantId, desk, options.wrapKey);
+            auditHeads[desk.username] = appendAudit(src, db, tenantId, desk);
+            dbInsertedDesks.push(desk.username);
+            const sourceWorkspaces = workspaceRows(src);
+            const homeWorkspaceId = String(
+              (sourceWorkspaces.find((ws) => ws.slug === "home") ?? sourceWorkspaces[0])?.id ?? "",
             );
+            const deskExtracted: ExtractedEndpointKey[] = [];
+            const parts = deskSettings(desk, options.wrapKey, deskExtracted, homeWorkspaceId);
+            const extracted = deskExtracted[0];
+            if (extracted) extractedByDesk.set(desk.username, extracted);
+            Object.assign(mergedSettings.workspaces, parts.workspaces);
+            Object.assign(mergedSettings.users, parts.users);
+            const gateFile = path.join(desk.dataDir, TENANT_STATE_FILENAMES.gateway_gate);
+            if (fs.existsSync(gateFile)) {
+              const rawGate = fs.readFileSync(gateFile, "utf8");
+              const migratedGate = resaltGateState(rawGate, parts.rawOpenaiKey, options.wrapKey, desk.orgId);
+              db.prepare("INSERT OR REPLACE INTO tenant_state (tenant_id,key,value,updated_at) VALUES (?,?,?,?)").run(
+                tenantId,
+                endpointGateKey(desk, extracted),
+                migratedGate,
+                Date.now(),
+              );
+            }
+            writeDeskCheckpoint(db, tenantId, desk, {
+              version: 1,
+              username: desk.username,
+              orgId: desk.orgId,
+              dbCommitted: true,
+              filesPublished: false,
+              keysExported: extracted === undefined,
+            });
+          } finally {
+            src.close();
           }
-        } finally {
-          src.close();
         }
-      }
-      if (importedDesks.length > 0) {
-        const envelope = encryptJson(mergedSettings, options.wrapKey);
-        db.prepare("INSERT OR REPLACE INTO tenant_state (tenant_id,key,value,updated_at) VALUES (?,?,?,?)").run(
-          tenantId,
-          "settings",
-          `${JSON.stringify(envelope)}\n`,
-          Date.now(),
+        if (dbInsertedDesks.length > 0) {
+          const envelope = encryptJson(mergedSettings, options.wrapKey);
+          db.prepare("INSERT OR REPLACE INTO tenant_state (tenant_id,key,value,updated_at) VALUES (?,?,?,?)").run(
+            tenantId,
+            "settings",
+            `${JSON.stringify(envelope)}\n`,
+            Date.now(),
+          );
+        }
+        db.prepare("DELETE FROM tenants WHERE id=? AND NOT EXISTS (SELECT 1 FROM organizations WHERE tenant_id=?)").run(
+          "local-tenant",
+          "local-tenant",
         );
+        const violations = db.prepare("PRAGMA foreign_key_check").all();
+        if (violations.length)
+          throw new Error(`foreign_key_check found ${violations.length} violations: ${JSON.stringify(violations[0])}`);
+        if (options.failAfterSqlForTest) throw new Error("injected migration failure");
+      });
+      tx();
+      committed = true;
+      if (options.stopAfterDbCommitForTest) {
+        skipRollback = true;
+        throw new Error("simulated crash after db commit");
       }
-      db.prepare("DELETE FROM tenants WHERE id=? AND NOT EXISTS (SELECT 1 FROM organizations WHERE tenant_id=?)").run(
-        "local-tenant",
-        "local-tenant",
-      );
-      const violations = db.prepare("PRAGMA foreign_key_check").all();
-      if (violations.length)
-        throw new Error(`foreign_key_check found ${violations.length} violations: ${JSON.stringify(violations[0])}`);
-      if (options.failAfterSqlForTest) throw new Error("injected migration failure");
-    });
-    tx();
-    committed = true;
-    const importedDeskSet = new Set(importedDesks);
-    for (const desk of desks) {
-      if (!importedDeskSet.has(desk.username)) continue;
+    }
+    for (const desk of desksNeedingFiles) {
       for (const file of plans.get(desk.username) ?? []) {
         const finalPath = path.join(options.destDataDir, file.destRel);
         publishFile(path.join(stage, file.destRel), finalPath);
       }
     }
-    if (importedDesks.length > 0) {
+    if (desksNeedingFiles.length > 0) {
       if (stagedStudioMeta) publishFile(stagedStudioMeta.stagedPath, stagedStudioMeta.finalPath);
       if (stagedEditMetrics) publishFile(stagedEditMetrics.stagedPath, stagedEditMetrics.finalPath);
     }
     if (options.failDuringPublishForTest) throw new Error("injected post-commit publish failure");
+    if (desksNeedingFiles.length > 0) {
+      const markFilesPublished = db.transaction(() => {
+        for (const desk of desksNeedingFiles) {
+          const current = readDeskCheckpoint(db, tenantId, desk);
+          const needsKeys = deskPlans.get(desk.username)?.needsKeys ?? false;
+          writeDeskCheckpoint(db, tenantId, desk, {
+            version: 1,
+            username: desk.username,
+            orgId: desk.orgId,
+            dbCommitted: true,
+            filesPublished: true,
+            keysExported: current ? current.keysExported : !needsKeys,
+          });
+        }
+      });
+      markFilesPublished();
+    }
+    filesPublishedCommitted = true;
+    for (const desk of desksNeedingKeys) {
+      const extracted = extractedByDesk.get(desk.username) ?? extractDeskEndpointKey(desk, options.wrapKey);
+      if (extracted) extractedEndpointKeys.push(extracted);
+    }
+    if (extractedEndpointKeys.length > 0 && options.onEndpointKeys) {
+      await options.onEndpointKeys(extractedEndpointKeys);
+    }
+    if (desksNeedingKeys.length > 0) {
+      const markKeysExported = db.transaction(() => {
+        for (const desk of desksNeedingKeys) {
+          const current = readDeskCheckpoint(db, tenantId, desk);
+          writeDeskCheckpoint(db, tenantId, desk, {
+            version: 1,
+            username: desk.username,
+            orgId: desk.orgId,
+            dbCommitted: true,
+            filesPublished: current ? current.filesPublished : true,
+            keysExported: true,
+          });
+        }
+      });
+      markKeysExported();
+    }
     fs.rmSync(stage, { recursive: true, force: true });
     return {
       ok: true,
@@ -1063,32 +1240,34 @@ export async function importWave(manifest: MigrationManifest, options: Migration
       extractedEndpointKeys,
     };
   } catch (error) {
-    if (committed) {
-      for (let i = fileBackups.length - 1; i >= 0; i -= 1) {
-        const entry = fileBackups[i];
-        try {
-          if (entry.backupPath !== null) {
-            fs.mkdirSync(path.dirname(entry.finalPath), { recursive: true });
-            fs.copyFileSync(entry.backupPath, entry.finalPath);
-          } else {
-            fs.rmSync(entry.finalPath, { force: true });
-            pruneEmptyParents(entry.finalPath, options.destDataDir);
+    if (!skipRollback && !filesPublishedCommitted) {
+      if (committed || fileBackups.length > 0) {
+        for (let i = fileBackups.length - 1; i >= 0; i -= 1) {
+          const entry = fileBackups[i];
+          try {
+            if (entry.backupPath !== null) {
+              fs.mkdirSync(path.dirname(entry.finalPath), { recursive: true });
+              fs.copyFileSync(entry.backupPath, entry.finalPath);
+            } else {
+              fs.rmSync(entry.finalPath, { force: true });
+              pruneEmptyParents(entry.finalPath, options.destDataDir);
+            }
+          } catch {
+            // Best-effort restore of remaining files before DB rollback.
           }
-        } catch {
-          // Best-effort restore of remaining files before DB rollback.
         }
       }
-    }
-    if (committed || (destDbExisted && fs.existsSync(dbBackupPath))) {
-      if (dest && !destClosed) {
-        dest.close();
-        destClosed = true;
-      }
-      for (const suffix of ["-wal", "-shm"]) {
-        fs.rmSync(`${destDbPath}${suffix}`, { force: true });
-      }
-      if (fs.existsSync(dbBackupPath)) {
-        fs.copyFileSync(dbBackupPath, destDbPath);
+      if (committed || (destDbExisted && fs.existsSync(dbBackupPath))) {
+        if (dest && !destClosed) {
+          dest.close();
+          destClosed = true;
+        }
+        for (const suffix of ["-wal", "-shm"]) {
+          fs.rmSync(`${destDbPath}${suffix}`, { force: true });
+        }
+        if (fs.existsSync(dbBackupPath)) {
+          fs.copyFileSync(dbBackupPath, destDbPath);
+        }
       }
     }
     fs.rmSync(stage, { recursive: true, force: true });
@@ -1459,12 +1638,17 @@ export async function verifyMigration(manifest: MigrationManifest, options: Migr
     );
 
     const fileDetails: string[] = [];
-    for (const desk of desks)
+    for (const desk of desks) {
+      const checkpoint = readDeskCheckpoint(dest, tenantId, desk);
+      if (checkpoint && !checkpoint.filesPublished) {
+        fileDetails.push(`${desk.username}: file publication incomplete`);
+      }
       for (const file of filePlan(desk, tenantId)) {
         const finalPath = path.join(options.destDataDir, file.destRel);
         if (!fs.existsSync(finalPath) || sha256File(finalPath) !== file.digest)
           fileDetails.push(`${desk.username}:${file.rel}`);
       }
+    }
     gates.push(
       gate(
         "G7",
@@ -1528,6 +1712,10 @@ export async function verifyMigration(manifest: MigrationManifest, options: Migr
           : gateSlot(desk.orgId);
         const row = dest.prepare("SELECT value FROM tenant_state WHERE tenant_id=? AND key=?").get(tenantId, expected);
         if (!row) cryptoDetails.push(`${desk.username}: gateway gate row missing`);
+      }
+      const checkpoint = readDeskCheckpoint(dest, tenantId, desk);
+      if (checkpoint && !checkpoint.keysExported) {
+        cryptoDetails.push(`${desk.username}: assigned endpoint key export incomplete`);
       }
     }
     gates.push(

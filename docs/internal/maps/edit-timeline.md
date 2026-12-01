@@ -62,17 +62,16 @@ on `:3000` with a long project list: pane 306 px (390 viewport) and 520 px (768)
 `edit-generate-tab` and `edit-ops-count` do **not** exist in this state. `edit-export` exists but is
 disabled, because `!project` is the first term of its `disabled` expression (`edit-studio.tsx:684`).
 
-`FfmpegSetupNotice` (`apps/web/components/ffmpeg-setup-notice.tsx:43`) renders **nothing** unless
-`doctor.ffmpeg.found === false` (`:49`); when it does render it is `edit-needs-ffmpeg` (`:104`)
-with `ffmpeg-install-command` and a `ffmpeg-recheck` button that re-probes via
-`GET /api/v1/edit/doctor?recheck=1`. **On the hosted build** (`isHostedBuild()`, `:52`) it is the same
-`edit-needs-ffmpeg` element holding one calm line (`edit.ffmpeg.hostedUnavailable`) and nothing else: no
-command, no Copy, no re-check, no install link, because a tenant cannot install anything on the server.
-The hosted host agrees with that screen: its doctor answer carries no `setup` hint at all (§ 2), so the
-notice has nothing to read there even if it wanted to. Where it does draw the guide it reads
-`setup?.installCommand` and `setup?.summary` with generic fallback words (`ffmpeg-setup-notice.tsx:59-61`),
-so a desk talking to a host that sent none (an older one) still renders and does not throw.
-The onboarding key step does not offer the guide on hosted either (`onboarding-screen.tsx:116`).
+`FfmpegSetupNotice` (`apps/web/components/ffmpeg-setup-notice.tsx:22`) renders **nothing** unless
+`doctor.ffmpeg.found === false` (`:27`); when it does render on a non-hosted desk it is
+`edit-needs-ffmpeg` (`:71-87`) holding localized `edit.ffmpeg.unavailable` and a `ffmpeg-recheck`
+button (`:75-83`) that re-probes via `GET /api/v1/edit/doctor?recheck=1`. Manual CLI install
+instructions (`ffmpeg-install-command`, Copy button, external link, and `ffmpeg-setup-steps`) are
+never shown. **On the hosted build** (`isHostedBuild()`, `:30-36`) it is the same
+`edit-needs-ffmpeg` element holding one calm line (`edit.ffmpeg.hostedUnavailable`) and nothing else:
+no re-check button and no link, because a tenant cannot install anything on the server.
+The hosted host agrees with that screen: its doctor answer carries no `setup` hint at all (§ 2).
+The onboarding key step does not offer the notice on hosted either (`onboarding-screen.tsx:116`).
 
 **In the packaged app (2026-10-06, in the tree, not packed).** The installer carries its own ffmpeg
 (`resources/ffmpeg/`, `apps/desktop/scripts/stage-ffmpeg.mjs`), so the guide is not the answer to a failure
@@ -516,7 +515,7 @@ A's `workerWorkspaceId`.
 
 | Failure | Where | What the user gets |
 |---|---|---|
-| ffmpeg missing | `resolveFfmpegAsync` via `getEditDoctorAsync` (sync: `resolveFfmpeg`) | `edit-needs-ffmpeg` banner with an install command and `ffmpeg-recheck`; probe/cut/captions/export refuse. Hosted: the same banner as one line with no command or button |
+| ffmpeg missing | `resolveFfmpegAsync` via `getEditDoctorAsync` (sync: `resolveFfmpeg`) | `edit-needs-ffmpeg` banner (`edit.ffmpeg.unavailable`) with `ffmpeg-recheck` (no manual install command); probe/cut/captions/export refuse. Hosted: the same banner as one line with no button |
 | No gateway key | `hasOpenai` false | `edit-needs-key` in the Generate tab, `edit-generate-submit` disabled; everything else still works. Hosted: also `edit-agent-needs-key` in the Agent pane with `edit-composer-send`, `edit-plan-go` and every `edit-recipe-<id>` disabled and explained, and `sendAgent` refusing (§ 8) |
 | Gateway gate closed | `requireGatewayAllowedFor` on `/agent`, `/generate` and `asr` on `/jobs` (`handlers/edit.ts:401`, `:661`, `:479`); again in the generate worker (`packages/host/src/edit/jobs.ts:232`) | flat `403 gateway_blocked`, no stream; the composer surfaces `edit.errors.agentFailed`. A generate job that meets a closed gate in the worker fails with the gate's message and calls nothing |
 | Unsupported / oversized upload | `assertEditUpload` (`handlers/edit.ts:600-607`) | `400 invalid_request` / `unsupported_content_type` |

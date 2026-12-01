@@ -762,12 +762,22 @@ describe("SEC-01: clock injection, progressive backoff, desk-wide lockout, and a
     expect(duringLock.status).toBe(429);
     expect(Number(duringLock.headers["retry-after"])).toBe(900);
 
-    // Advance 15 minutes; another wrong attempt doubles lockout to 30 minutes (1800s).
+    // Advance 15 minutes; old failures were cleared on lockout so a single wrong attempt does NOT
+    // re-lock the desk, while a fresh distributed wave of 5 distinct IPs doubles lockout to 30m (1800s).
     now += 900_000;
+    for (let i = 6; i <= 9; i += 1) {
+      const retry = await request(port, {
+        method: "POST",
+        path: "/login",
+        headers: { "x-forwarded-for": `203.0.113.${i}` },
+        body: wrong,
+      });
+      expect(retry.status).toBe(401);
+    }
     const secondStrike = await request(port, {
       method: "POST",
       path: "/login",
-      headers: { "x-forwarded-for": "203.0.113.6" },
+      headers: { "x-forwarded-for": "203.0.113.10" },
       body: wrong,
     });
     expect(secondStrike.status).toBe(429);
@@ -778,12 +788,72 @@ describe("SEC-01: clock injection, progressive backoff, desk-wide lockout, and a
     const ok = await request(port, {
       method: "POST",
       path: "/login",
-      headers: { "x-forwarded-for": "203.0.113.7" },
+      headers: { "x-forwarded-for": "203.0.113.11" },
       body: new URLSearchParams({ username: USER, password: PASSWORD }).toString(),
     });
     expect(ok.status).toBe(303);
     expect(events.map((e) => e.outcome)).toContain("locked");
     expect(events.at(-1)?.outcome).toBe("success");
+  });
+
+  it("prunes expired distinct-IP failures across the sliding window and clears them on lockout expiry", async () => {
+    let now = 22_000_000;
+    const port = await listen(gate({ burst: 20, rpm: 600, now: () => now }));
+    const wrong = new URLSearchParams({ username: USER, password: "wrong" }).toString();
+    const valid = new URLSearchParams({ username: USER, password: PASSWORD }).toString();
+
+    // 4 distinct IPs fail at t0 (just shy of desk-wide lockout).
+    for (let i = 1; i <= 4; i += 1) {
+      const res = await request(port, {
+        method: "POST",
+        path: "/login",
+        headers: { "x-forwarded-for": `198.51.100.${i}` },
+        body: wrong,
+      });
+      expect(res.status).toBe(401);
+    }
+
+    // Advance past the 15-minute failure window; old failures must be pruned so a 5th..8th IP
+    // does not inherit them and trigger a desk-wide lockout.
+    now += PreviewGate.DESK_LOCKOUT_WINDOW_MS;
+    for (let i = 5; i <= 8; i += 1) {
+      const res = await request(port, {
+        method: "POST",
+        path: "/login",
+        headers: { "x-forwarded-for": `198.51.100.${i}` },
+        body: wrong,
+      });
+      expect(res.status).toBe(401);
+    }
+
+    // 5th distinct IP within the fresh active window triggers the 15-minute desk-wide lock.
+    const locked = await request(port, {
+      method: "POST",
+      path: "/login",
+      headers: { "x-forwarded-for": "198.51.100.9" },
+      body: wrong,
+    });
+    expect(locked.status).toBe(429);
+    expect(Number(locked.headers["retry-after"])).toBe(900);
+
+    // Once the lock expires, a single failed login must NOT re-lock everyone out; a legitimate user
+    // from another IP can still sign in cleanly.
+    now += 900_000;
+    const singlePostExpiryFail = await request(port, {
+      method: "POST",
+      path: "/login",
+      headers: { "x-forwarded-for": "198.51.100.50" },
+      body: wrong,
+    });
+    expect(singlePostExpiryFail.status).toBe(401);
+
+    const legitLogin = await request(port, {
+      method: "POST",
+      path: "/login",
+      headers: { "x-forwarded-for": "203.0.113.77" },
+      body: valid,
+    });
+    expect(legitLogin.status).toBe(303);
   });
 
   it("scopes single-IP login spam to that IP and exempts authenticated /login/reauth and sessions from unauthenticated lockouts", async () => {

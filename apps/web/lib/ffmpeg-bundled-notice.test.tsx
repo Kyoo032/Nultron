@@ -7,7 +7,7 @@
  * in Indonesian, and shows no command to copy and no install link. The host decides (`setup.bundled` on the Edit
  * doctor, `ffmpegBundled` on the Meeting capability); these tests hold what the renderer does with that.
  *
- * A desk without the flag keeps the install guide, byte for byte: `edit-hosted-needs-key.test.tsx` pins that markup.
+ * A non-bundled desk likewise shows localized unavailable copy plus Check again with no manual install commands.
  */
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

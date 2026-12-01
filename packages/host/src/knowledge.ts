@@ -744,8 +744,9 @@ const ORIGIN_OWNERS: Readonly<Record<SourceOriginKind, { select: string; param: 
     thread: { select: "SELECT id FROM threads WHERE workspace_id = ?", param: (tenant) => tenant.workspaceId },
     artifact: { select: "SELECT id FROM artifacts WHERE workspace_id = ?", param: (tenant) => tenant.workspaceId },
     media: { select: "SELECT id FROM media WHERE organization_id = ?", param: (tenant) => tenant.organizationId },
-    // A deleted or disabled connector's cards die with it in the same sweep (scoped by
-    // tenant_id + organization_id and composite `<id>/<key>` prefix in `orphansOfKind`).
+    // A deleted connector's cards die with it in the same sweep (scoped by tenant_id +
+    // organization_id in `orphansOfKind`, while preserving cards for existing unassigned legacy
+    // NULL-org connectors left in place on multi-org upgrades until assigned or deleted).
     data_source: { select: "SELECT id FROM data_sources WHERE tenant_id = ?", param: (tenant) => tenant.tenantId },
   };
 
@@ -762,8 +763,10 @@ function orphansOfKind(tenant: TenantContext, kind: SourceOriginKind): OrphanRow
       // A synced object's origin is the composite `<source id>/<object key>`, so one connector can
       // hold many cards. Bare `origin_id NOT IN (SELECT id …)` never matches it, which swept every
       // synced card as an orphan on the next Knowledge read. The row is owned when the id itself or
-      // the id plus a `/` prefix is a live source in the same tenant and organization — deleting
-      // or disabling the connector still sweeps its cards, as the comment on ORIGIN_OWNERS intends.
+      // the id plus a `/` prefix is a live source in the same tenant owned by this organization —
+      // or an existing legacy unassigned (`organization_id IS NULL`) connector left in place by
+      // `ensureDataSourceTables` on a multi-org upgrade until an operator assigns or deletes it.
+      // Connectors owned by another organization, another tenant, or deleted rows are still swept.
       return sql
         .prepare(
           `SELECT ks.id, ks.external_id FROM knowledge_sources ks
@@ -771,7 +774,7 @@ function orphansOfKind(tenant: TenantContext, kind: SourceOriginKind): OrphanRow
              AND NOT EXISTS (
                SELECT 1 FROM data_sources ds
                WHERE ds.tenant_id = ?
-                 AND ds.organization_id = ?
+                 AND (ds.organization_id = ? OR ds.organization_id IS NULL)
                  AND (ks.origin_id = ds.id OR substr(ks.origin_id, 1, length(ds.id) + 1) = ds.id || '/')
              )`,
         )

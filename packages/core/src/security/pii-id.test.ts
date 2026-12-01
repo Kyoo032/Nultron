@@ -488,4 +488,64 @@ describe("scanIndonesianIds", () => {
       });
     }
   });
+
+  it("never exposes trailing digit groups on hyphenated/mixed accounts while preserving column boundaries", () => {
+    const fullAccountCases = [
+      ["No. Rekening: 123-456-789 0123", "123-456-789 0123"],
+      ["No. Rekening: 123 - 456 - 789 0123", "123 - 456 - 789 0123"],
+      ["No. Rekening: 123 - 456-789 0123", "123 - 456-789 0123"],
+      ["No. Rekening: 123-456-7890 12 34", "123-456-7890 12 34"],
+      ["No. Rekening: 123 456 - 789 - 0123", "123 456 - 789 - 0123"],
+      ["No. Rekening: 123-456 789-0123", "123-456 789-0123"],
+      ["No. Rekening: 12-34-56-78-90-12-34", "12-34-56-78-90-12-34"],
+      ["No. Rekening: 12 - 34 - 56 - 78 - 90 - 12 - 34", "12 - 34 - 56 - 78 - 90 - 12 - 34"],
+      ["Account No: 123-456-789 01234", "123-456-789 01234"],
+      ["Transfer ke 123-456-789 0123", "123-456-789 0123"],
+      ["Transfer ke 123 - 456 - 789 0123", "123 - 456 - 789 0123"],
+      ["BCA 123-456-789 0123", "123-456-789 0123"],
+    ] as const;
+    for (const [line, expected] of fullAccountCases) {
+      expect({ line, hits: scanIndonesianIds(line) }).toEqual({
+        line,
+        hits: [{ kind: "account", match: expected, index: line.indexOf(expected) }],
+      });
+    }
+
+    // Two-space/tab column gaps and trailing prose notes keep only the account masked.
+    const boundaryCases = [
+      ["No. Rekening: 123-456-7890  125500123", "123-456-7890"],
+      ["No. Rekening: 123 - 456 - 7890  125500123", "123 - 456 - 7890"],
+      ["No. Rekening: 123 - 456 - 7890\t125500123", "123 - 456 - 7890"],
+      ["No. Rekening: 123 - 456 - 7890 - catatan", "123 - 456 - 7890"],
+    ] as const;
+    for (const [line, expected] of boundaryCases) {
+      expect({ line, hits: scanIndonesianIds(line) }).toEqual({
+        line,
+        hits: [{ kind: "account", match: expected, index: line.indexOf(expected) }],
+      });
+    }
+  });
+
+  it("scans account-heavy documents in linear time without quadratic match-list scans or backtracking", () => {
+    const labelledBulk = "rekening 1234567890\n".repeat(20_000);
+    const t0 = performance.now();
+    const labelledHits = scanIndonesianIds(labelledBulk);
+    const labelledMs = performance.now() - t0;
+    expect(labelledHits).toHaveLength(20_000);
+    expect(labelledMs).toBeLessThan(1_000);
+
+    const unlabelledBulk = "Transfer ke 123 - 456 - 789 0123\n".repeat(5_000);
+    const t1 = performance.now();
+    const unlabelledHits = scanIndonesianIds(unlabelledBulk);
+    const unlabelledMs = performance.now() - t1;
+    expect(unlabelledHits).toHaveLength(5_000);
+    expect(unlabelledMs).toBeLessThan(1_000);
+
+    // Pathological digit/hyphen inputs must not trigger catastrophic regex backtracking.
+    const adversarial = `${"1 2 3 4 5 6 7 8 9 0 ".repeat(2_000)}\n${"1-2-3-4-5-6-7-8-9-0-1-2-3-4-5-6-7-8-9-0-1-2 ".repeat(500)}`;
+    const t2 = performance.now();
+    scanIndonesianIds(adversarial);
+    const adversarialMs = performance.now() - t2;
+    expect(adversarialMs).toBeLessThan(1_000);
+  });
 });
