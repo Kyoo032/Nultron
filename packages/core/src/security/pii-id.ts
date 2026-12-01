@@ -156,8 +156,12 @@ const BANK_NAME_PART =
 const ACCOUNT_LABEL_PART =
   `(?:no\\.?[${HORIZONTAL_SPACE_CLASS}]*rek(?:ening)?|nomor[${HORIZONTAL_SPACE_CLASS}]*rek(?:ening)?|norek|rekening|a\\/c|acct\\.?|account(?:[${HORIZONTAL_SPACE_CLASS}]*(?:no\\.?|number|#))?)`;
 
+const SPACED_HYPHEN_PART = `(?:[${INLINE_SPACE_CLASS}]{1,2}-[${INLINE_SPACE_CLASS}]{0,2}|-[${INLINE_SPACE_CLASS}]{1,2})`;
+const GROUPED_HYPHEN_ACCOUNT_PART = `\\d{1,6}(?:${SPACED_HYPHEN_PART}\\d{1,8}){2,5}`;
+const SPACED_HYPHEN_RE = new RegExp(`[${INLINE_SPACE_CLASS}]*-[${INLINE_SPACE_CLASS}]*`, "g");
+
 const ACCOUNT_LABELLED_RE = new RegExp(
-  `\\b(?:no\\.?[${HORIZONTAL_SPACE_CLASS}]*rek(?:ening)?|nomor[${HORIZONTAL_SPACE_CLASS}]*rek(?:ening)?|norek|rekening|a\\/c|acct\\.?|account[${HORIZONTAL_SPACE_CLASS}]*(?:no\\.?|number|#))(?:[${HORIZONTAL_SPACE_CLASS}]+${BANK_NAME_PART})?[${HORIZONTAL_SPACE_CLASS}]*[:#=-]?(?:[${HORIZONTAL_SPACE_CLASS}]*${LINE_BREAK_PART}[${HORIZONTAL_SPACE_CLASS}]*|[${HORIZONTAL_SPACE_CLASS}]*)(\\d(?:[${INLINE_SPACE_CLASS}-]?\\d){7,23})(?!\\d)`,
+  `\\b(?:no\\.?[${HORIZONTAL_SPACE_CLASS}]*rek(?:ening)?|nomor[${HORIZONTAL_SPACE_CLASS}]*rek(?:ening)?|norek|rekening|a\\/c|acct\\.?|account[${HORIZONTAL_SPACE_CLASS}]*(?:no\\.?|number|#))(?:[${HORIZONTAL_SPACE_CLASS}]+${BANK_NAME_PART})?[${HORIZONTAL_SPACE_CLASS}]*[:#=-]?(?:[${HORIZONTAL_SPACE_CLASS}]*${LINE_BREAK_PART}[${HORIZONTAL_SPACE_CLASS}]*|[${HORIZONTAL_SPACE_CLASS}]*)(${GROUPED_HYPHEN_ACCOUNT_PART}|\\d(?:[${INLINE_SPACE_CLASS}-]?\\d){7,23})(?!\\d)`,
   "gi",
 );
 
@@ -196,22 +200,26 @@ const NON_TRANSFER_KE_TO_RE =
   /\b(?:up|equal|close|rose|grew|fell|dropped|increased|decreased|naik|turun|meningkat|menurun|mencapai|sampai)\s+(?:ke|to)\s*[:#=-]?\s*$/i;
 const GAP_VETO_RE =
   /\b(?:payable|receivable|balance|saldo|total|subtotal|jumlah|nilai|amount|revenue|pendapatan|profit|laba|loss|rugi|expense|expenses|beban|biaya|budget|anggaran|omzet|omset|kas|cash|equity|ekuitas|asset|assets|aset|liability|liabilities|liabilitas|utang|piutang|hutang|modal|koran|tax|pajak|margin|ebit|ebitda|gdp|cap|volume|price|harga|rate|tarif|fee|invoice|faktur)\b/i;
-const COLUMN_OR_NUMERIC_GAP_VETO_RE = new RegExp(`\\t|[${INLINE_SPACE_CLASS}]{2,}|\\d{6,}`);
+const COLUMN_GAP_VETO_RE = new RegExp(`\\t|[${INLINE_SPACE_CLASS}]{2,}`);
 const BANK_ACCOUNT_CONTEXT_RE = /\b(?:rek(?:ening)?|norek|a\/c|acct\.?|accounts?)\b/i;
-const CURRENCY_OR_SCALE_AFTER_RE = new RegExp(
-  `^[${INLINE_SPACE_CLASS}]?(?:rupiah|rp|idr|usd|dollars?|sgd|euros?|eur|myr|jpy|gbp|aud|cny|rmb|juta|miliar|milyar|ribu|triliun|thousand|million|billion|trillion)\\b`,
-  "i",
-);
+const CURRENCY_OR_SCALE_WORD_PART =
+  "(?:rupiah|rp|idr|usd|dollars?|sgd|euros?|eur|myr|jpy|gbp|aud|cny|rmb|juta|miliar|milyar|ribu|triliun|thousand|million|billion|trillion)";
+const CURRENCY_OR_SCALE_AFTER_RE = new RegExp(`^[${INLINE_SPACE_CLASS}]?${CURRENCY_OR_SCALE_WORD_PART}\\b`, "i");
+const GROUPED_CURRENCY_OR_SCALE_AFTER_RE = new RegExp(`^[${INLINE_SPACE_CLASS}]*${CURRENCY_OR_SCALE_WORD_PART}\\b`, "i");
 
-function hasExplicitAmountTail(afterRaw: string): boolean {
+function hasExplicitAmountTail(afterRaw: string, raw?: string): boolean {
+  const currencyTail =
+    raw !== undefined && GROUPED_THOUSANDS_SPACE_RE.test(raw)
+      ? GROUPED_CURRENCY_OR_SCALE_AFTER_RE
+      : CURRENCY_OR_SCALE_AFTER_RE;
   return (
-    CURRENCY_OR_SCALE_AFTER_RE.test(afterRaw) ||
+    currencyTail.test(afterRaw) ||
     ((afterRaw.startsWith(".") || afterRaw.startsWith(",")) && /\d/.test(afterRaw[1] ?? ""))
   );
 }
 
 const UNLABELLED_ACCOUNT_RE = new RegExp(
-  `(?<![\\d.,-])(\\d(?:[${INLINE_SPACE_CLASS}-]?\\d){7,20})(?![\\d-])`,
+  `(?<![\\d.,-])(${GROUPED_HYPHEN_ACCOUNT_PART}|\\d(?:[${INLINE_SPACE_CLASS}-]?\\d){7,20})(?![\\d-])`,
   "g",
 );
 const ROUND_TOTAL_TAIL_RE = /0{4}$/;
@@ -231,6 +239,7 @@ const BANK_HYPHEN_GROUPING_RE = /^[1-9]\d{1,3}(?:-\d{2,7}){2,3}$/;
 const US_PHONE_HYPHEN_RE = /^\d{3}-\d{3}-\d{4}$/;
 const SSN_HYPHEN_RE = /^\d{3}-\d{2}-\d{4}$/;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const YEAR_SERIES_RE = /^(?:19|20)\d{2}(?:-(?:19|20)\d{2}){2,3}$/;
 
 const ACCOUNT_MIN_DIGITS = 8;
 const ACCOUNT_MAX_DIGITS = 20;
@@ -246,7 +255,7 @@ function matchAccountCueBefore(clauseBefore: string): { hasCue: boolean; minDigi
   }
   const explicitMatch = EXPLICIT_ACCOUNT_GAP_CUE_RE.exec(clauseBefore);
   const explicitGap = explicitMatch?.[1] ?? "";
-  if (explicitMatch && !GAP_VETO_RE.test(explicitGap) && !COLUMN_OR_NUMERIC_GAP_VETO_RE.test(explicitGap)) {
+  if (explicitMatch && !GAP_VETO_RE.test(explicitGap) && !COLUMN_GAP_VETO_RE.test(explicitGap)) {
     return { hasCue: true, minDigits: ACCOUNT_MIN_DIGITS, canWrap: true };
   }
   const bankMatch = BANK_GAP_CUE_RE.exec(clauseBefore);
@@ -256,7 +265,7 @@ function matchAccountCueBefore(clauseBefore: string): { hasCue: boolean; minDigi
     bankMatch &&
     (bankGap.length === 0 || bankHasAccountContext) &&
     !GAP_VETO_RE.test(bankGap) &&
-    !COLUMN_OR_NUMERIC_GAP_VETO_RE.test(bankGap)
+    !COLUMN_GAP_VETO_RE.test(bankGap)
   ) {
     return {
       hasCue: true,
@@ -320,7 +329,7 @@ function collectLabelled(text: string, found: IdPiiMatch[]): void {
       span &&
       digits.length >= ACCOUNT_MIN_DIGITS &&
       digits.length <= ACCOUNT_MAX_DIGITS &&
-      !hasExplicitAmountTail(afterSpan)
+      !hasExplicitAmountTail(afterSpan, span.text)
     ) {
       add(found, { kind: "account", match: span.text, index: span.index });
     }
@@ -364,6 +373,7 @@ function collectUnlabelled(text: string, found: IdPiiMatch[]): void {
       continue;
     }
     const raw = match[1] ?? match[0];
+    const compactHyphens = raw.includes("-") ? raw.replace(SPACED_HYPHEN_RE, "-") : raw;
     const digits = digitsOnly(raw);
     if (digits.length < ACCOUNT_MIN_DIGITS || digits.length > UNLABELLED_ACCOUNT_MAX_DIGITS) {
       continue;
@@ -371,8 +381,8 @@ function collectUnlabelled(text: string, found: IdPiiMatch[]): void {
     if (
       ROUND_TOTAL_TAIL_RE.test(digits) ||
       GROUPED_THOUSANDS_SPACE_RE.test(raw) ||
-      SSN_HYPHEN_RE.test(raw) ||
-      ISO_DATE_RE.test(raw)
+      SSN_HYPHEN_RE.test(compactHyphens) ||
+      ISO_DATE_RE.test(compactHyphens)
     ) {
       continue;
     }
@@ -380,7 +390,7 @@ function collectUnlabelled(text: string, found: IdPiiMatch[]): void {
       continue;
     }
     const afterRaw = text.slice(match.index + raw.length);
-    if (hasExplicitAmountTail(afterRaw)) {
+    if (hasExplicitAmountTail(afterRaw, raw)) {
       continue;
     }
     const immediateBefore = text.slice(Math.max(0, match.index - MONEY_CUE_LOOKBACK), match.index);
@@ -399,8 +409,9 @@ function collectUnlabelled(text: string, found: IdPiiMatch[]): void {
     const minDigits = accountCue.minDigits;
     const hasBankGrouping =
       digits.length >= UNLABELLED_ACCOUNT_MIN_DIGITS &&
-      BANK_HYPHEN_GROUPING_RE.test(raw) &&
-      !US_PHONE_HYPHEN_RE.test(raw);
+      BANK_HYPHEN_GROUPING_RE.test(compactHyphens) &&
+      !US_PHONE_HYPHEN_RE.test(compactHyphens) &&
+      !YEAR_SERIES_RE.test(compactHyphens);
     if (!hasBankGrouping && (!hasCue || digits.length < minDigits)) {
       continue;
     }

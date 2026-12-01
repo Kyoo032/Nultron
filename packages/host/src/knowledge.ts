@@ -494,8 +494,9 @@ export function injectionRule(tenant: TenantContext, name: string, text: string)
     return null;
   }
   // The raw name, not the sanitized one: stripping a leading `###` must not also strip the rule that
-  // would have caught it.
-  return (scanInjection(name) ?? scanInjection(text))?.rule ?? null;
+  // would have caught it. KB sources can run up to `KNOWLEDGE_TEXT_MAX_CHARS` (2 MB) and are chunked
+  // in full, so scan the entire body in overlapping windows rather than head+tail only.
+  return (scanInjection(name, { full: true }) ?? scanInjection(text, { full: true }))?.rule ?? null;
 }
 
 function indexSource(
