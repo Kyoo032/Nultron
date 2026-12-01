@@ -1,10 +1,16 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import DatabaseConstructor from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
-import { decryptJson, encryptJson, isEnvelope, keyFingerprintOrNull } from "@agentforge/core";
+import {
+  decryptJson,
+  encryptJson,
+  isEnvelope,
+  keyFingerprintOrNull,
+  saltedKeyFingerprintOrNull,
+} from "@agentforge/core";
 import {
   ensurePortalOwner,
   ensureSchema,
@@ -213,7 +219,7 @@ function deskSettings(
   wrapKey: Buffer,
   extracted: ExtractedEndpointKey[],
   homeWorkspaceId?: string,
-): { workspaces: Record<string, Row>; users: Record<string, Row>; locale?: unknown } {
+): { workspaces: Record<string, Row>; users: Record<string, Row>; locale?: unknown; rawOpenaiKey?: string } {
   const source = decryptSettings(desk, wrapKey);
   if (!source) return { workspaces: {}, users: {} };
   const workspaces: Record<string, Row> = {};
@@ -246,7 +252,31 @@ function deskSettings(
       keyFingerprint: fingerprint,
     });
   }
-  return { workspaces, users, ...(source.locale !== undefined ? { locale: source.locale } : {}) };
+  return {
+    workspaces,
+    users,
+    ...(source.locale !== undefined ? { locale: source.locale } : {}),
+    ...(key ? { rawOpenaiKey: key } : {}),
+  };
+}
+
+function resaltGateState(rawJson: string, rawKey: string | undefined, wrapKey: Buffer, orgId: string): string {
+  if (!rawKey) return rawJson;
+  let parsed: Record<string, unknown>;
+  try {
+    const value = JSON.parse(rawJson) as unknown;
+    if (!value || typeof value !== "object" || Array.isArray(value)) return rawJson;
+    parsed = value as Record<string, unknown>;
+  } catch {
+    return rawJson;
+  }
+  const localFpKey = createHmac("sha256", wrapKey).update("key-fingerprint-v1:local-tenant", "utf8").digest();
+  const localFp = saltedKeyFingerprintOrNull(rawKey, localFpKey);
+  if (!localFp || parsed.fingerprint !== localFp) return rawJson;
+  const orgFpKey = createHmac("sha256", wrapKey).update(`key-fingerprint-v1:${orgId}`, "utf8").digest();
+  const orgFp = saltedKeyFingerprintOrNull(rawKey, orgFpKey);
+  if (!orgFp) return rawJson;
+  return `${JSON.stringify({ ...parsed, fingerprint: orgFp }, null, 2)}\n`;
 }
 
 function endpointGateKey(desk: NormalisedDesk, extracted?: ExtractedEndpointKey): string {
@@ -784,9 +814,11 @@ export async function importWave(manifest: MigrationManifest, options: Migration
           const gateFile = path.join(desk.dataDir, "gateway-gate.json");
           if (fs.existsSync(gateFile)) {
             const extracted = extractedEndpointKeys.find((k) => k.username === desk.username);
+            const rawGate = fs.readFileSync(gateFile, "utf8");
+            const migratedGate = resaltGateState(rawGate, parts.rawOpenaiKey, options.wrapKey, desk.orgId);
             dest
               .prepare("INSERT OR REPLACE INTO tenant_state (tenant_id,key,value,updated_at) VALUES (?,?,?,?)")
-              .run(tenantId, endpointGateKey(desk, extracted), fs.readFileSync(gateFile, "utf8"), Date.now());
+              .run(tenantId, endpointGateKey(desk, extracted), migratedGate, Date.now());
           }
         } finally {
           src.close();
