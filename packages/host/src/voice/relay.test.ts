@@ -2042,4 +2042,22 @@ describe("voice relay", () => {
     expect(voiceSessions().openCount()).toBe(1);
     expect(voiceSessions().retainedCount()).toBe(1);
   });
+
+  it("unrefs systemClock timers so ended-session 10m prune timers do not keep the Node event loop alive", async () => {
+    const { systemClock } = await import("./clock");
+    const unref = vi.fn();
+    const fakeTimer = { unref } as unknown as ReturnType<typeof setTimeout>;
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout").mockReturnValue(fakeTimer);
+    const clearTimeoutSpy = vi.spyOn(globalThis, "clearTimeout").mockImplementation(() => undefined);
+    try {
+      const cancel = systemClock().after(ENDED_VOICE_SESSION_TTL_MS, () => undefined);
+      expect(setTimeoutSpy).toHaveBeenCalledWith(expect.any(Function), ENDED_VOICE_SESSION_TTL_MS);
+      expect(unref).toHaveBeenCalledTimes(1);
+      cancel();
+      expect(clearTimeoutSpy).toHaveBeenCalledWith(fakeTimer);
+    } finally {
+      setTimeoutSpy.mockRestore();
+      clearTimeoutSpy.mockRestore();
+    }
+  });
 });

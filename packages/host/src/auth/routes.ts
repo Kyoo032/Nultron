@@ -742,9 +742,10 @@ export function createAuthRoutes(deps: AuthRouteDeps): AuthRoutes {
         const trackedExpiry = mintedStateExpiry.get(matched);
         if (trackedExpiry !== undefined) {
           mintedStateExpiry.delete(matched);
-          pruneStateMap(consumedMintedStates, now);
-          consumedMintedStates.set(matched, trackedExpiry);
         }
+        // Record every consumed state unconditionally so even pre-restart cookie states cannot be replayed.
+        pruneStateMap(consumedMintedStates, now);
+        consumedMintedStates.set(matched, trackedExpiry ?? now + LOGIN_STATE_MAX_AGE_SECONDS * 1000);
         const remaining = pending.filter((token) => token !== matched);
         updatedStateCookie = remainingStateCookie(remaining, now);
         return await completeLoginExchange(code);

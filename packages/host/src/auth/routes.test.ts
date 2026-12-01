@@ -472,6 +472,28 @@ describe("POST /api/v1/auth/login — the state binding", () => {
       ),
     );
     expect(stillFresh.status).toBe(200);
+
+    // Pre-restart state cookies (not minted by this process instance) are also tracked as consumed once used.
+    const preRestartState = "z".repeat(43);
+    const preRestartFirst = await json(
+      routes.handleLogin(
+        request({
+          body: { code: "K7M4PQ9T", state: preRestartState },
+          headers: { cookie: stateCookie(h, preRestartState) },
+        }),
+      ),
+    );
+    expect(preRestartFirst.status).toBe(200);
+    const preRestartReplay = await json(
+      routes.handleLogin(
+        request({
+          body: { code: "K7M4PQ9T", state: preRestartState },
+          headers: { cookie: stateCookie(h, preRestartState) },
+        }),
+      ),
+    );
+    expect(preRestartReplay.status).toBe(400);
+    expect((body(preRestartReplay).error as { code: string }).code).toBe("invalid_request");
   });
 
   it("503s with a configuration code when the client credentials are absent, without calling the portal", async () => {

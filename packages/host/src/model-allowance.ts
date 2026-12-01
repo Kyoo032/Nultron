@@ -85,11 +85,10 @@ export function priceBandFor(modelId: string): PriceBand | null {
 }
 
 export function allowanceFor(scope: AllowlistScope): ModelAllowance {
-  const allowlist = tenantModelAllowlist(scope);
-  if (!allowlist || allowlist.length === 0) {
+  const allowed = tenantAllowedModelIds(scope);
+  if (!allowed) {
     return { allows: () => true };
   }
-  const allowed = new Set(allowlist.map((model) => model.trim().toLowerCase()));
   return {
     allows: (model) => allowed.has(model.id.trim().toLowerCase()),
   };

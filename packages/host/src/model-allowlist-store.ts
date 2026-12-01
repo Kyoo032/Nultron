@@ -79,22 +79,20 @@ function readPersistedPayload(tenantId: string): PersistedAllowlistPayload | und
   if (payload.orgPolicyAllowlists && typeof payload.orgPolicyAllowlists === "object") {
     for (const [orgId, list] of Object.entries(payload.orgPolicyAllowlists)) {
       if (isStringArray(list)) {
-        const clean = normalizeAllowlist(list);
-        if (clean.length > 0) {
-          byOrg[orgId] = clean;
-        }
+        // Preserve explicit `[]` clears so stale workspace `settings.enc` slices cannot resurrect.
+        byOrg[orgId] = normalizeAllowlist(list);
       }
     }
   }
   const tenantPolicy = isStringArray(payload.policyAllowlist) ? normalizeAllowlist(payload.policyAllowlist) : undefined;
   POLICY_MODEL_ALLOWLISTS.set(tenantId, {
-    ...(tenantPolicy && tenantPolicy.length > 0 ? { tenant: tenantPolicy } : {}),
+    ...(tenantPolicy !== undefined ? { tenant: tenantPolicy } : {}),
     byOrg,
   });
 
   return {
     allowlist: normalizedPortal,
-    ...(tenantPolicy && tenantPolicy.length > 0 ? { policyAllowlist: tenantPolicy } : {}),
+    ...(tenantPolicy !== undefined ? { policyAllowlist: tenantPolicy } : {}),
     ...(Object.keys(byOrg).length > 0 ? { orgPolicyAllowlists: byOrg } : {}),
   };
 }
@@ -125,14 +123,12 @@ function existingPersistedForWrite(tenantId: string): PersistedAllowlistPayload 
   const orgPolicyAllowlists: Record<string, string[]> = {};
   if (cachedPolicy) {
     for (const [orgId, list] of Object.entries(cachedPolicy.byOrg)) {
-      if (list.length > 0) {
-        orgPolicyAllowlists[orgId] = [...list];
-      }
+      orgPolicyAllowlists[orgId] = [...list];
     }
   }
   return {
     allowlist: cachedPortal ? [...cachedPortal] : [],
-    ...(cachedPolicy?.tenant && cachedPolicy.tenant.length > 0 ? { policyAllowlist: [...cachedPolicy.tenant] } : {}),
+    ...(cachedPolicy?.tenant !== undefined ? { policyAllowlist: [...cachedPolicy.tenant] } : {}),
     ...(Object.keys(orgPolicyAllowlists).length > 0 ? { orgPolicyAllowlists } : {}),
   };
 }
@@ -171,23 +167,21 @@ export function recordTenantPolicyModelAllowlist(
   let nextTenantPolicy = current.policyAllowlist ? [...current.policyAllowlist] : undefined;
 
   if (scope.organizationId && scope.organizationId.trim().length > 0) {
-    if (normalized.length > 0) {
-      nextByOrg[scope.organizationId] = normalized;
-    } else {
-      delete nextByOrg[scope.organizationId];
-    }
+    // Persist `[]` explicitly instead of deleting the org key so clearing company policy from one
+    // workspace overrides any legacy `modelAllowlist` left in another workspace's `settings.enc`.
+    nextByOrg[scope.organizationId] = normalized;
   } else {
-    nextTenantPolicy = normalized.length > 0 ? normalized : undefined;
+    nextTenantPolicy = normalized;
   }
 
   POLICY_MODEL_ALLOWLISTS.set(scope.tenantId, {
-    ...(nextTenantPolicy ? { tenant: nextTenantPolicy } : {}),
+    ...(nextTenantPolicy !== undefined ? { tenant: nextTenantPolicy } : {}),
     byOrg: nextByOrg,
   });
 
   writePersistedPayload(scope.tenantId, {
     allowlist: current.allowlist,
-    ...(nextTenantPolicy ? { policyAllowlist: nextTenantPolicy } : {}),
+    ...(nextTenantPolicy !== undefined ? { policyAllowlist: nextTenantPolicy } : {}),
     ...(Object.keys(nextByOrg).length > 0 ? { orgPolicyAllowlists: nextByOrg } : {}),
   });
 }
@@ -212,7 +206,12 @@ function hydrateTenantAllowlists(tenantId: string): void {
   }
 }
 
-/** Reads the company/tenant-scoped owner policy allowlist (or `null` when unrestricted). */
+/**
+ * Reads the company/tenant-scoped owner policy allowlist:
+ * - `null` when no company/tenant policy has ever been recorded;
+ * - `[]` when the owner explicitly cleared the company/tenant policy;
+ * - non-empty array when an owner restriction is active.
+ */
 export function tenantPolicyModelAllowlist(
   scope: Pick<TenantContext, "tenantId"> & { organizationId?: string },
 ): readonly string[] | null {
@@ -225,7 +224,7 @@ export function tenantPolicyModelAllowlist(
     scope.organizationId && cached.byOrg[scope.organizationId] !== undefined
       ? cached.byOrg[scope.organizationId]
       : cached.tenant;
-  return list && list.length > 0 ? list : null;
+  return list !== undefined ? list : null;
 }
 
 function loadLegacySettingsAllowlist(
@@ -263,10 +262,11 @@ function resolveTenantAllowlists(
   hydrateTenantAllowlists(scope.tenantId);
   const rawPortal = PORTAL_MODEL_ALLOWLISTS.get(scope.tenantId);
   const portal = rawPortal && rawPortal.length > 0 ? rawPortal : null;
-  const policy = tenantPolicyModelAllowlist(scope);
-  // Fall back to workspace `settings.enc` only when no company-scoped policy exists AND portal
-  // did not specify a non-empty allowlist (preserves desk-only & legacy setting semantics).
-  const legacySettings = !policy && !portal ? loadLegacySettingsAllowlist(scope) : null;
+  const rawPolicy = tenantPolicyModelAllowlist(scope);
+  const policy = rawPolicy && rawPolicy.length > 0 ? rawPolicy : null;
+  // Fall back to workspace `settings.enc` only when NEITHER a company-scoped policy record
+  // (including an explicit clear `[]`) NOR a non-empty portal allowlist exists.
+  const legacySettings = rawPolicy === null && !portal ? loadLegacySettingsAllowlist(scope) : null;
   return {
     portal,
     policy,
@@ -284,11 +284,7 @@ export function tenantModelAllowlist(scope: AllowlistScope): readonly string[] |
   if (scope && typeof scope === "object") {
     const { portal, policy, hadPortalRecord, legacySettings } = resolveTenantAllowlists(scope);
     if (portal && policy) {
-      const both = intersectAllowlists(portal, policy);
-      // Never return `[]` on a disjoint intersection (callers like `allowanceFor` treat `[]` as
-      // unrestricted); keep portal's restriction here while `tenantAllowedModelIds` fails closed
-      // with an empty Set.
-      return both.length > 0 ? both : portal;
+      return intersectAllowlists(portal, policy);
     }
     if (portal) {
       return portal;

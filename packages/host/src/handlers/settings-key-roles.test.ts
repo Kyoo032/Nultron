@@ -422,6 +422,30 @@ describe("the desk modelAllowlist and policy endpoint (SEC-03)", () => {
     expect(tenantModelAllowlist(owner)).toEqual(["gpt-6-luna", "claude-sonnet-5"]);
     recordTenantModelAllowlist(owner.tenantId, []);
     expect(tenantAllowedModelIds(owner)).toBeNull();
+
+    // Multi-workspace clear regression: set on ws1, clear from real ws2 -> ws1 must NOT stay stuck on stale settings.enc.
+    const { createLocalWorkspace, db } = await import("@agentforge/db");
+    const createdWs2 = await createLocalWorkspace(db, owner.organizationId, "Secondary Desk", undefined, ["chat"], owner.userId);
+    const realWs2 = { ...owner, workspaceId: createdWs2.id };
+    expect((await savePolicy("owner", { modelAllowlist: ["gpt-6-luna"] }, HOSTED)).status).toBe(200);
+    expect(store.loadSettings(owner).modelAllowlist).toEqual(["gpt-6-luna"]);
+    const clearFromWs2 = answer(
+      await handlers.handlePutSettingsPolicy(
+        { ...as("owner", "PUT", "/api/v1/settings/policy", { modelAllowlist: [] }), workspaceId: realWs2.workspaceId },
+        HOSTED,
+      ),
+    );
+    expect(clearFromWs2.status).toBe(200);
+    expect(tenantAllowedModelIds(owner)).toBeNull();
+    expect(tenantAllowedModelIds(realWs2)).toBeNull();
+    const ws1Settings = answer(
+      await handlers.handleGetSettings(
+        { ...as("owner", "GET", "/api/v1/settings"), workspaceId: owner.workspaceId },
+        HOSTED,
+      ),
+    );
+    expect(ws1Settings.status).toBe(200);
+    expect(ws1Settings.body).toMatchObject({ modelAllowlist: [] });
   });
 });
 

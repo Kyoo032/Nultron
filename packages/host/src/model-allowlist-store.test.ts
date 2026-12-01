@@ -80,12 +80,32 @@ describe("model-allowlist-store company policy + portal precedence", () => {
     expect(tenantModelAllowlist(orgA)).toEqual(["claude-sonnet-5"]);
     expect(tenantAllowedModelIds(orgA)).toEqual(new Set(["claude-sonnet-5"]));
 
-    // Disjoint portal + owner policy: tenantAllowedModelIds fails closed (empty Set, not null).
+    // Disjoint portal + owner policy: both tenantAllowedModelIds and tenantModelAllowlist report empty intersection.
     recordTenantPolicyModelAllowlist(orgA, ["gemini-3.5-flash"]);
     const allowedIds = tenantAllowedModelIds(orgA);
     expect(allowedIds).not.toBeNull();
     expect(allowedIds?.size).toBe(0);
-    // And tenantModelAllowlist never collapses to [] (which legacy callers treat as unrestricted).
-    expect(tenantModelAllowlist(orgA)).toEqual(["gpt-5-mini", "claude-sonnet-5"]);
+    expect(tenantModelAllowlist(orgA)).toEqual([]);
+  });
+
+  it("does not fall back to stale workspace settings.enc after clearing company policy from another workspace", async () => {
+    const { saveSettings } = await import("./settings-store");
+    // Simulate setting allowlist on workspace 1 (writes settings.enc + company policy).
+    saveSettings({ modelAllowlist: ["gpt-6-luna"] }, orgA);
+    recordTenantPolicyModelAllowlist(orgA, ["gpt-6-luna"]);
+    expect(tenantAllowedModelIds(orgA)).toEqual(new Set(["gpt-6-luna"]));
+    expect(tenantAllowedModelIds(orgAWs2)).toEqual(new Set(["gpt-6-luna"]));
+
+    // Clear company policy from workspace 2 (ws1 settings.enc still holds stale ["gpt-6-luna"]).
+    recordTenantPolicyModelAllowlist(orgAWs2, []);
+    expect(tenantPolicyModelAllowlist(orgA)).toEqual([]);
+    expect(tenantAllowedModelIds(orgA)).toBeNull();
+    expect(tenantAllowedModelIds(orgAWs2)).toBeNull();
+
+    // Even after a process restart, the explicit clear `[]` persists and overrides stale ws1 settings.enc.
+    clearTenantModelAllowlist(orgA.tenantId);
+    expect(tenantPolicyModelAllowlist(orgA)).toEqual([]);
+    expect(tenantAllowedModelIds(orgA)).toBeNull();
+    expect(tenantAllowedModelIds(orgAWs2)).toBeNull();
   });
 });
