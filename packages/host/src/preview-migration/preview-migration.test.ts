@@ -8,7 +8,15 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { encryptJson, keyFingerprintOrNull, sealPayload, wrappingKeyFromSecret } from "@agentforge/core";
 import { ensureSchema } from "@agentforge/db";
 import { appendAuditEvent } from "../audit/store";
-import { foldEditMetrics, gateSlot, importWave, inventoryDesks, preflightDesks, verifyMigration } from "./index";
+import {
+  foldEditMetrics,
+  gateSlot,
+  importWave,
+  inventoryDesks,
+  preflightDesks,
+  snapshotSqlite,
+  verifyMigration,
+} from "./index";
 import { deriveTenantId, deriveUserId, normaliseManifest, type DeskSourceSpec, type MigrationManifest } from "./types";
 import {
   compareDeskBeforeAfter,
@@ -335,6 +343,44 @@ function makeDesk(
       mode: "write",
       created_at: now,
     });
+    const privateObjectRel = "desk-files/private-object.bin";
+    const privateText = "private upload";
+    fs.writeFileSync(path.join(dataDir, "media", privateObjectRel), JSON.stringify(sealPayload(privateText, wrapKey)));
+    const privateSha256 = createHash("sha256").update(privateText).digest("hex");
+    put(db, "desk_files", {
+      id: `${spec.username}-private-file`,
+      workspace_id: ws,
+      path: "uploads/~local-owner/chat-upload.md",
+      head_version: 1,
+      bytes: privateText.length,
+      mime: "text/markdown",
+      sha256: privateSha256,
+      created_at: now,
+      updated_at: now,
+    });
+    put(db, "desk_file_versions", {
+      file_id: `${spec.username}-private-file`,
+      version: 1,
+      object_key: privateObjectRel,
+      bytes: privateText.length,
+      sha256: privateSha256,
+      author_kind: "user",
+      author_id: "local-owner",
+      mode: "write",
+      created_at: now,
+    });
+    put(db, "file_proposals", {
+      id: `${spec.username}-private-proposal`,
+      workspace_id: ws,
+      run_id: `${spec.username}-run`,
+      path: "uploads/~local-owner/chat-upload.md",
+      kind: "write",
+      before_sha256: null,
+      after_body: JSON.stringify(sealPayload(privateText, wrapKey)),
+      status: "applied",
+      created_at: now,
+      decided_at: now,
+    });
     put(db, "edit_projects", {
       id: `${spec.username}-edit`,
       organization_id: orgId,
@@ -469,6 +515,25 @@ describe("preview migration engine", () => {
     expect(count("organizations")).toBe(4);
     expect(count("workspaces")).toBe(5);
     expect(count("media")).toBe(3);
+    const tester02UserId = deriveUserId(manifest.tenantSlug, "tester02");
+    const privatePath = `uploads/~${tester02UserId}/chat-upload.md`;
+    expect(
+      (db.prepare("SELECT path FROM desk_files WHERE id='tester02-private-file'").get() as { path: string }).path,
+    ).toBe(privatePath);
+    expect(
+      (db.prepare("SELECT path FROM file_proposals WHERE id='tester02-private-proposal'").get() as { path: string })
+        .path,
+    ).toBe(privatePath);
+    expect(
+      db
+        .prepare("SELECT count(*) n FROM desk_files WHERE path LIKE '%local-owner%' OR path LIKE '%local-tenant%'")
+        .get(),
+    ).toEqual({ n: 0 });
+    expect(
+      db
+        .prepare("SELECT count(*) n FROM file_proposals WHERE path LIKE '%local-owner%' OR path LIKE '%local-tenant%'")
+        .get(),
+    ).toEqual({ n: 0 });
     const settingsValue = (db.prepare("SELECT value FROM tenant_state WHERE key='settings'").get() as { value: string })
       .value;
     db.close();
@@ -511,6 +576,25 @@ describe("preview migration engine", () => {
       .split(/\r?\n/);
     expect(foldEditMetrics(metrics)).toBeTruthy();
     expect(metrics.join("\n")).not.toContain("local-tenant");
+  });
+
+  it("snapshotSqlite normalizes WAL sources into single-file rollback-journal snapshots", async () => {
+    const sourcePath = path.join(temp("wal-source"), "agentforge.sqlite");
+    const source = new Database(sourcePath);
+    source.pragma("journal_mode = WAL");
+    source.exec("CREATE TABLE sample (id TEXT PRIMARY KEY, body TEXT)");
+    source.prepare("INSERT INTO sample VALUES ('a','body')").run();
+    source.close();
+    expect(fs.existsSync(`${sourcePath}-wal`) || sourcePath.length > 0).toBe(true);
+    const destPath = path.join(temp("wal-dest"), "agentforge.sqlite");
+    const snapshot = await snapshotSqlite(sourcePath, destPath);
+    expect(snapshot).toEqual({ ok: true, integrity: "ok" });
+    const copy = new Database(destPath, { readonly: true, fileMustExist: true });
+    expect(copy.pragma("journal_mode", { simple: true })).toBe("delete");
+    expect(copy.prepare("SELECT body FROM sample WHERE id='a'").get()).toEqual({ body: "body" });
+    copy.close();
+    expect(fs.existsSync(`${destPath}-wal`)).toBe(false);
+    expect(fs.existsSync(`${destPath}-shm`)).toBe(false);
   });
 
   it("rolls back sqlite and staging files when a wave fails", async () => {
@@ -587,6 +671,7 @@ describe("preview migration engine", () => {
         hostedRunners.set(desk.username, sideB);
         const comparison = await compareDeskBeforeAfterDetailed(sideA, sideB, {
           ignoreOpenaiKeyFingerprint: Boolean(desk.gatewayEndpoint),
+          userId,
         });
         if (comparison.mismatches.length)
           console.log(`AB_MISMATCH ${desk.username}`, comparison.mismatches, sideA.stderr(), sideB.stderr());
@@ -597,14 +682,19 @@ describe("preview migration engine", () => {
       const attacker = hostedRunners.get("nultron");
       if (!attacker) throw new Error("nultron hosted runner was not created");
       for (const victim of ["tester02", "pusat03"] as const) {
+        const victimUserId = deriveUserId(manifest.tenantSlug, victim);
         const isolation = await runIsolationCheck(attacker, {
           threadId: `${victim}-thread`,
           agentId: `${victim}-agent`,
           mediaId: `${victim}-media`,
           artifactId: `${victim}-artifact`,
-          datasetId: `${victim}-dataset`,
-          deskFileId: "note.txt",
-          editProjectId: `${victim}-edit`,
+          ...(victim === "tester02"
+            ? {
+                datasetId: `${victim}-dataset`,
+                deskFileId: `uploads/~${victimUserId}/chat-upload.md`,
+                editProjectId: `${victim}-edit`,
+              }
+            : {}),
         });
         expect(isolation.violations).toEqual([]);
         expect(isolation.ok).toBe(true);

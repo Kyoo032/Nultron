@@ -31,11 +31,13 @@ import {
   HOSTED_ONLY_TABLES,
   IGNORED_FILES,
   PATH_COLUMNS,
+  PRIVATE_UPLOAD_PATH_COLUMNS,
   SHARED_CACHE_TABLES,
   SQLITE_FILES,
   SYSTEM_SKIP_TABLES,
   TENANT_ID_TABLES,
   USER_ID_COLUMNS,
+  rewritePrivateUploadPath,
   rewriteStoragePaths,
 } from "./rules";
 
@@ -265,6 +267,10 @@ function rewriteRow(table: string, input: Row, tenantId: string, desk: Normalise
       row[col] = `${prefix}${val}`;
     else if (typeof val === "string" && val) throw new Error(`unsafe stored path in ${table}.${col}`);
   }
+  for (const col of PRIVATE_UPLOAD_PATH_COLUMNS[table as keyof typeof PRIVATE_UPLOAD_PATH_COLUMNS] ?? []) {
+    const val = row[col];
+    if (typeof val === "string" && val) row[col] = rewritePrivateUploadPath(val, desk.userId);
+  }
   for (const col of EDIT_JSON_COLUMNS[table as keyof typeof EDIT_JSON_COLUMNS] ?? []) {
     const val = row[col];
     if (typeof val === "string" && val.trim()) row[col] = JSON.stringify(rewriteStoragePaths(JSON.parse(val), prefix));
@@ -428,15 +434,25 @@ export async function snapshotSqlite(
   } finally {
     src.close();
   }
-  const copy = new Database(destDbPath, { readonly: true });
+  const copy = new Database(destDbPath);
+  let integrity = "ok";
   try {
-    const integrity = String(
+    copy.pragma("wal_checkpoint(TRUNCATE)");
+    copy.pragma("journal_mode = DELETE");
+    integrity = String(
       (copy.prepare("PRAGMA integrity_check").get() as { integrity_check?: string }).integrity_check ?? "ok",
     );
-    return { ok: integrity === "ok", integrity };
   } finally {
     copy.close();
   }
+  for (const suffix of ["-wal", "-shm"]) {
+    try {
+      fs.unlinkSync(`${destDbPath}${suffix}`);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+  return { ok: integrity === "ok", integrity };
 }
 
 const CRYPTO_TABLES = [

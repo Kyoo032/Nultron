@@ -1,3 +1,6 @@
+import { CHAT_DOCUMENT_DESK_DIR } from "@agentforge/core/chat-documents";
+import { privateFolderFor } from "../desk-files/private-uploads";
+
 export const IDENTITY_TABLES = [
   "tenants",
   "user",
@@ -118,6 +121,19 @@ export const PATH_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   datasets: ["storage_path"],
   desk_file_versions: ["object_key"],
 };
+
+export const PRIVATE_UPLOAD_PATH_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+  desk_files: ["path"],
+  file_proposals: ["path"],
+};
+
+export function rewritePrivateUploadPath(logicalPath: string, userId: string): string {
+  const legacyPrefix = `${CHAT_DOCUMENT_DESK_DIR}/${privateFolderFor("local-owner")}`;
+  const targetPrefix = `${CHAT_DOCUMENT_DESK_DIR}/${privateFolderFor(userId)}`;
+  if (logicalPath === legacyPrefix) return targetPrefix;
+  if (logicalPath.startsWith(`${legacyPrefix}/`)) return `${targetPrefix}${logicalPath.slice(legacyPrefix.length)}`;
+  return logicalPath;
+}
 export const EDIT_JSON_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   edit_projects: ["review_json"],
   edit_ops: ["payload_json", "inverse_json"],

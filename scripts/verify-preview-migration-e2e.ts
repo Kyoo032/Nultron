@@ -678,7 +678,10 @@ async function main(): Promise<void> {
       const comparison = await compareDeskBeforeAfterDetailed(
         (method, route, options) => sideA.call(method, route, options),
         (method, route, options) => sideBSession.call(method, route, options),
-        { ignoreOpenaiKeyFingerprint: Boolean(desk.gatewayEndpoint) },
+        {
+          ignoreOpenaiKeyFingerprint: Boolean(desk.gatewayEndpoint),
+          userId: deriveUserId("nultron", desk.username),
+        },
       );
       (evidence.users as Record<string, unknown>)[desk.username] = {
         abCompared: comparison.compared.length,
@@ -697,7 +700,11 @@ async function main(): Promise<void> {
         mediaId: `${victim}-media`,
         artifactId: `${victim}-artifact`,
         ...(victim === "tester02"
-          ? { datasetId: `${victim}-dataset`, deskFileId: "note.txt", editProjectId: `${victim}-edit` }
+          ? {
+              datasetId: `${victim}-dataset`,
+              deskFileId: `uploads/~${deriveUserId("nultron", victim)}/chat-upload.md`,
+              editProjectId: `${victim}-edit`,
+            }
           : {}),
       });
       (evidence.isolation as Record<string, unknown>)[victim] = isolation;

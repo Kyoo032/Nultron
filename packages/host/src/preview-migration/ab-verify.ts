@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
+import { rewritePrivateUploadPath } from "./rules";
 
 export interface ApiResponseLike {
   readonly status: number;
@@ -250,7 +251,7 @@ function assertEqual(mismatches: string[], label: string, left: unknown, right: 
 export async function compareDeskBeforeAfterDetailed(
   sideA: ApiRunner,
   sideB: ApiRunner,
-  options: { readonly ignoreOpenaiKeyFingerprint?: boolean } = {},
+  options: { readonly ignoreOpenaiKeyFingerprint?: boolean; readonly userId?: string } = {},
 ): Promise<{ ok: boolean; mismatches: string[]; compared: string[] }> {
   const mismatches: string[] = [];
   const compared: string[] = [];
@@ -403,19 +404,38 @@ export async function compareDeskBeforeAfterDetailed(
     });
   }
 
+  const normalizePrivatePath = (filePath: string): string =>
+    filePath.replace(/^uploads\/~[^/]+(?=\/|$)/, "uploads/~<owner>");
   await pair("desk files", async (runner) =>
     sorted(rows((await mustGet(runner, "/api/v1/files")).body, "files"), (row) => String(row.id ?? row.path)).map(
-      (row) => pick(row, ["id", "path", "size", "sha256"]),
+      (row) => {
+        const picked = pick(row, ["id", "path", "size", "sha256"]);
+        if (typeof picked.path === "string") picked.path = normalizePrivatePath(picked.path);
+        return picked;
+      },
     ),
   );
   const filePaths = sorted(rows((await mustGet(sideA, "/api/v1/files")).body, "files"), (row) => String(row.path)).map(
     (row) => String(row.path),
   );
   for (const filePath of filePaths) {
-    await pair(`desk file ${filePath}`, async (runner) => {
-      const body = (await mustGet(runner, `/api/v1/files/content?path=${encodeURIComponent(filePath)}`)).body;
-      return pick(body, ["path", "text", "sha256", "bytes", "version"]);
-    });
+    compared.push(`desk file ${normalizePrivatePath(filePath)}`);
+    const readContent = async (runner: ApiRunner, requestedPath: string) => {
+      const body = (await mustGet(runner, `/api/v1/files/content?path=${encodeURIComponent(requestedPath)}`)).body;
+      const picked = pick(body, ["path", "text", "sha256", "bytes", "version"]);
+      if (typeof picked.path === "string") picked.path = normalizePrivatePath(picked.path);
+      return picked;
+    };
+    const sideBPath = options.userId ? rewritePrivateUploadPath(filePath, options.userId) : filePath;
+    try {
+      const a = await readContent(sideA, filePath);
+      const b = await readContent(sideB, sideBPath);
+      assertEqual(mismatches, `desk file ${normalizePrivatePath(filePath)}`, a, b);
+    } catch (error) {
+      mismatches.push(
+        `desk file ${normalizePrivatePath(filePath)}: ${error instanceof Error ? error.message : "failed"}`,
+      );
+    }
   }
 
   await pair("edit projects", async (runner) =>

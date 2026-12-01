@@ -325,6 +325,44 @@ function makeDesk(
       mode: "write",
       created_at: now,
     });
+    const privateObjectRel = "desk-files/private-object.bin";
+    const privateText = "private upload";
+    fs.writeFileSync(path.join(dataDir, "media", privateObjectRel), JSON.stringify(sealPayload(privateText, wrapKey)));
+    const privateSha256 = createHash("sha256").update(privateText).digest("hex");
+    put(db, "desk_files", {
+      id: `${spec.username}-private-file`,
+      workspace_id: ws,
+      path: "uploads/~local-owner/chat-upload.md",
+      head_version: 1,
+      bytes: privateText.length,
+      mime: "text/markdown",
+      sha256: privateSha256,
+      created_at: now,
+      updated_at: now,
+    });
+    put(db, "desk_file_versions", {
+      file_id: `${spec.username}-private-file`,
+      version: 1,
+      object_key: privateObjectRel,
+      bytes: privateText.length,
+      sha256: privateSha256,
+      author_kind: "user",
+      author_id: "local-owner",
+      mode: "write",
+      created_at: now,
+    });
+    put(db, "file_proposals", {
+      id: `${spec.username}-private-proposal`,
+      workspace_id: ws,
+      run_id: `${spec.username}-run`,
+      path: "uploads/~local-owner/chat-upload.md",
+      kind: "write",
+      before_sha256: null,
+      after_body: JSON.stringify(sealPayload(privateText, wrapKey)),
+      status: "applied",
+      created_at: now,
+      decided_at: now,
+    });
     put(db, "edit_projects", {
       id: `${spec.username}-edit`,
       organization_id: orgId,
