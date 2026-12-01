@@ -92,23 +92,44 @@ const FORBIDDEN_FUNCTIONS = new Set([
   "currval",
   "lastval",
   "pg_advisory_lock",
+  "pg_advisory_lock_shared",
   "pg_advisory_unlock",
+  "pg_advisory_unlock_shared",
   "pg_advisory_unlock_all",
   "pg_advisory_xact_lock",
+  "pg_advisory_xact_lock_shared",
+  "pg_try_advisory_lock",
+  "pg_try_advisory_lock_shared",
+  "pg_try_advisory_xact_lock",
+  "pg_try_advisory_xact_lock_shared",
   "pg_sleep",
+  "pg_sleep_for",
+  "pg_sleep_until",
   "pg_terminate_backend",
   "pg_cancel_backend",
   "pg_reload_conf",
   "pg_create_restore_point",
   "pg_switch_wal",
+  "pg_rotate_logfile",
   "lo_import",
   "lo_export",
+  "lo_from_bytea",
+  "lo_put",
+  "lo_unlink",
+  "lo_creat",
+  "lo_create",
+  "lowrite",
   "dblink_exec",
   // Reads that bypass the table allowlist entirely: server-side files, remote databases via
   // dblink/postgres_fdw, WAL/replication data, and outbound HTTP extension calls — a bare
   // `SELECT pg_read_file(...)` names no relation, so the FROM/JOIN check never sees it.
   "pg_read_file",
   "pg_read_binary_file",
+  "pg_file_read",
+  "pg_file_write",
+  "pg_file_unlink",
+  "pg_file_rename",
+  "pg_file_sync",
   "pg_ls_dir",
   "pg_stat_file",
   "pg_ls_logdir",
@@ -157,9 +178,11 @@ const FORBIDDEN_FUNCTIONS = new Set([
   "benchmark",
   "get_lock",
   "release_lock",
+  "release_all_locks",
   "is_free_lock",
   "is_used_lock",
   "master_pos_wait",
+  "source_pos_wait",
   "wait_for_executed_gtid_set",
   "sys_exec",
   "sys_eval",
@@ -280,6 +303,11 @@ export function tokenizeSql(sqlText: string, dialect?: SqlDialect): SqlToken[] {
         i += 1;
       }
       const raw = sqlText.slice(start, i);
+      // Postgres Unicode-quoted identifiers (`U&"…"`) and strings (`U&'…'`) can spell names or
+      // escapes differently from plain quotes; refuse them outright before any quote decoding.
+      if ((raw === "U" || raw === "u") && sqlText[i] === "&" && (sqlText[i + 1] === '"' || sqlText[i + 1] === "'")) {
+        throw REFUSED("Unicode-quoted identifiers and literals are not allowed");
+      }
       tokens.push({ kind: "word", text: raw.toLowerCase(), raw, start, end: i });
       continue;
     }
@@ -329,14 +357,21 @@ export function assertReadOnlySelect(sqlText: string, dialect?: SqlDialect): str
       throw REFUSED(`Only read-only SELECT queries are allowed (saw "${word.toUpperCase()}")`);
     }
   }
-  // A forbidden function is refused only when called — the word immediately followed by `(` —
-  // so an ordinary column that happens to share its name (`SELECT http FROM request_logs`)
-  // still reads. Schema qualification (`pg_catalog.set_config(...)`) tokenizes to the same
-  // word-plus-paren shape, and whitespace is not a token, so `set_config (…)` is caught too.
+  // A forbidden function is refused only when called — the identifier (bare word OR quoted
+  // identifier like Postgres `"pg_read_file"(...)` or MySQL `` `load_file`(...) ``) immediately
+  // followed by `(` — so an ordinary column that happens to share its name
+  // (`SELECT http FROM request_logs`, `SELECT "http" FROM request_logs`) still reads.
+  // Schema qualification (`pg_catalog."set_config"(...)`) tokenizes to the same identifier-plus-
+  // paren shape, and whitespace is not a token, so `"set_config" (…)` is caught too.
   for (let t = 0; t < tokens.length - 1; t += 1) {
     const token = tokens[t]!;
     const next = tokens[t + 1]!;
-    if (token.kind === "word" && FORBIDDEN_FUNCTIONS.has(token.text) && next.kind === "punct" && next.text === "(") {
+    if (
+      (token.kind === "word" || token.kind === "quoted") &&
+      FORBIDDEN_FUNCTIONS.has(token.text.toLowerCase()) &&
+      next.kind === "punct" &&
+      next.text === "("
+    ) {
       throw REFUSED(`Only read-only SELECT queries are allowed (saw "${token.text.toUpperCase()}")`);
     }
   }

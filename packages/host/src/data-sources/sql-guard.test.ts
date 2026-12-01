@@ -125,6 +125,46 @@ describe("assertReadOnlySelect", () => {
     expect(() => assertReadOnlySelect("SELECT doc #>> '{a}' FROM t", "mysql")).toThrow(ApiError);
   });
 
+  it("refuses quoted and unicode-quoted calls to forbidden functions across Postgres and MySQL", () => {
+    const quotedBypasses = [
+      // Double-quoted Postgres function calls (table-less or schema-qualified)
+      'SELECT "pg_read_file"(\'/etc/passwd\')',
+      'SELECT "PG_READ_FILE"(\'/etc/passwd\')',
+      'SELECT "pg_read_file" (\'/etc/passwd\')',
+      'SELECT pg_catalog."pg_read_file"(\'/etc/passwd\')',
+      'SELECT "pg_catalog"."pg_read_file"(\'/etc/passwd\')',
+      'SELECT "query_to_xml"(\'SELECT * FROM secret_table\', true, false, \'\')',
+      'SELECT "dblink"(\'dbname=other\', \'SELECT pw FROM users\')',
+      'SELECT * FROM "dblink"(\'dbname=other\', \'SELECT pw FROM users\') AS t(pw text)',
+      'SELECT "set_config"(\'x\', \'y\', false)',
+      'SELECT "lo_import"(\'/etc/passwd\')',
+      'SELECT "pg_ls_dir"(\'.\')',
+      'SELECT "pg_sleep"(5)',
+      'SELECT "pg_try_advisory_lock"(1)',
+      // Backtick-quoted MySQL function calls (case-insensitive on MySQL)
+      "SELECT `load_file`('/etc/passwd')",
+      "SELECT `LOAD_FILE`('/etc/passwd')",
+      "SELECT `sleep`(30) FROM orders",
+      "SELECT `benchmark`(1000000, md5('x')) FROM orders",
+      "SELECT `sys_exec`('id') FROM orders",
+      // Postgres Unicode-quoted identifiers and strings (`U&"..."` / `u&"..."` / `U&'...'`)
+      'SELECT U&"pg_read_file"(\'/etc/passwd\')',
+      'SELECT u&"pg_read_file"(\'/etc/passwd\')',
+      'SELECT U&"query_to_xml"(\'SELECT 1\', true, false, \'\')',
+      'SELECT * FROM U&"salaries"',
+      'SELECT * FROM u&"orders"',
+      "SELECT U&'hello' FROM orders",
+    ];
+    for (const sql of quotedBypasses) {
+      expect(() => assertReadOnlySelect(sql), sql).toThrow(ApiError);
+    }
+    // Quoted column references that share a forbidden function's name still read when not called.
+    expect(assertReadOnlySelect('SELECT "http", "set_config" FROM request_logs')).toContain('"http"');
+    expect(assertReadOnlySelect("SELECT `sleep`, `benchmark` FROM perf_rows")).toContain("`sleep`");
+    // Bitwise `&` next to a column named `u` is not a Unicode quote when followed by whitespace or a number.
+    expect(assertReadOnlySelect('SELECT u & "mask" FROM flags WHERE u&1 = 1')).toContain("u&1");
+  });
+
   it("keeps semicolons and dashes inside string literals safe", () => {
     expect(assertReadOnlySelect("SELECT * FROM t WHERE note = 'a;b'")).toContain("'a;b'");
     expect(assertReadOnlySelect("SELECT * FROM t WHERE note = 'x''s -- not a comment'")).toContain("not a comment");

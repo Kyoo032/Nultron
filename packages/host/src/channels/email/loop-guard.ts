@@ -44,6 +44,8 @@ export function maxPerSenderHour(env: NodeJS.ProcessEnv): number {
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : EMAIL_DEFAULT_MAX_PER_SENDER_HOUR;
 }
 
+const MAX_TRACKED_SENDERS = 10_000;
+
 export class SenderCap {
   private readonly hits = new Map<string, number[]>();
   constructor(
@@ -54,13 +56,29 @@ export class SenderCap {
   /** True while the sender stays under the cap; the attempt itself is counted. */
   admit(channelId: string, addressHash: string): boolean {
     const key = `${channelId}:${addressHash}`;
-    const cutoff = this.now() - HOUR_MS;
+    const nowMs = this.now();
+    const cutoff = nowMs - HOUR_MS;
+    if (this.hits.size >= MAX_TRACKED_SENDERS && !this.hits.has(key)) {
+      for (const [entryKey, times] of this.hits) {
+        if (times.every((at) => at <= cutoff)) {
+          this.hits.delete(entryKey);
+        }
+      }
+      while (this.hits.size >= MAX_TRACKED_SENDERS) {
+        const oldest = this.hits.keys().next();
+        if (oldest.done) {
+          break;
+        }
+        this.hits.delete(oldest.value);
+      }
+    }
     const recent = (this.hits.get(key) ?? []).filter((at) => at > cutoff);
     if (recent.length >= this.limit) {
       this.hits.set(key, recent);
       return false;
     }
-    recent.push(this.now());
+    recent.push(nowMs);
+    this.hits.delete(key);
     this.hits.set(key, recent);
     return true;
   }

@@ -1157,14 +1157,17 @@ function ensureAuditTables(sqlite: Database.Database): void {
 }
 
 /**
- * The F1 data-source tables (drizzle/0027_data_sources.sql), re-created for a database that was
- * baseline-stamped past the migration without them — the same heal path as `ensureAuditTables`.
+ * The F1 data-source tables (drizzle/0027_data_sources.sql + 0032_data_sources_org_scope.sql),
+ * re-created or column-healed for a database that was baseline-stamped past the migration without
+ * them — the same heal path as `ensureAuditTables`.
  */
 function ensureDataSourceTables(sqlite: Database.Database): void {
   sqlite.exec(`
     CREATE TABLE IF NOT EXISTS data_sources (
       id text PRIMARY KEY NOT NULL,
       tenant_id text NOT NULL,
+      organization_id text,
+      workspace_id text,
       kind text NOT NULL,
       name text NOT NULL,
       config_sealed text NOT NULL,
@@ -1180,10 +1183,10 @@ function ensureDataSourceTables(sqlite: Database.Database): void {
       CONSTRAINT data_sources_kind_check CHECK(kind IN ('s3','azure_blob','postgres','mysql')),
       CONSTRAINT data_sources_status_check CHECK(status IN ('active','disabled'))
     );
-    CREATE INDEX IF NOT EXISTS data_sources_tenant_idx ON data_sources (tenant_id);
     CREATE TABLE IF NOT EXISTS data_source_sync_runs (
       id text PRIMARY KEY NOT NULL,
       tenant_id text NOT NULL,
+      organization_id text,
       data_source_id text NOT NULL,
       started_at integer,
       finished_at integer,
@@ -1191,8 +1194,43 @@ function ensureDataSourceTables(sqlite: Database.Database): void {
       files_failed integer,
       error_code text
     );
+  `);
+  const sourceCols = new Set(tableColumns(sqlite, "data_sources"));
+  if (!sourceCols.has("organization_id")) {
+    sqlite.exec("ALTER TABLE data_sources ADD COLUMN organization_id text");
+  }
+  if (!sourceCols.has("workspace_id")) {
+    sqlite.exec("ALTER TABLE data_sources ADD COLUMN workspace_id text");
+  }
+  const runCols = new Set(tableColumns(sqlite, "data_source_sync_runs"));
+  if (!runCols.has("organization_id")) {
+    sqlite.exec("ALTER TABLE data_source_sync_runs ADD COLUMN organization_id text");
+  }
+  sqlite.exec(`
+    CREATE INDEX IF NOT EXISTS data_sources_tenant_idx ON data_sources (tenant_id);
+    CREATE INDEX IF NOT EXISTS data_sources_tenant_org_idx ON data_sources (tenant_id, organization_id);
     CREATE INDEX IF NOT EXISTS data_source_sync_runs_source_idx ON data_source_sync_runs (data_source_id, started_at);
   `);
+  if (tableColumns(sqlite, "organizations").includes("tenant_id")) {
+    sqlite.exec(`
+      UPDATE data_sources
+         SET organization_id = (
+           SELECT o.id FROM organizations o WHERE o.tenant_id = data_sources.tenant_id LIMIT 1
+         )
+       WHERE organization_id IS NULL
+         AND (SELECT count(*) FROM organizations o WHERE o.tenant_id = data_sources.tenant_id) = 1;
+      UPDATE data_source_sync_runs
+         SET organization_id = COALESCE(
+           (SELECT ds.organization_id FROM data_sources ds WHERE ds.id = data_source_sync_runs.data_source_id LIMIT 1),
+           CASE
+             WHEN (SELECT count(*) FROM organizations o WHERE o.tenant_id = data_source_sync_runs.tenant_id) = 1
+             THEN (SELECT o.id FROM organizations o WHERE o.tenant_id = data_source_sync_runs.tenant_id LIMIT 1)
+             ELSE NULL
+           END
+         )
+       WHERE organization_id IS NULL;
+    `);
+  }
 }
 
 /**

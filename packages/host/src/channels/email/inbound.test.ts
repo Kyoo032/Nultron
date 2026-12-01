@@ -5,8 +5,8 @@
  */
 import { createHmac } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
-import { handleEmailWebhook, verifyEmailSignature } from "./inbound";
-import { EMAIL_SIGNATURE_HEADER, EMAIL_WEBHOOK_SECRET_ENV } from "./path";
+import { handleEmailWebhook, resetDefaultEmailSenderCap, verifyEmailSignature } from "./inbound";
+import { EMAIL_MAX_PER_SENDER_HOUR_ENV, EMAIL_SIGNATURE_HEADER, EMAIL_WEBHOOK_SECRET_ENV } from "./path";
 import type { EmailSql, EmailStore } from "./store";
 import type { HostRequest } from "../../types";
 
@@ -103,6 +103,7 @@ describe("verifyEmailSignature", () => {
 describe("handleEmailWebhook", () => {
   beforeEach(() => {
     process.env.AGENTFORGE_SERVER = "1";
+    resetDefaultEmailSenderCap();
   });
 
   it("refuses a bad signature before the body is parsed", async () => {
@@ -203,5 +204,93 @@ describe("handleEmailWebhook", () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(sent[0]?.to).toBe("someone@x.com");
     expect(sent[0]?.inReplyTo).toBe("<m1@x.com>");
+  });
+
+  it("enforces the default per-sender hourly cap across separate HTTP requests and re-keys when the env limit changes", async () => {
+    const store = fakeStore();
+    const db = {
+      prepare: () => ({
+        get: () => ({ id: "w1", organizationId: "o1", tenantId: "t1", userId: "u1", role: "owner" }),
+        all: () => [],
+        run: () => ({ changes: 0 }),
+      }),
+    } as unknown as EmailSql;
+    let runs = 0;
+    const capEnv = { ...ENV, [EMAIL_MAX_PER_SENDER_HOUR_ENV]: "2" } as NodeJS.ProcessEnv;
+    const deps = {
+      store,
+      env: capEnv,
+      db,
+      mailer: { send: async () => undefined },
+      sendReply: async () => undefined,
+      openThread: async () => ({ id: "thread-cap" }),
+      runReply: async () => {
+        runs += 1;
+        return { kind: "answered" as const, text: "ok" };
+      },
+    };
+    // Three separate webhook requests without passing `deps.cap`: first two run, third is capped.
+    await handleEmailWebhook(request(delivery({ provider_message_id: "cap-1" })), deps);
+    await handleEmailWebhook(request(delivery({ provider_message_id: "cap-2" })), deps);
+    await handleEmailWebhook(request(delivery({ provider_message_id: "cap-3" })), deps);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(runs).toBe(2);
+
+    // Changing the env cap re-keys the process-scoped limiter instead of staying stuck on the old limit.
+    const raisedEnv = { ...ENV, [EMAIL_MAX_PER_SENDER_HOUR_ENV]: "3" } as NodeJS.ProcessEnv;
+    await handleEmailWebhook(request(delivery({ provider_message_id: "cap-4" })), { ...deps, env: raisedEnv });
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(runs).toBe(3);
+  });
+
+  it("caps unknown-sender refuse replies across requests so floods cannot amplify outbound mail", async () => {
+    const refused: string[] = [];
+    const refuseStore = fakeStore({
+      findChannelByAddress: () => ({
+        id: "c-refuse",
+        workspaceId: "w1",
+        agentId: "a1",
+        address: "agent@mail.example.com",
+        unknownSenderPolicy: "refuse" as const,
+        status: "active" as const,
+        createdAt: 1,
+      }),
+      listAllowlist: () => [],
+    });
+    const capEnv = { ...ENV, [EMAIL_MAX_PER_SENDER_HOUR_ENV]: "2" } as NodeJS.ProcessEnv;
+    const mailer = { send: async (m: { to: string }) => void refused.push(m.to) };
+    for (const id of ["flood-1", "flood-2", "flood-3", "flood-4"]) {
+      await handleEmailWebhook(request(delivery({ provider_message_id: id })), {
+        store: refuseStore,
+        env: capEnv,
+        mailer,
+        sendReply: async (args) => args.mailer.send(args),
+      });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(refused).toHaveLength(2);
+  });
+
+  it("unmarks seen when async runReply throws before committing a turn so the delivery can retry", async () => {
+    const store = fakeStore();
+    const db = {
+      prepare: () => ({
+        get: () => ({ id: "w1", organizationId: "o1", tenantId: "t1", userId: "u1", role: "owner" }),
+        all: () => [],
+        run: () => ({ changes: 0 }),
+      }),
+    } as unknown as EmailSql;
+    await handleEmailWebhook(request(delivery({ provider_message_id: "throw-1" })), {
+      store,
+      env: ENV,
+      db,
+      mailer: { send: async () => undefined },
+      openThread: async () => ({ id: "thread-throw" }),
+      runReply: async () => {
+        throw new Error("transient_boom");
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(store.seen.has("throw-1")).toBe(false);
   });
 });

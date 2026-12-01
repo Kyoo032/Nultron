@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { signS3Request } from "./s3";
+import { decodeXmlEntities, parseS3ListObjectsXml, signS3Request } from "./s3";
 
 /**
  * The AWS SigV4 test suite's simplest documented case: GET on the bucket root, empty payload,
@@ -49,5 +49,40 @@ describe("signS3Request", () => {
     const a = signS3Request({ ...base, region: "us-east-1" });
     const b = signS3Request({ ...base, region: "eu-west-1" });
     expect(a.authorization).not.toBe(b.authorization);
+  });
+});
+
+describe("decodeXmlEntities & parseS3ListObjectsXml", () => {
+  it("decodes standard XML named and numeric character references in a single pass", () => {
+    expect(decodeXmlEntities("R&amp;D &lt;Q1&gt; &quot;final&quot; &apos;v2&apos;")).toBe(`R&D <Q1> "final" 'v2'`);
+    expect(decodeXmlEntities("a&#38;b&#x2B;c&#X2f;d&#x1F4C4;")).toBe("a&b+c/d📄");
+    // Single-pass decoding: `&amp;lt;` must become literal `&lt;`, never `<`.
+    expect(decodeXmlEntities("&amp;lt;&amp;amp;&amp;#38;")).toBe("&lt;&amp;&#38;");
+    // Unknown or invalid entities remain untouched.
+    expect(decodeXmlEntities("keep &unknown; and &#0; and &#xD800;")).toBe("keep &unknown; and &#0; and &#xD800;");
+  });
+
+  it("unescapes <Key> and <NextContinuationToken> in ListObjectsV2 XML responses", () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<ListBucketResult>
+  <Name>reports</Name>
+  <IsTruncated>true</IsTruncated>
+  <NextContinuationToken>tok/a&amp;b&#x2B;c=&apos;1&apos;</NextContinuationToken>
+  <Contents>
+    <Key>finance/R&amp;D/Q1&apos;s &lt;draft&gt; &quot;final&quot;.pdf</Key>
+    <Size>1234</Size>
+  </Contents>
+  <Contents>
+    <Key>notes/summary&#32;&#x26;&#32;budget.txt</Key>
+    <Size>56</Size>
+  </Contents>
+</ListBucketResult>`;
+    const page = parseS3ListObjectsXml(xml);
+    expect(page.isTruncated).toBe(true);
+    expect(page.nextContinuationToken).toBe("tok/a&b+c='1'");
+    expect(page.objects).toEqual([
+      { key: `finance/R&D/Q1's <draft> "final".pdf`, size: 1234 },
+      { key: "notes/summary & budget.txt", size: 56 },
+    ]);
   });
 });

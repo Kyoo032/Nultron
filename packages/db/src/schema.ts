@@ -1207,3 +1207,53 @@ export const emailThreads = sqliteTable(
   },
   (table) => [uniqueIndex("email_threads_root_unique").on(table.channelId, table.rootMessageId, table.senderKey)],
 );
+
+/**
+ * F1 data sources (drizzle/0027_data_sources.sql + 0032_data_sources_org_scope.sql).
+ * Scoped by both `tenant_id` and `organization_id` (plus optional `workspace_id`) so multi-org
+ * partner deployments isolate external connectors per organization.
+ */
+export const dataSources = sqliteTable(
+  "data_sources",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    organizationId: text("organization_id"),
+    workspaceId: text("workspace_id"),
+    kind: text("kind").notNull().$type<"s3" | "azure_blob" | "postgres" | "mysql">(),
+    name: text("name").notNull(),
+    configSealed: text("config_sealed").notNull(),
+    secretSealed: text("secret_sealed").notNull(),
+    secretLast4: text("secret_last4"),
+    status: text("status").notNull().$type<"active" | "disabled">(),
+    tableAllowlistSealed: text("table_allowlist_sealed"),
+    lastSyncAt: integer("last_sync_at"),
+    lastSyncResult: text("last_sync_result"),
+    createdBy: text("created_by"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    index("data_sources_tenant_idx").on(table.tenantId),
+    index("data_sources_tenant_org_idx").on(table.tenantId, table.organizationId),
+    check("data_sources_kind_check", sql`${table.kind} IN ('s3','azure_blob','postgres','mysql')`),
+    check("data_sources_status_check", sql`${table.status} IN ('active','disabled')`),
+  ],
+);
+
+/** Metadata-only sync run history for F1 data sources (counts and error code only, never filenames). */
+export const dataSourceSyncRuns = sqliteTable(
+  "data_source_sync_runs",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    organizationId: text("organization_id"),
+    dataSourceId: text("data_source_id").notNull(),
+    startedAt: integer("started_at"),
+    finishedAt: integer("finished_at"),
+    filesOk: integer("files_ok"),
+    filesFailed: integer("files_failed"),
+    errorCode: text("error_code"),
+  },
+  (table) => [index("data_source_sync_runs_source_idx").on(table.dataSourceId, table.startedAt)],
+);
