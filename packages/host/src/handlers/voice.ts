@@ -12,6 +12,7 @@ import {
 import { jsonError, jsonOk } from "../errors";
 import { requireGatewayAllowedFor } from "../gateway-gate";
 import { localeForRun } from "../run-context";
+import { enforceGenerativeRouteGuard, spendGuardErrorResult } from "../spend-guard";
 import { getThread } from "../threads";
 import { getTenant } from "../tenant";
 import type { HostRequest, HostResult } from "../types";
@@ -70,36 +71,44 @@ export async function handlePostVoiceSession(request: HostRequest): Promise<Host
       throw new ApiError("not_found", "Thread not found", 404);
     }
     requireGatewayAllowedFor(tenant);
-    if (voiceSessions().atCap(tenant)) {
-      throw new ApiError("voice_session_limit", text.limit, 429);
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
     }
-    const models = voiceWiring().modelsFor(tenant, model);
-    if (!models) {
-      throw new ApiError("voice_model_unavailable", text.unavailable, 503);
+    try {
+      if (voiceSessions().atCap(tenant)) {
+        throw new ApiError("voice_session_limit", text.limit, 429);
+      }
+      const models = voiceWiring().modelsFor(tenant, model);
+      if (!models) {
+        throw new ApiError("voice_model_unavailable", text.unavailable, 503);
+      }
+      const opened = voiceSessions().open({
+        tenant,
+        threadId: body.threadId,
+        mode,
+        locale,
+        model,
+        talker: models.talker,
+        transcriber: models.transcriber,
+        transcriberModel: models.transcriberModel,
+      });
+      if (!opened.ok) {
+        throw new ApiError("voice_session_limit", text.limit, 429);
+      }
+      const created: VoiceSessionCreated = {
+        sessionId: opened.session.id,
+        threadId: opened.session.threadId,
+        model: opened.session.model,
+        streamPath: voiceStreamPath(opened.session.id),
+        endsAt: opened.session.endsAt,
+      };
+      return jsonOk(created, 201, undefined, guard.headers);
+    } finally {
+      guard.release();
     }
-    const opened = voiceSessions().open({
-      tenant,
-      threadId: body.threadId,
-      mode,
-      locale,
-      model,
-      talker: models.talker,
-      transcriber: models.transcriber,
-      transcriberModel: models.transcriberModel,
-    });
-    if (!opened.ok) {
-      throw new ApiError("voice_session_limit", text.limit, 429);
-    }
-    const created: VoiceSessionCreated = {
-      sessionId: opened.session.id,
-      threadId: opened.session.threadId,
-      model: opened.session.model,
-      streamPath: voiceStreamPath(opened.session.id),
-      endsAt: opened.session.endsAt,
-    };
-    return jsonOk(created, 201);
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
   }
 }
 

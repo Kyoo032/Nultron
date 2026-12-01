@@ -5,6 +5,7 @@ import { requireGatewayAllowedFor } from "../gateway-gate";
 import { getTenant } from "../tenant";
 import { startModalityRun } from "../runs";
 import { admitRun, guardRunStream } from "../run-limits";
+import { spendGuardErrorResult } from "../spend-guard";
 
 async function asStream(events: AsyncIterable<string>): Promise<HostResult> {
   const iterator = events[Symbol.asyncIterator]();
@@ -67,6 +68,6 @@ export async function handleRun(request: HostRequest, modality: InputModality): 
       throw error;
     }
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
   }
 }

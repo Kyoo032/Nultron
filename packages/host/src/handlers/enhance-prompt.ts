@@ -17,7 +17,9 @@ import { loadSettings } from "../settings-store";
 import { requireGatewayAllowed } from "../gateway-gate";
 import { localeForRun } from "../run-context";
 import { collectJobAssistantText } from "../job-regen";
+import { tenantAllowedModelIds } from "../model-allowlist-store";
 import { listSelectableModels, modeDefaultsFor } from "../selectable-models";
+import { spendGuardErrorResult } from "../spend-guard";
 
 function readText(body: unknown): string {
   if (!body || typeof body !== "object") {
@@ -51,6 +53,7 @@ export async function handlePostEnhancePrompt(request: HostRequest): Promise<Hos
     }
     // Past the stub short-circuit this is a real model call, so the gate decides.
     requireGatewayAllowed(settings, { tenant });
+    const allowed = tenantAllowedModelIds(tenant);
     const catalog = listSelectableModels(tenant);
     const defaults = modeDefaultsFor(tenant);
     const requested =
@@ -59,7 +62,13 @@ export async function handlePostEnhancePrompt(request: HostRequest): Promise<Hos
       typeof (request.body as { model?: unknown }).model === "string"
         ? (request.body as { model: string }).model
         : undefined;
+    if (allowed && catalog.length === 0) {
+      throw new ApiError("model_not_allowed", "No chat model is allowed by this tenant's model policy", 403);
+    }
     const model = resolveChatModel(requested, defaults.chat, catalog);
+    if (allowed && !allowed.has(model.trim().toLowerCase())) {
+      throw new ApiError("model_not_allowed", `Model '${model}' is not allowed`, 403);
+    }
     const raw = await collectJobAssistantText({
       tenant,
       model,
@@ -77,6 +86,6 @@ export async function handlePostEnhancePrompt(request: HostRequest): Promise<Hos
     }
     return jsonOk({ text: next.length > 800 ? `${next.slice(0, 797)}…` : next, source: "live" });
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
   }
 }

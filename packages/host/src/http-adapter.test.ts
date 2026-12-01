@@ -5,7 +5,14 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { WORKSPACE_COOKIE } from "@agentforge/core";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SESSION_COOKIE, SESSION_COOKIE_SECURE } from "./auth/session";
+import {
+  ABSOLUTE_LIFETIME_MS,
+  IDLE_TIMEOUT_MS,
+  SESSION_COOKIE,
+  SESSION_COOKIE_SECURE,
+  type SessionRecord,
+} from "./auth/session";
+import { createMemorySessionStore, type SessionStore } from "./auth/session-store";
 import { BILLING_TOKEN_HEADER } from "./billing/authenticate";
 import {
   CSRF_ACTION_NONCE_HEADER,
@@ -15,6 +22,7 @@ import {
   CSRF_SID_COOKIE,
   CSRF_SID_COOKIE_SECURE,
   csrfSidSetCookie,
+  csrfTokenMatchesSession,
   mintCsrfSessionId,
   mintCsrfTokenFor,
   resetActionNoncesForTests,
@@ -114,6 +122,33 @@ vi.mock("./router", () => ({
 vi.mock("./workspace", () => ({ readSelectedWorkspaceId: () => undefined }));
 
 vi.mock("./handlers/edit", () => ({ handleBootEditJobs: async () => {} }));
+
+let activeSessionStore: SessionStore = createMemorySessionStore();
+
+vi.mock("./auth", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./auth")>();
+  return {
+    ...actual,
+    hostSessionStore: () => activeSessionStore,
+  };
+});
+
+async function seedSession(id: string, overrides: Partial<SessionRecord> = {}): Promise<void> {
+  const now = Date.now();
+  await activeSessionStore.create({
+    id,
+    tenantId: "tnt_adapter_test",
+    orgId: "org_adapter_test",
+    userId: "usr_adapter_test",
+    createdAt: now,
+    lastSeenAt: now,
+    expiresAt: now + IDLE_TIMEOUT_MS,
+    absoluteExpiresAt: now + ABSOLUTE_LIFETIME_MS,
+    revokedAt: null,
+    portalCheckedAt: now,
+    ...overrides,
+  });
+}
 
 const { API_NO_STORE, INTERNAL_ERROR_MESSAGE, handleNodeRequest, maskServerError, writeHostResult } = await import(
   "./http-adapter"
@@ -243,12 +278,14 @@ function useLocalMode(): void {
   delete process.env.AGENTFORGE_TRUSTED_ORIGINS;
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   dispatched.length = 0;
   logged.length = 0;
   // The limiters and action nonces are process-wide; every case starts clean.
   resetRateLimiters();
   resetActionNoncesForTests();
+  activeSessionStore = createMemorySessionStore();
+  await seedSession(WEB_SESSION_ID);
   for (const key of SERVER_MODE_KEYS) {
     savedEnv.set(key, process.env[key]);
   }
@@ -2606,6 +2643,99 @@ describe("SEC-04/SEC-11: single-use action nonces (POST /api/v1/csrf/nonce + sen
     expect(unauth.header("pragma")).toBe("no-cache");
   });
 
+  it("never binds X-CSRF-Token to unverified session cookies and blocks forged/expired/revoked session nonce eviction DoS", async () => {
+    useServerMode();
+    const expiredSid = "expired-portal-sid-1";
+    const revokedSid = "revoked-portal-sid-1";
+    const now = Date.now();
+    await seedSession(expiredSid, { expiresAt: now - 1000 });
+    await seedSession(revokedSid, { revokedAt: now - 1000 });
+
+    // Legitimate owner obtains a live action nonce.
+    const ownerNonce = await requestNonce();
+    expect(ownerNonce.status).toBe(200);
+    expect(ownerNonce.nonce).toBeTruthy();
+
+    // 401 GET responses in serverMode must not emit X-CSRF-Token or mint csrf_sid cookies.
+    const unauthedGet = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({
+        method: "GET",
+        url: UNAUTHORIZED_PATH,
+        headers: { host: WEB_HOST, cookie: `${SESSION_COOKIE_SECURE}=forged-sid-401` },
+      }),
+      unauthedGet.res,
+    );
+    expect(unauthedGet.status()).toBe(401);
+    expect(unauthedGet.header(CSRF_RESPONSE_HEADER)).toBeUndefined();
+    expect(unauthedGet.headerValues("set-cookie")).toHaveLength(0);
+
+    // GET /api/v1/ping with forged, expired, or revoked session cookies never mints a CSRF token
+    // bound to that unverified session cookie; POST /api/v1/csrf/nonce refuses all of them with 401.
+    for (const badSid of ["forged-sid-abc", expiredSid, revokedSid]) {
+      resetRateLimiters();
+      const ping = fakeResponse();
+      await handleNodeRequest(
+        fakeRequest({
+          method: "GET",
+          url: "/api/v1/ping",
+          headers: { host: WEB_HOST, cookie: `${SESSION_COOKIE_SECURE}=${badSid}` },
+        }),
+        ping.res,
+      );
+      expect(ping.status()).toBe(200);
+      const token = ping.header(CSRF_RESPONSE_HEADER) ?? "";
+      expect(token).toBeTruthy();
+      expect(csrfTokenMatchesSession(token, badSid)).toBe(false);
+      const mintedSidPair =
+        ping.headerValues("set-cookie").find((c) => c.startsWith(`${CSRF_SID_COOKIE_SECURE}=`))?.split(";")[0] ?? "";
+      expect(mintedSidPair).toContain(`${CSRF_SID_COOKIE_SECURE}=`);
+
+      const nonceAttempt = await requestNonce({
+        host: WEB_HOST,
+        origin: WEB_ORIGIN,
+        cookie: `${SESSION_COOKIE_SECURE}=${badSid}; ${mintedSidPair}`,
+        [CSRF_HEADER]: token,
+        ...TRANSPORT,
+      });
+      expect(nonceAttempt.status).toBe(401);
+    }
+
+    // Eviction DoS attempt: attacker cycles 120 forged session cookies x 20 nonce requests
+    // (> ACTION_NONCE_MAX_ENTRIES = 2000). Every attempt is rejected and owner's nonce survives.
+    const attackerCsrfSid = mintCsrfSessionId();
+    const attackerCsrfToken = mintCsrfTokenFor(attackerCsrfSid);
+    for (let i = 0; i < 120; i += 1) {
+      resetRateLimiters();
+      const forgedSid = `forged-attacker-sid-${i}`;
+      for (let j = 0; j < 20; j += 1) {
+        const res = await requestNonce({
+          host: WEB_HOST,
+          origin: WEB_ORIGIN,
+          cookie: `${SESSION_COOKIE_SECURE}=${forgedSid}; ${CSRF_SID_COOKIE_SECURE}=${attackerCsrfSid}`,
+          [CSRF_HEADER]: attackerCsrfToken,
+          ...TRANSPORT,
+        });
+        expect(res.status).toBe(401);
+      }
+    }
+
+    // Legitimate owner's nonce is still live and accepted by a sensitive route.
+    resetRateLimiters();
+    const ownerAction = fakeResponse();
+    await handleNodeRequest(
+      fakeRequest({
+        method: "PUT",
+        url: "/api/v1/settings/policy",
+        headers: { ...baseHeaders, [CSRF_ACTION_NONCE_HEADER]: ownerNonce.nonce ?? "" },
+        body: JSON.stringify({ editTurnCapUsd: 5 }),
+      }),
+      ownerAction.res,
+    );
+    expect(ownerAction.status()).toBe(200);
+    expect(dispatched.at(-1)).toMatchObject({ method: "PUT", path: "/api/v1/settings/policy" });
+  });
+
   it.each([
     ["POST", "/api/v1/settings/reset", JSON.stringify({ scope: "key" })],
     ["DELETE", "/api/v1/settings/reset", undefined],
@@ -2630,6 +2760,7 @@ describe("SEC-04/SEC-11: single-use action nonces (POST /api/v1/csrf/nonce + sen
 
     // Nonce from a different session -> 403 csrf_nonce_invalid.
     const otherSession = "other-portal-sid-999";
+    await seedSession(otherSession);
     const otherNonce = await requestNonce({
       ...baseHeaders,
       cookie: `${SESSION_COOKIE_SECURE}=${otherSession}`,

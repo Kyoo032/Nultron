@@ -34,6 +34,7 @@ import { notifyWorkspaceOwner } from "../channels/email/notices";
 import { killTrackedChildren } from "../child-processes";
 import { RUN_CODE_TOOL_KEY } from "../code-runner/enabled";
 import { jsonError, jsonOk } from "../errors";
+import { recordTenantPolicyModelAllowlist, tenantPolicyModelAllowlist } from "../model-allowlist-store";
 import {
   checkGatewayLive,
   clearGateState,
@@ -155,9 +156,11 @@ async function settingsPayload(
   const rawProbe = probeSummary(undefined, tenant);
   const rawAvailability = modelAvailabilityBody(tenant);
   const modelAvailability = mayViewKeyMeta ? rawAvailability : { ...rawAvailability, unavailable: [] };
+  const companyPolicyAllowlist = tenantPolicyModelAllowlist(tenant);
 
   return {
     ...publicSecrets,
+    ...(companyPolicyAllowlist !== null ? { modelAllowlist: [...companyPolicyAllowlist] } : {}),
     openaiKeyFingerprint: mayViewKeyMeta ? openaiKeyFingerprint : null,
     previousOpenaiKeyFingerprint: mayViewKeyMeta ? previousOpenaiKeyFingerprint : null,
     ...(serverMode ? {} : { hasToolKeys, toolBackends }),
@@ -788,6 +791,11 @@ export async function handlePutSettingsPolicy(request: HostRequest, deps: Server
     const settingsBefore = loadSettings(tenant);
     const auditedFields = Object.keys(patch).filter((field) => (patch as Record<string, unknown>)[field] !== undefined);
     const saved = auditedFields.length > 0 ? saveSettings(patch, tenant) : settingsBefore;
+    if (patch.modelAllowlist !== undefined) {
+      // Persist owner policy allowlist at company/tenant scope (`tenant_state`) so every workspace
+      // in the company enforces it even when the portal emits an empty `model_allowlist: []`.
+      recordTenantPolicyModelAllowlist(tenant, patch.modelAllowlist);
+    }
     if (auditedFields.length > 0) {
       emitSettingsFieldAudits(
         tenant,
@@ -835,6 +843,9 @@ export async function handleGatewayRollback(request: HostRequest, deps: ServerMo
         404,
       );
     }
+
+    // SEC-02: restoring a retained gateway key is a credential swap and requires fresh auth.
+    assertRecentAuth(request, tenant, serverMode);
 
     const previousKey = settingsBefore.previousOpenaiApiKey!.trim();
     const currentKey = settingsBefore.openaiApiKey?.trim();
@@ -1083,12 +1094,14 @@ function resetEverything(
 }
 
 async function resetThisTenant(
+  request: HostRequest,
   tenant: TenantContext,
   confirm: string | undefined,
   serverMode: boolean,
 ): Promise<HostResult> {
-  // Emit audit row pre-erase once basic pre-checks pass so a record is written before purge.
+  // Emit audit row pre-erase once basic pre-checks and fresh-auth step-up pass.
   if (serverMode && tenant.role === "owner" && confirm === TENANT_ERASE_CONFIRM_WORD) {
+    assertRecentAuth(request, tenant, serverMode);
     reportAuditEvent({
       tenantId: tenant.tenantId,
       orgId: tenant.organizationId,
@@ -1145,7 +1158,7 @@ export async function handleResetApp(request: HostRequest, deps: ResetDeps = {})
       return resetEverything(request, tenant, readOptionalString(body.confirm), serverMode);
     }
     if (scope === "tenant") {
-      return await resetThisTenant(tenant, readOptionalString(body.confirm), serverMode);
+      return await resetThisTenant(request, tenant, readOptionalString(body.confirm), serverMode);
     }
     throw new ApiError("invalid_request", 'scope must be "key", "all" or "tenant"', 400);
   } catch (error) {

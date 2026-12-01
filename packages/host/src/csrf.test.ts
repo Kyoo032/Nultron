@@ -198,4 +198,16 @@ describe("single-use action nonces (mintActionNonce / consumeActionNonce)", () =
     }
     expect(consumeActionNonce(first.nonce, "sid-0", baseNow + 1000).code).toBe("csrf_nonce_invalid");
   });
+
+  it("refuses to mint or consume nonces for empty or missing session IDs", () => {
+    expect(() => mintActionNonce("", baseNow)).toThrow();
+    expect(() => mintActionNonce("   ", baseNow)).toThrow();
+    expect(() => mintActionNonce(null, baseNow)).toThrow();
+
+    const { nonce } = mintActionNonce("sid-1", baseNow);
+    expect(consumeActionNonce(nonce, "", baseNow + 1000).code).toBe("csrf_nonce_invalid");
+    expect(consumeActionNonce(nonce, null, baseNow + 1000).code).toBe("csrf_nonce_invalid");
+    // Failed consumption with empty session ID does not burn the valid nonce.
+    expect(consumeActionNonce(nonce, "sid-1", baseNow + 1000)).toEqual({ ok: true });
+  });
 });

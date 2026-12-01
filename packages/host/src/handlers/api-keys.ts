@@ -6,19 +6,24 @@
  * rotate response body — after that the row holds only the SHA-256, the prefix and the
  * last four, and no route can be made to give it back.
  */
-import { ApiError, reportAuditEvent } from "@agentforge/core";
+import { ApiError, reportAuditEvent, type TenantContext } from "@agentforge/core";
 import type { HostRequest, HostResult } from "../types";
 import { jsonError, jsonOk } from "../errors";
 import { getTenant } from "../tenant";
 import { createApiKey, listApiKeys, revokeApiKey, rotateApiKey, API_KEY_NAME_MAX } from "../public-api/keys";
 
-function apiKeyAudit(tenantId: string, event: "api_key.create" | "api_key.revoke", actorId: string, keyId: string) {
+function apiKeyAudit(
+  tenant: Pick<TenantContext, "tenantId" | "organizationId" | "userId">,
+  event: "api_key.create" | "api_key.revoke",
+  keyId: string,
+) {
   try {
     reportAuditEvent({
-      tenantId,
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
       event,
       actorKind: "user",
-      actorId,
+      actorId: tenant.userId,
       targetKind: "api_key",
       targetId: keyId,
       outcome: "ok",
@@ -75,7 +80,7 @@ export async function handlePostApiKeys(request: HostRequest): Promise<HostResul
       expiresAt: expiresInDays === null ? null : Date.now() + expiresInDays * 86_400_000,
       createdBy: tenant.userId,
     });
-    apiKeyAudit(tenant.tenantId, "api_key.create", tenant.userId, apiKey.id);
+    apiKeyAudit(tenant, "api_key.create", apiKey.id);
     // `key` is the one and only time the raw value leaves the desk (AC-5a.1).
     return jsonOk({ key, apiKey }, 201);
   } catch (error) {
@@ -87,7 +92,7 @@ export async function handlePostApiKeyRevoke(request: HostRequest): Promise<Host
   try {
     const tenant = await getTenant(request);
     revokeApiKey(tenant.tenantId, request.params.id, tenant.organizationId);
-    apiKeyAudit(tenant.tenantId, "api_key.revoke", tenant.userId, request.params.id);
+    apiKeyAudit(tenant, "api_key.revoke", request.params.id);
     return jsonOk({ ok: true });
   } catch (error) {
     return jsonError(error);
@@ -101,8 +106,8 @@ export async function handlePostApiKeyRotate(request: HostRequest): Promise<Host
       createdBy: tenant.userId,
       organizationId: tenant.organizationId,
     });
-    apiKeyAudit(tenant.tenantId, "api_key.revoke", tenant.userId, request.params.id);
-    apiKeyAudit(tenant.tenantId, "api_key.create", tenant.userId, apiKey.id);
+    apiKeyAudit(tenant, "api_key.revoke", request.params.id);
+    apiKeyAudit(tenant, "api_key.create", apiKey.id);
     return jsonOk({ key, apiKey });
   } catch (error) {
     return jsonError(error);

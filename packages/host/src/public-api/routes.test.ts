@@ -1,6 +1,26 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+
+const dataDir = mkdtempSync(join(tmpdir(), "agentforge-public-routes-"));
+process.env.AGENTFORGE_DATA_DIR = dataDir;
+process.env.AGENTFORGE_RUNTIME = "stub";
+delete process.env.DATABASE_URL;
+delete process.env.AGENTFORGE_SERVER;
+
+import { sql } from "@agentforge/db";
+import "../audit/install";
+import { createApiKey } from "./keys";
 import { dispatchPublicApi, publicRouteRegistrations } from "./routes";
+import { listAuditEvents } from "../audit/store";
+import { getTenant } from "../tenant";
 import type { HostRequest } from "../types";
+
+afterAll(() => {
+  sql.close();
+  rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
 
 function request(path: string, method = "GET", headers: Record<string, string> = {}): HostRequest {
   return { method, path, headers, params: {}, query: {}, body: undefined };
@@ -49,6 +69,34 @@ describe("public route table (F5a)", () => {
     process.env.AGENTFORGE_PUBLIC_API = "on";
     try {
       expect((await dispatchPublicApi(request("/api/v1/settings"))).status).toBe(404);
+    } finally {
+      if (saved === undefined) delete process.env.AGENTFORGE_PUBLIC_API;
+      else process.env.AGENTFORGE_PUBLIC_API = saved;
+    }
+  });
+
+  it("stamps orgId on api_key.request audit events so Audit UI queries return them (#6 Item 4)", async () => {
+    const tenant = await getTenant({});
+    const saved = process.env.AGENTFORGE_PUBLIC_API;
+    process.env.AGENTFORGE_PUBLIC_API = "on";
+    try {
+      const { key, apiKey } = createApiKey({
+        workspaceId: tenant.workspaceId,
+        tenantId: tenant.tenantId,
+        name: "audit-org-check",
+        allowedAgents: ["*"],
+        createdBy: tenant.userId,
+      });
+      const res = await dispatchPublicApi(
+        request("/api/public/v1/agents", "GET", { authorization: `Bearer ${key}` }),
+      );
+      expect(res.status).toBe(200);
+      const events = listAuditEvents(sql, {
+        tenantId: tenant.tenantId,
+        orgId: tenant.organizationId,
+        event: "api_key.request",
+      });
+      expect(events.some((ev) => ev.actor_id === apiKey.id && ev.org_id === tenant.organizationId)).toBe(true);
     } finally {
       if (saved === undefined) delete process.env.AGENTFORGE_PUBLIC_API;
       else process.env.AGENTFORGE_PUBLIC_API = saved;

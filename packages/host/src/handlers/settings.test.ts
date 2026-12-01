@@ -893,6 +893,82 @@ describe("SEC-02 rollback, PreviewGate re-auth, SEC-03/D8 policy, SEC-07/13 trim
     await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
   });
 
+  it("enforces fresh auth on POST /api/v1/settings/gateway/rollback (PreviewGate 5m & hosted 15m) and scope:'tenant' erase", async () => {
+    delete process.env.AGENTFORGE_RUNTIME;
+    stubFetch(200);
+    const { getTenant } = await import("../tenant");
+    const { TENANT_ERASE_CONFIRM_WORD } = await import("@agentforge/core");
+    const { handleGatewayRollback, handleResetApp, SERVER_REAUTH_WINDOW_MS } = await import("./settings");
+    const localTenant = await getTenant({});
+    store.saveSettings({ openaiApiKey: "", previousOpenaiApiKey: "" }, localTenant);
+    await json("POST", "/api/v1/settings", { openaiApiKey: KEY_A });
+    await json("POST", "/api/v1/settings", { openaiApiKey: KEY_B, confirmKeyReplace: true });
+
+    // PreviewGate mounted: null or >5m previewReauthAt is refused with 403 reauth_required.
+    const noPreviewReauth = await handleGatewayRollback(
+      request("POST", "/api/v1/settings/gateway/rollback", {
+        body: {},
+        previewReauthAt: null,
+      } as Partial<HostRequest>),
+      { isServerMode: () => false },
+    );
+    expect(noPreviewReauth.type === "json" && noPreviewReauth.status).toBe(403);
+    expect(noPreviewReauth.type === "json" && errorCode(noPreviewReauth.body)).toBe("reauth_required");
+
+    const stalePreviewReauth = await handleGatewayRollback(
+      request("POST", "/api/v1/settings/gateway/rollback", {
+        body: {},
+        previewReauthAt: Date.now() - 6 * 60_000,
+      } as Partial<HostRequest>),
+      { isServerMode: () => false },
+    );
+    expect(stalePreviewReauth.type === "json" && stalePreviewReauth.status).toBe(403);
+    expect(stalePreviewReauth.type === "json" && errorCode(stalePreviewReauth.body)).toBe("reauth_required");
+
+    // Fresh PreviewGate previewReauthAt (within 5m) succeeds.
+    const freshPreviewReauth = await handleGatewayRollback(
+      request("POST", "/api/v1/settings/gateway/rollback", {
+        body: {},
+        previewReauthAt: Date.now() - 30_000,
+      } as Partial<HostRequest>),
+      { isServerMode: () => false },
+    );
+    expect(freshPreviewReauth.type === "json" && freshPreviewReauth.status).toBe(200);
+
+    // Hosted serverMode: stale session (>15m) is refused on both gateway rollback and scope:"tenant" full erase.
+    const now = Date.now();
+    const staleSession = {
+      id: "sess_stale_reauth",
+      tenantId: localTenant.tenantId,
+      orgId: localTenant.organizationId,
+      userId: localTenant.userId,
+      createdAt: now - SERVER_REAUTH_WINDOW_MS - 60_000,
+      verifiedAt: now,
+    };
+    const staleHostedRollback = await handleGatewayRollback(
+      request("POST", "/api/v1/settings/gateway/rollback", {
+        body: {},
+        session: staleSession,
+      }),
+      { isServerMode: () => true },
+    );
+    expect(staleHostedRollback.type === "json" && staleHostedRollback.status).toBe(403);
+    expect(staleHostedRollback.type === "json" && errorCode(staleHostedRollback.body)).toBe("reauth_required");
+
+    const staleTenantErase = await handleResetApp(
+      request("POST", "/api/v1/settings/reset", {
+        body: { scope: "tenant", confirm: TENANT_ERASE_CONFIRM_WORD },
+        session: staleSession,
+      }),
+      { isServerMode: () => true },
+    );
+    expect(staleTenantErase.type === "json" && staleTenantErase.status).toBe(403);
+    expect(staleTenantErase.type === "json" && errorCode(staleTenantErase.body)).toBe("reauth_required");
+
+    // Clean up retained key.
+    await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
+  });
+
   it("enforces PreviewGate 5-minute previewReauthAt when mounted and skips when absent (SEC-02)", async () => {
     delete process.env.AGENTFORGE_RUNTIME;
     stubFetch(200);

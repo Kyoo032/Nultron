@@ -311,11 +311,23 @@ export function listEmbeddingModels(models?: ChatModel[], scope?: ModelCacheScop
   ];
 }
 
-export function defaultSelectableModel(models?: Array<{ id: string }>, scope?: ModelCacheScope): string {
+export function defaultSelectableModel(
+  models?: Array<{ id: string }>,
+  scope?: ModelCacheScope,
+  allowedIds?: ReadonlySet<string> | null,
+): string {
+  const allowed = allowedIds !== undefined ? allowedIds : scope ? tenantAllowedModelIds(scope) : null;
+  const list = models ?? listSelectableModels(scope);
+  if (allowed && list.length === 0) {
+    // Active tenant allowlist permits no chat models (e.g., media-only policy): never fall back
+    // to DEFAULT_CHAT_MODEL outside the allowlist.
+    warmHostedModelCache(scope);
+    return "";
+  }
   const chosen = chooseDefaultModel(
-    models ?? listSelectableModels(scope),
+    list,
     liveModelIds(loadModelCache(scope), "chat"),
-    DEFAULT_CHAT_MODEL,
+    allowed ? "" : DEFAULT_CHAT_MODEL,
   );
   warmHostedModelCache(scope);
   return chosen;
@@ -356,7 +368,7 @@ export function modeCatalogPayload(
   const routed = routeForScope(all, scope);
   const curated = curateRouted(routed);
   const embedding = listEmbeddingModels(all, scope);
-  const chatDefault = defaultSelectableModel(curated.chat, scope);
+  const chatDefault = defaultSelectableModel(curated.chat, scope, allowed);
   // The relay music model is merged here too, so `/api/v1/models` cannot report a music mode whose
   // list is missing the very id `defaults.music` names.
   const music = filterAllowedModels(
@@ -404,7 +416,7 @@ export function modelCatalogBody(scope?: ModelCacheScope, allowedIds?: ReadonlyS
   const models = applyCuration(routeForScope(catalog, scope).chat);
   const { modes, defaults } = modeCatalogPayload(catalog, scope, allowed);
   const { chat: _chat, ...ownLists } = modes;
-  return { models, defaultModel: defaultSelectableModel(models, scope), modes: ownLists, defaults };
+  return { models, defaultModel: defaultSelectableModel(models, scope, allowed), modes: ownLists, defaults };
 }
 
 /**

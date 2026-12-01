@@ -89,13 +89,15 @@ describe("handlePostEnhancePrompt on the hosted server", () => {
   const previousRuntime = process.env.AGENTFORGE_RUNTIME;
   let store: ReturnType<typeof import("../auth/session-store").createMemorySessionStore>;
   let sessionId: string;
+  let workspaceId: string;
   let dispatch: typeof import("../router").dispatch;
   let secure: string;
 
   beforeAll(async () => {
     process.env.AGENTFORGE_SECRETS_KEY = "9d4b7e12a0c63f58e1b2d7a94c0368fe5a1d27b9c40e8f3615ad72be09c4f813";
     const { db, ensurePortalOwner } = await import("@agentforge/db");
-    await ensurePortalOwner(db, { ...IDENTITY, role: "owner" });
+    const provisioned = await ensurePortalOwner(db, { ...IDENTITY, role: "owner" });
+    workspaceId = provisioned.workspaceId;
     ({ dispatch } = await import("../router"));
     const { createSession, SESSION_COOKIE_SECURE } = await import("../auth/session");
     const { createMemorySessionStore } = await import("../auth/session-store");
@@ -154,6 +156,110 @@ describe("handlePostEnhancePrompt on the hosted server", () => {
     const result = await enhance({ text: "   " });
     expect(result.status).toBe(400);
     expect(result.body).toMatchObject({ error: { code: "empty_input" } });
+  });
+
+  it("fails closed with 403 model_not_allowed under a media-only tenant allowlist instead of falling back to DEFAULT_CHAT_MODEL", async () => {
+    const { pinnedGatewayBaseUrl } = await import("@agentforge/core");
+    const { saveSettings, wireKeyFingerprint } = await import("../settings-store");
+    const { clearGateState, saveGateState } = await import("../gateway-gate");
+    const { clearTenantModelAllowlist, recordTenantModelAllowlist } = await import("../model-allowlist-store");
+    const { resetCatalogMemo } = await import("../selectable-models");
+    const { registerTenantStateSql, resetTenantStateSqlForTests } = await import("../tenant-state-store");
+    const { sql } = await import("@agentforge/db");
+
+    registerTenantStateSql(sql);
+    const scope = {
+      tenantId: IDENTITY.tenantId,
+      organizationId: IDENTITY.orgId,
+      workspaceId,
+      userId: IDENTITY.userId,
+      role: "owner" as const,
+    };
+    const key = "sk-enhance-live-key";
+    saveSettings({ openaiApiKey: key }, scope);
+    const nowIso = new Date().toISOString();
+    saveGateState(
+      IDENTITY.tenantId,
+      {
+        version: 1,
+        status: "ok",
+        checkedAt: nowIso,
+        lastOkAt: nowIso,
+        fingerprint: wireKeyFingerprint(key, IDENTITY.orgId),
+        endpoint: pinnedGatewayBaseUrl(),
+      },
+      IDENTITY.orgId,
+    );
+    recordTenantModelAllowlist(IDENTITY.tenantId, ["gpt-image-2"]);
+    resetCatalogMemo();
+    process.env.AGENTFORGE_RUNTIME = "ai";
+    try {
+      const result = await enhance({ text: "Summarize this memo.", surface: "chat" });
+      expect(result.status).toBe(403);
+      expect(result.body).toMatchObject({ error: { code: "model_not_allowed" } });
+    } finally {
+      clearTenantModelAllowlist(IDENTITY.tenantId, { persisted: true });
+      clearGateState(scope);
+      saveSettings({ openaiApiKey: "" }, scope);
+      resetTenantStateSqlForTests();
+      resetCatalogMemo();
+    }
+  });
+
+  it("preserves 429 Retry-After and structured JSON when spend quota blocks enhance-prompt", async () => {
+    const { pinnedGatewayBaseUrl } = await import("@agentforge/core");
+    const { saveSettings, wireKeyFingerprint } = await import("../settings-store");
+    const { clearGateState, saveGateState } = await import("../gateway-gate");
+    const { resetSpendGuardState } = await import("../spend-guard");
+    const { registerTenantStateSql, resetTenantStateSqlForTests } = await import("../tenant-state-store");
+    const { sql } = await import("@agentforge/db");
+
+    registerTenantStateSql(sql);
+    const scope = {
+      tenantId: IDENTITY.tenantId,
+      organizationId: IDENTITY.orgId,
+      workspaceId,
+      userId: IDENTITY.userId,
+      role: "owner" as const,
+    };
+    const key = "sk-enhance-spend-key";
+    saveSettings({ openaiApiKey: key }, scope);
+    const nowIso = new Date().toISOString();
+    saveGateState(
+      IDENTITY.tenantId,
+      {
+        version: 1,
+        status: "ok",
+        checkedAt: nowIso,
+        lastOkAt: nowIso,
+        fingerprint: wireKeyFingerprint(key, IDENTITY.orgId),
+        endpoint: pinnedGatewayBaseUrl(),
+      },
+      IDENTITY.orgId,
+    );
+    const prevCap = process.env.AGENTFORGE_DAILY_SPEND_CAP_USD;
+    process.env.AGENTFORGE_RUNTIME = "ai";
+    process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = "0.01";
+    resetSpendGuardState();
+    try {
+      const result = await enhance({ text: "Summarize this memo.", surface: "chat" });
+      expect(result.status).toBe(429);
+      expect(result.body).toMatchObject({
+        error: {
+          code: "spend_quota_exceeded",
+          period: "day",
+          retryAfterSeconds: expect.any(Number),
+        },
+      });
+      expect(Number(result.headers?.["Retry-After"])).toBeGreaterThanOrEqual(1);
+    } finally {
+      if (prevCap === undefined) delete process.env.AGENTFORGE_DAILY_SPEND_CAP_USD;
+      else process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = prevCap;
+      resetSpendGuardState();
+      clearGateState(scope);
+      saveSettings({ openaiApiKey: "" }, scope);
+      resetTenantStateSqlForTests();
+    }
   });
 });
 

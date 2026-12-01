@@ -348,13 +348,130 @@ describe("POST /api/v1/auth/login — the state binding", () => {
     });
   });
 
-  it.each([
-    ["a state mismatch", { bodyState: "st_attacker" }],
-    ["a portal refusal", { bodyState: STATE }],
-  ])("clears the state cookie after %s too, so a stale state cannot be replayed", async (_name, over) => {
+  it("clears the state cookie after a portal refusal when it was the only pending state", async () => {
     const h = harness({ portal: createFakePortalClient({ failWith: new PortalError("invalid_grant", 400) }) });
-    const { result } = await signIn(h, over);
+    const { result } = await signIn(h, { bodyState: STATE });
     expect(cookieNamed(result, LOGIN_STATE_COOKIE_SECURE)).toMatchObject({ value: "", maxAge: 0 });
+  });
+
+  it("refuses a state mismatch without wiping unrelated pending states in the cookie", async () => {
+    const h = harness();
+    const { result } = await signIn(h, { bodyState: "st_attacker" });
+    expect(result.status).toBe(400);
+    expect(cookieNamed(result, LOGIN_STATE_COOKIE_SECURE)).toBeUndefined();
+  });
+
+  it("supports two-tab concurrent sign-in by consuming only the matched state on callback", async () => {
+    const h = harness();
+    // Tab 1 starts sign-in with no prior state cookie.
+    const start1 = await json(h.routes.handleStart(request({ method: "GET", path: "/api/v1/auth/start" })));
+    const state1 = new URL((body(start1) as { authorizeUrl: string }).authorizeUrl).searchParams.get("state") as string;
+    const cookie1 = cookieNamed(start1, LOGIN_STATE_COOKIE_SECURE)?.value as string;
+    expect(cookie1).toBe(state1);
+
+    // Tab 2 starts sign-in carrying Tab 1's state cookie; both states survive in the cookie.
+    const start2 = await json(
+      h.routes.handleStart(
+        request({ method: "GET", path: "/api/v1/auth/start", headers: { cookie: stateCookie(h, cookie1) } }),
+      ),
+    );
+    const state2 = new URL((body(start2) as { authorizeUrl: string }).authorizeUrl).searchParams.get("state") as string;
+    const cookie12 = cookieNamed(start2, LOGIN_STATE_COOKIE_SECURE)?.value as string;
+    expect(state2).not.toBe(state1);
+    expect(cookie12).toBe(`${state1}.${state2}`);
+
+    // Tab 1 finishes sign-in: succeeds and leaves only Tab 2's state in the cookie.
+    const login1 = await signIn(h, { bodyState: state1, cookieState: cookie12 });
+    expect(login1.result.status).toBe(200);
+    const afterTab1Cookie = cookieNamed(login1.result, LOGIN_STATE_COOKIE_SECURE);
+    expect(afterTab1Cookie).toMatchObject({ value: state2, maxAge: LOGIN_STATE_MAX_AGE_SECONDS });
+
+    // Replaying Tab 1's spent state fails — even with the stale two-state cookie — and does not wipe Tab 2.
+    const replayUpdated = await signIn(h, { bodyState: state1, cookieState: state2 });
+    expect(replayUpdated.result.status).toBe(400);
+    expect(cookieNamed(replayUpdated.result, LOGIN_STATE_COOKIE_SECURE)).toBeUndefined();
+    const replayStale = await signIn(h, { bodyState: state1, cookieState: cookie12 });
+    expect(replayStale.result.status).toBe(400);
+    expect(cookieNamed(replayStale.result, LOGIN_STATE_COOKIE_SECURE)).toBeUndefined();
+
+    // Tab 2 finishes sign-in with the remaining state and clears the cookie once empty.
+    const login2 = await signIn(h, { bodyState: state2, cookieState: state2 });
+    expect(login2.result.status).toBe(200);
+    expect(cookieNamed(login2.result, LOGIN_STATE_COOKIE_SECURE)).toMatchObject({ value: "", maxAge: 0 });
+  });
+
+  it("preserves another tab's pending state when one tab's login fails at the portal", async () => {
+    const h = harness({ portal: createFakePortalClient({ failWith: new PortalError("invalid_grant", 400) }) });
+    const start1 = await json(h.routes.handleStart(request({ method: "GET", path: "/api/v1/auth/start" })));
+    const state1 = new URL((body(start1) as { authorizeUrl: string }).authorizeUrl).searchParams.get("state") as string;
+    const start2 = await json(
+      h.routes.handleStart(
+        request({ method: "GET", path: "/api/v1/auth/start", headers: { cookie: stateCookie(h, state1) } }),
+      ),
+    );
+    const state2 = new URL((body(start2) as { authorizeUrl: string }).authorizeUrl).searchParams.get("state") as string;
+    const cookie12 = cookieNamed(start2, LOGIN_STATE_COOKIE_SECURE)?.value as string;
+
+    const failed = await signIn(h, { bodyState: state1, cookieState: cookie12 });
+    expect(failed.result.status).toBe(400);
+    expect(cookieNamed(failed.result, LOGIN_STATE_COOKIE_SECURE)).toMatchObject({ value: state2 });
+  });
+
+  it("caps pending login states at the most recent 6 and expires older states independently", async () => {
+    let now = T0;
+    const h = harness();
+    const routes = createAuthRoutes({ ...h.deps, now: () => now });
+    let cookieValue = "";
+    const states: string[] = [];
+    for (let i = 0; i < 8; i += 1) {
+      const start = await json(
+        routes.handleStart(
+          request({
+            method: "GET",
+            path: "/api/v1/auth/start",
+            headers: cookieValue ? { cookie: stateCookie(h, cookieValue) } : {},
+          }),
+        ),
+      );
+      const state = new URL((body(start) as { authorizeUrl: string }).authorizeUrl).searchParams.get("state") as string;
+      states.push(state);
+      cookieValue = cookieNamed(start, LOGIN_STATE_COOKIE_SECURE)?.value as string;
+    }
+    expect(cookieValue.split(".")).toEqual(states.slice(-6));
+    // Evicted oldest state is rejected.
+    const evicted = await json(
+      routes.handleLogin(
+        request({ body: { code: "K7M4PQ9T", state: states[0] }, headers: { cookie: stateCookie(h, cookieValue) } }),
+      ),
+    );
+    expect(evicted.status).toBe(400);
+
+    // Advance clock near expiry, mint one more state, then advance past the earlier states' TTL.
+    now = T0 + (LOGIN_STATE_MAX_AGE_SECONDS - 10) * 1000;
+    const freshStart = await json(
+      routes.handleStart(
+        request({ method: "GET", path: "/api/v1/auth/start", headers: { cookie: stateCookie(h, cookieValue) } }),
+      ),
+    );
+    const freshState = new URL((body(freshStart) as { authorizeUrl: string }).authorizeUrl).searchParams.get(
+      "state",
+    ) as string;
+    const mixedCookie = cookieNamed(freshStart, LOGIN_STATE_COOKIE_SECURE)?.value as string;
+
+    now = T0 + (LOGIN_STATE_MAX_AGE_SECONDS + 1) * 1000;
+    const expired = await json(
+      routes.handleLogin(
+        request({ body: { code: "K7M4PQ9T", state: states[7] }, headers: { cookie: stateCookie(h, mixedCookie) } }),
+      ),
+    );
+    expect(expired.status).toBe(400);
+
+    const stillFresh = await json(
+      routes.handleLogin(
+        request({ body: { code: "K7M4PQ9T", state: freshState }, headers: { cookie: stateCookie(h, mixedCookie) } }),
+      ),
+    );
+    expect(stillFresh.status).toBe(200);
   });
 
   it("503s with a configuration code when the client credentials are absent, without calling the portal", async () => {

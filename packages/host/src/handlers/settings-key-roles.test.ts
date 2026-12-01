@@ -393,6 +393,35 @@ describe("the desk modelAllowlist and policy endpoint (SEC-03)", () => {
     expect(ownerWrite.status).toBe(200);
     expect(store.loadSettings(owner).modelAllowlist).toEqual(["gpt-6-luna"]);
     expect(store.loadSettings(owner).editTurnCapUsd).toBe(4);
+
+    // Hosted regression (#6 Item 2): portal emits `model_allowlist: []` at sign-in and 10m refresh.
+    // Empty portal list means "unrestricted by portal", so the owner's policy allowlist must stay
+    // enforced across workspaces and across process restarts.
+    const { recordTenantModelAllowlist, tenantAllowedModelIds } = await import("../model-allowlist-store");
+    recordTenantModelAllowlist(owner.tenantId, []);
+    expect(tenantModelAllowlist(owner)).toEqual(["gpt-6-luna"]);
+    expect(tenantAllowedModelIds(owner)).toEqual(new Set(["gpt-6-luna"]));
+
+    // Different workspace inside the same organization inherits the company-scoped policy allowlist.
+    const otherWorkspace = { ...owner, workspaceId: "ws-secondary" };
+    expect(tenantModelAllowlist(otherWorkspace)).toEqual(["gpt-6-luna"]);
+    expect(tenantAllowedModelIds(otherWorkspace)).toEqual(new Set(["gpt-6-luna"]));
+
+    // Dropping in-memory caches (process restart) still restores the owner's policy allowlist from tenant_state.
+    clearTenantModelAllowlist(owner.tenantId);
+    expect(tenantModelAllowlist(otherWorkspace)).toEqual(["gpt-6-luna"]);
+
+    // Non-empty portal allowlist intersects with owner policy (owner can narrow, never widen).
+    recordTenantModelAllowlist(owner.tenantId, ["gpt-6-luna", "claude-sonnet-5"]);
+    expect(tenantModelAllowlist(owner)).toEqual(["gpt-6-luna"]);
+    expect(tenantAllowedModelIds(owner)).toEqual(new Set(["gpt-6-luna"]));
+
+    // Clearing the owner's policy allowlist restores portal's restriction (or unrestricted when portal is []).
+    const cleared = await savePolicy("owner", { modelAllowlist: [] }, HOSTED);
+    expect(cleared.status).toBe(200);
+    expect(tenantModelAllowlist(owner)).toEqual(["gpt-6-luna", "claude-sonnet-5"]);
+    recordTenantModelAllowlist(owner.tenantId, []);
+    expect(tenantAllowedModelIds(owner)).toBeNull();
   });
 });
 

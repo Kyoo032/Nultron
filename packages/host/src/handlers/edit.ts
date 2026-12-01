@@ -2,15 +2,11 @@ import path from "node:path";
 import { and, eq } from "drizzle-orm";
 import {
   ApiError,
-  DEFAULT_GATEWAY_IMAGE_MODEL,
-  DEFAULT_GATEWAY_VIDEO_MODEL,
   isServerMode,
   modeMessage,
   ratioOf,
   resolvedGatewayBaseUrl,
-  routeEditModel,
   shapeOfRatio,
-  snapVideoSeconds,
   videoCapabilities,
   type TenantContext,
 } from "@agentforge/core";
@@ -51,7 +47,7 @@ import {
   parseEditJobKind,
 } from "../edit/jobs";
 import { ensureGenerateSubmitWired } from "../edit/wire-generate";
-import { startGenerateJob } from "../edit/start-generate";
+import { resolveEditGenerationParams, startGenerateJob } from "../edit/start-generate";
 import { runEditAgent } from "../edit/agent-run";
 import { encodeEditSse, subscribeProjectEvents } from "../edit/events";
 import { reviewGateOpen } from "../edit/review";
@@ -748,7 +744,7 @@ export async function handlePostEditGenerate(request: HostRequest): Promise<Host
       return spendGuardResponse(rate.error);
     }
     const projectId = request.params.projectId;
-    await foldProject(projectId, tenant.workspaceId);
+    const doc = await foldProject(projectId, tenant.workspaceId);
     const body = asRecord(request.body);
     const kind = body.kind === "image" || body.kind === "generate_image" ? "generate_image" : "generate_video";
     const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
@@ -756,8 +752,33 @@ export async function handlePostEditGenerate(request: HostRequest): Promise<Host
       return jsonOk({ error: { code: "invalid_request", message: "prompt is required" } }, 400);
     }
     const imageUrl = typeof body.imageUrl === "string" ? body.imageUrl : undefined;
+    const imageAssetId = typeof body.imageAssetId === "string" ? body.imageAssetId : undefined;
     const model = typeof body.model === "string" ? body.model : undefined;
-    if (kind === "generate_video" && imageUrl && model && !videoCapabilities(model).imageToVideo) {
+    const tier = body.tier === "draft" || body.tier === "standard" || body.tier === "cinematic" ? body.tier : "standard";
+    const rawAspect = typeof body.aspect === "string" ? body.aspect : undefined;
+    const rawCount = typeof body.count === "number" ? body.count : undefined;
+    const rawSeconds = typeof body.seconds === "number" ? body.seconds : undefined;
+    const rawResolution = typeof body.resolution === "string" ? body.resolution : undefined;
+    const requireImageToVideo = kind === "generate_video" && Boolean(imageUrl || imageAssetId);
+
+    // Resolve model, count, aspect, snapped seconds, and settled resolution once via the shared
+    // helper before spend-guard pricing/confirmation/reservation, then pass that exact resolution
+    // into `startGenerateJob` so tier routing can never override the priced/confirmed model.
+    const resolved = resolveEditGenerationParams(
+      tenant,
+      doc,
+      {
+        kind,
+        tier,
+        model,
+        aspect: rawAspect,
+        count: rawCount,
+        seconds: rawSeconds,
+        resolution: rawResolution,
+      },
+      requireImageToVideo,
+    );
+    if (requireImageToVideo && !videoCapabilities(resolved.model).imageToVideo) {
       return jsonOk(
         { error: { code: "video_still_unsupported", message: "This model does not accept a still image" } },
         400,
@@ -765,23 +786,9 @@ export async function handlePostEditGenerate(request: HostRequest): Promise<Host
     }
 
     // SEC-05: estimate media job cost, enforce >$1 confirmation gate and daily/monthly spend quota.
-    const tier = body.tier === "draft" || body.tier === "standard" || body.tier === "cinematic" ? body.tier : "standard";
     const offeredImages = listImageModels(tenant);
     const offeredVideos = listVideoModels(tenant);
-    const liveIds = [...offeredImages, ...offeredVideos].map((item) => item.id);
-    if (model && !liveIds.includes(model)) {
-      liveIds.push(model);
-    }
     const mediaKind = kind === "generate_image" ? "image" : "video";
-    const resolvedModel =
-      model ??
-      routeEditModel({
-        kind: mediaKind,
-        tier,
-        liveModelIds: liveIds,
-        requireImageToVideo: Boolean(imageUrl || typeof body.imageAssetId === "string"),
-      }) ??
-      (mediaKind === "image" ? DEFAULT_GATEWAY_IMAGE_MODEL : DEFAULT_GATEWAY_VIDEO_MODEL);
     let estimatedUsd: number | null = null;
     let cheaperAlternative: ReturnType<typeof findCheaperMediaAlternative> = null;
     if (mediaKind === "image") {
@@ -790,12 +797,11 @@ export async function handlePostEditGenerate(request: HostRequest): Promise<Host
       const rawQuality = typeof body.quality === "string" ? body.quality.trim().toLowerCase() : undefined;
       const quality: "low" | "medium" | "high" | undefined =
         rawQuality === "low" || rawQuality === "medium" || rawQuality === "high" ? rawQuality : undefined;
-      const rawAspect = typeof body.aspect === "string" ? body.aspect : undefined;
-      const aspect = rawAspect ? shapeOfRatio(ratioOf(rawAspect) ?? 16 / 9) : undefined;
+      const aspect = shapeOfRatio(ratioOf(resolved.aspect) ?? 16 / 9);
       const estimateInput = {
         kind: "image" as const,
-        model: resolvedModel,
-        count: typeof body.count === "number" && body.count >= 1 ? Math.floor(body.count) : 1,
+        model: resolved.model,
+        count: resolved.count,
         aspect,
         quality,
         catalog: pricingCatalog,
@@ -805,15 +811,11 @@ export async function handlePostEditGenerate(request: HostRequest): Promise<Host
       cheaperAlternative =
         estimatedUsd !== null ? findCheaperMediaAlternative(estimateInput, estimatedUsd, offeredImages) : null;
     } else {
-      const seconds = typeof body.seconds === "number" && body.seconds >= 1 ? body.seconds : snapVideoSeconds(resolvedModel, 5);
-      const rawRes = typeof body.resolution === "string" ? body.resolution.trim().toLowerCase() : undefined;
-      const resolution: "480p" | "720p" | "1080p" | "4k" | undefined =
-        rawRes === "480p" || rawRes === "720p" || rawRes === "1080p" || rawRes === "4k" ? rawRes : undefined;
       const estimateInput = {
         kind: "video" as const,
-        model: resolvedModel,
-        seconds,
-        resolution,
+        model: resolved.model,
+        seconds: resolved.seconds ?? 5,
+        resolution: resolved.resolution,
       };
       estimatedUsd = estimateStudioJobCostUsd(estimateInput);
       cheaperAlternative =
@@ -821,7 +823,7 @@ export async function handlePostEditGenerate(request: HostRequest): Promise<Host
     }
     const confirm = requireHighCostConfirmation({
       tenant,
-      model: resolvedModel,
+      model: resolved.model,
       estimatedUsd,
       body: request.body,
       cheaperAlternative,
@@ -862,22 +864,22 @@ export async function handlePostEditGenerate(request: HostRequest): Promise<Host
       {
         kind,
         prompt,
-        aspect: typeof body.aspect === "string" ? body.aspect : undefined,
+        aspect: resolved.aspect,
         tier: body.tier === "draft" || body.tier === "standard" || body.tier === "cinematic" ? body.tier : undefined,
-        model,
-        seconds: typeof body.seconds === "number" ? body.seconds : undefined,
-        resolution: typeof body.resolution === "string" ? body.resolution : undefined,
+        model: resolved.model,
+        seconds: resolved.seconds,
+        resolution: resolved.resolution,
         audio: typeof body.audio === "boolean" ? body.audio : undefined,
         quality: typeof body.quality === "string" ? body.quality : undefined,
         imageResolution: typeof body.imageResolution === "string" ? body.imageResolution : undefined,
         outputFormat: typeof body.outputFormat === "string" ? body.outputFormat : undefined,
         imageUrl,
-        imageAssetId: typeof body.imageAssetId === "string" ? body.imageAssetId : undefined,
-        count: typeof body.count === "number" ? body.count : undefined,
+        imageAssetId,
+        count: resolved.count,
         placeAt,
         toolKey: kind,
       },
-      { runId: "owner", onSettled: held },
+      { runId: "owner", onSettled: held, resolved },
     );
     held = undefined;
     return jsonOk(result, 201, undefined, rate.headers);
