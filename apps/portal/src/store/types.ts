@@ -152,7 +152,11 @@ export interface PortalOps {
     /** The one place a role changes after the member exists. Only the operator's tool calls it. */
     setRole(id: string, role: UserRole): Promise<User | null>;
     /** Operator-only per-user API gateway endpoint assignment (`null` reverts to default pinned gateway). */
-    setGatewayEndpoint(id: string, gatewayEndpoint: string | null, gatewayKeySealed?: string | null): Promise<User | null>;
+    setGatewayEndpoint(
+      id: string,
+      gatewayEndpoint: string | null,
+      gatewayKeySealed?: string | null,
+    ): Promise<User | null>;
     /**
      * Members who hold `owner` and are not disabled, invited ones included: a tenant needs one.
      * **Locks those rows** (`FOR UPDATE`) until the transaction ends, so two operators cannot each
@@ -265,6 +269,8 @@ export interface PortalOps {
      * `expectHash` was given and no longer matched: nothing was written.
      */
     setPassword(input: SetPasswordInput): Promise<boolean>;
+    /** True when the row still holds exactly this hash; the hash itself is never returned. */
+    matchesStoredHash(userId: string, hash: Buffer): Promise<boolean>;
   };
 
   readonly authCodes: {

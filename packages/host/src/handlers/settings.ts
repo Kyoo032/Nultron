@@ -17,6 +17,7 @@ import {
   redactSecrets,
   reportAuditEvent,
   RESET_CONFIRM_WORD,
+  resolvedGatewayBaseUrl,
   resolvedGatewayName,
   resolvedProductName,
   resolveRuntimeMode,
@@ -173,6 +174,7 @@ async function settingsPayload(
     workspaceName: current?.name ?? HOME_WORKSPACE_NAME,
     productName: resolvedProductName(),
     gatewayName: resolvedGatewayName(),
+    gatewayBaseUrl: resolvedGatewayBaseUrl(),
     runtime: resolveRuntimeMode({
       settingsHasKey: hasLiveProvider(settings),
       envRuntime: process.env.AGENTFORGE_RUNTIME,
@@ -348,7 +350,11 @@ function assertRecentAuth(request: HostRequest, tenant: TenantContext, serverMod
     const sessionMeta = request.session as { createdAt?: number; verifiedAt?: number } | undefined;
     const createdAt = sessionMeta?.createdAt;
     const now = typeof sessionMeta?.verifiedAt === "number" ? sessionMeta.verifiedAt : Date.now();
-    if (typeof createdAt !== "number" || !Number.isFinite(createdAt) || Math.max(0, now - createdAt) > SERVER_REAUTH_WINDOW_MS) {
+    if (
+      typeof createdAt !== "number" ||
+      !Number.isFinite(createdAt) ||
+      Math.max(0, now - createdAt) > SERVER_REAUTH_WINDOW_MS
+    ) {
       throw new ApiError(REAUTH_REQUIRED_CODE, "Please sign in again to confirm this gateway key change.", 403);
     }
     return;
@@ -605,7 +611,9 @@ export async function handlePostSettings(request: HostRequest, deps: ServerModeD
     let gateRefreshFailed = false;
     let freshGate: GatewayGatePayload | null = null;
     try {
-      const canReuseProbe = Boolean(probeResult && (!assignedGatewayEndpoint() || (!serverMode && !assignedGatewayKey())));
+      const canReuseProbe = Boolean(
+        probeResult && (!assignedGatewayEndpoint() || (!serverMode && !assignedGatewayKey())),
+      );
       freshGate = await refreshGatewayGateAfterSave(
         body,
         saved,
@@ -659,7 +667,11 @@ function parseStrictDisabledTools(raw: unknown, codeRunsLockedOff: boolean): str
     seen.add(id);
   }
   if (unknown.length > 0) {
-    throw new ApiError("invalid_request", `Unknown tool ID(s) in disabledTools: ${unknown.slice(0, 5).join(", ")}`, 400);
+    throw new ApiError(
+      "invalid_request",
+      `Unknown tool ID(s) in disabledTools: ${unknown.slice(0, 5).join(", ")}`,
+      400,
+    );
   }
   if (codeRunsLockedOff && !seen.has(RUN_CODE_TOOL_KEY)) {
     seen.add(RUN_CODE_TOOL_KEY);
@@ -721,7 +733,10 @@ export async function handlePutSettingsPolicy(request: HostRequest, deps: Server
     if (serverMode && tenant.role !== "owner") {
       throw new ApiError("forbidden", "Only an owner can change workspace policy.", 403);
     }
-    if (request.body !== undefined && (typeof request.body !== "object" || request.body === null || Array.isArray(request.body))) {
+    if (
+      request.body !== undefined &&
+      (typeof request.body !== "object" || request.body === null || Array.isArray(request.body))
+    ) {
       throw new ApiError("invalid_request", "Policy body must be a JSON object", 400);
     }
     const body = (request.body ?? {}) as Record<string, unknown>;
@@ -733,7 +748,11 @@ export async function handlePutSettingsPolicy(request: HostRequest, deps: Server
     }
     for (const key of Object.keys(body)) {
       if (!KNOWN_POLICY_FIELDS.has(key)) {
-        throw new ApiError("invalid_request", `Unsupported policy field: ${key.slice(0, MAX_IGNORED_FIELD_NAME_LENGTH)}`, 400);
+        throw new ApiError(
+          "invalid_request",
+          `Unsupported policy field: ${key.slice(0, MAX_IGNORED_FIELD_NAME_LENGTH)}`,
+          400,
+        );
       }
     }
 
@@ -895,7 +914,9 @@ export async function handleGatewayRollback(request: HostRequest, deps: ServerMo
     let gateRefreshFailed = false;
     let freshGate: GatewayGatePayload | null = null;
     try {
-      const canReuseProbe = Boolean(probeResult && (!assignedGatewayEndpoint() || (!serverMode && !assignedGatewayKey())));
+      const canReuseProbe = Boolean(
+        probeResult && (!assignedGatewayEndpoint() || (!serverMode && !assignedGatewayKey())),
+      );
       freshGate = await runGatewayCheck(saved, {
         tenant,
         ...(canReuseProbe && probeResult ? { prechecked: probeResult } : {}),

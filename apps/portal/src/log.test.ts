@@ -19,6 +19,11 @@ describe("redactSecrets", () => {
     expect(redactSecrets(`refresh ${token}`)).toBe(`refresh ${REDACTED_MARKER}`);
   });
 
+  it("scrubs a legacy bcrypt hash wherever it appears in a string", () => {
+    const hash = `$2b$10$${"A".repeat(53)}`;
+    expect(redactSecrets(`imported ${hash} cleanly`)).toBe(`imported ${REDACTED_MARKER} cleanly`);
+  });
+
   it("leaves ordinary text alone", () => {
     expect(redactSecrets("seat_cap_reached for org kyo")).toBe("seat_cap_reached for org kyo");
   });

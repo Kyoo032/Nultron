@@ -156,6 +156,7 @@ export function toCredential(row: Row, prefix = ""): Credential {
     userId: str(at("user_id")),
     tenantId: str(at("tenant_id")),
     username: str(at("username")),
+    hashAlgo: str(at("hash_algo")) as Credential["hashAlgo"],
     mustChange: at("must_change") === true,
     failedAttempts: int(at("failed_attempts")),
     lockedUntil: isoOrNull(at("locked_until")),

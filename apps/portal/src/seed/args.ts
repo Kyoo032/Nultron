@@ -19,6 +19,9 @@ export interface SeedArgs {
   readonly clientId: string;
   readonly clientName: string;
   readonly rotateSecret: boolean;
+  readonly tenantId: string | null;
+  readonly orgId: string | null;
+  readonly userId: string | null;
 }
 
 export class SeedArgsError extends Error {
@@ -54,12 +57,18 @@ Options:
                         https, or http on loopback. Nothing else.
                                                                 (default: ${DEFAULT_REDIRECT})
   --client-id <id>      OAuth client id                         (default: <tenant>-web)
-  --rotate-secret       Mint a new client secret and print it once.`;
+  --rotate-secret       Mint a new client secret and print it once.
+  --tenant-id <uuid>    Fixed tenant id for a legacy import.
+  --org-id <uuid>       Fixed org id for a legacy import.
+  --user-id <uuid>      Fixed user id for a legacy import.`;
 
 const LOOPBACK_HOSTNAMES: ReadonlySet<string> = new Set(["localhost", "::1", "[::1]"]);
 
 function isLoopback(hostname: string): boolean {
-  const value = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  const value = hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
   if (LOOPBACK_HOSTNAMES.has(value) || value === "::1") {
     return true;
   }
@@ -102,6 +111,15 @@ function slugify(value: string): string {
     .replace(/^_+|_+$/g, "");
   // tenants_slug_format_chk / the same shape for orgs: must start with a letter.
   return /^[a-z]/.test(slug) ? slug : `o_${slug}`;
+}
+
+function readUuid(raw: string | undefined, name: string): string | null {
+  if (raw === undefined) return null;
+  const value = raw.trim().toLowerCase();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value)) {
+    throw new SeedArgsError(`${name} must be a UUID.`);
+  }
+  return value;
 }
 
 export function parseSeedArgs(argv: readonly string[]): SeedArgs {
@@ -165,5 +183,8 @@ export function parseSeedArgs(argv: readonly string[]): SeedArgs {
     clientId: (single("client-id") ?? `${tenantSlug}-web`).trim(),
     clientName: `${orgName} web`,
     rotateSecret: values.has("rotate-secret"),
+    tenantId: readUuid(single("tenant-id"), "--tenant-id"),
+    orgId: readUuid(single("org-id"), "--org-id"),
+    userId: readUuid(single("user-id"), "--user-id"),
   });
 }

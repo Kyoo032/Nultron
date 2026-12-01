@@ -3,7 +3,8 @@
  * policies in `0004_rls.sql` and `0012_password_signin.sql` are in force.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createPasswordHasher, type PasswordHash } from "../../password";
+import bcrypt from "bcryptjs";
+import { createPasswordHasher, parseBcryptHash, type ScryptPasswordHash } from "../../password";
 import { appClientFor, asAppRole, createTestStore, fixedClock, type TestStore } from "../../testing/pg";
 import { addUser, seedFixture, type Fixture } from "../../testing/fixtures";
 import { openPostgresStore } from "./index";
@@ -16,7 +17,7 @@ let test: TestStore;
 let store: PortalStore;
 let a: Fixture;
 let b: Fixture;
-let secret: PasswordHash;
+let secret: ScryptPasswordHash;
 
 beforeAll(async () => {
   test = await createTestStore();
@@ -66,7 +67,7 @@ describe("create", () => {
     expect(credential?.failedAttempts).toBe(0);
     expect(credential?.lockedUntil).toBeNull();
     for (const key of Object.keys(credential ?? {})) {
-      expect(key).not.toMatch(/hash|salt|scrypt/i);
+      expect(key === "hashAlgo" ? "" : key).not.toMatch(/hash|salt|scrypt/i);
     }
     expect(Object.isFrozen(credential)).toBe(true);
   });
@@ -99,16 +100,16 @@ describe("create", () => {
 
   it("refuses at the schema what is plainly wrong: a cost below the floor, a bad username, a bad length", async () => {
     const user = await addUser(store, a, "schema.checks@tenant-a.test");
-    const attempt = (override: Partial<PasswordHash>, username = "schema.checks") =>
+    const attempt = (override: Partial<ScryptPasswordHash>, username = "schema.checks") =>
       store.tx(a.tenant.id, (ops) =>
         ops.credentials.create({ userId: user.id, username, secret: { ...secret, ...override }, now: new Date() }),
       );
-    await expect(attempt({ params: { n: 1024, r: 8, p: 1, keyLength: 32 } })).rejects.toThrow(/scrypt_n_chk/);
-    await expect(attempt({ params: { n: 30000, r: 8, p: 1, keyLength: 32 } })).rejects.toThrow(/scrypt_n_chk/);
+    await expect(attempt({ params: { n: 1024, r: 8, p: 1, keyLength: 32 } })).rejects.toThrow(/hash_shape_chk/);
+    await expect(attempt({ params: { n: 30000, r: 8, p: 1, keyLength: 32 } })).rejects.toThrow(/hash_shape_chk/);
     await expect(attempt({}, "Has Space")).rejects.toThrow(/username_chk/);
     await expect(attempt({}, "ab")).rejects.toThrow(/username_chk/);
     await expect(attempt({}, "a@b.test")).rejects.toThrow(/username_chk/);
-    await expect(attempt({ hash: Buffer.alloc(8) })).rejects.toThrow(/hash_len_chk/);
+    await expect(attempt({ hash: Buffer.alloc(8) })).rejects.toThrow(/hash_shape_chk/);
   });
 });
 
@@ -364,7 +365,9 @@ describe("reserveAttempt past the lock: the grace slots", () => {
       ops.credentials.recordSuccess({ userId: user.id, now: clock.now(), expectHash: secret.hash }),
     );
     const afterSuccess = await reserveWithGrace(user.id, clock.now(), PASSWORD_GRACE_ATTEMPTS);
-    expect(afterSuccess.kind === "reserved" ? [afterSuccess.attemptsUsed, afterSuccess.graceUsed] : null).toEqual([1, 0]);
+    expect(afterSuccess.kind === "reserved" ? [afterSuccess.attemptsUsed, afterSuccess.graceUsed] : null).toEqual([
+      1, 0,
+    ]);
   });
 
   it("is capped by the schema as well: a count past three cannot be written", async () => {
@@ -440,7 +443,10 @@ describe("recordSuccess and setPassword", () => {
     const reserved = await reserve(a, user.id, now);
     expect(reserved.kind).toBe("reserved");
     if (reserved.kind === "reserved") {
-      expect(reserved.secret.params.n).toBe(2 ** 15);
+      expect(reserved.secret.algo).toBe("scrypt");
+      if (reserved.secret.algo === "scrypt") {
+        expect(reserved.secret.params.n).toBe(2 ** 15);
+      }
       expect(reserved.secret.hash.equals(newer.hash)).toBe(true);
     }
   });
@@ -504,7 +510,10 @@ describe("recordSuccess and setPassword", () => {
     if (state.kind === "reserved") {
       expect(await hasher.verify("an-operator-issued-fake-password", state.secret)).toBe(true);
       expect(await hasher.verify("fake-password-for-the-store-tests", state.secret)).toBe(false);
-      expect(state.secret.params.n).toBe(2 ** 14);
+      expect(state.secret.algo).toBe("scrypt");
+      if (state.secret.algo === "scrypt") {
+        expect(state.secret.params.n).toBe(2 ** 14);
+      }
     }
     // Nor did it stamp a sign-in, or touch the flag the reset set.
     const credential = await store.tx(a.tenant.id, (ops) => ops.credentials.findByUserId(user.id));
@@ -596,3 +605,137 @@ describe("countProvisioned", () => {
     expect(await store.tx(fixture.tenant.id, (ops) => ops.orgs.countProvisioned(fixture.org.id))).toBe(2);
   });
 });
+
+describe("legacy bcrypt credentials", () => {
+  async function bcryptSecret(password = "legacy-store-password") {
+    const encoded = await bcrypt.hash(password, 10);
+    const parsed = parseBcryptHash(encoded);
+    if (!parsed) {
+      throw new Error("a generated bcrypt hash did not parse");
+    }
+    return { encoded, parsed };
+  }
+
+  it("stores and reserves a bcrypt hash without exposing it through the credential mapper", async () => {
+    const user = await addUser(store, a, "legacy.store@tenant-a.test");
+    const { parsed } = await bcryptSecret();
+    const created = await store.tx(a.tenant.id, (ops) =>
+      ops.credentials.create({
+        userId: user.id,
+        username: "legacy.store",
+        secret: parsed,
+        mustChange: false,
+        now: new Date(),
+      }),
+    );
+    expect(created?.hashAlgo).toBe("bcrypt");
+    expect(created?.mustChange).toBe(false);
+
+    const reserved = await reserve(a, user.id, new Date());
+    expect(reserved.kind).toBe("reserved");
+    if (reserved.kind === "reserved") {
+      expect(reserved.secret).toEqual(parsed);
+    }
+    expect(await store.tx(a.tenant.id, (ops) => ops.credentials.matchesStoredHash(user.id, parsed.hash))).toBe(true);
+    expect(await store.tx(a.tenant.id, (ops) => ops.credentials.matchesStoredHash(user.id, Buffer.alloc(60, 65)))).toBe(
+      false,
+    );
+  });
+
+  it("upgrades bcrypt to scrypt through the CAS-guarded recordSuccess write", async () => {
+    const user = await addUser(store, a, "legacy.upgrade@tenant-a.test");
+    const { parsed } = await bcryptSecret("legacy-upgrade-password");
+    await store.tx(a.tenant.id, (ops) =>
+      ops.credentials.create({
+        userId: user.id,
+        username: "legacy.upgrade",
+        secret: parsed,
+        mustChange: false,
+        now: new Date(),
+      }),
+    );
+    const scrypt = await hasher.hash("legacy-upgrade-password");
+    expect(
+      await store.tx(a.tenant.id, (ops) =>
+        ops.credentials.recordSuccess({ userId: user.id, now: new Date(), rehash: scrypt, expectHash: parsed.hash }),
+      ),
+    ).toBe(true);
+    const after = await reserve(a, user.id, new Date());
+    expect(after.kind).toBe("reserved");
+    if (after.kind === "reserved") {
+      expect(after.secret.algo).toBe("scrypt");
+      if (after.secret.algo === "scrypt") {
+        expect(after.secret.salt.equals(scrypt.salt)).toBe(true);
+        expect(after.secret.params).toEqual(scrypt.params);
+      }
+    }
+    expect(
+      await store.tx(a.tenant.id, (ops) =>
+        ops.credentials.recordSuccess({ userId: user.id, now: new Date(), rehash: scrypt, expectHash: parsed.hash }),
+      ),
+    ).toBe(false);
+  });
+
+  it("is isolated by tenant RLS", async () => {
+    const user = await addUser(store, a, "legacy.rls@tenant-a.test");
+    const { parsed } = await bcryptSecret();
+    await store.tx(a.tenant.id, (ops) =>
+      ops.credentials.create({
+        userId: user.id,
+        username: "legacy.rls",
+        secret: parsed,
+        mustChange: false,
+        now: new Date(),
+      }),
+    );
+    expect(await store.tx(b.tenant.id, (ops) => ops.credentials.findAccount(b.tenant.id, "legacy.rls"))).toBeNull();
+    expect(await store.tx(b.tenant.id, (ops) => ops.credentials.findByUserId(user.id))).toBeNull();
+    expect(await store.tx(b.tenant.id, (ops) => ops.credentials.matchesStoredHash(user.id, parsed.hash))).toBe(false);
+  });
+
+  it("is held to the database bcrypt shape check", async () => {
+    const { encoded } = await bcryptSecret();
+    const valid = Buffer.from(encoded, "ascii");
+    let checkSeq = 0;
+    const violates = async (hash: Buffer, salt: Buffer | null, n: number | null) => {
+      checkSeq += 1;
+      const user = await addUser(store, a, `legacy.check.${checkSeq}@tenant-a.test`);
+      const client = await appClientFor(test.database);
+      try {
+        await client.query("BEGIN");
+        await client.query("SELECT set_config('app.tenant_id', $1, true)", [a.tenant.id]);
+        await client.query(
+          `INSERT INTO user_credentials (user_id, tenant_id, username, password_hash, password_salt, hash_algo,
+                                         scrypt_n, scrypt_r, scrypt_p, must_change)
+           VALUES ($1, $2, $3, $4::bytea, $5::bytea, 'bcrypt', $6::integer, $7::integer, $8::integer, false)`,
+          [
+            user.id,
+            a.tenant.id,
+            `legacy.check.${checkSeq}`,
+            hash,
+            salt,
+            n,
+            n === null ? null : 8,
+            n === null ? null : 1,
+          ],
+        );
+      } finally {
+        await client.query("ROLLBACK").catch(() => undefined);
+        await client.end();
+      }
+    };
+    await expect(violates(Buffer.from(encoded.replace("$2b$10$", "$2a$09$"), "ascii"), null, null)).rejects.toThrow(
+      /hash_shape_chk/,
+    );
+    await expect(violates(Buffer.from(encoded.replace("$2b$10$", "$2a$15$"), "ascii"), null, null)).rejects.toThrow(
+      /hash_shape_chk/,
+    );
+    await expect(violates(valid.subarray(0, 59), null, null)).rejects.toThrow(/hash_shape_chk/);
+    await expect(violates(valid, randomBytesForTest(16), null)).rejects.toThrow(/hash_shape_chk/);
+    await expect(violates(valid, null, 16384)).rejects.toThrow(/hash_shape_chk/);
+  });
+});
+
+function randomBytesForTest(length: number): Buffer {
+  return Buffer.alloc(length, 1);
+}

@@ -4,6 +4,9 @@ import {
   WEB_LOGO_SRC,
   brandFromUnknown,
   mergePingBrand,
+  mergeSettingsBrand,
+  publishSessionBrand,
+  resetSessionBrand,
   usesBundledMark,
   usesNultronWordmark,
 } from "./product-brand";
@@ -19,9 +22,9 @@ describe("usesBundledMark", () => {
   });
 
   it("keeps a hosted tenant on the mark the web preloaded, since that is still the Nultron tile", () => {
-    expect(
-      usesBundledMark({ ...DEFAULT_PRODUCT_BRAND, productName: "AIHub Metranet", logoSrc: WEB_LOGO_SRC }),
-    ).toBe(true);
+    expect(usesBundledMark({ ...DEFAULT_PRODUCT_BRAND, productName: "AIHub Metranet", logoSrc: WEB_LOGO_SRC })).toBe(
+      true,
+    );
   });
 
   it("leaves a desktop flavor with its own name and logo alone", () => {
@@ -136,5 +139,30 @@ describe("mergePingBrand", () => {
     });
     expect(merged.productName).toBe("AIHub Metranet");
     expect(merged.gatewayName).toBe("AIHub");
+  });
+});
+
+describe("session settings brand", () => {
+  it("merges only non-empty gateway fields", () => {
+    const current = {
+      ...DEFAULT_PRODUCT_BRAND,
+      gatewayName: "Ping Gateway",
+      gatewayBaseUrl: "https://ping.example/v1",
+    };
+    expect(
+      mergeSettingsBrand(current, { gatewayName: "Assigned", gatewayBaseUrl: "https://assigned.example/v1" }),
+    ).toMatchObject({
+      gatewayName: "Assigned",
+      gatewayBaseUrl: "https://assigned.example/v1",
+    });
+    expect(mergeSettingsBrand(current, { gatewayName: "", gatewayBaseUrl: 42 })).toMatchObject({
+      gatewayName: "Ping Gateway",
+      gatewayBaseUrl: "https://ping.example/v1",
+    });
+  });
+
+  it("publishes and resets without throwing when no provider is mounted", () => {
+    publishSessionBrand({ gatewayName: "Assigned" });
+    resetSessionBrand();
   });
 });

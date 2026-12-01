@@ -41,6 +41,10 @@ Commands:
   set-endpoint    Assign or clear a person's API gateway endpoint (Nultron admin only).
                   --key-stdin reads the write-only endpoint key from stdin.
                     --username <name> | --email <address>  (--gateway-endpoint <url> | --clear)
+  import-legacy   Import a person whose legacy bcrypt hash is read from stdin, never argv.
+                    --username <name>  --email <address>  --role owner|admin|member|auditor
+                    --org-slug <slug>  [--org-name <name>]  [--org-id <uuid>]  [--user-id <uuid>]
+                    [--name <display name>]  [--gateway-endpoint <url>]  [--seat-cap <n>]  --hash-stdin
   list            Everyone in the org: username, address, role, status, endpoint, password state, last
                   password seen, whether the account is locked, and how many times it was locked in the
                   last 24 hours. Prints no password and no hash.
@@ -53,7 +57,7 @@ Usernames are 3 to 32 characters of a-z 0-9 . _ - and start with a letter or dig
 and never contain @, so the sign-in form can take a username or an address in one field.`;
 
 /** Flags that take no value. Everything else wants one. */
-const BARE_FLAGS: ReadonlySet<string> = new Set(["clear", "key-stdin"]);
+const BARE_FLAGS: ReadonlySet<string> = new Set(["clear", "key-stdin", "hash-stdin"]);
 
 interface Common {
   readonly tenantSlug: string;
@@ -89,11 +93,27 @@ export type AccountCommand =
       /** `--key-stdin`: read the endpoint's write-only bearer key from stdin (DFIND-155). */
       readonly keyFromStdin?: boolean;
     })
+  | (Common & {
+      readonly command: "import-legacy";
+      readonly username: string;
+      readonly email: string;
+      readonly role: AccountRole;
+      readonly orgSlug: string;
+      readonly orgName: string;
+      readonly orgId: string | null;
+      readonly userId: string | null;
+      readonly displayName: string | null;
+      readonly gatewayEndpoint: string | null;
+      readonly seatCap: number;
+      readonly hashFromStdin: true;
+    })
   | (Common & { readonly command: "list" });
 
-function collect(
-  argv: readonly string[],
-): { readonly words: string[]; readonly values: Map<string, string>; readonly flags: Set<string> } {
+function collect(argv: readonly string[]): {
+  readonly words: string[];
+  readonly values: Map<string, string>;
+  readonly flags: Set<string>;
+} {
   const words: string[] = [];
   const values = new Map<string, string>();
   const flags = new Set<string>();
@@ -199,6 +219,19 @@ function readGatewayEndpoint(raw: string | undefined): string | null {
   }
 }
 
+function readUuid(raw: string | undefined, name: string): string | null {
+  if (raw === undefined) {
+    return null;
+  }
+  const value = raw.trim().toLowerCase();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value)) {
+    throw new AccountArgsError(`${name} must be a UUID.
+
+${ACCOUNT_USAGE}`);
+  }
+  return value;
+}
+
 export function parseAccountArgs(argv: readonly string[]): AccountCommand {
   const { words, values, flags } = collect(argv);
   if (words.length !== 1) {
@@ -245,9 +278,7 @@ export function parseAccountArgs(argv: readonly string[]): AccountCommand {
       const hasUrl = values.has("gateway-endpoint");
       const hasClear = flags.has("clear");
       if (hasUrl === hasClear) {
-        throw new AccountArgsError(
-          `Pass exactly one of --gateway-endpoint <url> or --clear.\n\n${ACCOUNT_USAGE}`,
-        );
+        throw new AccountArgsError(`Pass exactly one of --gateway-endpoint <url> or --clear.\n\n${ACCOUNT_USAGE}`);
       }
       if (hasClear && flags.has("key-stdin")) {
         throw new AccountArgsError(`--key-stdin has no meaning next to --clear.\n\n${ACCOUNT_USAGE}`);
@@ -261,6 +292,42 @@ export function parseAccountArgs(argv: readonly string[]): AccountCommand {
         // in the process list and the shell history (F11's same rule). A `--clear` writes NULL for
         // the key as it does the endpoint, so a key flag beside it has nothing to write.
         keyFromStdin: flags.has("key-stdin") || undefined,
+      });
+    }
+    case "import-legacy": {
+      if (!flags.has("hash-stdin")) {
+        throw new AccountArgsError(`import-legacy requires --hash-stdin; the hash is never accepted as an argument.
+
+${ACCOUNT_USAGE}`);
+      }
+      const orgName = values.get("org-name")?.trim() || common.orgSlug;
+      if (!common.orgSlug || !orgName) {
+        throw new AccountArgsError(`import-legacy requires --org-slug <slug>.
+
+${ACCOUNT_USAGE}`);
+      }
+      const rawSeatCap = values.get("seat-cap") ?? "1";
+      const seatCap = Number(rawSeatCap);
+      if (!Number.isInteger(seatCap) || seatCap < 1 || seatCap > 100_000) {
+        throw new AccountArgsError(`--seat-cap must be an integer between 1 and 100000.
+
+${ACCOUNT_USAGE}`);
+      }
+      const displayName = values.get("name")?.trim();
+      return Object.freeze({
+        ...common,
+        command,
+        username: readUsername(values.get("username")),
+        email: readEmail(values.get("email")),
+        role: requireRole(values.get("role")),
+        orgSlug: common.orgSlug,
+        orgName,
+        orgId: readUuid(values.get("org-id"), "--org-id"),
+        userId: readUuid(values.get("user-id"), "--user-id"),
+        displayName: displayName ? displayName.slice(0, 120) : null,
+        gatewayEndpoint: readGatewayEndpoint(values.get("gateway-endpoint")),
+        seatCap,
+        hashFromStdin: true as const,
       });
     }
     case "list":

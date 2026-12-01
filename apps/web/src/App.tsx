@@ -52,7 +52,7 @@ import { canOfferKeyLater, deskDeferral, recordKeyLater } from "@/lib/key-later"
 import { applyLocale, freezeLocale, t } from "@/lib/i18n";
 import { LocaleProvider, useLocaleEpoch } from "@/lib/locale-context";
 import { useAmbientMotion } from "@/lib/use-ambient-motion";
-import { useProductBrand } from "@/lib/product-brand";
+import { resetSessionBrand, useProductBrand } from "@/lib/product-brand";
 import { WorkspaceScope } from "@/lib/workspace-scope";
 import { PlanBlockBoundary } from "@/components/plan-blocked-screen";
 import { PricingPage } from "@/components/pricing-page";
@@ -260,6 +260,12 @@ export function AppRoutes() {
     window.addEventListener(GATE_EVENT, onGate);
     return () => window.removeEventListener(GATE_EVENT, onGate);
   }, []);
+
+  useEffect(() => {
+    if (view === "sign-in") {
+      resetSessionBrand();
+    }
+  }, [view]);
 
   useEffect(() => {
     if (view !== "app") {

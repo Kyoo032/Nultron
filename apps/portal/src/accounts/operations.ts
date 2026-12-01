@@ -28,6 +28,7 @@ import { InvalidGatewayEndpointError, normaliseGatewayEndpoint } from "../gatewa
 import { changeMemberRole, type ChangeRoleRefusal } from "../invites/role";
 import type { PasswordHasher } from "../password/hash";
 import { generateInitialPassword } from "../password/generate";
+import { parseBcryptHash } from "../password/hash";
 import type { Account, Clock, Org, Person, PortalOps, PortalStore, User, UserRole } from "../store/types";
 import { revokeWebSessions } from "../flows/web-session";
 import type { AccountRole, PersonRef } from "./args";
@@ -547,8 +548,7 @@ export async function setAccountEndpoint(
     }
     // The key is sealed here, at the door: the raw value crosses one argument boundary and is in
     // no column, log line or audit row. `--clear` and an endpoint set with no key both write NULL.
-    const sealed =
-      input.gatewayKey && deps.sealEndpointKey ? deps.sealEndpointKey(input.gatewayKey) : null;
+    const sealed = input.gatewayKey && deps.sealEndpointKey ? deps.sealEndpointKey(input.gatewayKey) : null;
     if (input.gatewayKey && !deps.sealEndpointKey) {
       throw new RollBack("key_wrap_unavailable" as SetEndpointRefusal);
     }
@@ -625,6 +625,262 @@ export async function listAccounts(
 }
 
 // ---------------------------------------------------------------------------
+// import-legacy
+// ---------------------------------------------------------------------------
+
+export interface ImportLegacyAccountInput {
+  readonly tenantSlug: string;
+  readonly orgSlug: string;
+  readonly orgName: string;
+  readonly orgId?: string | null;
+  readonly userId?: string | null;
+  readonly username: string;
+  readonly email: string;
+  readonly role: AccountRole;
+  readonly displayName: string | null;
+  readonly gatewayEndpoint?: string | null;
+  readonly seatCap: number;
+  readonly bcryptHash: string;
+}
+
+export type ImportLegacyRefusal =
+  | "unknown_tenant"
+  | "invalid_hash"
+  | "invalid_gateway_endpoint"
+  | "org_id_mismatch"
+  | "org_id_conflict"
+  | "username_taken"
+  | "email_taken"
+  | "user_id_conflict"
+  | "org_mismatch"
+  | "role_mismatch"
+  | "hash_conflict"
+  | "user_disabled"
+  | "user_invited"
+  | "endpoint_mismatch"
+  | "seat_cap_reached";
+
+export type ImportLegacyResult =
+  | {
+      readonly ok: true;
+      readonly imported: boolean;
+      readonly alreadyUpgraded: boolean;
+      readonly userId: string;
+      readonly username: string;
+      readonly email: string;
+      readonly tenantSlug: string;
+      readonly orgSlug: string;
+      readonly role: UserRole;
+    }
+  | Refusal<ImportLegacyRefusal>;
+
+export async function importLegacyAccount(
+  deps: AccountDeps,
+  input: ImportLegacyAccountInput,
+): Promise<ImportLegacyResult> {
+  const tenantId = await deps.store.resolve.bySlug(input.tenantSlug);
+  if (!tenantId) {
+    return { ok: false, reason: "unknown_tenant" };
+  }
+  const parsed = parseBcryptHash(input.bcryptHash);
+  if (!parsed) {
+    return { ok: false, reason: "invalid_hash" };
+  }
+  let gatewayEndpoint: string | null = null;
+  if (input.gatewayEndpoint) {
+    try {
+      gatewayEndpoint = normaliseGatewayEndpoint(input.gatewayEndpoint);
+    } catch (error) {
+      if (error instanceof InvalidGatewayEndpointError) {
+        return { ok: false, reason: "invalid_gateway_endpoint" };
+      }
+      throw error;
+    }
+  }
+  const email = normaliseEmail(input.email);
+
+  return inTenant<Extract<ImportLegacyResult, { readonly ok: true }>, ImportLegacyRefusal>(
+    deps.store,
+    tenantId,
+    async (ops) => {
+      let org = await ops.orgs.findBySlug(tenantId, input.orgSlug);
+      if (org) {
+        if (input.orgId && org.id !== input.orgId) {
+          throw new RollBack("org_id_mismatch");
+        }
+      } else {
+        if (input.orgId && (await ops.orgs.findById(input.orgId))) {
+          throw new RollBack("org_id_conflict");
+        }
+        org = await ops.orgs.create({
+          id: input.orgId ?? undefined,
+          tenantId,
+          slug: input.orgSlug,
+          name: input.orgName,
+          seatCap: input.seatCap,
+          featureFlags: { grandfathered_preview: true },
+        });
+      }
+
+      const byUsername = await ops.credentials.findAccount(tenantId, input.username);
+      const byEmail = await ops.users.findByEmail(tenantId, email);
+      const byId = input.userId ? await ops.users.findById(input.userId) : null;
+      const candidates = [byUsername?.user ?? null, byEmail, byId].filter((user) => user !== null);
+      const firstUser = candidates[0] ?? null;
+      if (firstUser) {
+        if (byUsername && byUsername.user.id !== firstUser.id) {
+          throw new RollBack("username_taken");
+        }
+        if (byEmail && byEmail.id !== firstUser.id) {
+          throw new RollBack("email_taken");
+        }
+        if (input.userId && firstUser.id !== input.userId) {
+          throw new RollBack("user_id_conflict");
+        }
+        if (firstUser.orgId !== org.id) {
+          throw new RollBack("org_mismatch");
+        }
+        if (firstUser.role !== input.role) {
+          throw new RollBack("role_mismatch");
+        }
+        if (firstUser.email !== email) {
+          throw new RollBack("email_taken");
+        }
+        if (firstUser.status === "disabled") {
+          throw new RollBack("user_disabled");
+        }
+        if (firstUser.status === "invited") {
+          throw new RollBack("user_invited");
+        }
+        const credential = await ops.credentials.findByUserId(firstUser.id);
+        if (!credential) {
+          if (byUsername) {
+            throw new RollBack("username_taken");
+          }
+          let user = firstUser;
+          if (gatewayEndpoint !== null && firstUser.gatewayEndpoint !== gatewayEndpoint) {
+            user = (await ops.users.setGatewayEndpoint(firstUser.id, gatewayEndpoint)) ?? firstUser;
+          }
+          const createdCredential = await ops.credentials.create({
+            userId: user.id,
+            username: input.username,
+            secret: parsed,
+            mustChange: false,
+            now: deps.clock.now(),
+          });
+          if (!createdCredential) {
+            throw new RollBack("username_taken");
+          }
+          const sessionsEnded = (await ops.sessions.listLiveForUser(user.id)).length;
+          if (sessionsEnded > 0) {
+            await endSessions(ops, user, "admin");
+          }
+          await audit(ops, user, "account.legacy_imported", {
+            user_id: user.id,
+            username: input.username,
+            role: user.role,
+            org_slug: org.slug,
+            hash_algo: "bcrypt",
+            must_change: false,
+            gateway_endpoint: user.gatewayEndpoint,
+            attached: true,
+            sessions_ended: sessionsEnded,
+          });
+          return {
+            ok: true as const,
+            imported: true,
+            alreadyUpgraded: false,
+            userId: user.id,
+            username: input.username,
+            email,
+            tenantSlug: input.tenantSlug,
+            orgSlug: org.slug,
+            role: user.role,
+          };
+        }
+        if (credential.username !== input.username) {
+          throw new RollBack("username_taken");
+        }
+        if (gatewayEndpoint !== null && firstUser.gatewayEndpoint !== gatewayEndpoint) {
+          throw new RollBack("endpoint_mismatch");
+        }
+        if (credential.hashAlgo === "scrypt") {
+          return {
+            ok: true as const,
+            imported: false,
+            alreadyUpgraded: true,
+            userId: firstUser.id,
+            username: input.username,
+            email,
+            tenantSlug: input.tenantSlug,
+            orgSlug: org.slug,
+            role: firstUser.role,
+          };
+        }
+        if (!(await ops.credentials.matchesStoredHash(firstUser.id, parsed.hash))) {
+          throw new RollBack("hash_conflict");
+        }
+        return {
+          ok: true as const,
+          imported: false,
+          alreadyUpgraded: false,
+          userId: firstUser.id,
+          username: input.username,
+          email,
+          tenantSlug: input.tenantSlug,
+          orgSlug: org.slug,
+          role: firstUser.role,
+        };
+      }
+
+      if ((await ops.orgs.countProvisioned(org.id)) + 1 > org.seatCap) {
+        throw new RollBack("seat_cap_reached");
+      }
+      const user = await ops.users.create({
+        id: input.userId ?? undefined,
+        tenantId,
+        orgId: org.id,
+        email,
+        displayName: input.displayName,
+        status: "active",
+        role: input.role,
+        gatewayEndpoint,
+      });
+      const credential = await ops.credentials.create({
+        userId: user.id,
+        username: input.username,
+        secret: parsed,
+        mustChange: false,
+        now: deps.clock.now(),
+      });
+      if (!credential) {
+        throw new RollBack("username_taken");
+      }
+      await audit(ops, user, "account.legacy_imported", {
+        user_id: user.id,
+        username: input.username,
+        role: user.role,
+        org_slug: org.slug,
+        hash_algo: "bcrypt",
+        must_change: false,
+        gateway_endpoint: user.gatewayEndpoint,
+      });
+      return {
+        ok: true as const,
+        imported: true,
+        alreadyUpgraded: false,
+        userId: user.id,
+        username: input.username,
+        email,
+        tenantSlug: input.tenantSlug,
+        orgSlug: org.slug,
+        role: user.role,
+      };
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------
 // What the CLI prints
 // ---------------------------------------------------------------------------
 
@@ -643,7 +899,13 @@ export function formatList(result: Extract<ListResult, { readonly ok: true }>): 
       user.role,
       user.status,
       user.gatewayEndpoint ?? "default",
-      credential === null ? "no password" : credential.mustChange ? "must change" : "chosen",
+      credential === null
+        ? "no password"
+        : credential.mustChange
+          ? "must change"
+          : credential.hashAlgo === "bcrypt"
+            ? "legacy"
+            : "chosen",
       credential?.lastSignInAt ?? "never",
       locked && lockedUntil ? `until ${lockedUntil.toISOString()}` : "-",
       String(result.locksLast24h.get(user.id) ?? 0),

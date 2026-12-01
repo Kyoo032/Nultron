@@ -1,0 +1,1231 @@
+import { createHash, randomUUID } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import DatabaseConstructor from "better-sqlite3";
+import { drizzle } from "drizzle-orm/better-sqlite3";
+import { decryptJson, encryptJson, isEnvelope, keyFingerprintOrNull } from "@agentforge/core";
+import {
+  ensurePortalOwner,
+  ensureSchema,
+  organizationMembers,
+  organizations,
+  tenants,
+  user,
+  workspaceMembers,
+  workspaces,
+} from "@agentforge/db";
+import { appendAuditEvent } from "../audit/store";
+import { verifyAuditChain } from "../audit/verify";
+import { assignedEndpointSlotTag } from "../gateway-endpoint-scope";
+import { companyStateKey } from "../tenant-state-store";
+import type { MigrationManifest, GateResult, ExtractedEndpointKey, NormalisedDesk } from "./types";
+import { normaliseManifest, deterministicUuid, portalPlaceholderEmail, slugForId } from "./types";
+import {
+  AUDIT_TABLE,
+  CONTENT_TABLES,
+  COPY_PREFIXES,
+  EDIT_JSON_COLUMNS,
+  FTS_SHADOW_TABLES,
+  FTS_TABLES,
+  HOSTED_ONLY_TABLES,
+  IGNORED_FILES,
+  PATH_COLUMNS,
+  SHARED_CACHE_TABLES,
+  SQLITE_FILES,
+  SYSTEM_SKIP_TABLES,
+  TENANT_ID_TABLES,
+  USER_ID_COLUMNS,
+  rewriteStoragePaths,
+} from "./rules";
+
+const Database = DatabaseConstructor;
+
+const portalOwnerSchema = { tenants, user, organizations, organizationMembers, workspaces, workspaceMembers };
+
+export interface MigrationOptions {
+  readonly destDataDir: string;
+  readonly wrapKey: Buffer;
+  readonly wave?: string;
+  readonly failAfterSqlForTest?: boolean;
+}
+
+type Row = Record<string, unknown>;
+type SourceDb = InstanceType<typeof DatabaseConstructor>;
+
+function sha256File(file: string): string {
+  return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+}
+
+function walkFiles(root: string): string[] {
+  if (!fs.existsSync(root)) return [];
+  const out: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) out.push(path.relative(root, full).split(path.sep).join("/"));
+    }
+  };
+  walk(root);
+  return out;
+}
+
+function tableNames(db: SourceDb): string[] {
+  return (
+    db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all() as Array<{ name: string }>
+  ).map((r) => r.name);
+}
+
+function countRows(db: SourceDb, table: string): number {
+  return Number((db.prepare(`SELECT count(*) AS n FROM "${table.replaceAll('"', '""')}"`).get() as { n: number }).n);
+}
+
+function rows(db: SourceDb, table: string): Row[] {
+  return db.prepare(`SELECT * FROM "${table.replaceAll('"', '""')}"`).all() as Row[];
+}
+
+function columns(db: SourceDb, table: string): string[] {
+  return (db.prepare(`PRAGMA table_info("${table.replaceAll('"', '""')}")`).all() as Array<{ name: string }>).map(
+    (c) => c.name,
+  );
+}
+
+function insertObject(dest: SourceDb, table: string, values: Row, ignore = false): void {
+  const allowed = new Set(columns(dest, table));
+  const entries = Object.entries(values).filter(([key]) => allowed.has(key));
+  dest
+    .prepare(
+      `INSERT ${ignore ? "OR IGNORE " : ""}INTO "${table}" (${entries.map(([key]) => `"${key}"`).join(",")}) VALUES (${entries.map(() => "?").join(",")})`,
+    )
+    .run(...entries.map(([, value]) => value));
+}
+
+function insertRows(dest: SourceDb, table: string, values: readonly Row[], ignore = false): void {
+  if (values.length === 0) return;
+  const cols = columns(dest, table);
+  const sql = `INSERT ${ignore ? "OR IGNORE " : ""}INTO "${table}" (${cols.map((c) => `"${c}"`).join(",")}) VALUES (${cols.map(() => "?").join(",")})`;
+  const stmt = dest.prepare(sql);
+  for (const row of values) {
+    try {
+      stmt.run(...cols.map((c) => row[c]));
+    } catch (error) {
+      throw new Error(`${table}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+}
+
+function gate(gate: string, name: string, ok: boolean, summary: string, details: string[] = []): GateResult {
+  return { gate, name, ok, summary, ...(details.length ? { details } : {}) };
+}
+
+function openSource(desk: NormalisedDesk): SourceDb {
+  return new Database(path.join(desk.dataDir, "agentforge.sqlite"), { readonly: true, fileMustExist: true });
+}
+
+function orgRow(db: SourceDb): Row {
+  const org = rows(db, "organizations")[0];
+  if (!org) throw new Error("source desk has no organizations row");
+  return org;
+}
+
+function workspaceRows(db: SourceDb): Row[] {
+  return rows(db, "workspaces");
+}
+
+function classifyFiles(desk: NormalisedDesk): {
+  known: string[];
+  unknown: string[];
+  copies: Array<{ rel: string; dest: string }>;
+} {
+  const known: string[] = [];
+  const unknown: string[] = [];
+  const copies: Array<{ rel: string; dest: string }> = [];
+  for (const rel of walkFiles(desk.dataDir)) {
+    if (
+      SQLITE_FILES.has(rel) ||
+      IGNORED_FILES.has(rel) ||
+      rel === "settings.enc" ||
+      rel === "gateway-gate.json" ||
+      rel === "media/studio-meta.json" ||
+      rel === "edit/metrics.jsonl" ||
+      rel.startsWith("logs/")
+    ) {
+      known.push(rel);
+      continue;
+    }
+    let matched = false;
+    for (const [sourcePrefix, destPrefix] of COPY_PREFIXES) {
+      if (!rel.startsWith(sourcePrefix) || rel === "edit/metrics.jsonl") continue;
+      if (rel.startsWith("media/")) {
+        const rest = rel.slice("media/".length);
+        if (!(rest.startsWith("desk-files/") || rest.startsWith("edit/") || /^[^/]+\//.test(rest))) break;
+        copies.push({ rel, dest: `media/tenants/TENANT/${rest}` });
+      } else if (rel.startsWith("edit/")) {
+        copies.push({ rel, dest: `tenants/TENANT/${rel}` });
+      } else {
+        copies.push({ rel, dest: `${destPrefix}TENANT/${rel.slice(sourcePrefix.length)}` });
+      }
+      matched = true;
+      break;
+    }
+    if (matched) known.push(rel);
+    else unknown.push(rel);
+  }
+  return { known, unknown, copies };
+}
+
+function filePlan(desk: NormalisedDesk, tenantId: string): Array<{ rel: string; destRel: string; digest: string }> {
+  return classifyFiles(desk).copies.map((copy) => ({
+    rel: copy.rel,
+    destRel: copy.dest.replace("TENANT", tenantId),
+    digest: sha256File(path.join(desk.dataDir, copy.rel)),
+  }));
+}
+
+type SettingsPayload = {
+  version?: number;
+  locale?: unknown;
+  users?: Record<string, Row>;
+  workspaces?: Record<string, Row>;
+};
+
+function decryptSettings(desk: NormalisedDesk, wrapKey: Buffer): SettingsPayload | null {
+  const file = path.join(desk.dataDir, "settings.enc");
+  if (!fs.existsSync(file)) return null;
+  const envelope = JSON.parse(fs.readFileSync(file, "utf8"));
+  return decryptJson<SettingsPayload>(envelope, wrapKey);
+}
+
+function stripGatewayKeys(slice: Row): Row {
+  const clean = { ...slice };
+  delete clean.openaiApiKey;
+  delete clean.previousOpenaiApiKey;
+  delete clean.previousOpenaiKeyReplacedAt;
+  delete clean.openaiBaseUrl;
+  return clean;
+}
+
+function deskSettings(
+  desk: NormalisedDesk,
+  wrapKey: Buffer,
+  extracted: ExtractedEndpointKey[],
+  homeWorkspaceId?: string,
+): { workspaces: Record<string, Row>; users: Record<string, Row>; locale?: unknown } {
+  const source = decryptSettings(desk, wrapKey);
+  if (!source) return { workspaces: {}, users: {} };
+  const workspaces: Record<string, Row> = {};
+  const users: Record<string, Row> = {};
+  let key = "";
+  for (const slice of Object.values((source.workspaces ?? {}) as Record<string, Row>)) {
+    const candidate = typeof slice.openaiApiKey === "string" ? slice.openaiApiKey.trim() : "";
+    if (candidate) key = candidate;
+  }
+  for (const [workspaceId, original] of Object.entries((source.workspaces ?? {}) as Record<string, Row>)) {
+    const effectiveWorkspaceId =
+      (workspaceId === "__legacy__" || workspaceId === "__default__") && homeWorkspaceId
+        ? homeWorkspaceId
+        : workspaceId;
+    workspaces[effectiveWorkspaceId] = desk.gatewayEndpoint ? stripGatewayKeys(original) : { ...original };
+  }
+  const sourceUsers = (source.users ?? {}) as Record<string, Row>;
+  users[desk.userId] = { ...(sourceUsers["local-owner"] ?? {}) };
+  if (source.locale !== undefined && users[desk.userId].locale === undefined) users[desk.userId].locale = source.locale;
+  if (desk.gatewayEndpoint && key) {
+    const fingerprint = keyFingerprintOrNull(key);
+    if (!fingerprint) throw new Error("assigned endpoint key fingerprint could not be derived");
+    extracted.push({
+      username: desk.username,
+      email: portalPlaceholderEmail(desk.userId),
+      userId: desk.userId,
+      orgId: desk.orgId,
+      gatewayEndpoint: desk.gatewayEndpoint,
+      rawKey: key,
+      keyFingerprint: fingerprint,
+    });
+  }
+  return { workspaces, users, ...(source.locale !== undefined ? { locale: source.locale } : {}) };
+}
+
+function endpointGateKey(desk: NormalisedDesk, extracted?: ExtractedEndpointKey): string {
+  if (!desk.gatewayEndpoint) return companyStateKey("gateway_gate", desk.orgId);
+  const fpTag = extracted ? `:${extracted.keyFingerprint.replace("sha256:", "")}` : "";
+  return companyStateKey("gateway_gate", `${desk.orgId}:ep:${assignedEndpointSlotTag(desk.gatewayEndpoint)}${fpTag}`);
+}
+
+function rewriteRow(table: string, input: Row, tenantId: string, desk: NormalisedDesk): Row {
+  const row = { ...input };
+  if (TENANT_ID_TABLES.has(table) && row.tenant_id === "local-tenant") row.tenant_id = tenantId;
+  for (const col of USER_ID_COLUMNS[table as keyof typeof USER_ID_COLUMNS] ?? [])
+    if (row[col] === "local-owner") row[col] = desk.userId;
+  const prefix = `tenants/${tenantId}/`;
+  for (const col of PATH_COLUMNS[table as keyof typeof PATH_COLUMNS] ?? []) {
+    const val = row[col];
+    if (typeof val === "string" && val && !val.startsWith("tenants/") && !path.isAbsolute(val))
+      row[col] = `${prefix}${val}`;
+    else if (typeof val === "string" && val) throw new Error(`unsafe stored path in ${table}.${col}`);
+  }
+  for (const col of EDIT_JSON_COLUMNS[table as keyof typeof EDIT_JSON_COLUMNS] ?? []) {
+    const val = row[col];
+    if (typeof val === "string" && val.trim()) row[col] = JSON.stringify(rewriteStoragePaths(JSON.parse(val), prefix));
+  }
+  return row;
+}
+
+function copyContent(src: SourceDb, dest: SourceDb, tenantId: string, desk: NormalisedDesk): void {
+  const srcTables = new Set(tableNames(src));
+  const destTables = new Set(tableNames(dest));
+  for (const table of CONTENT_TABLES) {
+    if (!srcTables.has(table) || !destTables.has(table)) continue;
+    if (table === "destination_allowlist" && countRows(src, table) > 0)
+      throw new Error("destination_allowlist rows require explicit re-MACing");
+    const mapped = rows(src, table).map((row) => rewriteRow(table, row, tenantId, desk));
+    if (table === "tools") {
+      insertRows(
+        dest,
+        table,
+        mapped.filter((row) => row.organization_id === null || row.organization_id === undefined),
+        true,
+      );
+      insertRows(
+        dest,
+        table,
+        mapped.filter((row) => row.organization_id !== null && row.organization_id !== undefined),
+      );
+    } else {
+      insertRows(dest, table, mapped);
+    }
+  }
+  for (const table of FTS_TABLES) {
+    if (srcTables.has(table) && destTables.has(table)) insertRows(dest, table, rows(src, table));
+  }
+  for (const table of SHARED_CACHE_TABLES) {
+    if (srcTables.has(table) && destTables.has(table)) insertRows(dest, table, rows(src, table), true);
+  }
+}
+
+function appendAudit(src: SourceDb, dest: SourceDb, tenantId: string, desk: NormalisedDesk): string | null {
+  if (!tableNames(src).includes(AUDIT_TABLE)) return null;
+  const events = rows(src, AUDIT_TABLE).sort((a, b) => Number(a.seq) - Number(b.seq));
+  const head = events.length ? String(events.at(-1)?.row_hash) : null;
+  for (const row of events) {
+    appendAuditEvent(dest, {
+      tenantId,
+      orgId: desk.orgId,
+      at: Number(row.at),
+      actorKind: row.actor_kind as never,
+      actorId: row.actor_id === "local-owner" ? desk.userId : (row.actor_id as string | null),
+      agentId: row.agent_id as string | null,
+      event: String(row.event) as never,
+      targetKind: row.target_kind as string | null,
+      targetId: row.target_id as string | null,
+      outcome: row.outcome as never,
+      durationMs: row.duration_ms as number | null,
+      itemCount: row.item_count as number | null,
+      refHash: row.ref_hash as string | null,
+      channel: row.channel as string | null,
+      rule: row.rule as string | null,
+    });
+  }
+  return head;
+}
+
+function insertIdentity(dest: SourceDb, tenantId: string, desk: NormalisedDesk, src: SourceDb): boolean {
+  const orgExists = dest.prepare("SELECT id FROM organizations WHERE id=? AND tenant_id=?").get(desk.orgId, tenantId);
+  const memberExists = dest
+    .prepare("SELECT id FROM organization_members WHERE organization_id=? AND user_id=?")
+    .get(desk.orgId, desk.userId);
+  if (orgExists && memberExists) return false;
+  const srcOrg = orgRow(src);
+  const now = Date.now();
+  insertObject(
+    dest,
+    "tenants",
+    {
+      id: tenantId,
+      slug: slugForId("tenant", tenantId),
+      name: tenantId,
+      status: "active",
+      created_at: now,
+      updated_at: now,
+    },
+    true,
+  );
+  insertObject(dest, "organizations", {
+    id: desk.orgId,
+    tenant_id: tenantId,
+    name: srcOrg.name ?? desk.username,
+    slug: slugForId("personal", desk.orgId),
+    industry_pack: srcOrg.industry_pack ?? "generic",
+    created_at: now,
+    updated_at: now,
+  });
+  insertObject(
+    dest,
+    "user",
+    {
+      id: desk.userId,
+      name: desk.userId,
+      email: portalPlaceholderEmail(desk.userId),
+      email_verified: 0,
+      created_at: now,
+      updated_at: now,
+    },
+    true,
+  );
+  insertObject(
+    dest,
+    "organization_members",
+    {
+      id: deterministicUuid("preview-migration-member", `${desk.orgId}:${desk.userId}`),
+      organization_id: desk.orgId,
+      user_id: desk.userId,
+      role: desk.role,
+      created_at: now,
+    },
+    true,
+  );
+  for (const ws of workspaceRows(src)) {
+    insertObject(
+      dest,
+      "workspaces",
+      {
+        id: ws.id,
+        organization_id: desk.orgId,
+        name: ws.name,
+        slug: ws.slug,
+        product_modes: ws.product_modes,
+        template_pack: ws.template_pack,
+        created_at: ws.created_at ?? now,
+        updated_at: ws.updated_at ?? now,
+      },
+      true,
+    );
+    insertObject(
+      dest,
+      "workspace_members",
+      {
+        id: deterministicUuid("preview-migration-wsmember", `${ws.id}:${desk.userId}`),
+        workspace_id: ws.id,
+        organization_id: desk.orgId,
+        user_id: desk.userId,
+        role: desk.role,
+        created_at: now,
+      },
+      true,
+    );
+  }
+  return true;
+}
+
+export async function snapshotSqlite(
+  sourceDbPath: string,
+  destDbPath: string,
+): Promise<{ ok: boolean; integrity: string }> {
+  const src = new Database(sourceDbPath, { readonly: true, fileMustExist: true });
+  try {
+    await src.backup(destDbPath);
+  } finally {
+    src.close();
+  }
+  const copy = new Database(destDbPath, { readonly: true });
+  try {
+    const integrity = String(
+      (copy.prepare("PRAGMA integrity_check").get() as { integrity_check?: string }).integrity_check ?? "ok",
+    );
+    return { ok: integrity === "ok", integrity };
+  } finally {
+    copy.close();
+  }
+}
+
+const CRYPTO_TABLES = [
+  "messages",
+  "tool_invocations",
+  "agent_versions",
+  "artifacts",
+  "threads",
+  "knowledge_sources",
+  "knowledge_graph_nodes",
+  "customer_conversations",
+  "customer_messages",
+] as const;
+
+function tryOpenEnvelopeText(value: unknown, wrapKey: Buffer): "none" | "ok" | "bad" {
+  if (typeof value !== "string" || !value.trim().startsWith("{")) return "none";
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    if (!isEnvelope(parsed)) return "none";
+    decryptJson(parsed, wrapKey);
+    return "ok";
+  } catch {
+    return "bad";
+  }
+}
+
+function verifySealedDbValues(db: SourceDb, wrapKey: Buffer, label: string): string[] {
+  const failures: string[] = [];
+  const present = new Set(tableNames(db));
+  for (const table of CRYPTO_TABLES) {
+    if (!present.has(table)) continue;
+    for (const row of rows(db, table)) {
+      for (const [column, value] of Object.entries(row)) {
+        if (tryOpenEnvelopeText(value, wrapKey) === "bad") failures.push(`${label}.${table}.${column}`);
+      }
+    }
+  }
+  return failures;
+}
+
+function verifyDeskFileObjects(db: SourceDb, wrapKey: Buffer, mediaRoot: string, label: string): string[] {
+  const failures: string[] = [];
+  if (!tableNames(db).includes("desk_file_versions")) return failures;
+  for (const row of rows(db, "desk_file_versions")) {
+    const key = row.object_key;
+    if (typeof key !== "string") continue;
+    const file = path.join(mediaRoot, key);
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
+      if (isEnvelope(parsed)) decryptJson(parsed, wrapKey);
+    } catch {
+      failures.push(`${label}.desk_file_versions.${String(row.file_id)}`);
+    }
+  }
+  return failures;
+}
+
+function schemaCompatibilityDetails(src: SourceDb, reference: SourceDb, label: string): string[] {
+  const details: string[] = [];
+  const referenceTables = new Set(tableNames(reference));
+  for (const table of tableNames(src)) {
+    if (table.startsWith("sqlite_")) continue;
+    if (!referenceTables.has(table)) {
+      details.push(`${label}.${table}: table missing from destination schema`);
+      continue;
+    }
+    const referenceColumns = new Set(columns(reference, table));
+    for (const column of columns(src, table)) {
+      if (!referenceColumns.has(column))
+        details.push(`${label}.${table}.${column}: column missing from destination schema`);
+    }
+  }
+  return details;
+}
+
+type EffectiveDesk = NormalisedDesk & { readonly workspaceIds: readonly string[] };
+
+function resolveSourceDesk(desk: NormalisedDesk): EffectiveDesk {
+  const src = openSource(desk);
+  try {
+    return {
+      ...desk,
+      orgId: String(orgRow(src).id),
+      workspaceIds: workspaceRows(src).map((row) => String(row.id)),
+    };
+  } finally {
+    src.close();
+  }
+}
+
+function resolveSourceDesks(desks: readonly NormalisedDesk[]): EffectiveDesk[] {
+  return desks.map(resolveSourceDesk);
+}
+
+function scanDesk(desk: NormalisedDesk, wrapKey?: Buffer) {
+  const db = openSource(desk);
+  try {
+    const tables = Object.fromEntries(tableNames(db).map((table) => [table, countRows(db, table)]));
+    const files = classifyFiles(desk);
+    let hasGatewayKey = false;
+    if (wrapKey) {
+      const settings = decryptSettings(desk, wrapKey);
+      hasGatewayKey = Object.values((settings?.workspaces ?? {}) as Record<string, Row>).some(
+        (slice) => typeof slice.openaiApiKey === "string" && slice.openaiApiKey.trim().length > 0,
+      );
+    }
+    return {
+      db,
+      tables,
+      files,
+      orgId: String(orgRow(db).id),
+      workspaceIds: workspaceRows(db).map((r) => String(r.id)),
+      hasGatewayKey,
+    };
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+export async function inventoryDesks(manifest: MigrationManifest, options: { wrapKey?: Buffer } = {}) {
+  const normalised = normaliseManifest(manifest);
+  const desks = normalised.desks.map((desk) => {
+    const scan = scanDesk(desk, options.wrapKey);
+    scan.db.close();
+    return {
+      username: desk.username,
+      wave: desk.wave,
+      userId: desk.userId,
+      orgId: scan.orgId,
+      workspaceIds: scan.workspaceIds,
+      tables: scan.tables,
+      unknownFiles: scan.files.unknown,
+      fileCount: scan.files.known.length,
+      hasGatewayKey: scan.hasGatewayKey,
+    };
+  });
+  return { tenantId: normalised.tenantId, tenantSlug: manifest.tenantSlug, desks };
+}
+
+function sourceGates(manifest: MigrationManifest, wrapKey: Buffer, wave?: string) {
+  const normalised = normaliseManifest(manifest);
+  const desks = normalised.desks.filter((desk) => !wave || wave === "all" || desk.wave === wave);
+  const coverageDetails: string[] = [];
+  const cryptoDetails: string[] = [];
+  const integrityDetails: string[] = [];
+  const schemaDetails: string[] = [];
+  const ids = new Map<string, string>();
+  const reference = new Database(":memory:");
+  ensureSchema(reference);
+  try {
+    for (const desk of desks) {
+      if (ids.has(desk.userId)) coverageDetails.push(`duplicate user id ${desk.userId}`);
+      ids.set(desk.userId, desk.username);
+      let scan: ReturnType<typeof scanDesk>;
+      try {
+        scan = scanDesk(desk, wrapKey);
+      } catch {
+        cryptoDetails.push(`${desk.username}: sealed settings do not open`);
+        continue;
+      }
+      const integrity = String(
+        (scan.db.prepare("PRAGMA integrity_check").get() as { integrity_check?: string }).integrity_check ?? "",
+      );
+      if (integrity !== "ok") integrityDetails.push(`${desk.username}: integrity_check=${integrity}`);
+      schemaDetails.push(...schemaCompatibilityDetails(scan.db, reference, desk.username));
+      cryptoDetails.push(...verifySealedDbValues(scan.db, wrapKey, desk.username));
+      cryptoDetails.push(...verifyDeskFileObjects(scan.db, wrapKey, path.join(desk.dataDir, "media"), desk.username));
+      for (const [table, count] of Object.entries(scan.tables)) {
+        if (count === 0) continue;
+        const known =
+          (CONTENT_TABLES as readonly string[]).includes(table) ||
+          (FTS_TABLES as readonly string[]).includes(table) ||
+          FTS_SHADOW_TABLES.includes(table) ||
+          (SHARED_CACHE_TABLES as readonly string[]).includes(table) ||
+          table === AUDIT_TABLE ||
+          (SYSTEM_SKIP_TABLES as readonly string[]).includes(table) ||
+          table.startsWith("sqlite_") ||
+          ["tenants", "user", "organizations", "organization_members", "workspaces", "workspace_members"].includes(
+            table,
+          );
+        if ((HOSTED_ONLY_TABLES as readonly string[]).includes(table))
+          coverageDetails.push(`${desk.username}: hosted-only table ${table} has ${count} rows`);
+        else if (!known) coverageDetails.push(`${desk.username}: unknown table ${table} has ${count} rows`);
+      }
+      for (const file of scan.files.unknown) coverageDetails.push(`${desk.username}: unknown file ${file}`);
+      scan.db.close();
+    }
+  } finally {
+    reference.close();
+  }
+  return [
+    gate(
+      "G1",
+      "Source integrity & counts",
+      integrityDetails.length === 0,
+      integrityDetails.length ? "source integrity failures" : `${desks.length} desks pass SQLite integrity`,
+      integrityDetails,
+    ),
+    gate(
+      "G2",
+      "Schema compatibility",
+      schemaDetails.length === 0,
+      schemaDetails.length ? "source schema is not covered by destination schema" : "source schema is covered",
+      schemaDetails.slice(0, 50),
+    ),
+    gate(
+      "G3",
+      "Complete coverage",
+      coverageDetails.length === 0,
+      coverageDetails.length ? `${coverageDetails.length} fail-closed findings` : "all tables and files classified",
+      coverageDetails,
+    ),
+    gate(
+      "G8-source",
+      "Source crypto",
+      cryptoDetails.length === 0,
+      cryptoDetails.length ? "sealed source material failed" : "sealed source material opens",
+      cryptoDetails.slice(0, 50),
+    ),
+  ];
+}
+
+export async function preflightDesks(manifest: MigrationManifest, options: { wrapKey: Buffer; wave?: string }) {
+  const gates = sourceGates(manifest, options.wrapKey, options.wave);
+  return { ok: gates.every((g) => g.ok), gates };
+}
+
+function mergeStudioMeta(destDataDir: string, tenantId: string, desk: NormalisedDesk): void {
+  const sourcePath = path.join(desk.dataDir, "media/studio-meta.json");
+  if (!fs.existsSync(sourcePath)) return;
+  const incoming = JSON.parse(fs.readFileSync(sourcePath, "utf8")) as Record<string, unknown>;
+  const target = path.join(destDataDir, "media/tenants", tenantId, "studio-meta.json");
+  const existing = fs.existsSync(target)
+    ? (JSON.parse(fs.readFileSync(target, "utf8")) as Record<string, unknown>)
+    : {};
+  for (const [id, value] of Object.entries(incoming)) {
+    if (existing[id] !== undefined && JSON.stringify(existing[id]) !== JSON.stringify(value))
+      throw new Error(`studio metadata conflict for ${id}`);
+    existing[id] = value;
+  }
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, `${JSON.stringify(existing, null, 2)}\n`);
+}
+
+function mergeEditMetrics(destDataDir: string, tenantId: string, desk: NormalisedDesk): void {
+  const sourcePath = path.join(desk.dataDir, "edit/metrics.jsonl");
+  if (!fs.existsSync(sourcePath)) return;
+  const target = path.join(destDataDir, "tenants", tenantId, "edit/metrics.jsonl");
+  const seen = new Set<string>();
+  if (fs.existsSync(target))
+    for (const line of fs.readFileSync(target, "utf8").split(/\r?\n/)) if (line.trim()) seen.add(line);
+  const additions: string[] = [];
+  for (const line of fs.readFileSync(sourcePath, "utf8").split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const parsed = JSON.parse(line) as Row;
+    parsed.tenantId = tenantId;
+    parsed.organizationId = desk.orgId;
+    const stamped = JSON.stringify(parsed);
+    if (!seen.has(stamped)) {
+      seen.add(stamped);
+      additions.push(stamped);
+    }
+  }
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  if (additions.length) fs.appendFileSync(target, `${additions.join("\n")}\n`);
+}
+
+export async function importWave(manifest: MigrationManifest, options: MigrationOptions) {
+  const wave = options.wave ?? "all";
+  const normalised = normaliseManifest(manifest);
+  const tenantId = normalised.tenantId;
+  const desks = resolveSourceDesks(normalised.desks.filter((desk) => wave === "all" || desk.wave === wave));
+  const preflight = await preflightDesks({ ...manifest, tenantId }, { wrapKey: options.wrapKey, wave });
+  if (!preflight.ok)
+    return {
+      ok: false,
+      wave,
+      importedDesks: [] as string[],
+      skippedDesks: [] as string[],
+      gates: preflight.gates,
+      report: { preflight: false },
+      extractedEndpointKeys: [] as ExtractedEndpointKey[],
+    };
+  fs.mkdirSync(options.destDataDir, { recursive: true });
+  const dest = new Database(path.join(options.destDataDir, "agentforge.sqlite"));
+  ensureSchema(dest);
+  const stage = path.join(options.destDataDir, `.migration-stage-${randomUUID()}`);
+  const extractedEndpointKeys: ExtractedEndpointKey[] = [];
+  const importedDesks: string[] = [];
+  const skippedDesks: string[] = [];
+  const auditHeads: Record<string, string | null> = {};
+  const plans = new Map<string, ReturnType<typeof filePlan>>();
+  try {
+    fs.mkdirSync(stage, { recursive: true });
+    for (const desk of desks) {
+      const plan = filePlan(desk, tenantId);
+      plans.set(desk.username, plan);
+      for (const file of plan) {
+        const target = path.join(stage, file.destRel);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.copyFileSync(path.join(desk.dataDir, file.rel), target);
+        if (sha256File(target) !== file.digest) throw new Error(`staged digest mismatch for ${file.rel}`);
+      }
+    }
+    const tx = dest.transaction(() => {
+      const mergedSettings = { version: 2, workspaces: {} as Record<string, Row>, users: {} as Record<string, Row> };
+      const settingsRow = dest
+        .prepare("SELECT value FROM tenant_state WHERE tenant_id=? AND key='settings'")
+        .get(tenantId) as { value: string } | undefined;
+      if (settingsRow)
+        Object.assign(mergedSettings, decryptJson(JSON.parse(settingsRow.value), options.wrapKey) as object);
+      for (const desk of desks) {
+        const src = openSource(desk);
+        try {
+          const inserted = insertIdentity(dest, tenantId, desk, src);
+          if (inserted) {
+            copyContent(src, dest, tenantId, desk);
+            auditHeads[desk.username] = appendAudit(src, dest, tenantId, desk);
+            importedDesks.push(desk.username);
+          } else skippedDesks.push(desk.username);
+          const sourceWorkspaces = workspaceRows(src);
+          const homeWorkspaceId = String(
+            (sourceWorkspaces.find((ws) => ws.slug === "home") ?? sourceWorkspaces[0])?.id ?? "",
+          );
+          const parts = deskSettings(desk, options.wrapKey, extractedEndpointKeys, homeWorkspaceId);
+          Object.assign(mergedSettings.workspaces, parts.workspaces);
+          Object.assign(mergedSettings.users, parts.users);
+          const gateFile = path.join(desk.dataDir, "gateway-gate.json");
+          if (fs.existsSync(gateFile)) {
+            const extracted = extractedEndpointKeys.find((k) => k.username === desk.username);
+            dest
+              .prepare("INSERT OR REPLACE INTO tenant_state (tenant_id,key,value,updated_at) VALUES (?,?,?,?)")
+              .run(tenantId, endpointGateKey(desk, extracted), fs.readFileSync(gateFile, "utf8"), Date.now());
+          }
+        } finally {
+          src.close();
+        }
+      }
+      const envelope = encryptJson(mergedSettings, options.wrapKey);
+      dest
+        .prepare("INSERT OR REPLACE INTO tenant_state (tenant_id,key,value,updated_at) VALUES (?,?,?,?)")
+        .run(tenantId, "settings", `${JSON.stringify(envelope)}\n`, Date.now());
+      dest
+        .prepare("DELETE FROM tenants WHERE id=? AND NOT EXISTS (SELECT 1 FROM organizations WHERE tenant_id=?)")
+        .run("local-tenant", "local-tenant");
+      const violations = dest.prepare("PRAGMA foreign_key_check").all();
+      if (violations.length)
+        throw new Error(`foreign_key_check found ${violations.length} violations: ${JSON.stringify(violations[0])}`);
+      if (options.failAfterSqlForTest) throw new Error("injected migration failure");
+    });
+    tx();
+    for (const desk of desks) {
+      for (const file of plans.get(desk.username) ?? []) {
+        const finalPath = path.join(options.destDataDir, file.destRel);
+        fs.mkdirSync(path.dirname(finalPath), { recursive: true });
+        fs.copyFileSync(path.join(stage, file.destRel), finalPath);
+      }
+      mergeStudioMeta(options.destDataDir, tenantId, desk);
+      mergeEditMetrics(options.destDataDir, tenantId, desk);
+    }
+    fs.rmSync(stage, { recursive: true, force: true });
+    return {
+      ok: true,
+      wave,
+      importedDesks,
+      skippedDesks,
+      gates: preflight.gates,
+      report: { tenantId, desks: desks.map((d) => d.username), importedDesks, skippedDesks, auditHeads },
+      extractedEndpointKeys,
+    };
+  } catch (error) {
+    fs.rmSync(stage, { recursive: true, force: true });
+    throw error;
+  } finally {
+    dest.close();
+  }
+}
+
+function scanObject(value: unknown, needle: string): boolean {
+  if (typeof value === "string") return value.includes(needle);
+  if (Array.isArray(value)) return value.some((entry) => scanObject(entry, needle));
+  if (value && typeof value === "object") return Object.values(value as Row).some((entry) => scanObject(entry, needle));
+  return false;
+}
+
+function quotedList(values: readonly string[]): string {
+  return values.map(() => "?").join(",");
+}
+
+function scopedRowCount(dest: SourceDb, table: string, tenantId: string, desk: EffectiveDesk): number | null {
+  if (!tableNames(dest).includes(table)) return 0;
+  const cols = columns(dest, table);
+  const one = (sql: string, params: readonly unknown[]) =>
+    Number((dest.prepare(`SELECT count(*) AS n FROM "${table}" ${sql}`).get(...params) as { n: number }).n);
+  if (cols.includes("organization_id")) return one("WHERE organization_id=?", [desk.orgId]);
+  if (cols.includes("workspace_id") && desk.workspaceIds.length > 0)
+    return one(`WHERE workspace_id IN (${quotedList(desk.workspaceIds)})`, desk.workspaceIds);
+  if (cols.includes("project_id"))
+    return one("WHERE project_id IN (SELECT id FROM edit_projects WHERE organization_id=?)", [desk.orgId]);
+  if (cols.includes("file_id") && desk.workspaceIds.length > 0)
+    return one(
+      `WHERE file_id IN (SELECT id FROM desk_files WHERE workspace_id IN (${quotedList(desk.workspaceIds)}))`,
+      desk.workspaceIds,
+    );
+  if (cols.includes("channel_id") && desk.workspaceIds.length > 0)
+    return one(
+      `WHERE channel_id IN (SELECT id FROM email_channels WHERE workspace_id IN (${quotedList(desk.workspaceIds)}))`,
+      desk.workspaceIds,
+    );
+  if (cols.includes("agent_id"))
+    return one("WHERE agent_id IN (SELECT id FROM agents WHERE organization_id=?)", [desk.orgId]);
+  if (cols.includes("tenant_id")) return one("WHERE tenant_id=?", [tenantId]);
+  return null;
+}
+
+function verifyEditJsonPaths(dest: SourceDb, tenantId: string, destDataDir: string): string[] {
+  const details: string[] = [];
+  const present = new Set(tableNames(dest));
+  const collect = (value: unknown, output: string[]): void => {
+    if (typeof value === "string") return;
+    if (Array.isArray(value)) {
+      for (const entry of value) collect(entry, output);
+      return;
+    }
+    if (value && typeof value === "object") {
+      for (const [key, entry] of Object.entries(value as Row)) {
+        if (key === "storagePath" && typeof entry === "string") output.push(entry);
+        else collect(entry, output);
+      }
+    }
+  };
+  for (const [table, jsonColumns] of Object.entries(EDIT_JSON_COLUMNS)) {
+    if (!present.has(table)) continue;
+    for (const row of rows(dest, table)) {
+      for (const column of jsonColumns) {
+        const raw = row[column];
+        if (typeof raw !== "string" || !raw.trim()) continue;
+        const found: string[] = [];
+        try {
+          collect(JSON.parse(raw), found);
+        } catch {
+          details.push(`${table}.${column}: invalid JSON`);
+          continue;
+        }
+        for (const storagePath of found) {
+          const mediaPath = path.join(destDataDir, "media", storagePath);
+          const tenantPath = path.join(destDataDir, storagePath);
+          const withoutTenant = storagePath.slice(`tenants/${tenantId}/`.length);
+          const editPath = path.join(destDataDir, "tenants", tenantId, "edit", withoutTenant);
+          if (
+            !storagePath.startsWith(`tenants/${tenantId}/`) ||
+            (!fs.existsSync(mediaPath) && !fs.existsSync(tenantPath) && !fs.existsSync(editPath))
+          )
+            details.push(`${table}.${column}: missing or unprefixed storagePath`);
+        }
+      }
+    }
+  }
+  return details;
+}
+
+export async function verifyMigration(manifest: MigrationManifest, options: MigrationOptions) {
+  const normalised = normaliseManifest(manifest);
+  const tenantId = normalised.tenantId;
+  const wave = options.wave ?? "all";
+  const desks = resolveSourceDesks(normalised.desks.filter((desk) => wave === "all" || desk.wave === wave));
+  const destPath = path.join(options.destDataDir, "agentforge.sqlite");
+  const dest = new Database(destPath, { readonly: true, fileMustExist: true });
+  const gates: GateResult[] = [];
+  const copyDir = fs.mkdtempSync(path.join(os.tmpdir(), "preview-migration-verify-"));
+  const copyPath = path.join(copyDir, "agentforge.sqlite");
+  try {
+    gates.push(...sourceGates(manifest, options.wrapKey, wave));
+
+    const settingsRow = dest
+      .prepare("SELECT value FROM tenant_state WHERE tenant_id=? AND key='settings'")
+      .get(tenantId) as { value: string } | undefined;
+    let settings: SettingsPayload | null = null;
+    let settingsOpen = false;
+    if (settingsRow) {
+      try {
+        settings = decryptJson<SettingsPayload>(JSON.parse(settingsRow.value), options.wrapKey);
+        settingsOpen = true;
+      } catch {
+        settings = null;
+      }
+    }
+
+    const localDetails: string[] = [];
+    for (const table of tableNames(dest)) {
+      if (FTS_SHADOW_TABLES.includes(table) || table.startsWith("sqlite_")) continue;
+      for (const row of rows(dest, table)) {
+        if (scanObject(row, "local-tenant") || scanObject(row, "local-owner")) {
+          localDetails.push(`${table} contains legacy identity`);
+          break;
+        }
+      }
+    }
+    if (settingsOpen && settings && (scanObject(settings, "local-tenant") || scanObject(settings, "local-owner")))
+      localDetails.push("settings contain legacy identity");
+    const metricsPath = path.join(options.destDataDir, "tenants", tenantId, "edit", "metrics.jsonl");
+    if (fs.existsSync(metricsPath)) {
+      const metrics = fs.readFileSync(metricsPath, "utf8");
+      if (metrics.includes("local-tenant") || metrics.includes("local-owner"))
+        localDetails.push("edit metrics contain legacy identity");
+    }
+    gates.push(
+      gate(
+        "G4",
+        "Legacy identities removed",
+        localDetails.length === 0,
+        localDetails.length ? "legacy identities remain" : "no legacy identities",
+        localDetails.slice(0, 50),
+      ),
+    );
+
+    const pathDetails: string[] = [];
+    for (const table of ["media", "datasets", "desk_file_versions"]) {
+      if (!tableNames(dest).includes(table)) continue;
+      const column = table === "desk_file_versions" ? "object_key" : "storage_path";
+      for (const row of rows(dest, table)) {
+        const value = row[column];
+        const root = table === "datasets" ? "datasets" : "media";
+        const full = typeof value === "string" ? path.join(options.destDataDir, root, value) : "";
+        if (typeof value !== "string" || !value.startsWith(`tenants/${tenantId}/`) || !fs.existsSync(full))
+          pathDetails.push(`${table}.${column} invalid for ${String(row.id ?? row.file_id ?? "row")}`);
+      }
+    }
+    pathDetails.push(...verifyEditJsonPaths(dest, tenantId, options.destDataDir));
+    gates.push(
+      gate(
+        "G5",
+        "Stored paths",
+        pathDetails.length === 0,
+        pathDetails.length ? "path failures" : "stored paths exist",
+        pathDetails.slice(0, 50),
+      ),
+    );
+
+    const countDetails: string[] = [];
+    for (const desk of desks) {
+      const src = openSource(desk);
+      try {
+        for (const table of CONTENT_TABLES) {
+          if (
+            !tableNames(src).includes(table) ||
+            !tableNames(dest).includes(table) ||
+            table === "destination_allowlist" ||
+            table === "tools"
+          )
+            continue;
+          const sourceCount = countRows(src, table);
+          const destCount = scopedRowCount(dest, table, tenantId, desk);
+          if (destCount === null) {
+            if (sourceCount > 0) countDetails.push(`${desk.username}.${table}: no scoping rule`);
+          } else if (sourceCount !== destCount) {
+            countDetails.push(`${desk.username}.${table}: source ${sourceCount}, destination ${destCount}`);
+          }
+        }
+        if (tableNames(src).includes(AUDIT_TABLE)) {
+          const sourceAudit = countRows(src, AUDIT_TABLE);
+          const destAudit = Number(
+            (
+              dest
+                .prepare("SELECT count(*) AS n FROM audit_events WHERE tenant_id=? AND org_id=?")
+                .get(tenantId, desk.orgId) as { n: number }
+            ).n,
+          );
+          if (sourceAudit !== destAudit)
+            countDetails.push(`${desk.username}.audit_events: source ${sourceAudit}, destination ${destAudit}`);
+        }
+        if (
+          tableNames(src).includes("knowledge_chunks") &&
+          tableNames(dest).includes("knowledge_chunks") &&
+          desk.workspaceIds.length > 0
+        ) {
+          const sourceChunks = countRows(src, "knowledge_chunks");
+          const destChunks = Number(
+            (
+              dest
+                .prepare(
+                  `SELECT count(*) AS n FROM knowledge_chunks WHERE workspace_id IN (${quotedList(desk.workspaceIds)})`,
+                )
+                .get(...desk.workspaceIds) as { n: number }
+            ).n,
+          );
+          if (sourceChunks !== destChunks)
+            countDetails.push(`${desk.username}.knowledge_chunks: source ${sourceChunks}, destination ${destChunks}`);
+        }
+      } finally {
+        src.close();
+      }
+    }
+    gates.push(
+      gate(
+        "G6",
+        "Row counts",
+        countDetails.length === 0,
+        countDetails.length ? "row count mismatches" : "row counts match",
+        countDetails.slice(0, 50),
+      ),
+    );
+
+    const fileDetails: string[] = [];
+    for (const desk of desks)
+      for (const file of filePlan(desk, tenantId)) {
+        const finalPath = path.join(options.destDataDir, file.destRel);
+        if (!fs.existsSync(finalPath) || sha256File(finalPath) !== file.digest)
+          fileDetails.push(`${desk.username}:${file.rel}`);
+      }
+    gates.push(
+      gate(
+        "G7",
+        "File digests",
+        fileDetails.length === 0,
+        fileDetails.length ? "file digest failures" : "copied files match",
+        fileDetails,
+      ),
+    );
+
+    const cryptoDetails: string[] = [];
+    if (!settingsOpen) cryptoDetails.push("tenant settings do not open");
+    cryptoDetails.push(...verifySealedDbValues(dest, options.wrapKey, "destination"));
+    cryptoDetails.push(
+      ...verifyDeskFileObjects(dest, options.wrapKey, path.join(options.destDataDir, "media"), "destination"),
+    );
+    for (const desk of desks) {
+      const source = decryptSettings(desk, options.wrapKey);
+      const sourceWorkspaces = (source?.workspaces ?? {}) as Record<string, Row>;
+      const src = openSource(desk);
+      let homeWorkspaceId = desk.workspaceIds[0] ?? "";
+      try {
+        const wsRows = workspaceRows(src);
+        homeWorkspaceId = String((wsRows.find((ws) => ws.slug === "home") ?? wsRows[0])?.id ?? homeWorkspaceId);
+      } finally {
+        src.close();
+      }
+      let sourceKey = "";
+      for (const slice of Object.values(sourceWorkspaces)) {
+        const candidate = typeof slice.openaiApiKey === "string" ? slice.openaiApiKey.trim() : "";
+        if (candidate) sourceKey = candidate;
+      }
+      if (source) {
+        for (const workspaceId of desk.workspaceIds) {
+          if (!(settings?.workspaces?.[workspaceId] as Row | undefined))
+            cryptoDetails.push(`${desk.username}: workspace settings missing`);
+        }
+      }
+      if (
+        Object.keys(sourceWorkspaces).includes("__legacy__") ||
+        Object.keys(sourceWorkspaces).includes("__default__")
+      ) {
+        if (!(settings?.workspaces?.[homeWorkspaceId] as Row | undefined))
+          cryptoDetails.push(`${desk.username}: legacy settings slice missing`);
+      }
+      if (sourceKey && !desk.gatewayEndpoint) {
+        const fingerprint = keyFingerprintOrNull(sourceKey);
+        const destinationKeys = Object.values((settings?.workspaces ?? {}) as Record<string, Row>)
+          .map((slice) => (typeof slice.openaiApiKey === "string" ? keyFingerprintOrNull(slice.openaiApiKey) : null))
+          .filter(Boolean);
+        if (!fingerprint || !destinationKeys.includes(fingerprint))
+          cryptoDetails.push(`${desk.username}: gateway key fingerprint mismatch`);
+      }
+      if (sourceKey && desk.gatewayEndpoint && scanObject(settings ?? {}, sourceKey))
+        cryptoDetails.push(`${desk.username}: assigned endpoint key material remains in settings`);
+      const gateFile = path.join(desk.dataDir, "gateway-gate.json");
+      if (fs.existsSync(gateFile)) {
+        const fingerprint = sourceKey ? keyFingerprintOrNull(sourceKey) : null;
+        const expected = desk.gatewayEndpoint
+          ? gateSlot(desk.orgId, desk.gatewayEndpoint, fingerprint)
+          : gateSlot(desk.orgId);
+        const row = dest.prepare("SELECT value FROM tenant_state WHERE tenant_id=? AND key=?").get(tenantId, expected);
+        if (!row) cryptoDetails.push(`${desk.username}: gateway gate row missing`);
+      }
+    }
+    gates.push(
+      gate(
+        "G8",
+        "Destination crypto and settings",
+        cryptoDetails.length === 0,
+        cryptoDetails.length
+          ? "crypto/settings failures"
+          : "sealed values open, settings slices and gateway states are present",
+        cryptoDetails.slice(0, 50),
+      ),
+    );
+
+    let sqliteOk = false;
+    let sqliteSummary = "destination backup failed";
+    const provisioningDetails: string[] = [];
+    try {
+      await dest.backup(copyPath);
+      const copy = new Database(copyPath);
+      try {
+        const fkCount = copy.prepare("PRAGMA foreign_key_check").all().length;
+        const integrity = String(
+          (copy.prepare("PRAGMA integrity_check").get() as { integrity_check?: string }).integrity_check ?? "",
+        );
+        const ftsDetails: string[] = [];
+        for (const table of FTS_TABLES) {
+          if (!tableNames(copy).includes(table)) continue;
+          try {
+            copy.prepare(`INSERT INTO ${table}(${table}) VALUES('integrity-check')`).run();
+          } catch (error) {
+            ftsDetails.push(`${table}: ${error instanceof Error ? error.message : "integrity-check failed"}`);
+          }
+        }
+        sqliteOk = fkCount === 0 && integrity === "ok" && ftsDetails.length === 0;
+        sqliteSummary = `integrity=${integrity}; foreign-key violations=${fkCount}; fts=${ftsDetails.length ? ftsDetails.join("; ") : "ok"}`;
+
+        const beforeChanges = Number((copy.prepare("SELECT total_changes() AS n").get() as { n: number }).n);
+        const orm = drizzle(copy, { schema: portalOwnerSchema });
+        for (const desk of desks) {
+          const before = Number((copy.prepare("SELECT total_changes() AS n").get() as { n: number }).n);
+          await ensurePortalOwner(orm as never, { tenantId, orgId: desk.orgId, userId: desk.userId, role: desk.role });
+          const after = Number((copy.prepare("SELECT total_changes() AS n").get() as { n: number }).n);
+          if (after !== before)
+            provisioningDetails.push(`${desk.username}: ensurePortalOwner changed ${after - before} rows`);
+        }
+        const afterChanges = Number((copy.prepare("SELECT total_changes() AS n").get() as { n: number }).n);
+        if (afterChanges < beforeChanges) provisioningDetails.push("total_changes regressed");
+      } finally {
+        copy.close();
+      }
+    } catch (error) {
+      sqliteSummary = error instanceof Error ? error.message : "destination verification copy failed";
+      provisioningDetails.push(sqliteSummary);
+    }
+    gates.push(gate("G9", "SQLite and FTS integrity", sqliteOk, sqliteSummary));
+    gates.push(
+      gate(
+        "G10",
+        "Portal provisioning no-op",
+        provisioningDetails.length === 0,
+        provisioningDetails.length
+          ? "ensurePortalOwner would change rows"
+          : "ensurePortalOwner changes zero rows for every desk",
+        provisioningDetails,
+      ),
+    );
+
+    const auditOk =
+      verifyAuditChain(dest).ok && desks.every((desk) => verifyAuditChain(dest, { tenantId, orgId: desk.orgId }).ok);
+    gates.push(
+      gate(
+        "G14",
+        "Audit chain",
+        auditOk,
+        auditOk ? "audit chain verifies globally and per organisation" : "audit chain verification failed",
+      ),
+    );
+    const serialized = JSON.stringify({
+      gates,
+      tenantId,
+      desks: desks.map((desk) => ({ username: desk.username, userId: desk.userId, orgId: desk.orgId })),
+    });
+    const secretLeak =
+      serialized.includes("sk-") ||
+      /\$2[aby]\$/.test(serialized) ||
+      serialized.includes(options.wrapKey.toString("hex"));
+    gates.push(
+      gate(
+        "G15",
+        "Secret-free report",
+        !secretLeak,
+        secretLeak ? "report contains secret-shaped material" : "report contains no secret-shaped material",
+      ),
+    );
+  } finally {
+    dest.close();
+    fs.rmSync(copyDir, { recursive: true, force: true });
+  }
+  return { ok: gates.every((result) => result.ok), gates };
+}
+
+export function gateSlot(orgId: string, endpoint?: string | null, keyFingerprint?: string | null): string {
+  if (!endpoint) return companyStateKey("gateway_gate", orgId);
+  const fpTag = keyFingerprint ? `:${keyFingerprint.replace("sha256:", "")}` : "";
+  return companyStateKey("gateway_gate", `${orgId}:ep:${assignedEndpointSlotTag(endpoint)}${fpTag}`);
+}
+
+export function foldEditMetrics(lines: readonly string[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const row = JSON.parse(line) as Row;
+    const key = `${row.tenantId ?? "none"}:${row.organizationId ?? "none"}:${String(row.op ?? row.event ?? row.kind ?? "metric")}`;
+    out[key] = (out[key] ?? 0) + 1;
+  }
+  return out;
+}

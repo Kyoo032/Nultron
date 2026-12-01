@@ -43,12 +43,12 @@ export const PASSWORD_LOCK_MS = 15 * 60 * 1000;
 export const PASSWORD_GRACE_ATTEMPTS = 3;
 
 /** The credential's non-secret columns, aliased so a join with `users` has no ambiguous names. */
-const JOINED_COLUMNS = `c.user_id AS c_user_id, c.tenant_id AS c_tenant_id, c.username AS c_username,
+const JOINED_COLUMNS = `c.user_id AS c_user_id, c.tenant_id AS c_tenant_id, c.username AS c_username, c.hash_algo AS c_hash_algo,
   c.must_change AS c_must_change, c.failed_attempts AS c_failed_attempts, c.locked_until AS c_locked_until,
   c.password_changed_at AS c_password_changed_at, c.last_sign_in_at AS c_last_sign_in_at,
   c.created_at AS c_created_at, c.updated_at AS c_updated_at`;
 
-const OWN_COLUMNS = `user_id, tenant_id, username, must_change, failed_attempts, locked_until,
+const OWN_COLUMNS = `user_id, tenant_id, username, hash_algo, must_change, failed_attempts, locked_until,
   password_changed_at, last_sign_in_at, created_at, updated_at`;
 
 function first(rows: Row[]): Row | null {
@@ -58,7 +58,11 @@ function first(rows: Row[]): Row | null {
 /** A hash read back from a row. Not frozen: a `Buffer` cannot be, and the caller only reads it. */
 function secretFrom(row: Row): PasswordHash {
   const hash = row.password_hash as Buffer;
+  if (row.hash_algo === "bcrypt") {
+    return Object.freeze({ algo: "bcrypt" as const, hash });
+  }
   return Object.freeze({
+    algo: "scrypt" as const,
     hash,
     salt: row.password_salt as Buffer,
     params: Object.freeze({
@@ -75,10 +79,10 @@ export function credentialsOps(client: PoolClient): PortalOps["credentials"] {
     async create(input) {
       const { rows } = await client.query<Row>(
         `INSERT INTO user_credentials (user_id, tenant_id, username, password_hash, password_salt,
-                                       scrypt_n, scrypt_r, scrypt_p, must_change,
+                                       hash_algo, scrypt_n, scrypt_r, scrypt_p, must_change,
                                        password_changed_at, created_at, updated_at)
          SELECT u.id, u.tenant_id, $2::citext, $3::bytea, $4::bytea,
-                $5::integer, $6::integer, $7::integer, $8::boolean,
+                $10::text, $5::integer, $6::integer, $7::integer, $8::boolean,
                 $9::timestamptz, $9::timestamptz, $9::timestamptz
            FROM users u WHERE u.id = $1
          ON CONFLICT DO NOTHING
@@ -87,12 +91,13 @@ export function credentialsOps(client: PoolClient): PortalOps["credentials"] {
           input.userId,
           input.username,
           input.secret.hash,
-          input.secret.salt,
-          input.secret.params.n,
-          input.secret.params.r,
-          input.secret.params.p,
+          input.secret.algo === "scrypt" ? input.secret.salt : null,
+          input.secret.algo === "scrypt" ? input.secret.params.n : null,
+          input.secret.algo === "scrypt" ? input.secret.params.r : null,
+          input.secret.algo === "scrypt" ? input.secret.params.p : null,
           input.mustChange ?? true,
           input.now,
+          input.secret.algo,
         ],
       );
       const row = first(rows);
@@ -197,6 +202,7 @@ export function credentialsOps(client: PoolClient): PortalOps["credentials"] {
               SET failed_attempts = 0, grace_attempts = 0, locked_until = NULL,
                   last_sign_in_at = $2::timestamptz, updated_at = $2::timestamptz,
                   password_hash = $3::bytea, password_salt = $4::bytea,
+                  hash_algo = 'scrypt',
                   scrypt_n = $5::integer, scrypt_r = $6::integer, scrypt_p = $7::integer
             WHERE user_id = $1 AND password_hash = $8::bytea
             RETURNING user_id`,
@@ -236,6 +242,7 @@ export function credentialsOps(client: PoolClient): PortalOps["credentials"] {
       const { rows } = await client.query<Row>(
         `UPDATE user_credentials
             SET password_hash = $2::bytea, password_salt = $3::bytea,
+                hash_algo = 'scrypt',
                 scrypt_n = $4::integer, scrypt_r = $5::integer, scrypt_p = $6::integer,
                 must_change = $7::boolean,
                 failed_attempts = 0, grace_attempts = 0, locked_until = NULL,
@@ -255,6 +262,14 @@ export function credentialsOps(client: PoolClient): PortalOps["credentials"] {
         ],
       );
       return rows.length > 0;
+    },
+
+    async matchesStoredHash(userId, hash) {
+      const { rows } = await client.query<{ present: boolean }>(
+        `SELECT EXISTS(SELECT 1 FROM user_credentials WHERE user_id = $1 AND password_hash = $2::bytea) AS present`,
+        [userId, hash],
+      );
+      return rows[0]?.present === true;
     },
   };
 }

@@ -8,6 +8,7 @@ export {
 } from "./args";
 export {
   createAccount,
+  importLegacyAccount,
   disableAccount,
   enableAccount,
   formatCreated,
@@ -21,6 +22,9 @@ export {
   type CreateAccountInput,
   type CreateAccountRefusal,
   type CreateAccountResult,
+  type ImportLegacyAccountInput,
+  type ImportLegacyRefusal,
+  type ImportLegacyResult,
   type CreatedAccount,
   type DisableRefusal,
   type EnableRefusal,

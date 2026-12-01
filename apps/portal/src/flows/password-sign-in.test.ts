@@ -7,7 +7,8 @@
  * Every value here is fake. People are made by the operator's own `createAccount`.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createAccount, disableAccount } from "../accounts";
+import bcrypt from "bcryptjs";
+import { createAccount, disableAccount, importLegacyAccount, resetPassword } from "../accounts";
 import { createPasswordHasher } from "../password";
 import { createPasswordAttempts } from "../security/password-attempts";
 import { PASSWORD_GRACE_ATTEMPTS, PASSWORD_LOCK_MS, PASSWORD_MAX_FAILED_ATTEMPTS } from "../store/postgres/credentials";
@@ -526,5 +527,122 @@ describe("when the portal is already deriving as much as it will", () => {
       expect(place).not.toBeNull();
       place?.release();
     }
+  }, 60_000);
+});
+
+describe("a legacy bcrypt account", () => {
+  const LEGACY = "legacy-flow-password-1";
+
+  async function legacyPerson(password = LEGACY): Promise<Person & { readonly encoded: string }> {
+    seq += 1;
+    const username = `legacy.flow.${seq}`;
+    const encoded = await bcrypt.hash(password, 10);
+    const imported = await importLegacyAccount(
+      { store: test.store, passwords: real, clock: test.store.clock },
+      {
+        tenantSlug: SLUG,
+        orgSlug: fixture.org.slug,
+        orgName: fixture.org.name,
+        username,
+        email: `${username}@flowpilot.test`,
+        role: "member",
+        displayName: null,
+        seatCap: fixture.org.seatCap,
+        bcryptHash: encoded,
+      },
+    );
+    if (!imported.ok) {
+      throw new Error(`could not import a legacy person: ${imported.reason}`);
+    }
+    return { userId: imported.userId, username, email: imported.email, encoded };
+  }
+
+  it("signs in without a forced change, transparently upgrades to scrypt, and signs in again", async () => {
+    const deps = depsWith(wideHasher());
+    const who = await legacyPerson();
+    const first = await signIn(deps, who, LEGACY, "203.0.113.50");
+    expect(first.kind).toBe("signed_in");
+
+    const credential = await test.store.tx(fixture.tenant.id, (ops) => ops.credentials.findByUserId(who.userId));
+    expect(credential?.hashAlgo).toBe("scrypt");
+    expect(credential?.mustChange).toBe(false);
+    const row = await stateOf(who);
+    expect(row.scryptN).toBe(2 ** 15);
+    expect(row.lastSignInAt).not.toBeNull();
+
+    const verified = await rowsOf("password.verified", who);
+    expect(verified).toHaveLength(1);
+    expect(verified[0].reasonCode).toBe("rehashed");
+    const allRows = await test.store
+      .tx(fixture.tenant.id, (ops) => ops.audit.list({ tenantId: fixture.tenant.id, limit: 1000 }))
+      .then((rows) => rows.filter((row) => row.targetId === who.userId));
+    const auditText = JSON.stringify(allRows);
+    expect(auditText).not.toContain(LEGACY);
+    expect(auditText).not.toContain(who.encoded);
+
+    expect((await signIn(deps, who, LEGACY, "203.0.113.50")).kind).toBe("signed_in");
+    expect(await rowsOf("password.verified", who)).toHaveLength(2);
+  }, 60_000);
+
+  it("uses the same refusal and the same five-plus-three lockout bound for a wrong legacy password", async () => {
+    const hasher = wideHasher();
+    const deps = depsWith(hasher);
+    const who = await legacyPerson();
+    for (let attempt = 0; attempt < PASSWORD_MAX_FAILED_ATTEMPTS; attempt += 1) {
+      expect((await signIn(deps, who, WRONG, "198.51.100.1")).kind).toBe("refused");
+    }
+    let state = await stateOf(who);
+    expect(state.failedAttempts).toBe(PASSWORD_MAX_FAILED_ATTEMPTS);
+    expect(state.lockedUntil).not.toBeNull();
+    expect((await signIn(deps, who, LEGACY, "198.51.100.1")).kind).toBe("refused");
+
+    expect((await signIn(deps, who, WRONG, "203.0.113.50")).kind).toBe("refused");
+    state = await stateOf(who);
+    expect(state.graceAttempts).toBe(1);
+    expect((await signIn(deps, who, LEGACY, "203.0.113.51")).kind).toBe("signed_in");
+    state = await stateOf(who);
+    expect([state.failedAttempts, state.graceAttempts, state.lockedUntil]).toEqual([0, 0, null]);
+  }, 60_000);
+
+  it("lets two simultaneous first sign-ins upgrade the same legacy row without corrupting it", async () => {
+    const gated = gatedHasher(real);
+    const deps = depsWith(gated);
+    const who = await legacyPerson();
+    const open = gated.hold();
+    const first = signIn(deps, who, LEGACY, "203.0.113.50");
+    const second = signIn(deps, who, LEGACY, "203.0.113.51");
+    await gated.whenInside(2);
+    open();
+
+    expect([(await first).kind, (await second).kind]).toEqual(["signed_in", "signed_in"]);
+    const credential = await test.store.tx(fixture.tenant.id, (ops) => ops.credentials.findByUserId(who.userId));
+    expect(credential?.hashAlgo).toBe("scrypt");
+    expect(await rowsOf("password.verified", who)).toHaveLength(2);
+    expect((await signIn(depsWith(real), who, LEGACY, "203.0.113.52")).kind).toBe("signed_in");
+  }, 60_000);
+
+  it("refuses the stale sign-in when an operator reset lands during the legacy comparison", async () => {
+    const gated = gatedHasher(real);
+    const deps = depsWith(gated);
+    const who = await legacyPerson();
+    const open = gated.hold();
+    const pending = signIn(deps, who, LEGACY, "203.0.113.50");
+    await gated.whenInside(1);
+
+    const before = await stateOf(who);
+    const reset = await resetPassword(
+      { store: test.store, passwords: real, clock: test.store.clock },
+      { tenantSlug: SLUG, person: { by: "username", username: who.username } },
+    );
+    expect(reset.ok).toBe(true);
+    open();
+
+    expect((await pending).kind).toBe("refused");
+    const failed = await rowsOf("password.failed", who);
+    expect(failed.some((row) => row.reasonCode === "changed_during_sign_in")).toBe(true);
+    const row = await stateOf(who);
+    expect(row.mustChange).toBe(true);
+    expect(row.passwordHash.equals(before.passwordHash)).toBe(false);
+    expect(await rowsOf("password.verified", who)).toHaveLength(0);
   }, 60_000);
 });
