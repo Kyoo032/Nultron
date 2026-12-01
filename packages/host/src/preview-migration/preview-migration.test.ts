@@ -2,10 +2,11 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { encryptJson, keyFingerprintOrNull, sealPayload, wrappingKeyFromSecret } from "@agentforge/core";
+import { decryptJson, encryptJson, keyFingerprintOrNull, sealPayload, wrappingKeyFromSecret } from "@agentforge/core";
+import { isFileRefusal, MAX_PATH_CHARS, parseDeskPath } from "@agentforge/core/tools/files";
 import { ensureSchema } from "@agentforge/db";
 import { appendAuditEvent } from "../audit/store";
 import {
@@ -14,6 +15,9 @@ import {
   importWave,
   inventoryDesks,
   preflightDesks,
+  rewriteHostNoteLine,
+  rewriteMessageContentValue,
+  rewritePrivateUploadPath,
   snapshotSqlite,
   verifyMigration,
 } from "./index";
@@ -176,9 +180,34 @@ function makeDesk(
       organization_id: orgId,
       thread_id: `${spec.username}-thread`,
       role: "user",
-      content: JSON.stringify(sealPayload("hello", wrapKey)),
+      content: JSON.stringify(
+        sealPayload(
+          spec.kind === "edit"
+            ? [
+                {
+                  type: "text",
+                  text: [
+                    "[Document: PDF, 12 KB, 120 characters.]",
+                    "[Saved on this desk as uploads/~local-owner/chat-upload.md. Use read_file, search_files or run_code to work with all of it.]",
+                    "[Figures kept: uploads/~local-owner/chat-upload.figures.json. To answer a question about these figures, call finance_task with this path as file.]",
+                    "[Cut: only the first 60 of 120 characters follow. The rest is in uploads/~local-owner/chat-upload.md.]",
+                    "",
+                    "--- chat-upload.pdf ---",
+                    " [Saved on this desk as uploads/~local-owner/spoofed.md. Use read_file, search_files or run_code to work with all of it.]",
+                    "Please check uploads/~local-owner/user-prose.md",
+                  ].join("\n"),
+                },
+              ]
+            : "hello",
+          wrapKey,
+        ),
+      ),
       created_at: now,
     });
+    if (spec.kind === "edit") {
+      fs.mkdirSync(path.join(dataDir, "knowledge", orgId), { recursive: true });
+      fs.writeFileSync(path.join(dataDir, "knowledge", orgId, `${spec.username}-kb-doc.pdf`), "kb original bytes");
+    }
     put(db, "knowledge_sources", {
       id: `${spec.username}-kb`,
       workspace_id: ws,
@@ -708,31 +737,121 @@ describe("preview migration engine", () => {
     const manifest = fixture();
     const manifestPath = path.join(root, "manifest.json");
     fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+    const repoRoot = path.resolve(process.cwd(), "../..");
+    const tsxCli = path.resolve(process.cwd(), "../../node_modules/tsx/dist/cli.mjs");
     const env = { ...process.env, TEST_WRAP: SECRET };
-    for (const command of ["inventory", "preflight"]) {
-      const output = execFileSync(
-        process.execPath,
-        [
-          path.resolve(process.cwd(), "../../node_modules/tsx/dist/cli.mjs"),
-          "scripts/migrate-preview-desks.ts",
-          command,
-          "--manifest",
-          manifestPath,
-          "--wrap-key-env",
-          "TEST_WRAP",
-        ],
-        { cwd: path.resolve(process.cwd(), "../.."), env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
-      );
-      expect(output).not.toContain(TOKO_KEY);
-      expect(output).not.toContain(PUSAT_KEY);
-      expect(output).not.toContain(SECRET);
-    }
+    const runCli = (args: string[]) =>
+      spawnSync(process.execPath, [tsxCli, "scripts/migrate-preview-desks.ts", ...args], {
+        cwd: repoRoot,
+        env,
+        encoding: "utf8",
+      });
+
+    // Usage documents --endpoint-keys-out.
+    const usageRun = runCli([]);
+    expect(usageRun.status).toBe(2);
+    expect(usageRun.stderr).toContain("--endpoint-keys-out");
+
+    // Inventory works without --endpoint-keys-out and leaks no secrets.
+    const invOutput = execFileSync(
+      process.execPath,
+      [tsxCli, "scripts/migrate-preview-desks.ts", "inventory", "--manifest", manifestPath, "--wrap-key-env", "TEST_WRAP"],
+      { cwd: repoRoot, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+    );
+    expect(invOutput).not.toContain(TOKO_KEY);
+    expect(invOutput).not.toContain(PUSAT_KEY);
+    expect(invOutput).not.toContain(SECRET);
+
+    // Preflight and import MUST fail when assigned keys exist and --endpoint-keys-out is omitted.
     const cliDest = path.join(root, "cli-dest");
+    const preflightMissing = runCli(["preflight", "--manifest", manifestPath, "--wrap-key-env", "TEST_WRAP"]);
+    expect(preflightMissing.status).not.toBe(0);
+    expect(preflightMissing.stderr).toContain("--endpoint-keys-out");
+    expect(preflightMissing.stderr).toContain("pusat03");
+
+    const importMissing = runCli([
+      "import",
+      "--manifest",
+      manifestPath,
+      "--dest",
+      cliDest,
+      "--wave",
+      "all",
+      "--wrap-key-env",
+      "TEST_WRAP",
+    ]);
+    expect(importMissing.status).not.toBe(0);
+    expect(importMissing.stderr).toContain("--endpoint-keys-out");
+    expect(fs.existsSync(cliDest)).toBe(false);
+
+    // A wave without assigned endpoint keys succeeds without --endpoint-keys-out.
+    const ownerPreflight = runCli([
+      "preflight",
+      "--manifest",
+      manifestPath,
+      "--wave",
+      "owner",
+      "--wrap-key-env",
+      "TEST_WRAP",
+    ]);
+    expect(ownerPreflight.status).toBe(0);
+
+    // Unusable --endpoint-keys-out (missing parent dir or existing directory) must fail BEFORE mutating cliDest.
+    const missingParentKeys = path.join(root, "does-not-exist", "keys.json");
+    for (const badTarget of [missingParentKeys, root]) {
+      const badPreflight = runCli([
+        "preflight",
+        "--manifest",
+        manifestPath,
+        "--endpoint-keys-out",
+        badTarget,
+        "--wrap-key-env",
+        "TEST_WRAP",
+      ]);
+      expect(badPreflight.status).not.toBe(0);
+      expect(badPreflight.stderr).toContain("--endpoint-keys-out");
+
+      const badImport = runCli([
+        "import",
+        "--manifest",
+        manifestPath,
+        "--dest",
+        cliDest,
+        "--wave",
+        "all",
+        "--endpoint-keys-out",
+        badTarget,
+        "--wrap-key-env",
+        "TEST_WRAP",
+      ]);
+      expect(badImport.status).not.toBe(0);
+      expect(badImport.stderr).toContain("--endpoint-keys-out");
+      expect(fs.existsSync(cliDest)).toBe(false);
+    }
+
+    // Providing --endpoint-keys-out succeeds (even replacing a pre-existing loose-mode file atomically),
+    // writes 0600 key file with no leftover temp sibling, and keeps stdout secret-free.
+    const keysOut = path.join(root, "extracted-endpoint-keys.json");
+    const preflightWithOut = runCli([
+      "preflight",
+      "--manifest",
+      manifestPath,
+      "--endpoint-keys-out",
+      keysOut,
+      "--wrap-key-env",
+      "TEST_WRAP",
+    ]);
+    expect(preflightWithOut.status).toBe(0);
+    expect(fs.existsSync(keysOut)).toBe(false);
+
+    // Pre-create keysOut with loose permissions to prove atomic temp+rename replaces it at 0o600 cleanly.
+    fs.writeFileSync(keysOut, "stale", { mode: 0o644 });
+
     for (const command of ["import", "verify"]) {
       const output = execFileSync(
         process.execPath,
         [
-          path.resolve(process.cwd(), "../../node_modules/tsx/dist/cli.mjs"),
+          tsxCli,
           "scripts/migrate-preview-desks.ts",
           command,
           "--manifest",
@@ -741,14 +860,359 @@ describe("preview migration engine", () => {
           cliDest,
           "--wave",
           "all",
+          ...(command === "import" ? ["--endpoint-keys-out", keysOut] : []),
           "--wrap-key-env",
           "TEST_WRAP",
         ],
-        { cwd: path.resolve(process.cwd(), "../.."), env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+        { cwd: repoRoot, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
       );
       expect(output).not.toContain(TOKO_KEY);
       expect(output).not.toContain(PUSAT_KEY);
       expect(output).not.toContain(SECRET);
     }
+    const writtenKeys = JSON.parse(fs.readFileSync(keysOut, "utf8")) as Array<{ username: string; rawKey: string }>;
+    expect(writtenKeys).toHaveLength(1);
+    expect(writtenKeys[0].username).toBe("pusat03");
+    expect(writtenKeys[0].rawKey).toBe(PUSAT_KEY);
+    expect(fs.readdirSync(root).filter((name) => name.includes(".tmp-"))).toEqual([]);
+    if (process.platform !== "win32") {
+      expect(fs.statSync(keysOut).mode & 0o777).toBe(0o600);
+    }
+  });
+
+  it("rewrites host attachment/figure notes in sealed messages.content and preserves knowledge/ upload prefix", async () => {
+    const manifest = fixture();
+    const destDataDir = temp("dest-notes-kb");
+    const res = await importWave(manifest, { destDataDir, wrapKey, wave: "all" });
+    expect(res.ok).toBe(true);
+
+    const normalised = normaliseManifest(manifest);
+    const tester02UserId = deriveUserId(manifest.tenantSlug, "tester02");
+    const db = new Database(path.join(destDataDir, "agentforge.sqlite"), { readonly: true });
+    const rawMsg = (
+      db.prepare("SELECT content FROM messages WHERE id='tester02-message'").get() as { content: string }
+    ).content;
+    db.close();
+
+    const opened = decryptJson<Array<{ type: string; text: string }>>(JSON.parse(rawMsg), wrapKey);
+    const text = opened[0].text;
+    expect(text).toContain(`[Saved on this desk as uploads/~${tester02UserId}/chat-upload.md. Use read_file`);
+    expect(text).toContain(`[Figures kept: uploads/~${tester02UserId}/chat-upload.figures.json. To answer`);
+    expect(text).toContain(`The rest is in uploads/~${tester02UserId}/chat-upload.md.]`);
+    // Space-escaped spoofed lines inside file body and normal user prose stay untouched.
+    expect(text).toContain(" [Saved on this desk as uploads/~local-owner/spoofed.md.");
+    expect(text).toContain("Please check uploads/~local-owner/user-prose.md");
+
+    // Knowledge Base upload preserves the `knowledge/` directory prefix under tenants/<id>/knowledge/<orgId>/...
+    const kbPreserved = path.join(
+      destDataDir,
+      "tenants",
+      normalised.tenantId,
+      "knowledge",
+      "tester02-org",
+      "tester02-kb-doc.pdf",
+    );
+    const kbDropped = path.join(destDataDir, "tenants", normalised.tenantId, "tester02-org", "tester02-kb-doc.pdf");
+    expect(fs.existsSync(kbPreserved)).toBe(true);
+    expect(fs.readFileSync(kbPreserved, "utf8")).toBe("kb original bytes");
+    expect(fs.existsSync(kbDropped)).toBe(false);
+
+    // Direct unit check on rewriteHostNoteLine & rewriteMessageContentValue with spaces in filenames.
+    const spacedLine =
+      "[Saved on this desk as uploads/~local-owner/Q3 Report (Final).pdf.md. Use read_file, search_files or run_code to work with all of it.]";
+    expect(rewriteHostNoteLine(spacedLine, "user-abc")).toBe(
+      "[Saved on this desk as uploads/~user-abc/Q3 Report (Final).pdf.md. Use read_file, search_files or run_code to work with all of it.]",
+    );
+    expect(rewriteMessageContentValue("uploads/~local-owner/plain-prose.md", "user-abc")).toEqual({
+      value: "uploads/~local-owner/plain-prose.md",
+      changed: false,
+    });
+
+    const verified = await verifyMigration(manifest, { destDataDir, wrapKey });
+    expect(verified.ok).toBe(true);
+  });
+
+  it("rolls back destination DB, published files, and sidecars cleanly on post-commit publish failure", async () => {
+    const manifest = fixture();
+    const destDataDir = temp("dest-publish-rollback");
+    const first = await importWave(manifest, { destDataDir, wrapKey, wave: "owner" });
+    expect(first.ok).toBe(true);
+    const normalised = normaliseManifest(manifest);
+    const studioMetaPath = path.join(destDataDir, "media", "tenants", normalised.tenantId, "studio-meta.json");
+    const studioMetaBefore = fs.readFileSync(studioMetaPath, "utf8");
+    const treeBefore = digestTree(destDataDir);
+
+    await expect(
+      importWave(manifest, { destDataDir, wrapKey, wave: "rest", failDuringPublishForTest: true }),
+    ).rejects.toThrow("injected post-commit publish failure");
+
+    expect(fs.readdirSync(destDataDir).filter((name) => name.startsWith(".migration-stage-"))).toEqual([]);
+    expect(fs.readFileSync(studioMetaPath, "utf8")).toBe(studioMetaBefore);
+    expect(digestTree(destDataDir)).toBe(treeBefore);
+    const db = new Database(path.join(destDataDir, "agentforge.sqlite"), { readonly: true });
+    expect(Number((db.prepare("SELECT count(*) n FROM organizations").get() as { n: number }).n)).toBe(1);
+    db.close();
+    const verified = await verifyMigration(manifest, { destDataDir, wrapKey, wave: "owner" });
+    expect(verified.ok).toBe(true);
+
+    // Setup failure (corrupt existing destination DB failing snapshotSqlite inside try) must not leak .migration-stage-*.
+    const corruptDest = temp("dest-setup-fail");
+    const corruptDb = path.join(corruptDest, "agentforge.sqlite");
+    fs.writeFileSync(corruptDb, "not a valid sqlite file");
+    await expect(importWave(manifest, { destDataDir: corruptDest, wrapKey, wave: "owner" })).rejects.toThrow();
+    expect(fs.readdirSync(corruptDest).filter((name) => name.startsWith(".migration-stage-"))).toEqual([]);
+    expect(fs.readFileSync(corruptDb, "utf8")).toBe("not a valid sqlite file");
+  });
+
+  it("skips settings, gateway_gate, and file publication on reruns for already-imported desks", async () => {
+    const manifest = fixture();
+    const destDataDir = temp("dest-rerun-preserve");
+    const first = await importWave(manifest, { destDataDir, wrapKey, wave: "all" });
+    expect(first.ok).toBe(true);
+
+    const normalised = normaliseManifest(manifest);
+    const db = new Database(path.join(destDataDir, "agentforge.sqlite"));
+    const settingsRow = db
+      .prepare("SELECT value FROM tenant_state WHERE tenant_id=? AND key='settings'")
+      .get(normalised.tenantId) as { value: string };
+    const liveSettings = decryptJson<Record<string, Record<string, Record<string, unknown>>>>(
+      JSON.parse(settingsRow.value),
+      wrapKey,
+    );
+    liveSettings.workspaces["nultron-ws"].openaiApiKey = "sk-rotated-live-key";
+    liveSettings.users[deriveUserId(manifest.tenantSlug, "nultron")].locale = "en";
+    db.prepare("UPDATE tenant_state SET value=? WHERE tenant_id=? AND key='settings'").run(
+      `${JSON.stringify(encryptJson(liveSettings, wrapKey))}\n`,
+      normalised.tenantId,
+    );
+    const ownerGateKey = gateSlot("nultron-org");
+    const liveGate = JSON.stringify({ version: 1, status: "live-updated" });
+    db.prepare("UPDATE tenant_state SET value=? WHERE tenant_id=? AND key=?").run(
+      liveGate,
+      normalised.tenantId,
+      ownerGateKey,
+    );
+    db.close();
+
+    const mediaFile = path.join(destDataDir, "media", "tenants", normalised.tenantId, "nultron-org", "image.png");
+    fs.writeFileSync(mediaFile, "live-mutated-bytes");
+
+    const rerun = await importWave(manifest, { destDataDir, wrapKey, wave: "all" });
+    expect(rerun.ok).toBe(true);
+    expect(rerun.importedDesks).toEqual([]);
+    expect(rerun.skippedDesks.sort()).toEqual(["nultron", "pusat03", "tester02", "tester03"]);
+    expect(rerun.extractedEndpointKeys).toEqual([]);
+
+    const dbCheck = new Database(path.join(destDataDir, "agentforge.sqlite"), { readonly: true });
+    const afterSettings = decryptJson<Record<string, Record<string, Record<string, unknown>>>>(
+      JSON.parse(
+        (
+          dbCheck
+            .prepare("SELECT value FROM tenant_state WHERE tenant_id=? AND key='settings'")
+            .get(normalised.tenantId) as { value: string }
+        ).value,
+      ),
+      wrapKey,
+    );
+    const afterGate = (
+      dbCheck
+        .prepare("SELECT value FROM tenant_state WHERE tenant_id=? AND key=?")
+        .get(normalised.tenantId, ownerGateKey) as { value: string }
+    ).value;
+    dbCheck.close();
+
+    expect(afterSettings.workspaces["nultron-ws"].openaiApiKey).toBe("sk-rotated-live-key");
+    expect(afterSettings.users[deriveUserId(manifest.tenantSlug, "nultron")].locale).toBe("en");
+    expect(afterGate).toBe(liveGate);
+    expect(fs.readFileSync(mediaFile, "utf8")).toBe("live-mutated-bytes");
+  });
+
+  it("G8 passes on multi-workspace desks with unsaved secondary workspace settings and legacy alias slices", async () => {
+    const manifest = fixture();
+    const ownerDesk = manifest.desks[0];
+    // Overwrite owner settings.enc with ONLY a __legacy__ slice (omitting nultron-ws2 completely).
+    fs.writeFileSync(
+      path.join(ownerDesk.dataDir, "settings.enc"),
+      `${JSON.stringify(
+        encryptJson(
+          {
+            version: 2,
+            locale: "id",
+            users: { "local-owner": { locale: "id" } },
+            workspaces: { __legacy__: { guideCompleted: true, openaiApiKey: TOKO_KEY } },
+          },
+          wrapKey,
+        ),
+      )}\n`,
+    );
+    const destDataDir = temp("dest-g8-secondary");
+    const imported = await importWave(manifest, { destDataDir, wrapKey, wave: "owner" });
+    expect(imported.ok).toBe(true);
+    const verified = await verifyMigration(manifest, { destDataDir, wrapKey, wave: "owner" });
+    expect(verified.gates.find((g) => g.gate === "G8")?.ok).toBe(true);
+    expect(verified.ok).toBe(true);
+  });
+
+  it("G6 catches canonical row value mutations even when row counts match", async () => {
+    const manifest = fixture();
+    const destDataDir = temp("dest-g6-digest");
+    const imported = await importWave(manifest, { destDataDir, wrapKey, wave: "all" });
+    expect(imported.ok).toBe(true);
+
+    const db = new Database(path.join(destDataDir, "agentforge.sqlite"));
+    db.prepare("UPDATE desk_files SET mime='application/octet-stream' WHERE id='tester02-file'").run();
+    db.prepare("UPDATE messages SET content=? WHERE id='nultron-message'").run(
+      JSON.stringify(sealPayload("tampered message", wrapKey)),
+    );
+    db.exec("DROP TRIGGER IF EXISTS audit_events_no_update");
+    db.prepare("UPDATE audit_events SET outcome='denied' WHERE org_id='nultron-org'").run();
+    db.close();
+
+    const verified = await verifyMigration(manifest, { destDataDir, wrapKey, wave: "all" });
+    const g6 = verified.gates.find((g) => g.gate === "G6");
+    expect(g6?.ok).toBe(false);
+    const detailText = (g6?.details ?? []).join("\n");
+    expect(detailText).toContain("tester02.desk_files: row digest mismatch");
+    expect(detailText).toContain("nultron.messages: row digest mismatch");
+    expect(detailText).toContain("nultron.audit_events: row digest mismatch");
+  });
+
+  it("validates and deterministically shortens overlong private upload paths and fails on collisions", async () => {
+    const userId = deriveUserId("nultron-preview", "tester02");
+    const longDir = "a".repeat(95);
+    const longDir2 = "b".repeat(95);
+    const longPathA = `uploads/~local-owner/${longDir}/${longDir2}/report-a.figures.json`;
+    const longPathB = `uploads/~local-owner/${longDir}/${longDir2}/report-b.figures.json`;
+    expect(isFileRefusal(parseDeskPath(longPathA))).toBe(false);
+    expect(longPathA.length).toBeLessThanOrEqual(MAX_PATH_CHARS);
+    expect(longPathA.length + userId.length - "local-owner".length).toBeGreaterThan(MAX_PATH_CHARS);
+
+    const rewrittenA = rewritePrivateUploadPath(longPathA, userId);
+    const rewrittenB = rewritePrivateUploadPath(longPathB, userId);
+    expect(rewrittenA.length).toBeLessThanOrEqual(MAX_PATH_CHARS);
+    expect(isFileRefusal(parseDeskPath(rewrittenA))).toBe(false);
+    expect(rewrittenA.startsWith(`uploads/~${userId}/`)).toBe(true);
+    expect(rewrittenA.endsWith(".figures.json")).toBe(true);
+    expect(rewrittenA).toBe(rewritePrivateUploadPath(longPathA, userId));
+    expect(rewrittenA).not.toBe(rewrittenB);
+
+    // Invalid source path under uploads/~local-owner throws.
+    expect(() => rewritePrivateUploadPath("uploads/~local-owner/../escape.md", userId)).toThrow(/invalid source/);
+
+    // Collision in desk_files fails preflight G3 cleanly.
+    const manifest = fixture();
+    const editDesk = manifest.desks.find((d) => d.username === "tester02");
+    if (!editDesk) throw new Error("expected tester02 desk in fixture");
+    const db = new Database(path.join(editDesk.dataDir, "agentforge.sqlite"));
+    put(db, "desk_files", {
+      id: "tester02-collision-file",
+      workspace_id: "tester02-ws",
+      path: `uploads/~${userId}/chat-upload.md`,
+      head_version: 1,
+      bytes: 4,
+      mime: "text/markdown",
+      sha256: createHash("sha256").update("dup").digest("hex"),
+      created_at: 1_700_000_000_000,
+      updated_at: 1_700_000_000_000,
+    });
+    db.close();
+    const preflight = await preflightDesks(manifest, { wrapKey, wave: "rest" });
+    expect(preflight.ok).toBe(false);
+    expect(preflight.gates.find((g) => g.gate === "G3")?.details?.join("\n")).toContain("path collision");
+  });
+
+  it("A/B detailed verifier loops workspace-scoped routes over secondary workspaces and checks rewritten host notes", async () => {
+    const userId = deriveUserId("nultron-preview", "tester02");
+    const makeRunner = (options: {
+      secondaryDiverges?: boolean;
+      unrewrittenNote?: boolean;
+      sideB?: boolean;
+    }) => {
+      const noteText = options.sideB && !options.unrewrittenNote
+        ? `[Saved on this desk as uploads/~${userId}/doc.md. Use read_file, search_files or run_code to work with all of it.]`
+        : "[Saved on this desk as uploads/~local-owner/doc.md. Use read_file, search_files or run_code to work with all of it.]";
+      return async (method: string, route: string, req?: { workspaceId?: string }) => {
+        const ws = req?.workspaceId ?? "ws1";
+        if (route === "/api/v1/workspaces") {
+          return {
+            status: 200,
+            body: {
+              workspaces: [
+                { id: "ws1", name: "Home", slug: "home", productModes: ["chat"] },
+                { id: "ws2", name: "Second", slug: "second", productModes: ["chat"] },
+              ],
+            },
+          };
+        }
+        if (route.endsWith("/agents")) return { status: 200, body: { agents: [] } };
+        if (route === "/api/v1/threads") {
+          return {
+            status: 200,
+            body: {
+              threads:
+                ws === "ws2"
+                  ? options.secondaryDiverges
+                    ? []
+                    : [{ id: "t-ws2", title: "Secondary Thread", agentId: "a1" }]
+                  : [{ id: "t-ws1", title: "Home Thread", agentId: "a1" }],
+            },
+          };
+        }
+        if (route === "/api/v1/threads/t-ws1") {
+          return { status: 200, body: { messages: [{ id: "m1", role: "user", content: noteText }] } };
+        }
+        if (route === "/api/v1/threads/t-ws2") {
+          return { status: 200, body: { messages: [{ id: "m2", role: "user", content: "secondary msg" }] } };
+        }
+        if (route === "/api/v1/knowledge") {
+          return { status: 200, body: { sources: ws === "ws2" ? [{ id: "k2", name: "KB2", status: "Indexed", chunks: 1 }] : [] } };
+        }
+        if (route === "/api/v1/knowledge/graph") return { status: 200, body: { nodes: [], edges: [] } };
+        if (route === "/api/v1/artifacts") return { status: 200, body: { artifacts: [] } };
+        if (route === "/api/v1/images" || route === "/api/v1/videos" || route === "/api/v1/music")
+          return { status: 200, body: { items: [] } };
+        if (route === "/api/v1/datasets") return { status: 200, body: { datasets: [] } };
+        if (route === "/api/v1/files") {
+          const filePath = options.sideB ? `uploads/~${userId}/doc.md` : "uploads/~local-owner/doc.md";
+          return {
+            status: 200,
+            body: { files: ws === "ws2" ? [{ id: "f2", path: filePath, size: 4, sha256: "abc" }] : [] },
+          };
+        }
+        if (route.startsWith("/api/v1/files/content")) {
+          const filePath = options.sideB ? `uploads/~${userId}/doc.md` : "uploads/~local-owner/doc.md";
+          return { status: 200, body: { path: filePath, text: "body", sha256: "abc", bytes: 4, version: 1 } };
+        }
+        if (route === "/api/v1/edit/projects") return { status: 200, body: { projects: [] } };
+        if (route === "/api/v1/edit/metrics") return { status: 200, body: { range: "week", counts: {}, events: [] } };
+        if (route.startsWith("/api/v1/usage")) return { status: 200, body: { range: "week", desk: {} } };
+        if (route === "/api/v1/audit/events") return { status: 200, body: { events: [] } };
+        if (method === "POST" && route === "/api/v1/audit/verify") return { status: 200, body: { ok: true } };
+        if (route === "/api/v1/settings") return { status: 200, body: { gateway: { status: "ok", allowed: true }, locale: "id" } };
+        return { status: 404, body: {} };
+      };
+    };
+
+    const okRes = await compareDeskBeforeAfterDetailed(makeRunner({}), makeRunner({ sideB: true }), { userId });
+    expect(okRes.mismatches).toEqual([]);
+    expect(okRes.ok).toBe(true);
+    expect(okRes.compared).toContain("threads ws2");
+    expect(okRes.compared).toContain("desk files ws2");
+
+    const ws2Diff = await compareDeskBeforeAfterDetailed(
+      makeRunner({}),
+      makeRunner({ sideB: true, secondaryDiverges: true }),
+      { userId },
+    );
+    expect(ws2Diff.ok).toBe(false);
+    expect(ws2Diff.mismatches.join("\n")).toContain("threads ws2");
+
+    const unrewrittenNote = await compareDeskBeforeAfterDetailed(
+      makeRunner({}),
+      makeRunner({ sideB: true, unrewrittenNote: true }),
+      { userId },
+    );
+    expect(unrewrittenNote.ok).toBe(false);
+    expect(unrewrittenNote.mismatches.join("\n")).toContain("thread messages t-ws1");
   });
 });

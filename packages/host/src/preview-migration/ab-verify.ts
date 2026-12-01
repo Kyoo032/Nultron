@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
-import { rewritePrivateUploadPath } from "./rules";
+import { rewriteMessageContentValue, rewritePrivateUploadPath } from "./rules";
 
 export interface ApiResponseLike {
   readonly status: number;
@@ -317,53 +317,179 @@ export async function compareDeskBeforeAfterDetailed(
     });
   }
 
-  await pair("threads", async (runner) =>
-    sorted(rows((await mustGet(runner, "/api/v1/threads")).body, "threads"), (row) => String(row.id)).map((row) =>
-      pick(row, ["id", "title", "agentId"]),
-    ),
-  );
-  const threadIds = sorted(rows((await mustGet(sideA, "/api/v1/threads")).body, "threads"), (row) =>
-    String(row.id),
-  ).map((row) => String(row.id));
-  for (const threadId of threadIds) {
-    await pair(`thread messages ${threadId}`, async (runner) =>
-      rows((await mustGet(runner, `/api/v1/threads/${encodeURIComponent(threadId)}`)).body, "messages").map((row) =>
-        pick(row, ["id", "role", "content"]),
+  const workspaceTargets: Array<{ labelSuffix: string; options: ApiRunnerOptions }> =
+    wsA.length > 0
+      ? wsA.map((workspace) => {
+          const workspaceId = String(workspace.id);
+          return { labelSuffix: ` ${workspaceId}`, options: { workspaceId } };
+        })
+      : [{ labelSuffix: "", options: {} }];
+
+  const normalizePrivatePath = (filePath: string): string =>
+    filePath.replace(/^uploads\/~[^/]+(?=\/|$)/, "uploads/~<owner>");
+
+  const comparePair = async (
+    label: string,
+    fnA: (runner: ApiRunner) => Promise<unknown>,
+    fnB: (runner: ApiRunner) => Promise<unknown>,
+  ): Promise<void> => {
+    compared.push(label);
+    let a: unknown;
+    let b: unknown;
+    try {
+      a = await fnA(sideA);
+    } catch (error) {
+      mismatches.push(`${label} sideA: ${error instanceof Error ? error.message : "failed"}`);
+      return;
+    }
+    try {
+      b = await fnB(sideB);
+    } catch (error) {
+      mismatches.push(`${label} sideB: ${error instanceof Error ? error.message : "failed"}`);
+      return;
+    }
+    assertEqual(mismatches, label, a, b);
+  };
+
+  for (const { labelSuffix, options: wsOpts } of workspaceTargets) {
+    await pair(`threads${labelSuffix}`, async (runner) =>
+      sorted(rows((await mustGet(runner, "/api/v1/threads", wsOpts)).body, "threads"), (row) => String(row.id)).map(
+        (row) => pick(row, ["id", "title", "agentId"]),
       ),
     );
-  }
+    const threadIds = sorted(rows((await mustGet(sideA, "/api/v1/threads", wsOpts)).body, "threads"), (row) =>
+      String(row.id),
+    ).map((row) => String(row.id));
+    for (const threadId of threadIds) {
+      const readThreadMessages = async (runner: ApiRunner, rewriteNotes: boolean) =>
+        rows((await mustGet(runner, `/api/v1/threads/${encodeURIComponent(threadId)}`, wsOpts)).body, "messages").map(
+          (row) => {
+            const picked = pick(row, ["id", "role", "content"]);
+            if (rewriteNotes && options.userId) {
+              picked.content = rewriteMessageContentValue(picked.content, options.userId).value;
+            }
+            return picked;
+          },
+        );
+      await comparePair(
+        `thread messages ${threadId}${labelSuffix}`,
+        (runner) => readThreadMessages(runner, true),
+        (runner) => readThreadMessages(runner, false),
+      );
+    }
 
-  await pair("knowledge sources", async (runner) =>
-    sorted(rows((await mustGet(runner, "/api/v1/knowledge")).body, "sources"), (row) => String(row.id)).map((row) =>
-      pick(row, ["id", "name", "status", "chunks"]),
-    ),
-  );
-
-  await pair("knowledge graph", async (runner) => {
-    const body = record((await mustGet(runner, "/api/v1/knowledge/graph")).body);
-    const nodes = Array.isArray(body.nodes) ? body.nodes.map(record) : [];
-    const edges = Array.isArray(body.edges) ? body.edges.map(record) : [];
-    return {
-      nodes: sorted(nodes, (row) => String(row.id)).map((row) => pick(row, ["id", "kind", "label"])),
-      edges: sorted(edges, (row) => `${row.from}:${row.to}:${row.kind}`).map((row) =>
-        pick(row, ["from", "to", "kind", "weight"]),
+    await pair(`knowledge sources${labelSuffix}`, async (runner) =>
+      sorted(rows((await mustGet(runner, "/api/v1/knowledge", wsOpts)).body, "sources"), (row) => String(row.id)).map(
+        (row) => pick(row, ["id", "name", "status", "chunks"]),
       ),
-    };
-  });
+    );
 
-  await pair("artifacts", async (runner) =>
-    sorted(rows((await mustGet(runner, "/api/v1/artifacts")).body, "artifacts"), (row) => String(row.id)).map((row) =>
-      pick(row, ["id", "title", "mime", "sizeBytes"]),
-    ),
-  );
-  const artifactIds = sorted(rows((await mustGet(sideA, "/api/v1/artifacts")).body, "artifacts"), (row) =>
-    String(row.id),
-  ).map((row) => String(row.id));
-  for (const artifactId of artifactIds) {
-    await pair(`artifact ${artifactId}`, async (runner) => {
-      const body = (await mustGet(runner, `/api/v1/artifacts/${encodeURIComponent(artifactId)}`)).body;
-      return pick(body, ["id", "title", "body", "mime"]);
+    await pair(`knowledge graph${labelSuffix}`, async (runner) => {
+      const body = record((await mustGet(runner, "/api/v1/knowledge/graph", wsOpts)).body);
+      const nodes = Array.isArray(body.nodes) ? body.nodes.map(record) : [];
+      const edges = Array.isArray(body.edges) ? body.edges.map(record) : [];
+      return {
+        nodes: sorted(nodes, (row) => String(row.id)).map((row) => pick(row, ["id", "kind", "label"])),
+        edges: sorted(edges, (row) => `${row.from}:${row.to}:${row.kind}`).map((row) =>
+          pick(row, ["from", "to", "kind", "weight"]),
+        ),
+      };
     });
+
+    await pair(`artifacts${labelSuffix}`, async (runner) =>
+      sorted(rows((await mustGet(runner, "/api/v1/artifacts", wsOpts)).body, "artifacts"), (row) => String(row.id)).map(
+        (row) => pick(row, ["id", "title", "mime", "sizeBytes"]),
+      ),
+    );
+    const artifactIds = sorted(rows((await mustGet(sideA, "/api/v1/artifacts", wsOpts)).body, "artifacts"), (row) =>
+      String(row.id),
+    ).map((row) => String(row.id));
+    for (const artifactId of artifactIds) {
+      await pair(`artifact ${artifactId}${labelSuffix}`, async (runner) => {
+        const body = (await mustGet(runner, `/api/v1/artifacts/${encodeURIComponent(artifactId)}`, wsOpts)).body;
+        return pick(body, ["id", "title", "body", "mime"]);
+      });
+    }
+
+    await pair(`datasets${labelSuffix}`, async (runner) =>
+      sorted(rows((await mustGet(runner, "/api/v1/datasets", wsOpts)).body, "datasets"), (row) => String(row.id)).map(
+        (row) => pick(row, ["id", "name", "rows", "cols", "rowCount", "colCount"]),
+      ),
+    );
+    const datasetIds = sorted(rows((await mustGet(sideA, "/api/v1/datasets", wsOpts)).body, "datasets"), (row) =>
+      String(row.id),
+    ).map((row) => String(row.id));
+    for (const datasetId of datasetIds) {
+      await pair(`dataset ${datasetId}${labelSuffix}`, async (runner) => {
+        const body = (await mustGet(runner, `/api/v1/datasets/${encodeURIComponent(datasetId)}`, wsOpts)).body;
+        const preview = record(body.preview);
+        return {
+          ...pick(body, ["id", "name", "filename", "rows", "cols"]),
+          previewTotal: preview.total ?? null,
+        };
+      });
+    }
+
+    const listDeskFiles = async (runner: ApiRunner, rewriteSideA: boolean) =>
+      sorted(rows((await mustGet(runner, "/api/v1/files", wsOpts)).body, "files"), (row) =>
+        String(row.id ?? row.path),
+      ).map((row) => {
+        const picked = pick(row, ["id", "path", "size", "sha256"]);
+        if (typeof picked.path === "string") {
+          picked.path = options.userId
+            ? rewriteSideA
+              ? rewritePrivateUploadPath(picked.path, options.userId)
+              : picked.path
+            : normalizePrivatePath(picked.path);
+        }
+        return picked;
+      });
+    await comparePair(
+      `desk files${labelSuffix}`,
+      (runner) => listDeskFiles(runner, true),
+      (runner) => listDeskFiles(runner, false),
+    );
+    const filePaths = sorted(rows((await mustGet(sideA, "/api/v1/files", wsOpts)).body, "files"), (row) =>
+      String(row.path),
+    ).map((row) => String(row.path));
+    for (const filePath of filePaths) {
+      const label = `desk file ${normalizePrivatePath(filePath)}${labelSuffix}`;
+      const sideBPath = options.userId ? rewritePrivateUploadPath(filePath, options.userId) : filePath;
+      const readContent = async (runner: ApiRunner, requestedPath: string, rewriteSideA: boolean) => {
+        const body = (
+          await mustGet(runner, `/api/v1/files/content?path=${encodeURIComponent(requestedPath)}`, wsOpts)
+        ).body;
+        const picked = pick(body, ["path", "text", "sha256", "bytes", "version"]);
+        if (typeof picked.path === "string") {
+          picked.path = options.userId
+            ? rewriteSideA
+              ? rewritePrivateUploadPath(picked.path, options.userId)
+              : picked.path
+            : normalizePrivatePath(picked.path);
+        }
+        return picked;
+      };
+      await comparePair(
+        label,
+        (runner) => readContent(runner, filePath, true),
+        (runner) => readContent(runner, sideBPath, false),
+      );
+    }
+
+    await pair(`edit projects${labelSuffix}`, async (runner) =>
+      sorted(rows((await mustGet(runner, "/api/v1/edit/projects", wsOpts)).body, "projects"), (row) =>
+        String(row.id),
+      ).map((row) => pick(row, ["id", "name", "status"])),
+    );
+    const editProjectIds = sorted(rows((await mustGet(sideA, "/api/v1/edit/projects", wsOpts)).body, "projects"), (row) =>
+      String(row.id),
+    ).map((row) => String(row.id));
+    for (const projectId of editProjectIds) {
+      await pair(`edit project ${projectId}${labelSuffix}`, async (runner) => {
+        const body = (await mustGet(runner, `/api/v1/edit/projects/${encodeURIComponent(projectId)}`, wsOpts)).body;
+        return pick(body, ["id", "name", "status", "seq", "fps", "width", "height"]);
+      });
+    }
   }
 
   const mediaIds: string[] = [];
@@ -383,74 +509,6 @@ export async function compareDeskBeforeAfterDetailed(
     await pair(`media bytes ${mediaId}`, async (runner) =>
       digestBytes((await mustGet(runner, `/api/v1/media/${encodeURIComponent(mediaId)}/file`)).bytes),
     );
-  }
-
-  await pair("datasets", async (runner) =>
-    sorted(rows((await mustGet(runner, "/api/v1/datasets")).body, "datasets"), (row) => String(row.id)).map((row) =>
-      pick(row, ["id", "name", "rows", "cols", "rowCount", "colCount"]),
-    ),
-  );
-  const datasetIds = sorted(rows((await mustGet(sideA, "/api/v1/datasets")).body, "datasets"), (row) =>
-    String(row.id),
-  ).map((row) => String(row.id));
-  for (const datasetId of datasetIds) {
-    await pair(`dataset ${datasetId}`, async (runner) => {
-      const body = (await mustGet(runner, `/api/v1/datasets/${encodeURIComponent(datasetId)}`)).body;
-      const preview = record(body.preview);
-      return {
-        ...pick(body, ["id", "name", "filename", "rows", "cols"]),
-        previewTotal: preview.total ?? null,
-      };
-    });
-  }
-
-  const normalizePrivatePath = (filePath: string): string =>
-    filePath.replace(/^uploads\/~[^/]+(?=\/|$)/, "uploads/~<owner>");
-  await pair("desk files", async (runner) =>
-    sorted(rows((await mustGet(runner, "/api/v1/files")).body, "files"), (row) => String(row.id ?? row.path)).map(
-      (row) => {
-        const picked = pick(row, ["id", "path", "size", "sha256"]);
-        if (typeof picked.path === "string") picked.path = normalizePrivatePath(picked.path);
-        return picked;
-      },
-    ),
-  );
-  const filePaths = sorted(rows((await mustGet(sideA, "/api/v1/files")).body, "files"), (row) => String(row.path)).map(
-    (row) => String(row.path),
-  );
-  for (const filePath of filePaths) {
-    compared.push(`desk file ${normalizePrivatePath(filePath)}`);
-    const readContent = async (runner: ApiRunner, requestedPath: string) => {
-      const body = (await mustGet(runner, `/api/v1/files/content?path=${encodeURIComponent(requestedPath)}`)).body;
-      const picked = pick(body, ["path", "text", "sha256", "bytes", "version"]);
-      if (typeof picked.path === "string") picked.path = normalizePrivatePath(picked.path);
-      return picked;
-    };
-    const sideBPath = options.userId ? rewritePrivateUploadPath(filePath, options.userId) : filePath;
-    try {
-      const a = await readContent(sideA, filePath);
-      const b = await readContent(sideB, sideBPath);
-      assertEqual(mismatches, `desk file ${normalizePrivatePath(filePath)}`, a, b);
-    } catch (error) {
-      mismatches.push(
-        `desk file ${normalizePrivatePath(filePath)}: ${error instanceof Error ? error.message : "failed"}`,
-      );
-    }
-  }
-
-  await pair("edit projects", async (runner) =>
-    sorted(rows((await mustGet(runner, "/api/v1/edit/projects")).body, "projects"), (row) => String(row.id)).map(
-      (row) => pick(row, ["id", "name", "status"]),
-    ),
-  );
-  const editProjectIds = sorted(rows((await mustGet(sideA, "/api/v1/edit/projects")).body, "projects"), (row) =>
-    String(row.id),
-  ).map((row) => String(row.id));
-  for (const projectId of editProjectIds) {
-    await pair(`edit project ${projectId}`, async (runner) => {
-      const body = (await mustGet(runner, `/api/v1/edit/projects/${encodeURIComponent(projectId)}`)).body;
-      return pick(body, ["id", "name", "status", "seq", "fps", "width", "height"]);
-    });
   }
   await pair("edit metrics", async (runner) => {
     const body = record((await mustGet(runner, "/api/v1/edit/metrics")).body);
@@ -499,17 +557,19 @@ export async function compareDeskBeforeAfterDetailed(
     "audit verify",
     async (runner) => (await mustCall(runner, "POST", "/api/v1/audit/verify")).body.ok === true,
   );
-  await pair("settings", async (runner) => {
-    const settings = (await mustGet(runner, "/api/v1/settings")).body;
-    const gateway = record(settings.gateway);
-    return {
-      status: gateway.status ?? null,
-      allowed: gateway.allowed ?? null,
-      gatewayName: settings.gatewayName ?? null,
-      locale: settings.locale ?? null,
-      guide: settings.guide ?? null,
-      openaiKeyFingerprint: options.ignoreOpenaiKeyFingerprint ? null : (settings.openaiKeyFingerprint ?? null),
-    };
-  });
+  for (const { labelSuffix, options: wsOpts } of workspaceTargets) {
+    await pair(`settings${labelSuffix}`, async (runner) => {
+      const settings = (await mustGet(runner, "/api/v1/settings", wsOpts)).body;
+      const gateway = record(settings.gateway);
+      return {
+        status: gateway.status ?? null,
+        allowed: gateway.allowed ?? null,
+        gatewayName: settings.gatewayName ?? null,
+        locale: settings.locale ?? null,
+        guide: settings.guide ?? null,
+        openaiKeyFingerprint: options.ignoreOpenaiKeyFingerprint ? null : (settings.openaiKeyFingerprint ?? null),
+      };
+    });
+  }
   return { ok: mismatches.length === 0, mismatches, compared };
 }
