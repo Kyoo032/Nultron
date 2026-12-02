@@ -72,6 +72,7 @@ Every recipe names its product and the instance it is driven on. The same pair s
 | [Knowledge](./knowledge.md) | both | main :3000 |
 | [Legal](./legal.md) | both | main :3000 |
 | [Locale](./locale.md) | both | main :3000 |
+| [Local CI](./local-ci.md) | nultron-enterprise | Windows checkout or Ubuntu runner |
 | [Login (hosted sign-in)](./login.md) | both | hosted review :3443 (not :3000) |
 | [Market](./market.md) | both | main :3000 |
 | [Mascot](./mascot.md) | both | main :3000 |

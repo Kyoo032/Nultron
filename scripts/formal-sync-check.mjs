@@ -146,11 +146,12 @@ export function checkFormalSync({ root = defaultRoot, base = "HEAD" } = {}) {
 }
 
 export function parseArgs(argv) {
-  const args = { root: defaultRoot, base: "HEAD", advisory: false, json: false };
+  const args = { root: defaultRoot, base: "HEAD", advisory: false, json: false, requireHistory: false };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
     if (flag === "--advisory") args.advisory = true;
     else if (flag === "--json") args.json = true;
+    else if (flag === "--require-history") args.requireHistory = true;
     else if (flag === "--root" || flag === "--base") {
       const value = argv[i + 1];
       if (!value) throw new Error(`${flag} needs a value`);
@@ -161,41 +162,44 @@ export function parseArgs(argv) {
   return args;
 }
 
-function main() {
-  const args = parseArgs(process.argv.slice(2));
+export function runMain(argv, io = { log: console.log, error: console.error, exit: (code) => process.exit(code) }) {
+  const args = parseArgs(argv);
   const results = checkFormalSync({ root: path.resolve(args.root), base: args.base });
   if (args.json) {
-    console.log(JSON.stringify(results, null, 2));
+    io.log(JSON.stringify(results, null, 2));
   } else if (results.length === 0) {
-    console.log("formal-sync-check: no formal verification skills found");
+    io.log("formal-sync-check: no formal verification skills found");
   } else {
     for (const item of results) {
       if (item.status === "in_sync") {
-        console.log(`pass  ${item.name} (${item.syncCommit}, ${item.coveredPaths.length} covered paths)`);
+        io.log(`pass  ${item.name} (${item.syncCommit}, ${item.coveredPaths.length} covered paths)`);
       } else if (item.status === "skipped") {
-        console.log(`skip  ${item.name} (${item.reason})`);
+        io.log(`${args.requireHistory ? "FAIL" : "skip"}  ${item.name} (${item.reason})`);
       } else if (item.status === "error") {
-        console.log(`FAIL  ${item.name}: ${item.reason}`);
+        io.log(`FAIL  ${item.name}: ${item.reason}`);
       } else {
-        console.log(
+        io.log(
           `${args.advisory ? "warn" : "FAIL"}  ${item.name}: ${item.commits.length} commit(s) touched covered code since ${item.syncCommit}`,
         );
         if (item.changedPaths.length > 0) {
-          console.log(`      paths: ${item.changedPaths.join(", ")}`);
+          io.log(`      paths: ${item.changedPaths.join(", ")}`);
         }
         for (const commit of item.commits.slice(0, 10)) {
-          console.log(`      ${commit}`);
+          io.log(`      ${commit}`);
         }
         if (item.commits.length > 10) {
-          console.log(`      ... and ${item.commits.length - 10} more`);
+          io.log(`      ... and ${item.commits.length - 10} more`);
         }
       }
     }
   }
-  const hasBad = results.some((r) => r.status === "error" || (!args.advisory && r.status === "drifted"));
-  process.exit(hasBad ? 1 : 0);
+  const missingHistory = args.requireHistory && (results.length === 0 || results.some((r) => r.status === "skipped"));
+  const hasBad =
+    missingHistory || results.some((r) => r.status === "error" || (!args.advisory && r.status === "drifted"));
+  io.exit(hasBad ? 1 : 0);
+  return hasBad ? 1 : 0;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
-  main();
+  runMain(process.argv.slice(2));
 }

@@ -22,7 +22,8 @@ const names = readdirSync(scriptsDir).filter((name) => name.endsWith(".sh"));
 test("every deploy script parses", () => {
   assert.ok(names.length >= 6, `expected the six scripts, found ${names.join(", ")}`);
   for (const name of names) {
-    execFileSync("sh", ["-n", scriptsDir + name]);
+    const shell = read(name).startsWith("#!/usr/bin/env bash") ? "bash" : "sh";
+    execFileSync(shell, ["-n", scriptsDir + name]);
   }
 });
 

@@ -1,0 +1,88 @@
+name: PR validation
+
+on:
+  pull_request:
+    branches: [dev, main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: pr-validation-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check promotion source
+        env:
+          BASE: ${{ github.base_ref }}
+          HEAD: ${{ github.head_ref }}
+          SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          if [[ "$BASE" == main && ( "$HEAD" != dev || "$SOURCE_REPOSITORY" != "$GITHUB_REPOSITORY" ) ]]; then
+            echo 'Only the repository dev branch can be promoted to main.' >&2
+            exit 1
+          fi
+      - name: Match the repository formatter's checkout line endings
+        run: git config --global core.autocrlf true
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Attach the PR merge candidate for the lane checks
+        run: git switch --create ci/validation
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: '22.23.4'
+      - name: Require preview evidence for the promotion candidate
+        if: github.base_ref == 'main'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PREVIEW_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! git merge-base --is-ancestor "$BASE_SHA" "$PREVIEW_SHA"; then
+            echo 'Sync main into dev and verify the resulting preview before promotion.' >&2
+            exit 1
+          fi
+          node scripts/hosted-deploy-gate.mjs preview "$PREVIEW_SHA"
+      - name: Install dependencies
+        run: |
+          npm install --global pnpm@9.15.9
+          pnpm install --frozen-lockfile
+      - name: Build the sandbox runtime
+        run: pnpm sandbox:build
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        if: github.base_ref == 'main'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Download pinned TLC
+        if: github.base_ref == 'main'
+        run: |
+          jar="$RUNNER_TEMP/tla2tools-1.7.4.jar"
+          curl --fail --silent --show-error --location --output "$jar" https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+          echo "TLA2TOOLS_JAR=$jar" >> "$GITHUB_ENV"
+      - name: Run required checks
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          if [[ "$BASE" == main ]]; then
+            pnpm ci:local --formal
+          else
+            pnpm ci:local
+          fi
+      - name: Publish check summary
+        if: always()
+        run: |
+          shopt -s nullglob
+          summaries=(.ci-local/*/summary.md)
+          if (( ${#summaries[@]} )); then
+            cat "${summaries[-1]}" >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -298,6 +298,8 @@ routes and queries over a real Postgres, and the default mode's screens and rout
 | [SR-262](#sr-262) | High | Backup/restore/ops & PreviewGate hardening: concurrent backup shared `backup-meta.json` overwrite, destructive `restore.sh` wipe prior to preflight validation, persistent plaintext `VERIFY_TMP` in k8s `encrypt.sh`, `portal-db` `dc exec`/healthcheck secret inheritance, loose-mode plaintext key output in `migrate-preview-desks.ts`, and `PreviewGate` single-IP desk lockout DoS + favicon CSP violations (extends [SR-215](#sr-215), [SR-236](#sr-236), [SR-244](#sr-244), [SR-249](#sr-249), [SR-251](#sr-251)) | Closed in tree (2026-12-01): private `$SNAP_DIR/backup-meta.json` + `snapDir` verify, `restore.sh` preflight validation prior to stop/wipe, streaming k8s `encrypt.sh` (`$DEC_RC`), `env -i` on all `portal-db` exec/healthchecks, upfront validated atomic `0o600` `--endpoint-keys-out`, and `PreviewGate` per-IP + 5-distinct-IP desk lockout + isolated `/login/reauth` + `img-src 'self' data:` | `webapp-deploy/scripts/backup-restore.test.mjs`, `scripts/{pilot-deploy,release-web,deploy-preflight}.test.mjs`, `packages/host/src/preview-migration/preview-migration.test.ts`, `apps/web/server/preview-gate.test.ts` |
 | [SR-263](#sr-263) | Critical | `cross-spawn` `7.0.6` reached the hosted image via `yahoo-finance2` → `@modelcontextprotocol/sdk` (`GHSA-ghv9-86vm-4v8m`, Windows batch-file command injection) | Closed in tree (2026-12-01, `chore/deps-audit-advisories-2026-12-01`, PR #305): root `pnpm.overrides` pins `"cross-spawn@7": "7.1.2"`, `pnpm-lock.yaml` resolves `cross-spawn@7.1.2`, and `nix/pkgs/pnpm-deps.nix` hash is re-synced | `scripts/audit-deployed.mjs --level high`, `pnpm audit --prod`, `nix build .#pnpm-deps .#workspace-deps` |
 | [SR-264](#sr-264) | High | `react-router` `7.18.3` reached the hosted image via `apps/web` `react-router-dom` with two HIGH advisories (`GHSA-2rq8-3rm6-2w8f`, `GHSA-qhgm-jj2j-75wj`) and one MODERATE XSS advisory (`GHSA-mjj8-rxh9-q8f5`) | Closed in tree (2026-12-01, `chore/deps-audit-advisories-2026-12-01`, PR #305): bumped `apps/web/package.json` `react-router-dom` `^7.8.2` → `^7.18.7`, resolving both `react-router-dom` and `react-router` to `7.18.7`, with `nix/pkgs/pnpm-deps.nix` hash re-synced | `scripts/audit-deployed.mjs --level high`, `pnpm audit --prod`, `apps/web` build + Vitest, `nix build .#pnpm-deps .#workspace-deps` |
+| [SR-265](#sr-265) | Medium | The deployed dependency audit reported a pass when pnpm returned a registry error instead of an advisory report | Fixed in working tree (2026-12-02) | `scripts/audit-deployed.test.mjs:199` |
+| [SR-266](#sr-266) | High | The hosted app resolved `ws` 8.22.0, affected by GHSA-37g9-w4hg-h9qr | Patched in working tree (2026-12-02) | `pnpm ci:local --only audit:deployed` |
 | [SR-82](#sr-82) | Low | Open Slide port must not grow a new outbound host | Checked, not an issue (2026-09-27) | — |
 | [SR-83](#sr-83) | Low | The Nultron rename leaves the old DPSBuddy desk, its keychain entry and its server-side names behind | Open — accepted by design (2026-09-29) | Personal: none. Enterprise: blocks calling the migration done |
 | [SR-01](#sr-01) | Low | `apps/portal/compose.yml` hardcodes `POSTGRES_PASSWORD: portal` | Accepted for dev only | Dev only |
@@ -8405,3 +8407,19 @@ Evidence & fix:
 - Bumped `apps/web/package.json:19` `react-router-dom` from `^7.8.2` to `^7.18.7`, resolving both `react-router-dom` and `react-router` to `7.18.7` in `pnpm-lock.yaml:100-102,2641,2648,5064-5074` with no major-version or API break, and re-synced `nix/pkgs/pnpm-deps.nix:54`.
 
 Gate: `scripts/audit-deployed.mjs --level high` (PASS), `pnpm audit --prod` (0 vulnerabilities), `pnpm --filter @agentforge/web build`, `apps/web` Vitest suite, and `nix build .#pnpm-deps .#workspace-deps`. Residual: `@agentforge/web` uses `react-router-dom` strictly for client-side SPA routing without SSR document rendering or `turbo-stream`, and production builds are now on `7.18.7`. Four remaining `audit:workspace` moderate advisories (`esbuild@0.18.20` `GHSA-67mh-4wv8-2f99` via `packages/db` devDep `drizzle-kit@0.31.4`, plus `vitest@3.2.7` / `@vitest/mocker@3.2.7` `GHSA-82fw-gwwq-j7x9` ×2 and `GHSA-qxg6-89mg-rqv8`) are dev-only tooling outside the `--prod` hosted image (production `apps/web` → `tsx` ships `esbuild@0.28.2`) and are left for dedicated dev-tooling upgrades (`drizzle-kit` / Vitest 4).
+
+### SR-265 {#sr-265}
+
+**The deployed dependency audit treated a registry error as a clean report.** Medium. Fixed in the working tree on December 2, 2026. Target: `nultron-enterprise`.
+
+Evidence: `scripts/ci-local.mjs:321` accepts nonzero pnpm exit codes because advisories also produce them. On a registry DNS failure, pnpm wrote an `error` object with no `advisories`, and CI reported zero advisories. `scripts/audit-deployed.mjs:156` now requires an advisory report before it can pass.
+
+Gate: the CLI regression in `scripts/audit-deployed.test.mjs:199` rejects the registry error and accepts a genuine empty advisory report.
+
+### SR-266 {#sr-266}
+
+**The hosted server depended on `ws` 8.22.0 (GHSA-37g9-w4hg-h9qr).** High. Patched in the working tree on December 2, 2026. This change does not deploy the fix.
+
+The Dell's live registry audit reported `ws` 8.22.0 in the production dependency tree via `packages/host`. The advisory's patched version is 8.23.0. The host pins that version (`packages/host/package.json:36`), and the root override also moves Pyodide's development dependency to it (`package.json:62`, `pnpm-lock.yaml:5033`).
+
+Gate: `pnpm ci:local --only audit:deployed` and the host tests, including the voice suite.

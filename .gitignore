@@ -24,6 +24,8 @@ playwright-report
 test-results
 .cursor/skills/verify-agentforge/evidence/**
 !.cursor/skills/verify-agentforge/evidence/README.md
+# Local verification output. Biome also reads this ignore file.
+/evidence/
 apps/web/tests/fixtures/edit/*.mp4
 apps/web/tests/fixtures/edit/*.png
 assets/starters/*.mp4

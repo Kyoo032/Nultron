@@ -8,6 +8,7 @@
  *   node scripts/ci-local.mjs                 lint, tsc, unit tests, tooling tests, audit, doc checks
  *   node scripts/ci-local.mjs --install       also check `pnpm install --frozen-lockfile` first
  *   node scripts/ci-local.mjs --e2e           also run the Playwright stub suite (slow; off by default)
+ *   node scripts/ci-local.mjs --formal        also require the formal checks (Java + pinned TLC)
  *   node scripts/ci-local.mjs --only tsc --only lint     run only these steps (group or full name)
  *   node scripts/ci-local.mjs --skip audit              run everything but these
  *
@@ -38,7 +39,7 @@
  * `--strict`), edit:starters:check, videos:examples:check, sandbox:manifest.
  */
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   createWriteStream,
   existsSync,
@@ -46,30 +47,50 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
-  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { runMain as runFormalSync } from "./formal-sync-check.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const STEP_TIMEOUT_MS = 30 * 60 * 1000;
-/** Steps that only run when asked for, by flag or by `--only`. */
-const OPT_IN = { install: "--install", e2e: "--e2e" };
-const SANDBOX_NOT_BUILT = "sandbox runtime not built; run npx pnpm@9.15.9 sandbox:build";
+/** Groups or individual steps that run only when requested. */
+const OPT_IN = {
+  install: "install",
+  e2e: "e2e",
+  "formal:settle": "formal",
+  "formal:settle:hazard": "formal",
+  "formal:paid-gate": "formal",
+};
+const optInFor = (step) => OPT_IN[step.name] ?? OPT_IN[step.group];
+const SANDBOX_NOT_BUILT = "sandbox runtime not built; run pnpm sandbox:build";
+const FORMAL_TOOLS_MISSING = "Java 11+ is not available; run pnpm ci:local --formal where it is installed";
+
+/**
+ * TLC needs a Java runtime. `--formal` installs nothing, so probe the same `java` the check spawns:
+ * a missing binary, or one too old to report a version >= 11, means the shell has no runtime.
+ */
+export function javaSupportsTlc(probe = spawnSync("java", ["-version"], { encoding: "utf8", windowsHide: true })) {
+  if (probe.error || probe.status !== 0) return false;
+  const output = `${probe.stdout ?? ""}\n${probe.stderr ?? ""}`;
+  const match = /version "(?:1\.)?(\d+)/.exec(output);
+  return match !== null && Number(match[1]) >= 11;
+}
 
 // ---------------------------------------------------------------------------------------------
 // Pure helpers (tested in ci-local.test.mjs)
 // ---------------------------------------------------------------------------------------------
 
 export function parseArgs(argv) {
-  const args = { only: [], skip: [], e2e: false, install: false, help: false };
+  const args = { only: [], skip: [], e2e: false, install: false, formal: false, help: false };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
     if (flag === "--e2e") args.e2e = true;
     else if (flag === "--install") args.install = true;
+    else if (flag === "--formal") args.formal = true;
     else if (flag === "--help" || flag === "-h") args.help = true;
     else if (flag === "--only" || flag === "--skip") {
       const value = argv[i + 1];
@@ -87,19 +108,18 @@ export function parseArgs(argv) {
 
 const matches = (step, names) => names.some((n) => n === step.group || n === step.name);
 
-/** Which of `steps` run for `args`. Opt-in groups run when their flag is set or `--only` names them. */
+/** Opt-in steps run when their flag is set or `--only` names the step or its group. */
 export function selectSteps(steps, args) {
   return steps.filter((step) => {
     if (matches(step, args.skip)) return false;
     if (args.only.length > 0 && !matches(step, args.only)) return false;
-    if (step.group === "install") return args.install || matches(step, args.only);
-    if (step.group === "e2e") return args.e2e || matches(step, args.only);
-    return true;
+    const optIn = optInFor(step);
+    return !optIn || args[optIn] || matches(step, args.only);
   });
 }
 
 export function exitCodeFor(results) {
-  return results.some((r) => r.required && r.status !== "pass") ? 1 : 0;
+  return results.some((r) => r.required && r.status !== "pass" && r.status !== "skip") ? 1 : 0;
 }
 
 export function formatDuration(ms) {
@@ -116,13 +136,20 @@ export function formatDuration(ms) {
  */
 export function formatSummary(results) {
   const rows = results.map((r) => {
-    const status = r.status === "pass" ? "pass" : r.required ? `FAIL` : `warn (advisory)`;
+    const status =
+      r.status === "pass" ? "pass" : r.status === "skip" ? "skip" : r.required ? `FAIL` : `warn (advisory)`;
     return `| ${r.name} | ${status} | ${formatDuration(r.durationMs)} |`;
   });
   const reasons = results.filter((r) => r.status !== "pass" && r.reason).map((r) => `- ${r.name}: ${r.reason}`);
-  const failed = results.filter((r) => r.required && r.status !== "pass").length;
+  const failed = results.filter((r) => r.required && r.status !== "pass" && r.status !== "skip").length;
   const warned = results.filter((r) => !r.required && r.status !== "pass").length;
-  const verdict = failed > 0 ? `FAIL: ${failed} required step(s) failed` : "OK: every required step passed";
+  const skipped = results.filter((r) => r.status === "skip").length;
+  const verdict =
+    failed > 0
+      ? `FAIL: ${failed} required step(s) failed`
+      : skipped > 0
+        ? `OK: every required step that ran passed, ${skipped} skipped for missing tools`
+        : "OK: every required step passed";
   return [
     "| step | status | duration |",
     "| --- | --- | --- |",
@@ -169,7 +196,8 @@ export function checkVitestLog(logText) {
  * A step with no commands fails (its `note` says why, e.g. "vitest not installed"); a non-zero exit
  * fails; and a `requireTestSummary` step that exited 0 still fails without a vitest summary line.
  */
-export function judgeStep({ exitCodes, note, requireTestSummary = false, logText = "" }) {
+export function judgeStep({ exitCodes, note, requireTestSummary = false, logText = "", missingTools = false }) {
+  if (missingTools) return { status: "skip", reason: note };
   if (exitCodes.length === 0) return { status: "fail", reason: note ?? "no command to run" };
   const bad = exitCodes.find((code) => code !== 0);
   if (bad !== undefined) return { status: "fail", reason: `exit code ${bad}` };
@@ -264,8 +292,8 @@ function buildSteps(ctx) {
           ...opts,
         };
   const steps = [];
-  const add = (group, name, required, commands, note, requireTestSummary = false) =>
-    steps.push({ group, name, required, commands, note, requireTestSummary });
+  const add = (group, name, required, commands, note, requireTestSummary = false, missingTools = false) =>
+    steps.push({ group, name, required, commands, note, requireTestSummary, missingTools });
 
   // First, so a tester folder on the wrong branch (or main checked out in the tester folder) fails before anything runs.
   // It only reads git and prints the row; it refuses on mismatch and skips when lanes.json or docs/internal is absent.
@@ -325,8 +353,33 @@ function buildSteps(ctx) {
 
   // Doc and media checks. Never in the old CI; advisory because the media they check is gitignored.
   add("maps", "maps:check", false, [node(["scripts/map-rot.mjs"])]);
-  // Formal verification drift check. Advisory here so unrelated PRs see a reminder when covered code moved.
-  add("formal", "formal:sync-check", false, [node(["scripts/formal-sync-check.mjs"])]);
+  // The default run warns about committed drift without requiring Java. The formal profile also
+  // requires usable sync records, alongside the actual model and paid-media checks.
+  // Explicitly requested proofs must fail if their required tools are absent.
+  const formalTools = javaSupportsTlc();
+  const addFormal = (name, command, needsJava = true) => {
+    if (needsJava && !formalTools) add("formal", name, true, [], FORMAL_TOOLS_MISSING);
+    else add("formal", name, true, [command]);
+  };
+  addFormal("formal:settle", node(["scripts/formal/chat-run-settle.mjs"]));
+  addFormal("formal:settle:hazard", node(["scripts/formal/chat-run-settle.mjs", "--hazard"]));
+  // The paid-gate check runs its tests with Vitest, without TLC.
+  addFormal("formal:paid-gate", node([".cursor/skills/verify-paid-media-gate/scripts/check.mjs"]), false);
+  steps.push({
+    group: "formal",
+    name: "formal:sync-check",
+    required: ctx.strictFormal,
+    commands: [],
+    note: undefined,
+    run: (log) => {
+      const exit = runFormalSync(ctx.strictFormal ? ["--require-history"] : [], {
+        log: (line) => log.write(`${line}\n`),
+        error: (line) => log.write(`${line}\n`),
+        exit: () => undefined,
+      });
+      return [exit];
+    },
+  });
   // Change guard (lanes.json). Required: a path that never reaches main, a protected file without a `Lanes:` line, a new
   // brand literal in shared code. Those exit 1 without `--strict`. It skips itself when lanes.json or docs/internal is
   // absent or the range origin/main...HEAD cannot be resolved.
@@ -345,7 +398,7 @@ function buildSteps(ctx) {
   // sandbox.integration.test.ts without AGENTFORGE_SANDBOX_DIR, so on their own CI stays green while Pyodide and
   // QuickJS never run. When the folder is built this step runs that file against it (Python, JavaScript, the escape
   // battery, the memory cap and the wall-clock kill) and is REQUIRED; vitest must report passed tests, so an all-skipped
-  // file fails. When the folder is not built there is nothing to run, so it passes and says how to build it.
+  // file fails. A fresh checkout without built engines also fails and says how to build them.
   const sandboxDir = path.join(repoRoot, "vendor", "sandbox-runtime");
   if (existsSync(path.join(sandboxDir, "MANIFEST.json"))) {
     const hostVitest = toolEntry("packages/host", "vitest/vitest.mjs");
@@ -366,8 +419,7 @@ function buildSteps(ctx) {
       true,
     );
   } else {
-    add("sandbox", "sandbox:integration", true, [node(["-e", `console.log(${JSON.stringify(SANDBOX_NOT_BUILT)})`])]);
-    steps[steps.length - 1].passNote = SANDBOX_NOT_BUILT;
+    add("sandbox", "sandbox:integration", true, [], SANDBOX_NOT_BUILT);
   }
 
   // e2e.yml. CI=1 turns off reuseExistingServer, so the suite never drives whatever answers on :3000
@@ -459,6 +511,7 @@ async function runStep(step, ctx) {
   const started = Date.now();
   const exitCodes = [];
   if (step.note) log.write(`[ci-local] ${step.note}\n`);
+  if (step.run) exitCodes.push(...step.run(log));
   for (const command of step.commands) {
     exitCodes.push(await runCommand(command, log, ctx));
   }
@@ -466,6 +519,7 @@ async function runStep(step, ctx) {
   const verdict = judgeStep({
     exitCodes,
     note: step.note,
+    missingTools: step.missingTools,
     requireTestSummary: step.requireTestSummary,
     logText: step.requireTestSummary ? readFileSync(logFile, "utf8") : "",
   });
@@ -485,12 +539,22 @@ async function main() {
   const pnpmVersion = (rootPkg.packageManager ?? "pnpm@9.15.9").split("@")[1];
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const logDir = path.join(repoRoot, ".ci-local", stamp);
-  const ctx = { rootPkg, pnpmVersion, pnpmEntry: findPnpmEntry(pnpmVersion), logDir, workspaces: workspaces() };
+  const requested = args.formal ? ["formal"] : args.only;
+  const strictFormal = requested.some((name) => name === "formal" || name === "formal:sync-check");
+  const ctx = {
+    args,
+    strictFormal,
+    rootPkg,
+    pnpmVersion,
+    pnpmEntry: findPnpmEntry(pnpmVersion),
+    logDir,
+    workspaces: workspaces(),
+  };
   const all = buildSteps(ctx);
 
   if (args.help) {
     console.log(
-      `Steps (group → name):\n${all.map((s) => `  ${s.group.padEnd(10)} ${s.name}${s.required ? "" : "  (advisory)"}${OPT_IN[s.group] ? `  (only with ${OPT_IN[s.group]})` : ""}`).join("\n")}`,
+      `Steps (group → name):\n${all.map((s) => `  ${s.group.padEnd(10)} ${s.name}${s.required ? "" : "  (advisory)"}${optInFor(s) ? `  (opt in with --${optInFor(s)} or --only)` : ""}`).join("\n")}`,
     );
     return 0;
   }
@@ -511,16 +575,17 @@ async function main() {
     console.log(
       `${mark.padEnd(4)}  ${step.name.padEnd(34)} ${formatDuration(result.durationMs).padStart(9)}${result.status === "pass" ? "" : `  → ${path.relative(repoRoot, result.logFile)}${result.reason ? ` (${result.reason})` : ""}`}`,
     );
-    if (result.status === "pass" && step.passNote) console.log(`      note: ${step.passNote}`);
   }
 
   const summary = formatSummary(results);
   writeFileSync(path.join(logDir, "summary.md"), `${summary}\n`);
   console.log(`\n${summary}`);
-  return exitCodeFor(results);
+  return exitCodeFor(
+    results.map((result) => ({ ...result, required: selected.find((step) => step.name === result.name)?.required })),
+  );
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+if (process.argv[1] && fileURLToPath(import.meta.url).toLowerCase() === path.resolve(process.argv[1]).toLowerCase()) {
   main().then(
     (code) => process.exit(code),
     (error) => {
