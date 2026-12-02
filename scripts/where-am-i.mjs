@@ -7,25 +7,16 @@
  *   node scripts/where-am-i.mjs            pnpm where
  *   node scripts/where-am-i.mjs --root <dir>
  *
- * Rows: the published folder `agentforge` (or `nultron`, once the source repo takes that name) and its worktrees `agentforge-<topic>` or `nultron-<topic>` (and Claude Code's
- * worktrees under `agentforge/.claude/worktrees`) on `main` or on a branch cut from main; the tester
- * folder `agentforge-chat` on `tester/chat-first` and nothing else. A main-family branch that holds the
- * tester's commits was not cut from main, so it is refused.
- *
- * Any other folder (a Cloud VM clone, a copy under another name) has no row, so it prints its place and
- * passes: a required ci:local step must not turn red because of a folder name. The tester's-commits rule
- * still applies to it. Decision recorded 2026-10-14; `releaseProblem` below is the one hard release gate.
- *
- * Also exported for the release scripts: `releaseProblem` says why a release may not run from a checkout
- * (not on main, or the tester folder). scripts/release-web.mjs and apps/desktop/scripts/release-desktop.mjs
- * refuse on it.
+ * Rows: main and topic worktrees use the main family. The dedicated agentforge-chat
+ * worktree runs dev on port 3200. Other folders have no local webdev port.
+ * releaseProblem keeps the manual release command on main only.
  */
 import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-export const TESTER_BRANCH = "tester/chat-first";
+export const TESTER_BRANCH = "dev";
 const MAIN_BRANCH = "main";
 const WEBDEV_PORT = { main: 3000, tester: 3200 };
 
@@ -47,19 +38,16 @@ export function folderKind(folder) {
 const placed = (row, label) => ({ ok: true, row, label, webdev: WEBDEV_PORT[row] });
 const refused = (message) => ({ ok: false, message });
 
-/**
- * The row for one checkout, or the sentence that says why it breaks a rule. `branch` is null on a detached
- * HEAD. `branchHoldsTester` is true when the branch contains the tester's commits.
- */
-export function classifyPlace({ folder, branch, branchHoldsTester = false }) {
+/** The checkout's row, or the reason it cannot use that row. */
+export function classifyPlace({ folder, branch }) {
   if (!branch) {
     return refused(`${folder} has a detached HEAD; check out its branch first (AGENTS.md "Where am I?").`);
   }
   const kind = folderKind(folder);
   if (kind === "tester") {
-    if (branch === TESTER_BRANCH) return placed("tester", "the tester folder on its own branch");
+    if (branch === TESTER_BRANCH) return placed("tester", "the dev preview worktree");
     return refused(
-      `${folder} is the tester folder (agentforge-chat), which only carries ${TESTER_BRANCH}; it is on ${branch}. Stop and ask Rizky.`,
+      `${folder} is the preview worktree (agentforge-chat), which only carries ${TESTER_BRANCH}; it is on ${branch}. Stop and ask Rizky.`,
     );
   }
   if (branch === TESTER_BRANCH) {
@@ -67,17 +55,7 @@ export function classifyPlace({ folder, branch, branchHoldsTester = false }) {
   }
   if (kind === "main") {
     if (branch === MAIN_BRANCH) return placed("main", "the published folder on main");
-    if (branchHoldsTester) {
-      return refused(
-        `branch ${branch} holds the tester's commits, so it was not cut from main. Cut a branch from main instead.`,
-      );
-    }
-    return placed("main", "a feature branch cut from main");
-  }
-  if (branchHoldsTester) {
-    return refused(
-      `branch ${branch} holds the tester's commits, so it was not cut from main. Cut a branch from main instead.`,
-    );
+    return placed("main", "a topic branch");
   }
   return placed("other", `${folder} is outside the folders in AGENTS.md "Where am I?"; no desk row applies`);
 }
@@ -108,27 +86,10 @@ export function branchOf(root) {
   return name && name !== "HEAD" ? name : null;
 }
 
-/**
- * True when HEAD contains the local tester tip while main does not: the tester's unpromoted work. The
- * origin copy of the tester branch is not read, because it can sit at main's tip and would flag every branch.
- * Work that a promotion already merged into main does not count.
- */
-function holdsTester(root) {
-  const tip = git(root, ["rev-parse", "--verify", "--quiet", `refs/heads/${TESTER_BRANCH}`], {
-    allowFail: true,
-  })?.trim();
-  if (!tip) return false;
-  const contains = (ref) => git(root, ["merge-base", "--is-ancestor", tip, ref], { allowFail: true }) !== null;
-  return contains("HEAD") && !contains(MAIN_BRANCH) && !contains("origin/main");
-}
-
-/** The checkout's folder and branch, or null when `root` is not inside a git checkout. */
+/** The checkout's folder and branch, or null when it is not a git checkout. */
 export function readPlace(root) {
   const folder = git(root, ["rev-parse", "--show-toplevel"], { allowFail: true })?.trim();
-  if (!folder) return null;
-  const branch = branchOf(root);
-  const isFeature = branch !== null && branch !== MAIN_BRANCH;
-  return { folder, branch, branchHoldsTester: isFeature && holdsTester(root) };
+  return folder ? { folder, branch: branchOf(root) } : null;
 }
 
 export function parseArgs(argv) {

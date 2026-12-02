@@ -76,19 +76,20 @@ async function failureOf(work: Promise<unknown>): Promise<FileExtractError> {
 }
 
 describe("file-extract stays on this machine", () => {
-  it("opens no socket while converting any format, scans included", async () => {
-    const fixtures: ReadonlyArray<readonly [string, Uint8Array]> = [
-      ["figures.csv", csvFixture()],
-      ["figures.xlsx", await xlsxFixture()],
-      ["laporan.docx", await docxFixture()],
-      ["deck.pptx", await pptxFixture()],
-      ["memo.rtf", rtfFixture()],
-      ["report.pdf", pdfFixture()],
-    ];
-    for (const [filename, bytes] of fixtures) {
-      const result = await extractFile({ bytes, filename });
-      expect(result.markdown.length).toBeGreaterThan(0);
-    }
+  it.each([
+    { filename: "figures.csv", fixture: csvFixture },
+    { filename: "figures.xlsx", fixture: xlsxFixture },
+    { filename: "laporan.docx", fixture: docxFixture },
+    { filename: "deck.pptx", fixture: pptxFixture },
+    { filename: "memo.rtf", fixture: rtfFixture },
+    { filename: "report.pdf", fixture: pdfFixture },
+  ])("opens no socket while converting $filename", async ({ filename, fixture }) => {
+    const result = await extractFile({ bytes: await fixture(), filename });
+    expect(result.markdown.length).toBeGreaterThan(0);
+    expect(reached).toEqual([]);
+  });
+
+  it("opens no socket when refusing a scanned PDF", async () => {
     // The NeedsOcr path: the one document the converter could have been tempted to upload.
     const refusal = await failureOf(extractFile({ bytes: scannedPdfFixture(), filename: "scan.pdf" }));
     expect(refusal.code).toBe("needs_ocr");

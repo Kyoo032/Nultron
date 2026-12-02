@@ -8,24 +8,28 @@ Run `pnpm where` (`scripts/where-am-i.mjs`) before any edit. If it exits 1, or i
 
 | Folder | Branch | Role | Webdev |
 |---|---|---|---|
-| `C:\Users\rizky\Documents\nultron` (or `agentforge`) and worktrees `nultron-<topic>` / `agentforge-<topic>` | `main` or a branch cut from `main` | Active development and published code. All features, UI/UX updates, voice work, security work, and bug fixes land on `main` (Rizky, 2026-11-24). | `:3000` |
-| `C:\Users\rizky\agentforge-chat` | `tester/chat-first` | Paused until live launch (Rizky, 2026-11-24). Owes no sync step until Rizky re-enables it. | `:3200` |
+| `C:\Users\rizky\Documents\nultron` (or `agentforge`) | `main` | Production reference. No direct pushes. | `:3000` |
+| `C:\Users\rizky\Documents\agentforge-chat` (or the older `C:\Users\rizky\agentforge-chat`) | `dev` | Integration and private preview. Accepts reviewed topic PRs. | `:3200` |
+| `nultron-<topic>` or `agentforge-<topic>` worktree | Topic branch cut from `origin/dev` | Build and test one change. Do not use the main or preview desk's data for topic tests. | Isolated data |
 
-A folder outside this table (such as a Cloud VM clone) prints `other`. Work only on a branch cut from `main` there, and never release or deploy from it.
+A folder outside this table prints `other`. Verify the branch before starting work there. Do not deploy from an ad hoc clone.
 
 ## Where a change goes
 
-| Change type | Cut branch from | Work in | Pull request to | Required before done |
-|---|---|---|---|---|
-| Feature, UI/UX, bug fix, or security work | `main` | `nultron` or worktree `nultron-<topic>` | `main` | `pnpm ci:local` passing (tester sync paused until live) |
-| Docs, maps, or skills | `main` | `nultron` or worktree | `main` | `pnpm lane-guard` and relevant checks |
-| Release or deploy | `main` only | `nultron` | none | Rizky's explicit go at that moment |
+| Change type | Cut branch from | Pull request to | Required before merge |
+|---|---|---|---|
+| Feature, UI/UX, bug fix, security work, or docs | `origin/dev` | `dev` | Review and `pnpm ci:local` |
+| Production promotion | `dev` itself | `main` | Preview of the exact candidate commit, `pnpm ci:local --formal`, and Rizky's approval |
+
+`main` and `dev` are the only long-lived branches. Delete topic branches after their changes and local work are accounted for. Merge the promotion PR without squash or rebase so `main` retains the tested `dev` history. If `main` advances independently, sync it into `dev` and reverify the preview before promotion.
+
+`dev` is the only source for hosted previews. `main` is the only source for production deploys. Preview must use separate credentials, storage, and volumes; never reuse production data or the retired preview volumes. See the [deployment and promotion checklist](docs/internal/maps/release-and-sync-lanes.md). **Automatic deploys are not active yet.** Rizky owns GitHub protection settings and the production cutover. Until automatic deploys are verified and explicitly enabled, a release or deploy requires Rizky's go at that moment.
 
 Rules that always apply:
 
 - Read [`docs/internal/release-targets.md`](docs/internal/release-targets.md) first and name the target your task serves. The one active ship target is `nultron-enterprise` (hosted web app and OPC desk). Nultron Personal (Electron) was retired on 2026-10-14 (`Kyoo032/Nultron-Desktop` archived), and `apps/desktop/**`, desktop scripts, retired desktop skills, and the Electron web bridge were deleted on 2026-11-24 (DFIND-139).
-- Always run `git fetch origin` and branch from `origin/main` (never a stale local `main` or local integration branch such as `verify/*`) before cutting worktrees, allocating new `SR-###` IDs in `docs/internal/security-register.md`, or numbering DB migrations (`packages/db/drizzle/00XX_*.sql`).
-- Never release from `C:\Users\rizky\agentforge-chat` or from a Cloud VM.
+- Always run `git fetch origin` and branch from `origin/dev` (never a stale local branch or an integration scratch branch such as `verify/*`) before cutting worktrees, allocating new `SR-###` IDs in `docs/internal/security-register.md`, or numbering DB migrations (`packages/db/drizzle/00XX_*.sql`).
+- Never release from `dev`, a topic branch, or an ad hoc Cloud VM clone.
 - Shared code and copy never hard-code `Toko Token`. Read `gatewayName` and `productName` instead. `Nultron` may appear in this repo because it is the Nultron core.
 - `Kyoo032/hyp-ai` is a standalone codebase. Nothing syncs between it and `Kyoo032/Nultron`.
 - Include a `Lanes:` line (using `enterprise` and/or `tester` from [`lanes.json`](lanes.json)) in PR descriptions and commits touching protected files.
@@ -113,7 +117,7 @@ Gitignored local directories:
 - **Lane guard.** `pnpm lane-guard` (`scripts/lane-guard.mjs`) blocks on never-promote paths, protected files without a `Lanes:` line, and `Toko Token` literals in shared code. Unrefreshed map pages warn by default and fail under `--strict`.
 - **Subsystem maps.** [`docs/internal/maps/`](docs/internal/maps/README.md) holds the subsystem map pages (`ls docs/internal/maps/*.md` excluding `README.md`). Read the relevant map before editing, and refresh the map (`Last verified` line and citations) plus its matching `.cursor/skills/verify-agentforge/features/<feature>.md` recipe in the same PR.
 - **Paid media gate.** Run `pnpm verify:paid-gate` before merging changes to SR-167 run gates, `image_generate` / `video_generate`, `media-permission.ts`, `invoke-guarded.ts`, `ai-sdk-runtime.ts`, `delegation.ts`, `paid-media-body.ts`, `runs.ts`, or any new `runtime.execute()` entrypoint.
-- **Formal checks.** Run `pnpm formal:settle` (plus `--hazard`; Java + TLC, [`.cursor/skills/chat-run-settle/SKILL.md`](.cursor/skills/chat-run-settle/SKILL.md)) and `pnpm formal:sync-check` before editing `runs.ts` (`startModalityRun`), `threads.ts` (`finishRun`), `usage-record.ts` (`recordChatRunUsage`), `packages/db/src/client.ts`, or `ai-sdk-runtime.ts`.
+- **Formal checks.** Run `pnpm ci:local --formal` (Java 11+ + pinned TLC; [the local CI recipe](.cursor/skills/verify-agentforge/features/local-ci.md)) before merging or promoting. It requires `formal:sync-check`, `formal:settle`, `formal:settle:hazard` (TLA+ model, [`.cursor/skills/chat-run-settle/SKILL.md`](.cursor/skills/chat-run-settle/SKILL.md)) and `formal:paid-gate`. The default `ci:local` reports `formal:sync-check` drift as advisory and does not run the proofs.
 - **Model routing.** Per-role pstack model choices live in [`.claude/rules/pstack-models.md`](.claude/rules/pstack-models.md) (and each harness's own global rule file). Do not duplicate model tables here.
 
 ## How to run and test
@@ -122,6 +126,7 @@ Requirements: Node >= 22, `pnpm@9.15.9` (use `pnpm.cmd` in Windows PowerShell if
 
 ```bash
 pnpm install
+pnpm sandbox:build                  # required before local CI in a fresh checkout
 pnpm --filter @agentforge/web dev   # http://127.0.0.1:3000 (webdev alone)
 pnpm test                           # Vitest across all packages via Turbo
 pnpm lint                           # Biome check (do not add ESLint or Prettier)
@@ -129,7 +134,7 @@ pnpm ci:local                       # Full local CI suite
 ```
 
 - **Local webdev (`:3000`).** Check `GET http://127.0.0.1:3000/api/v1/workspaces` before launching a server. Do not start a second port while `:3000` responds. Root `pnpm dev` also starts `apps/portal`, which exits if `PORTAL_DATABASE_URL` is unset. Vite hot-reloads renderer edits; `tsx server.ts` requires a manual restart after host or core edits.
-- **Local CI is the CI.** There is no GitHub Actions workflow in this repo. Run `pnpm ci:local` (`node scripts/ci-local.mjs`) before PRs or merges and include `.ci-local/<timestamp>/summary.md` in the PR. Required steps cover `where-am-i`, `lint`, `tsc` across all 8 workspaces, Vitest across all 8 workspaces, `node --test` on `scripts/`, `audit:deployed`, `lane-guard`, and `sandbox:integration`. Nix checks (`pnpm ci:nix`, `pnpm ci:nix:fast`) are also available where Nix is installed.
+- **Local CI is the CI.** The `PR validation` workflow repeats local CI on PRs to `dev` and adds the formal checks for promotion PRs to `main`. Run the local checks before asking for review. Run `pnpm ci:local` (`node scripts/ci-local.mjs`) before PRs or merges and include `.ci-local/<timestamp>/summary.md` in the PR. Required steps cover `where-am-i`, `lint`, `tsc` across all 8 workspaces, Vitest across all 8 workspaces, `node --test` on `scripts/`, `audit:deployed`, `lane-guard`, and `sandbox:integration`. Nix checks (`pnpm ci:nix`, `pnpm ci:nix:fast`) are also available where Nix is installed.
 - **Playwright E2E.** `apps/web/tests/e2e/foundation.spec.ts` (`pnpm test:e2e`, stub runtime) runs on Cloud VMs (configured by [`.cursor/environment.json`](.cursor/environment.json), no Docker, no live gateway keys). Do not block local Windows runs on `pnpm test:e2e`.
 - **Database migrations.** Canonical path is `drizzle-kit generate` in `packages/db` plus app-side `ensureSchema` on SQLite open (`pnpm db:push` is optional). `PORTAL_DATABASE_URL` (Postgres) belongs only to `apps/portal`, never to the product database (`DATABASE_URL`).
 

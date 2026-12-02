@@ -25,13 +25,13 @@ Step 0, before any drive or edit. Find the checkout and the instance you are in,
 
 | Checkout | Branch | Instance you drive | Data dir | What it is |
 |---|---|---|---|---|
-| `C:\Users\rizky\agentforge`, and worktrees `C:\Users\rizky\agentforge-<topic>` | `main`, or a branch cut from `main` | main webdev, `:3000` | `.webdev-data-design` (`AGENTS.md`; check the listening pid's command line) | Published code. Every release and deploy comes from here. A bug seen on the live app is fixed on `main` first. |
-| `C:\Users\rizky\agentforge-chat` | `tester/chat-first` | tester webdev, `:3200` | `.webdev-data-chat` (`TESTER.md`) | Tester = staging. New work is driven here first. Read `TESTER.md`. |
+| Main checkout or topic worktree | `main`, or a topic cut from `origin/dev` | `:3000` for main only | Isolate topic data | Open topic PRs to `dev`. |
+| `C:\Users\rizky\agentforge-chat` | `dev` | tester webdev, `:3200` | `.webdev-data-chat` (`TESTER.md`) | Tester = staging. New work is driven here first. Read `TESTER.md`. |
 
 Rules:
 
 - **Never drive an instance whose checkout differs from the code you changed.** A drive on `:3000` proves `main`, not the tester branch, and the reverse.
-- **Tester first for new work.** A new feature or behaviour change is driven on `:3200` before its promotion pull request. A bug on the live app is fixed on `main`, driven on `:3000`, then merged into the tester and driven on `:3200`.
+- **Preview first.** Verify changes on `dev` before promotion. A production fix follows the same topic PR and preview route unless Rizky authorizes an exception.
 - **A shared recipe needs both drives.** A recipe marked `both` in [features/README.md](features/README.md) is driven on `:3000` and on `:3200` before it counts as done.
 - **Only Rizky restarts `:3000`.** `tsx server.ts` has no watcher. A host or core change is live only after its instance restarts, so say "restart :3000" in the report. Renderer edits hot-reload.
 - **Doctor what answers.** Doctor the instance you drive with `--base http://127.0.0.1:<port>` (`:3200` for the tester). That port belongs to its checkout. If nothing answers, ask Rizky; do not start a process on them.

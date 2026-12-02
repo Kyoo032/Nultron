@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
@@ -13,6 +16,7 @@ import {
   stripAnsi,
   workspaceGlobs,
 } from "./ci-local.mjs";
+import { runMain as runFormalSync } from "./formal-sync-check.mjs";
 
 const STEPS = [
   { group: "install", name: "install", required: true },
@@ -23,6 +27,53 @@ const STEPS = [
   { group: "e2e", name: "e2e:playwright", required: true },
 ];
 const names = (steps) => steps.map((s) => s.name);
+
+test("the formal profile adds proof runs without adding them to default CI", () => {
+  const formal = [
+    { group: "formal", name: "formal:sync-check", required: false },
+    { group: "formal", name: "formal:settle", required: true },
+    { group: "formal", name: "formal:settle:hazard", required: true },
+    { group: "formal", name: "formal:paid-gate", required: true },
+  ];
+  assert.deepEqual(names(selectSteps(formal, parseArgs([]))), ["formal:sync-check"]);
+  assert.deepEqual(names(selectSteps(formal, parseArgs(["--formal"]))), names(formal));
+  assert.deepEqual(names(selectSteps(formal, parseArgs(["--only", "formal"]))), names(formal));
+  assert.deepEqual(names(selectSteps(formal, parseArgs(["--only", "formal:settle:hazard"]))), ["formal:settle:hazard"]);
+  assert.deepEqual(names(selectSteps(formal, parseArgs(["--formal", "--skip", "formal"]))), []);
+});
+
+test("an explicitly requested formal proof fails when Java is unavailable", (t) => {
+  const emptyPath = mkdtempSync(join(tmpdir(), "formal-no-java-"));
+  t.after(() => rmSync(emptyPath, { recursive: true, force: true }));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== "path"));
+  const runner = fileURLToPath(new URL("./ci-local.mjs", import.meta.url));
+  assert.throws(
+    () =>
+      execFileSync(process.execPath, [runner, "--formal", "--only", "formal:settle"], {
+        encoding: "utf8",
+        env: { ...env, PATH: emptyPath },
+      }),
+    (error) =>
+      error.status === 1 &&
+      /Java 11\+ is not available/.test(error.stdout) &&
+      /formal:settle \| FAIL/.test(error.stdout),
+  );
+});
+
+test("the formal profile fails when a sync skill has no usable record; the advisory run only reports it", (t) => {
+  const repo = mkdtempSync(join(tmpdir(), "formal-sync-empty-"));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  for (const required of [false, true]) {
+    const calls = [];
+    const exit = runFormalSync(required ? ["--root", repo, "--require-history"] : ["--root", repo], {
+      log: (line) => calls.push(line),
+      error: (line) => calls.push(line),
+      exit: () => undefined,
+    });
+    assert.equal(exit, required ? 1 : 0);
+    assert.match(calls.join("\n"), /formal verification skills found/);
+  }
+});
 
 test("parseArgs reads repeatable --only/--skip in both spellings and the opt-in flags", () => {
   const args = parseArgs(["--only", "lint", "--only=tsc", "--skip", "tsc:apps/web", "--e2e", "--install"]);

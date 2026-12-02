@@ -109,7 +109,7 @@ test("judgePush refuses another branch pushed onto the remote tester branch", ()
     localSha: SHA,
     remoteRef: `refs/heads/${TESTER_BRANCH}`,
   });
-  assert.match(judged.refuse, /only tester\/chat-first may be pushed to the remote tester\/chat-first/);
+  assert.match(judged.refuse, /only dev may be pushed to the remote dev/);
 });
 
 test("judgePush sends a feature branch to the lane check, judged by the pushed branch name", () => {

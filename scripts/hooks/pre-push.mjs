@@ -6,10 +6,10 @@
  * The decision is taken from the ref being pushed, never from the checked-out branch.
  *
  * Refuses (exit 1):
- *   1. tester/chat-first pushed to any remote branch other than tester/chat-first.
+ *   1. dev pushed to any remote branch other than dev.
  *   2. Any push to main. main moves only through merged pull requests. From the tester folder the
  *      message says so, because that is the mistake this exists for.
- *   3. Another branch pushed onto the remote tester/chat-first: only the tester's own branch may carry it.
+ *   3. Another branch pushed onto the remote dev: only the tester's own branch may carry it.
  * For any other branch push it runs scripts/lane-guard.mjs against origin/main...<local sha>, without
  * --strict: its three blocking rules (never-promote, protected files with no Lanes line, brand literals
  * over the baseline) refuse the push, and map warnings only print.
@@ -56,7 +56,7 @@ export function judgePush({ testerFolder = false, localRef, localSha, remoteRef 
     return refusal(
       testerFolder
         ? "pushing from the tester folder to main is refused. The tester reaches main only through a promotion pull request Rizky approves."
-        : "pushing to main directly is refused. main moves only through merged pull requests: push a branch cut from main and open a pull request.",
+        : "pushing to main directly is refused. main moves only through merged pull requests: open a topic pull request to dev, then promote dev to main.",
     );
   }
   if (remoteBranch === TESTER_BRANCH && localBranch !== TESTER_BRANCH && !deleting) {

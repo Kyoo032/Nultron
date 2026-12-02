@@ -36,7 +36,7 @@ test("classifyPlace: a folder named nultron is the published row, like agentforg
   const worktree = classifyPlace({ folder: "C:/Users/rizky/nultron-split-guard", branch: "chore/rename-guard" });
   assert.equal(worktree.ok, true);
   assert.equal(worktree.row, "main");
-  assert.match(worktree.label, /feature branch/);
+  assert.match(worktree.label, /topic branch/);
 });
 
 test("classifyPlace: the main folder is the published row on main", () => {
@@ -46,11 +46,11 @@ test("classifyPlace: the main folder is the published row on main", () => {
   assert.equal(place.webdev, 3000);
 });
 
-test("classifyPlace: a worktree on a feature branch cut from main is the main row", () => {
-  const place = classifyPlace({ folder: WORKTREE, branch: "chore/agent-guardrails", branchHoldsTester: false });
+test("classifyPlace: a worktree on a topic branch is the main row", () => {
+  const place = classifyPlace({ folder: WORKTREE, branch: "chore/agent-guardrails" });
   assert.equal(place.ok, true);
   assert.equal(place.row, "main");
-  assert.match(place.label, /feature branch/);
+  assert.match(place.label, /topic branch/);
 });
 
 test("classifyPlace: a claude worktree under the main folder is a feature row, not a stray folder", () => {
@@ -59,20 +59,14 @@ test("classifyPlace: a claude worktree under the main folder is a feature row, n
   assert.equal(place.row, "main");
 });
 
-test("classifyPlace: a main-family branch that holds the tester's commits is refused", () => {
-  const place = classifyPlace({ folder: WORKTREE, branch: "fix/from-tester", branchHoldsTester: true });
-  assert.equal(place.ok, false);
-  assert.match(place.message, /holds the tester's commits/);
-});
-
-test("classifyPlace: the tester folder is ok only on tester/chat-first", () => {
+test("classifyPlace: the tester folder is ok only on dev", () => {
   const ok = classifyPlace({ folder: TESTER, branch: TESTER_BRANCH });
   assert.equal(ok.ok, true);
   assert.equal(ok.row, "tester");
   assert.equal(ok.webdev, 3200);
   const wrong = classifyPlace({ folder: TESTER, branch: "main" });
   assert.equal(wrong.ok, false);
-  assert.match(wrong.message, /only carries tester\/chat-first/);
+  assert.match(wrong.message, /only carries dev/);
 });
 
 test("classifyPlace: the tester branch outside agentforge-chat is refused", () => {
@@ -97,13 +91,6 @@ test("classifyPlace: a detached HEAD is refused with a sentence; an unnamed fold
   assert.equal(unknown.ok, true, "a folder outside the table is not a red ci:local step");
   assert.equal(unknown.row, "other");
   assert.equal(unknown.webdev, undefined, "no webdev port is claimed for an unnamed folder");
-});
-
-test("classifyPlace: an unnamed folder that holds the tester's commits is still refused", () => {
-  const held = classifyPlace({ folder: "C:/Users/rizky/Downloads/copy", branch: "topic", branchHoldsTester: true });
-  assert.equal(held.ok, false);
-  assert.match(held.message, /holds the tester's commits/);
-  assert.equal(classifyPlace({ folder: "C:/Users/rizky/Downloads/copy", branch: "topic" }).ok, true);
 });
 
 test("where-am-i run: an unnamed clone prints its folder and branch, and exits 0 without a webdev port", () => {
@@ -176,7 +163,7 @@ function runWhere(root) {
   return { code: result.status, out: result.stdout, err: result.stderr };
 }
 
-test("integration: the tester folder on tester/chat-first passes and names its row", () => {
+test("integration: the tester folder on dev passes and names its row", () => {
   const { parent, root } = makeCheckout("agentforge-chat");
   try {
     git(root, "branch", TESTER_BRANCH);
@@ -195,25 +182,25 @@ test("integration: the tester folder on main exits 1 with one plain sentence", (
   try {
     const result = runWhere(root);
     assert.equal(result.code, 1);
-    assert.match(result.err, /where-am-i: .*only carries tester\/chat-first/);
+    assert.match(result.err, /where-am-i: .*only carries dev/);
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }
 });
 
-test("integration: a worktree-style folder on a branch cut from main passes", () => {
+test("integration: a worktree-style folder on a topic branch passes", () => {
   const { parent, root } = makeCheckout("agentforge-guardrails");
   try {
     git(root, "checkout", "--quiet", "-b", "chore/example");
     const result = runWhere(root);
     assert.equal(result.code, 0, result.err);
-    assert.match(result.out, /row main \(a feature branch cut from main\)/);
+    assert.match(result.out, /row main \(a topic branch\)/);
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }
 });
 
-test("integration: a branch cut from the tester's tip is refused in a main-family folder", () => {
+test("integration: a topic branch cut from dev is accepted in a topic worktree", () => {
   const { parent, root } = makeCheckout("agentforge-guardrails");
   try {
     git(root, "checkout", "--quiet", "-b", TESTER_BRANCH);
@@ -224,8 +211,8 @@ test("integration: a branch cut from the tester's tip is refused in a main-famil
     git(root, "checkout", "--quiet", "main");
     git(root, "checkout", "--quiet", "fix/from-tester");
     const result = runWhere(root);
-    assert.equal(result.code, 1);
-    assert.match(result.err, /holds the tester's commits/);
+    assert.equal(result.code, 0, result.err);
+    assert.match(result.out, /a topic branch/);
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }
@@ -243,7 +230,7 @@ test("integration: tester work already promoted into main does not count as the 
     git(root, "checkout", "--quiet", "-b", "chore/after-promotion");
     const result = runWhere(root);
     assert.equal(result.code, 0, result.err);
-    assert.match(result.out, /a feature branch cut from main/);
+    assert.match(result.out, /a topic branch/);
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }

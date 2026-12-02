@@ -377,7 +377,7 @@ Not a request-admission control; what the host does with a key once it has one. 
 | `packages/db/src/vault-key.ts` | Wrap-key sourcing, length and randomness floors |
 | `webapp-deploy/compose.yml` | Container hardening, the pinned `AGENTFORGE_SERVER` |
 | `webapp-deploy/Caddyfile` | TLS, HSTS, the same header set, access log |
-| `scripts/audit-deployed.mjs` | Advisory gate scoped to the production closure the image installs (`--prod`, `LIST_ARGS` `:55`) |
+| `scripts/audit-deployed.mjs` | Required audit gate scoped to the production closure the image installs (`--prod`, `LIST_ARGS` `:55`). Registry errors cannot count as an empty advisory report ([SR-265](../security-register.md#sr-265), 2026-12-02). |
 
 ## Touches / Do not touch
 
