@@ -50,7 +50,7 @@ Copied as they stood at `de95267`; the evidence is under `.cursor/skills/verify-
 
 ### Dev and production branch flow, 2026-12-02
 
-Lanes: enterprise, tester. Topic PRs target `dev`; production promotions target `main`. The PR validation workflow runs local CI for both and adds the formal profile for promotions. The public README covers product access and installation. Hosted deployment automation is not active.
+Lanes: enterprise, tester. Topic PRs target `dev`; production promotions target `main`. The PR validation workflow runs local CI for both and adds the formal profile for promotions. The public README covers product access and installation. The hosted workflow checks preview evidence for the exact SHA and keeps deployment off until each environment is provisioned and enabled.
 
 Append below, newest first.
 

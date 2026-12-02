@@ -2,7 +2,7 @@
 
 Target: `nultron-enterprise`. Lanes: `enterprise`, `tester`.
 
-Last verified: 2026-12-02, working tree over `608a267c`. GitHub and the local preview worktree use `dev`. Hosted preview and production automation are not active.
+Last verified: 2026-12-02, working tree over `608a267c`. GitHub and the local preview worktree use `dev`. Branch trigger and promotion gates are implemented but not active. Hosted rollout requires isolated endpoints and environment credentials.
 
 ## Branch and environment map
 
@@ -20,7 +20,15 @@ The existing live Compose stack is under `/opt/nultron`. See the [deploy log](..
 2. Fetch origin and verify that `origin/dev` is an ancestor of `origin/main`. Fast-forward `dev` to that baseline before the first topic PR. If the branches have diverged, reconcile them by PR instead of resetting either branch.
 3. Configure the private preview host and run a smoke test without production credentials or data. Test app sign-in, portal health, and database preparation before using preview results to approve a promotion.
 4. Verify strict local CI in the deployment runner. Missing Java or pinned TLC must fail the formal gate. A skipped proof or an unreachable audit registry is not a pass.
-5. Rizky configures `main` protection to require a reviewed PR and the `checks` job from `PR validation`, and to disallow force pushes and deletion. Verify the rule before enabling production automation. The workflow runs the topic checks for PRs to `dev` and the formal profile for promotion PRs from the repository’s `dev` branch.
+5. Rizky configures `main` protection to require a reviewed PR and the `checks` job from `PR validation`, and to disallow force pushes and deletion. Verify the rule before enabling production automation. The workflow runs topic checks for PRs to `dev`. Promotion requires a successful preview rollout for the exact PR head SHA, `main` already in that candidate’s history, and passing formal checks.
+
+## Connect the hosted environments
+
+1. Create GitHub environments `preview` and `production`. Restrict `preview` to `dev` and `production` to `main`. Do not store these credentials as repository-wide secrets. Keep both deployment flags off while provisioning.
+2. Set `DEPLOY_HOST` and `DEPLOY_USER` separately in each environment. Supply a scoped `DEPLOY_SSH_KEY` and an independently verified `DEPLOY_KNOWN_HOSTS` entry. The SSH account must have a forced deploy command, not general shell access or forwarding.
+3. Connect that command to the target's reviewed Compose rollout. For `nultron-deploy <branch> <sha>`, the target must verify its assigned branch and fetch that exact commit. Serialize on the server too. On production, verify the encrypted pre-deploy backup before making any changes. Deploy the app and portal pinned to the SHA, then verify the running versions, health, and sign-in. Return `nultron-deploy: verified <branch> <sha>` only after the required checks pass. An SSH connection or exit code alone does not count as proof.
+4. Set `NULTRON_PREVIEW_ENABLED=true` only when the private target is ready. Verify a `dev` rollout, and check that a stale SHA and a failed health probe do not receive a receipt.
+5. Set `NULTRON_PRODUCTION_ENABLED=true` only after Rizky authorizes cutover. The production job refuses an unprotected `main`, an unverified preview, a direct push rather than a `dev` promotion merge, a tree that differs from preview, or a superseded commit. Verify the recorded production SHA, backup, and health on the first authorized deploy.
 
 ## Promotion and deploy
 

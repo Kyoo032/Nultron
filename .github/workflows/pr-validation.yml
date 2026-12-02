@@ -6,6 +6,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -39,6 +40,18 @@ jobs:
       - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
         with:
           node-version: '22.23.4'
+      - name: Require preview evidence for the promotion candidate
+        if: github.base_ref == 'main'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PREVIEW_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! git merge-base --is-ancestor "$BASE_SHA" "$PREVIEW_SHA"; then
+            echo 'Sync main into dev and verify the resulting preview before promotion.' >&2
+            exit 1
+          fi
+          node scripts/hosted-deploy-gate.mjs preview "$PREVIEW_SHA"
       - name: Install dependencies
         run: |
           npm install --global pnpm@9.15.9
