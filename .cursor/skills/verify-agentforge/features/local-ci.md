@@ -32,3 +32,7 @@ On the Dell, connect through Tailscale SSH as `kyo`. Use the dedicated checkout 
 - The default run does not select the three proofs. When selected, the two TLA+ steps fail if Java 11 or later is unavailable. The paid-media proof uses Vitest, not Java.
 - The formal TLA+ runner refuses an unpinned TLC jar. Point `TLA2TOOLS_JAR` at the pinned `tla2tools-1.7.4.jar`.
 - Only a run without `--only` or `--skip` verifies all default steps.
+
+## Hosted deploy gates
+
+On Linux, run `node --test scripts/hosted-deploy-gate.test.mjs scripts/hosted-deploy-receiver.test.mjs`. These tests exercise preview evidence, branch and commit checks, the production backup gate, and the receipt. They use temporary local Git and fixture hooks. They do not deploy. For hosted smoke tests and activation, use the [release and sync runbook](../../../../docs/internal/maps/release-and-sync-lanes.md#connect-the-hosted-environments).
