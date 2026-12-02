@@ -7,7 +7,10 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { atOrAbove, closureNames, DEPLOYED_FILTER, LIST_ARGS, partition } from "./audit-deployed.mjs";
@@ -191,4 +194,23 @@ test("tsx, the production entrypoint, is a dependency and not a devDependency", 
   const pkg = JSON.parse(readFileSync(fileURLToPath(new URL("../apps/web/package.json", import.meta.url)), "utf8"));
   assert.ok(pkg.dependencies?.tsx, "apps/web must list tsx under dependencies");
   assert.equal(pkg.devDependencies?.tsx, undefined);
+});
+
+test("the audit gate rejects a registry error instead of reporting zero advisories", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ci-deployed-audit-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const closure = join(dir, "closure.json");
+  const audit = join(dir, "audit.json");
+  writeFileSync(closure, JSON.stringify(list));
+  const run = (report) => {
+    writeFileSync(audit, JSON.stringify(report));
+    const entry = fileURLToPath(new URL("./audit-deployed.mjs", import.meta.url));
+    return spawnSync(process.execPath, [entry, "--audit", audit, "--closure", closure], { encoding: "utf8" });
+  };
+
+  const failed = run({ error: { code: "ENOTFOUND", message: "registry lookup failed" } });
+  assert.equal(failed.status, 1, `${failed.stdout}\n${failed.stderr}`);
+  assert.match(failed.stderr, /no valid advisory report/i);
+  assert.doesNotMatch(failed.stdout, /OK:/);
+  assert.equal(run({ advisories: {} }).status, 0);
 });

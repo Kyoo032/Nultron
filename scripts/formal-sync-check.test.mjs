@@ -30,6 +30,24 @@ test("parseArgs parses --root, --base, --advisory, and --json", () => {
   assert.throws(() => parseArgs(["--unknown"]), /unknown argument/);
 });
 
+test("required history refuses to pass without skill records or a usable sync commit", (t) => {
+  const repo = mkdtempSync(path.join(tmpdir(), "formal-sync-no-history-"));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  git(repo, ["init", "-q"]);
+  const run = (...flags) =>
+    spawnSync(process.execPath, [FORMAL_SYNC_SCRIPT, "--root", repo, ...flags], { encoding: "utf8" });
+
+  assert.equal(run().status, 0);
+  assert.equal(run("--require-history").status, 1);
+  const skill = path.join(repo, ".cursor", "skills", "sample");
+  mkdirSync(skill, { recursive: true });
+  writeFileSync(path.join(skill, "SKILL.md"), "Coverage: `packages/host/src/runs.ts`.\nSync commit: `abcdef0`\n");
+  assert.equal(run().status, 0);
+  const strict = run("--require-history");
+  assert.equal(strict.status, 1, `${strict.stdout}\n${strict.stderr}`);
+  assert.match(strict.stdout, /FAIL\s+sample.*not in local git history/);
+});
+
 test("parseFormalSkill parses Coverage record tables and ignores non-formal skills", () => {
   assert.equal(parseFormalSkill("# Normal skill\nNothing to sync.\n"), null);
 

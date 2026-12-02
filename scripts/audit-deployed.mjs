@@ -145,14 +145,14 @@ function describe(advisory) {
 
 function main() {
   const args = parseArgs(process.argv.slice(2));
-  const listJson = JSON.parse(
-    args.closure
-      ? readFileSync(args.closure, "utf8")
-      : run("pnpm", LIST_ARGS),
-  );
-  const auditJson = JSON.parse(
-    args.audit ? readFileSync(args.audit, "utf8") : run("pnpm", ["audit", "--json"]),
-  );
+  const listJson = JSON.parse(args.closure ? readFileSync(args.closure, "utf8") : run("pnpm", LIST_ARGS));
+  const auditJson = JSON.parse(args.audit ? readFileSync(args.audit, "utf8") : run("pnpm", ["audit", "--json"]));
+  const advisories = auditJson?.advisories;
+  if (auditJson?.error || !advisories || typeof advisories !== "object" || Array.isArray(advisories)) {
+    console.error("FAIL: pnpm audit returned no valid advisory report. Check registry access and rerun the audit.");
+    process.exitCode = 1;
+    return;
+  }
 
   const deployed = closureNames(listJson);
   const { inImage, elsewhere } = partition(auditJson, deployed);
