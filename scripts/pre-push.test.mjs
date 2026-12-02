@@ -188,6 +188,8 @@ function makeProject(folder) {
   git(root, "config", "user.name", "pre-push test");
   git(root, "config", "user.email", "pre-push@example.invalid");
   git(root, "config", "commit.gpgsign", "false");
+  git(root, "config", "core.autocrlf", "true");
+  put(root, ".gitattributes", readFileSync(path.join(REPO, ".gitattributes")));
   for (const file of ["hooks/pre-push", "hooks/pre-push.mjs", "lane-guard.mjs", "where-am-i.mjs"]) {
     put(root, `scripts/${file}`, readFileSync(path.join(REPO, "scripts", file)));
   }
