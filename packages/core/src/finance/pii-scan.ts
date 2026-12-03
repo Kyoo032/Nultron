@@ -174,7 +174,8 @@ const GENERIC_ACCOUNT_SLOT_HEADER_RE =
 function isBankAccountCueHeader(header: string, options: { readonly allowPayrollWord?: boolean } = {}): boolean {
   const normalized = header
     .trim()
-    .replace(/[_()[\]-]+/g, " ")
+    .replace(/\ba\/c\b/gi, "account")
+    .replace(/[_()[\]/:,;–—\-•·]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
   if (normalized === "" || isAccountBalanceHeader(header)) {

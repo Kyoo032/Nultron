@@ -620,15 +620,17 @@ describe("restoreFinanceAmounts PII safety", () => {
     //    fallback (`parseFiguresProse`) is triggered by non-table notes.
     const prosePayrollRegister = [
       "Karyawan 1: 9000000 {BCA=1234560000; Gross Pay=10000000}",
-      "Karyawan 2: 10800000 {Payroll BCA=9876540000; Gross Pay=12000000}",
+      "Karyawan 2: 10800000 {Payroll BCA=9876540000; BCA / Payroll=5566770000; Gross Pay=12000000}",
       "Please check these payroll figures.",
     ].join("\n");
     const guardedProseRegister = guardFinanceInput({ figuresText: prosePayrollRegister });
     expect(guardedProseRegister.pii.kinds).toEqual(["account"]);
     expect(guardedProseRegister.figuresText).not.toContain("1234560000");
     expect(guardedProseRegister.figuresText).not.toContain("9876540000");
+    expect(guardedProseRegister.figuresText).not.toContain("5566770000");
     expect(guardedProseRegister.figuresText).toContain("BCA=[account]");
     expect(guardedProseRegister.figuresText).toContain("Payroll BCA=[account]");
+    expect(guardedProseRegister.figuresText).toContain("BCA / Payroll=[account]");
 
     // 5. Branch bank-payment workbook round-trip (`Branch | BCA Payment | BRI Payout`) keeps plain
     //    integer payment amounts intact across both sheet and figuresText guards.

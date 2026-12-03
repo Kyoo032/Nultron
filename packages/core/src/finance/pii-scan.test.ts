@@ -876,25 +876,29 @@ describe("amount-looking PII regressions", () => {
 
     const zeroTailRegister = [
       "Karyawan 1: 9000000 {BCA=1234560000; Gross Pay=10000000}",
-      "Karyawan 2: 10800000 {Payroll BCA=9876540000; Mandiri=1234567890000; Gross Pay=12000000}",
+      "Karyawan 2: 10800000 {Payroll BCA=9876540000; BCA / Payroll=5566770000; Mandiri=1234567890000; Gross Pay=12000000}",
       "Vendor A: pending {BCA=1122330000; Note=manual review}",
       "BCA: 1234560000 {Gross Pay=10000000; Net Pay=9000000}",
       "Payroll BCA: 1234560000",
+      "BCA / Payroll: 4455660000",
       "BCA: 1375123456 {Withdrawal=1250123456; Deposit=1375123456}",
     ].join("\n");
     const zeroTailScan = scanFinanceTablePii({ figuresText: zeroTailRegister });
     expect(zeroTailScan.redacted).toBe(
       [
         "Karyawan 1: 9000000 {BCA=[account]; Gross Pay=10000000}",
-        "Karyawan 2: 10800000 {Payroll BCA=[account]; Mandiri=[account]; Gross Pay=12000000}",
+        "Karyawan 2: 10800000 {Payroll BCA=[account]; BCA / Payroll=[account]; Mandiri=[account]; Gross Pay=12000000}",
         "Vendor A: pending {BCA=[account]; Note=manual review}",
         "BCA: [account] {Gross Pay=10000000; Net Pay=9000000}",
         "Payroll BCA: [account]",
+        "BCA / Payroll: [account]",
         "BCA: 1375123456 {Withdrawal=1250123456; Deposit=1375123456}",
       ].join("\n"),
     );
     expect(zeroTailScan.redacted).not.toContain("1234560000");
     expect(zeroTailScan.redacted).not.toContain("9876540000");
+    expect(zeroTailScan.redacted).not.toContain("5566770000");
+    expect(zeroTailScan.redacted).not.toContain("4455660000");
     expect(zeroTailScan.redacted).not.toContain("1234567890000");
     expect(zeroTailScan.redacted).not.toContain("1122330000");
 
