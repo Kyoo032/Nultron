@@ -39,3 +39,76 @@ export function isCurrencyCode(text: string): boolean {
   const code = text.trim().toUpperCase();
   return code.length === 3 && ISO_4217.has(code) && !isMonthWord(code);
 }
+
+/** Dollar-sign currencies other than USD so `Amount ($)` never mislabels them as USD. */
+export const NON_USD_DOLLAR_CODES: ReadonlySet<string> = new Set([
+  "SGD",
+  "AUD",
+  "CAD",
+  "HKD",
+  "NZD",
+  "MXN",
+  "TWD",
+  "BND",
+]);
+
+const DOLLAR_SYMBOL_CODES: ReadonlySet<string> = new Set(["USD", ...NON_USD_DOLLAR_CODES]);
+const NOTE_PREFIX_RE = /^(?:(?:note|notes|catatan|keterangan(?:\s+tambahan)?)\b(?:\s*\d+)?(?:\s*[:.-]\s*|\s+))+/i;
+const DENOMINATION_CODE_PART = "(?:IDR|Rp\\.?|USD|EUR|€|GBP|£|SGD|AUD|CAD|HKD|NZD|MXN|TWD|BND)";
+const DENOMINATION_PARENS_PART = `(?:${DENOMINATION_CODE_PART}|\\$)`;
+const SCALE_UNIT_PART = "(?:in\\s+)?(?:thousands?|millions?|billions?|ribu|juta|miliar|milyar)";
+
+/**
+ * Anchored whole-statement currency denomination matcher shared by the workbook importer
+ * (`layout.ts`, `text.ts`) and cash-flow parser (`parse-cashflow.ts`).
+ *
+ * Only matches standalone whole-statement declarations such as `All amounts are in SGD`,
+ * `Note: Amounts in SGD (thousands).`, `Denominated in SGD`, or `Currency: SGD`. Deliberately
+ * refuses embedded section headings (`CASH OUT - AMOUNTS IN USD`) and scoped qualifiers
+ * (`Prior-year figures are in SGD.`, `Note: Pending EUR conversion`).
+ */
+const WHOLE_STATEMENT_DENOMINATION_RE = new RegExp(
+  `^(?:(?:all\\s+)?(?:amounts?|figures?|values?|numbers?|balances?|totals?|entries)\\s+(?:are\\s+)?(?:expressed\\s+|denominated\\s+|reported\\s+|stated\\s+|shown\\s+)?in\\s+|(?:semua\\s+)?(?:angka|nilai|jumlah)\\s+(?:dalam|berbentuk)\\s+|(?:expressed|denominated|reported|stated)\\s+in\\s+|(?:currency|mata\\s+uang|unit|denomination|satuan)\\s*(?::|is|adalah|=)\\s*)(${DENOMINATION_CODE_PART})(?:\\s*\\(\\s*(?:(${DENOMINATION_PARENS_PART})|${SCALE_UNIT_PART})\\s*\\))?(?:\\s+${SCALE_UNIT_PART})?\\s*(?:\\.|;|$|(?:,\\s*)?\\b(?:unless|except|kecuali)\\b)`,
+  "i",
+);
+
+function normalizeDenominationToken(raw: string): string {
+  const token = raw.trim().toUpperCase().replace(/\.$/, "");
+  if (token === "RP") {
+    return "IDR";
+  }
+  if (token === "€") {
+    return "EUR";
+  }
+  if (token === "£") {
+    return "GBP";
+  }
+  return token;
+}
+
+/**
+ * Returns the explicit ISO currency code declared by a standalone whole-statement denomination
+ * footnote (optionally prefixed with `Note:` / `Catatan:`), or `null` for section headings,
+ * scoped prior-year notes, or incidental currency mentions.
+ */
+export function parseDenominationStatement(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed === "") {
+    return null;
+  }
+  const body = trimmed.replace(NOTE_PREFIX_RE, "").trim();
+  const match = WHOLE_STATEMENT_DENOMINATION_RE.exec(body);
+  if (!match?.[1]) {
+    return null;
+  }
+  const primary = normalizeDenominationToken(match[1]);
+  const rawSecondary = match[2];
+  if (!rawSecondary) {
+    return primary;
+  }
+  if (rawSecondary === "$") {
+    return DOLLAR_SYMBOL_CODES.has(primary) ? primary : null;
+  }
+  const secondary = normalizeDenominationToken(rawSecondary);
+  return secondary === primary ? primary : null;
+}

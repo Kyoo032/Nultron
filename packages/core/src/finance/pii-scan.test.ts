@@ -1137,11 +1137,21 @@ describe("amount-looking PII regressions", () => {
     // account-holder name columns (`Employee Bank Account Name`, `Payee Account Name`,
     // `Account Holder Name`, `Nama Pemilik Rekening`) classify as `"name"` so payee payouts keep
     // distinct pseudonyms instead of `[account]`.
-    for (const header of ["Employee Account Number", "Rekening Karyawan", "Staff Bank Account", "Payee Account No."]) {
+    for (const header of [
+      "Employee Account Number",
+      "Rekening Karyawan",
+      "Staff Bank Account",
+      "Payee Account No.",
+      "Bank Account Holder #",
+      "Bank Account Holder ID",
+      "Account Holder #",
+      "Account Holder ID",
+    ]) {
       expect(classifyFinanceHeader(header)).toBe("account");
     }
     for (const header of [
       "Employee Bank Account Name",
+      "Bank Account Holder Name",
       "Payee Account Name",
       "Account Holder Name",
       "Nama Pemilik Rekening",
@@ -1151,13 +1161,13 @@ describe("amount-looking PII regressions", () => {
     expect(
       scanFinanceTablePii({
         rows: [
-          ["Employee Bank Account Name", "Employee Account Number", "Net Pay"],
-          ["Budi Santoso", "1234567890", "9000000"],
+          ["Employee Bank Account Name", "Employee Account Number", "Bank Account Holder #", "Bank Account Holder ID", "Net Pay"],
+          ["Budi Santoso", "1234567890", "884422110", "773311990", "9000000"],
         ],
       }).redacted,
     ).toEqual([
-      ["Employee Bank Account Name", "Employee Account Number", "Net Pay"],
-      ["Karyawan 1", "[account]", "9000000"],
+      ["Employee Bank Account Name", "Employee Account Number", "Bank Account Holder #", "Bank Account Holder ID", "Net Pay"],
+      ["Karyawan 1", "[account]", "[account]", "[account]", "9000000"],
     ]);
 
     // Genuine tables with a short numeric heading (`1`) beside period/amount columns keep their

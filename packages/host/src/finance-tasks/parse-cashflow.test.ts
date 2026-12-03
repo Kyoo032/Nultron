@@ -367,6 +367,49 @@ describe("a bank export", () => {
     )) as { currency: string; items: CashflowItem[] };
     expect(pastedSgdFootnote.currency).toBe("SGD");
 
+    // Section heading containing embedded denomination words (`CASH OUT - AMOUNTS IN USD`) must
+    // remain a section heading (not a note) so positive expenses under it stay cash out.
+    const sectionWithEmbeddedDenomination: FinanceSheet = {
+      name: "Cash Flow",
+      rows: [
+        ["Item", "Period", "Amount"],
+        ["CASH IN"],
+        ["Receipt", "Jan", "1200"],
+        ["CASH OUT - AMOUNTS IN USD"],
+        ["Rent", "Jan", "300"],
+      ],
+    };
+    const guardedSection = guardFinanceInput({ sheet: sectionWithEmbeddedDenomination });
+    const parsedSection = (await parse(guardedSection.figuresText)) as {
+      currency: string;
+      items: CashflowItem[];
+    };
+    expect(rowAt(parsedSection.items, "Operating cash in", "Jan")?.amount).toBe(1_200);
+    expect(rowAt(parsedSection.items, "Operating cash out", "Jan")?.amount).toBe(300);
+
+    // Scoped prior-year currency note (`Prior-year figures are in SGD.`) must NOT override
+    // current-year `$` figures in either uploaded workbooks or pasted notes.
+    const priorYearSgdNoteSheet: FinanceSheet = {
+      name: "Cash Flow",
+      rows: [
+        ["Item", "Period", "Amount ($)"],
+        ["Receipt", "Jan", "1200"],
+        ["Note: Prior-year figures are in SGD."],
+      ],
+    };
+    const guardedPriorYear = guardFinanceInput({ sheet: priorYearSgdNoteSheet });
+    const parsedPriorYear = (await parse(guardedPriorYear.figuresText)) as {
+      currency: string;
+      items: CashflowItem[];
+    };
+    expect(parsedPriorYear.currency).toBe("USD");
+    expect(rowAt(parsedPriorYear.items, "Operating cash in", "Jan")?.amount).toBe(1_200);
+
+    const pastedPriorYear = (await parse(
+      "Sheet: Cash Flow\nReceipt (Jan): $ 1200\nNote: Prior-year figures are in SGD.",
+    )) as { currency: string; items: CashflowItem[] };
+    expect(pastedPriorYear.currency).toBe("USD");
+
     // Standalone USD sheet with Indonesian row labels and an `Amount ($)` header must report USD,
     // not fall back to IDR from Indonesian labels.
     const indonesianUsdDollarHeader: FinanceSheet = {

@@ -7,6 +7,7 @@
  * eleven months gone without a word. So candidate rows are *scored* instead, and a key/value row
  * above the header is kept as a fact line rather than dropped or promoted.
  */
+import { parseDenominationStatement } from "./currency";
 import type { FinanceSheetFact } from "./limits";
 import { cellValue } from "./numbers";
 import { isPeriodLabel } from "./periods";
@@ -15,8 +16,6 @@ import { isPeriodLabel } from "./periods";
 const HEADER_SEARCH_ROWS = 6;
 /** A note is prose, not a figure: one long cell on its own line. */
 const NOTE_PREFIX = /^(catatan|keterangan tambahan|note|notes)\b/i;
-const NOTE_DENOMINATION_STATEMENT =
-  /(?:\b(?:all\s+)?(?:amounts?|figures?|values?|numbers?|balances?|totals?|entries|angka|nilai|jumlah)\s+(?:are\s+)?(?:expressed\s+|denominated\s+|reported\s+|stated\s+|shown\s+)?(?:in|dalam)\s+|\b(?:expressed|denominated|reported|stated)\s+in\s+|\b(?:currency|mata\s+uang|unit|denomination|satuan)\s*(?::|is|adalah|=)\s*)(?:IDR|Rp\.?|USD|EUR|GBP|SGD|AUD|CAD|HKD|NZD|MXN|TWD|BND)\b/i;
 const NOTE_MIN_CHARS = 60;
 
 export type CellKind = "empty" | "period" | "number" | "text";
@@ -84,12 +83,12 @@ export function isSectionHeading(row: ReadonlyArray<string>): boolean {
   return kinds.filter((kind) => kind !== "empty").length === 1 && !kinds.includes("number");
 }
 
-/** True for a heading row that is really a sentence of prose or currency footnote. */
+/** True for a heading row that is really a sentence of prose or standalone currency footnote. */
 export function isNoteRow(row: ReadonlyArray<string>): boolean {
   const text = row.find((cell) => cell.trim() !== "")?.trim() ?? "";
   return (
     isSectionHeading(row) &&
-    (NOTE_PREFIX.test(text) || NOTE_DENOMINATION_STATEMENT.test(text) || text.length >= NOTE_MIN_CHARS)
+    (NOTE_PREFIX.test(text) || parseDenominationStatement(text) !== null || text.length >= NOTE_MIN_CHARS)
   );
 }
 

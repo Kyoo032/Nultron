@@ -333,6 +333,7 @@ export {
   joinSheetTexts,
   normalizeAmount,
   ordinalPeriod,
+  parseDenominationStatement,
   readFinanceTable,
   registerShape,
   registerSheetPeriod,

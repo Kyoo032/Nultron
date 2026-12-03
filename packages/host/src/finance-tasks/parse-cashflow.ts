@@ -30,6 +30,7 @@ import {
   cashflowLedgerFromSentence,
   isPeriodLabel,
   isSignedBook,
+  parseDenominationStatement,
   sheetNumberStyle,
   type CashflowCategory,
   type CashflowFold,
@@ -54,11 +55,7 @@ const CURRENCY_DECLARATION = new RegExp(
   `^(?:currency|mata\\s+uang|unit|denomination)\\s*:\\s*(${CURRENCY_TOKEN_PART})(?:\\s*\\(\\s*(${CURRENCY_TOKEN_PART})\\s*\\))?\\s*$`,
   "i",
 );
-const EXPLICIT_NOTE_CURRENCY_PART = "(?:IDR|Rp\\.?|USD|EUR|€|GBP|£|SGD)";
-const NOTE_DENOMINATION = new RegExp(
-  `(?:\\b(?:all\\s+)?(?:amounts?|figures?|values?|numbers?|balances?|totals?|entries|angka|nilai|jumlah)\\s+(?:are\\s+)?(?:expressed\\s+|denominated\\s+|reported\\s+|stated\\s+|shown\\s+)?(?:in|dalam)\\s+|\\b(?:expressed|denominated|reported|stated)\\s+in\\s+|\\b(?:currency|mata\\s+uang|unit|denomination|satuan)\\s*(?::|is|adalah|=)\\s*)(${EXPLICIT_NOTE_CURRENCY_PART})(?:\\s*\\(\\s*(?:(${CURRENCY_TOKEN_PART})|(?:in\\s+)?(?:thousands?|millions?|billions?|ribu|juta|miliar|milyar))\\s*\\))?(?=\\s*(?:$|[.,;)]|\\b(?:thousands?|millions?|billions?|ribu|juta|miliar|milyar|unless|except)\\b))`,
-  "i",
-);
+const CASHFLOW_CURRENCY_CODES: ReadonlySet<string> = new Set(["IDR", "USD", "EUR", "GBP", "SGD"]);
 const OPENING_LABEL = /saldo\s*awal|kas\s*awal|opening\s*(cash|balance)|beginning\s*(cash|balance)/i;
 /** Indonesian markers in the source decide which language the confirmed rows are named in. */
 const INDONESIAN = /kas masuk|kas keluar|saldo|pemasukan|pengeluaran|penjualan|pendapatan|biaya|beban|bulan|jumlah/i;
@@ -281,15 +278,8 @@ function noteDenominationCurrencyOf(line: string): string | null {
   if (!SKIP_LINE.test(line) || SHEET_LINE.test(line)) {
     return null;
   }
-  const body = line.replace(SKIP_LINE, "").trim();
-  const match = NOTE_DENOMINATION.exec(body);
-  if (!match?.[1]) {
-    return null;
-  }
-  const primary = normalizeCurrencyToken(match[1]);
-  const secondary = match[2] ? normalizeCurrencyToken(match[2]) : null;
-  // Allow `SGD ($)` / `USD ($)` parenthetical symbols without rejecting `SGD` for `$`.
-  return secondary !== null && secondary !== primary && match[2] !== "$" ? null : primary;
+  const declared = parseDenominationStatement(line);
+  return declared !== null && CASHFLOW_CURRENCY_CODES.has(declared) ? declared : null;
 }
 
 function currencyOf(text: string, language: "id" | "en"): string {

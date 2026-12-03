@@ -1100,13 +1100,15 @@ describe("restoreFinanceAmounts PII safety", () => {
     const employeeAccountSheet: FinanceSheet = {
       name: "Payouts",
       rows: [
-        ["Employee Account Number", "Amount"],
-        ["1234567890", "9000000"],
+        ["Employee Account Number", "Bank Account Holder #", "Bank Account Holder ID", "Amount"],
+        ["1234567890", "884422110", "773311990", "9000000"],
       ],
     };
     const guardedEmployeeAccount = guardFinanceInput({ sheet: employeeAccountSheet });
     expect(guardedEmployeeAccount.pii.kinds).toContain("account");
     expect(guardedEmployeeAccount.figuresText).not.toContain("1234567890");
+    expect(guardedEmployeeAccount.figuresText).not.toContain("884422110");
+    expect(guardedEmployeeAccount.figuresText).not.toContain("773311990");
     expect(guardedEmployeeAccount.figuresText).toContain("[account]: 9000000");
 
     const numberedColumnSheet: FinanceSheet = {

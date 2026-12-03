@@ -32,7 +32,7 @@ export type {
   FinanceTableFile,
 } from "./limits";
 
-export { isCurrencyCode, isMonthWord } from "./currency";
+export { NON_USD_DOLLAR_CODES, isCurrencyCode, isMonthWord, parseDenominationStatement } from "./currency";
 export { cellValue, magnitudeText, normalizeAmount, sheetNumberStyle, sheetPointStyle } from "./numbers";
 export type { NumberStyle, PointStyle } from "./numbers";
 export { financePeriodColumns, financePeriodHeaders, isPeriodHeader, isPeriodLabel, ordinalPeriod } from "./periods";
