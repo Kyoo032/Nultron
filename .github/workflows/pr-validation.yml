@@ -16,8 +16,9 @@ concurrency:
 jobs:
   checks:
     name: checks
-    # Same-repo PRs run on the Dell self-hosted runner; fork PRs stay on GitHub-hosted.
-    runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","linux","dell-g15"]') || 'ubuntu-24.04' }}
+    # Same-repo PRs run on the Dell CI runner; fork PRs stay on GitHub-hosted. The `nultron-ci`
+    # label keeps PR code off the `nultron-deploy` runner, which holds preview rollout privileges.
+    runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","linux","dell-g15","nultron-ci"]') || 'ubuntu-24.04' }}
     timeout-minutes: 45
     steps:
       - name: Check promotion source

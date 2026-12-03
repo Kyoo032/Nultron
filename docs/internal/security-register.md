@@ -300,6 +300,7 @@ routes and queries over a real Postgres, and the default mode's screens and rout
 | [SR-264](#sr-264) | High | `react-router` `7.18.3` reached the hosted image via `apps/web` `react-router-dom` with two HIGH advisories (`GHSA-2rq8-3rm6-2w8f`, `GHSA-qhgm-jj2j-75wj`) and one MODERATE XSS advisory (`GHSA-mjj8-rxh9-q8f5`) | Closed in tree (2026-12-01, `chore/deps-audit-advisories-2026-12-01`, PR #305): bumped `apps/web/package.json` `react-router-dom` `^7.8.2` → `^7.18.7`, resolving both `react-router-dom` and `react-router` to `7.18.7`, with `nix/pkgs/pnpm-deps.nix` hash re-synced | `scripts/audit-deployed.mjs --level high`, `pnpm audit --prod`, `apps/web` build + Vitest, `nix build .#pnpm-deps .#workspace-deps` |
 | [SR-265](#sr-265) | Medium | The deployed dependency audit reported a pass when pnpm returned a registry error instead of an advisory report | Fixed in working tree (2026-12-02) | `scripts/audit-deployed.test.mjs:199` |
 | [SR-266](#sr-266) | High | The hosted app resolved `ws` 8.22.0, affected by GHSA-37g9-w4hg-h9qr | Patched in working tree (2026-12-02) | `pnpm ci:local --only audit:deployed` |
+| [SR-267](#sr-267) | Medium | Same-repo PR checks could be scheduled on the Dell deploy runner, which holds preview rollout privileges | Fixed (2026-12-03) | `.github/workflows/pr-validation.yml:21` |
 | [SR-82](#sr-82) | Low | Open Slide port must not grow a new outbound host | Checked, not an issue (2026-09-27) | — |
 | [SR-83](#sr-83) | Low | The Nultron rename leaves the old DPSBuddy desk, its keychain entry and its server-side names behind | Open — accepted by design (2026-09-29) | Personal: none. Enterprise: blocks calling the migration done |
 | [SR-01](#sr-01) | Low | `apps/portal/compose.yml` hardcodes `POSTGRES_PASSWORD: portal` | Accepted for dev only | Dev only |
@@ -8423,3 +8424,11 @@ Gate: the CLI regression in `scripts/audit-deployed.test.mjs:199` rejects the re
 The Dell's live registry audit reported `ws` 8.22.0 in the production dependency tree via `packages/host`. The advisory's patched version is 8.23.0. The host pins that version (`packages/host/package.json:36`), and the root override also moves Pyodide's development dependency to it (`package.json:62`, `pnpm-lock.yaml:5033`).
 
 Gate: `pnpm ci:local --only audit:deployed` and the host tests, including the voice suite.
+
+### SR-267 {#sr-267}
+
+**Same-repo PR checks could run on the Dell deploy runner.** Medium. Fixed on December 3, 2026 (raised by Devin Review on PR #310).
+
+`PR validation` routed same-repository PRs to `[self-hosted, linux, dell-g15]`. Both Dell runners carry those labels, so a PR's unreviewed code could be scheduled on `dell-g15-nultron-deploy`, whose `nultron-deploy` user may run the preview rollout and verify scripts as root (`/etc/sudoers.d`, `NOPASSWD` for `/opt/nultron-preview/lib/preview-{rollout,verify}.sh`). The CI runner `dell-g15-nultron` (user `gh-runner`) now also carries `nultron-ci`, and the job requires it (`.github/workflows/pr-validation.yml:21`). The deploy runner does not have that label, so PR code can no longer reach it. Fork PRs still run on GitHub-hosted runners and need approval (`all_external_contributors`).
+
+Gate: the `checks` job of a same-repo PR reports `Runner name: dell-g15-nultron`.
