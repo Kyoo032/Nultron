@@ -37,9 +37,17 @@ function dockerImageId(ref) {
   return result.status === 0 ? result.stdout.trim() : null;
 }
 
+/**
+ * `NULTRON_BUILD_NETWORK=host` runs `docker build` with the host network. Needed where the default
+ * bridge cannot reach the package registry (hosts whose default route is a VPN/tailnet interface and
+ * whose firewall drops bridge reply packets) — without it every `pnpm install` layer times out.
+ */
+const buildNetwork =
+  process.env.NULTRON_BUILD_NETWORK === "host" ? ["--network=host"] : [];
+
 function dockerBuild(args, label, log) {
-  log(`docker build ${label} (output follows)`);
-  const result = run("docker", ["build", ...args], { stdio: "inherit", encoding: undefined });
+  log(`docker build ${label}${buildNetwork.length ? " (host network)" : ""} (output follows)`);
+  const result = run("docker", ["build", ...buildNetwork, ...args], { stdio: "inherit", encoding: undefined });
   if (result.error) throw new Error(`docker build ${label}: ${result.error.message}`);
   if (result.status !== 0) throw new Error(`docker build ${label} exited ${result.status}`);
 }
