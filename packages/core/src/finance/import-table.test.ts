@@ -685,6 +685,16 @@ describe("mixed number conventions in one sheet", () => {
     expect(mixedOpening).toEqual({ point: "decimal", comma: "thousands" });
     expect(normalizeAmount("5,250", mixedOpening)).toBe("5250");
 
+    const mixedWithZeroFraction = sheetNumberStyle([
+      ["Opening", "1,250,000.50"],
+      ["Revenue", "5,250"],
+      ["Fee", "0,250"],
+    ]);
+    expect(mixedWithZeroFraction).toEqual({ point: "decimal", comma: "thousands" });
+    expect(normalizeAmount("5,250", mixedWithZeroFraction)).toBe("5250");
+    expect(normalizeAmount("0,250", mixedWithZeroFraction)).toBe("0.25");
+    expect(normalizeAmount("0.250", { point: "thousands", comma: "thousands" })).toBe("0.25");
+
     const plainGroupedOpening = sheetNumberStyle([
       ["Rekening Bank", "1,250,000,000"],
       ["Revenue", "5,250"],

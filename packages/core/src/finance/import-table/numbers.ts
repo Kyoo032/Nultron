@@ -58,6 +58,10 @@ function fromSingleSeparator(text: string, separator: string, style: PointStyle)
   const parts = groupsOf(text, separator);
   const head = parts[0] ?? "";
   const tail = parts[1] ?? "";
+  if (head === "0") {
+    // Nothing groups thousands behind a lone zero: `0,250` and `0.250` are always decimal fractions.
+    return Number(`0.${tail}`);
+  }
   if (ambiguousGroup(head, tail)) {
     return Number(style === "thousands" ? `${head}${tail}` : `${head}.${tail}`);
   }

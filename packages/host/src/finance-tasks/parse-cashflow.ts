@@ -232,14 +232,33 @@ function subtotalWarnings(rows: readonly SourceRow[], folds: ReadonlyMap<string,
 }
 
 function currencyOf(text: string, language: "id" | "en"): string {
-  // Prefer explicit currency marks carried by amount cells over mentions in sheet titles or notes
-  // (e.g. `Sheet: GBP converted to SGD` with `SGD 12000` amount rows).
-  const amountText = amountFieldTexts(text).join("\n");
-  const fromAmounts = CURRENCY_MARK.find(([pattern]) => pattern.test(amountText))?.[1];
+  // Prefer explicit currency marks carried by valid parsed amount cells over titles, notes, or
+  // non-numeric placeholders (e.g. `Pending EUR conversion` inside a `Sheet: USD` / `Sheet: SGD`
+  // table). Fall back to sheet/header/note lines next, and full prose only when no structured rows
+  // existed (e.g. "Jan in €20,000, out €26,000").
+  const style = numberStyle(text);
+  const parsedAmountCells = amountFieldTexts(text).filter((cell) => readAmount(cell, style) !== null);
+  const fromAmounts = CURRENCY_MARK.find(([pattern]) => pattern.test(parsedAmountCells.join("\n")))?.[1];
   if (fromAmounts) {
     return fromAmounts;
   }
-  return CURRENCY_MARK.find(([pattern]) => pattern.test(text))?.[1] ?? (language === "id" ? "IDR" : "USD");
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  const headerAt = wideHeaderAt(lines);
+  const metadataLines = lines.filter((line, index) => SKIP_LINE.test(line) || index === headerAt);
+  const fromMetadata = CURRENCY_MARK.find(([pattern]) => pattern.test(metadataLines.join("\n")))?.[1];
+  if (fromMetadata) {
+    return fromMetadata;
+  }
+  if (parsedAmountCells.length === 0) {
+    const fromProse = CURRENCY_MARK.find(([pattern]) => pattern.test(text))?.[1];
+    if (fromProse) {
+      return fromProse;
+    }
+  }
+  return language === "id" ? "IDR" : "USD";
 }
 
 function openingCashOf(rows: readonly SourceRow[]): CashflowOpening | null {

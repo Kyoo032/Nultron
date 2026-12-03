@@ -182,6 +182,28 @@ describe("a bank export", () => {
     expect(parsed.currency).toBe("SGD");
     expect(rowAt(parsed.items, "Operating cash in", "Jan")?.amount).toBe(12_000);
   });
+
+  it("ignores nonnumeric foreign-currency placeholders when choosing the reporting currency", async () => {
+    const withUsdTitle = [
+      "Sheet: USD",
+      "Label | Jan | Feb",
+      "Cash in | 12000 | Pending EUR conversion",
+      "Rent | -2500 | -2700",
+    ].join("\n");
+    const parsedUsd = (await parse(withUsdTitle)) as { currency: string; items: CashflowItem[] };
+    expect(parsedUsd.currency).toBe("USD");
+    expect(rowAt(parsedUsd.items, "Operating cash in", "Jan")?.amount).toBe(12_000);
+    expect(rowAt(parsedUsd.items, "Operating cash out", "Jan")?.amount).toBe(2_500);
+
+    const withSgdTitle = [
+      "Sheet: SGD",
+      "Label | Jan | Feb",
+      "Cash in | 12000 | Pending EUR conversion",
+      "Rent | -2500 | -2700",
+    ].join("\n");
+    const parsedSgd = (await parse(withSgdTitle)) as { currency: string; items: CashflowItem[] };
+    expect(parsedSgd.currency).toBe("SGD");
+  });
 });
 
 describe("what it refuses", () => {
