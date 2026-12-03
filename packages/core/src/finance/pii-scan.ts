@@ -30,6 +30,7 @@ import {
 import { isDerivedLabel } from "./import-table/derived";
 import { findHeaderIndex, splitBlocks } from "./import-table/layout";
 import { cellValue } from "./import-table/numbers";
+import { categoryForSection, roleOf } from "./line-item-normalise";
 import type { LineItem } from "./types";
 
 /** Longest redacted excerpt reported back. A preview is evidence of a hit, not a copy of it. */
@@ -104,7 +105,7 @@ function freeTextKinds(value: string): PiiKind[] {
  * employee, and the one word that said the row was a sum is gone.
  */
 function redactColumnCell(value: string, kind: FinanceColumnKind, pseudonym: (name: string) => string): string {
-  if (value.trim() === "" || ((kind === "name" || kind === "email") && parsesAsAmount(value))) {
+  if (value.trim() === "" || ((kind === "name" || kind === "email") && parsesAsAmount(value) && !amountShapedPii(value))) {
     return value;
   }
   if (kind === "name" && isDerivedLabel(value)) {
@@ -162,10 +163,59 @@ function rowLabelText(row: ReadonlyArray<string>, column: number): string {
 }
 
 /**
+ * Word-bounded English & Indonesian financial statement line-item categories that appear in P&L,
+ * balance-sheet, and cash-flow imports without carrying a literal money noun ("Utilities",
+ * "Insurance", "Marketing", "Listrik", "Penyusutan", etc.). Uses strict word boundaries so party
+ * names like "Vendor A", "Barry Co", or "Carrier Corp" never match.
+ */
+const FINANCE_LINE_CATEGORY_RE =
+  /\b(?:utilities|utility|utilitas|listrik|electricity|water|internet|insurance|asuransi|marketing|pemasaran|promosi|iklan|advertising|software|saas|subscription|subscriptions|mrr|arr|turnover|receipts?|materials?|overhead|direct\s+costs?|operating|transport|transportasi|logistics|distribusi|distribution|travel|perjalanan|supplies|perlengkapan|maintenance|pemeliharaan|administration|administrasi|office|legal|audit|consulting|hosting|infrastructure|cloud|servers?|shipping|freight|packaging|warehouse|warehousing|fulfillment|treasury|loans?|pinjaman|borrowings?|mortgage|obligasi|retained\s+earnings|accrued|akrual|aktiva|inventaris|penyusutan|penerimaan|beban\s+usaha|beban\s+operasional|bahan\s+baku|tenaga\s+kerja|biaya\s+produksi|harga\s+pokok)\b/i;
+
+function isFinanceLineLabel(label: string, section = ""): boolean {
+  const trimmed = label.trim();
+  if (trimmed === "" || financeHeaderNamesIdentifier(trimmed)) {
+    return false;
+  }
+  return (
+    financeHeaderIsAmount(trimmed) ||
+    roleOf(trimmed) !== null ||
+    FINANCE_LINE_CATEGORY_RE.test(trimmed) ||
+    (section !== "" && categoryForSection(section) !== null)
+  );
+}
+
+/**
+ * Enclosing financial statement section heading per row (e.g. a section divider row such as
+ * `["Operating Expenses", "", ""]` or `["BEBAN USAHA", "", ""]`), reset at each new table block.
+ */
+function sectionByRow(
+  rows: ReadonlyArray<ReadonlyArray<string>>,
+  rules: ReadonlyArray<ColumnRules | null>,
+): string[] {
+  const sections: string[] = [];
+  let current = "";
+  for (let i = 0; i < rows.length; i += 1) {
+    if (rules[i] === null) {
+      current = "";
+      sections.push("");
+      continue;
+    }
+    const row = rows[i] ?? [];
+    const nonEmpty = row.map((cell) => cell.trim()).filter((cell) => cell !== "");
+    if (nonEmpty.length === 1 && !parsesAsAmount(nonEmpty[0] ?? "") && categoryForSection(nonEmpty[0] ?? "") !== null) {
+      current = nonEmpty[0] ?? "";
+    }
+    sections.push(current);
+  }
+  return sections;
+}
+
+/**
  * Which cells sit in a positively recognized financial amount context: a non-identifier amount
  * column (e.g. `Actual`, `Budget`, `Revenue`, `2024`, `salary_idr`) whose row label ALSO
- * positively names a financial line item (e.g. `Sales`, `COGS`, `Beban Telepon`) rather than an
- * arbitrary party/contact label (`Vendor A`, `Balance inquiry phone`).
+ * positively names a financial line item or expense category (e.g. `Sales`, `COGS`, `Utilities`,
+ * `Beban Telepon`, or a row inside a financial statement section such as `Operating Expenses`)
+ * rather than an arbitrary party/contact label (`Vendor A`, `Balance inquiry phone`).
  *
  * Shared between {@link scanRow} and `restoreFinanceAmounts` (`packages/host/src/finance-privacy.ts`)
  * so ambiguous plus-and-space grouped amounts (`+23 960 123 456`) survive under financial rows while
@@ -174,6 +224,7 @@ function rowLabelText(row: ReadonlyArray<string>, column: number): string {
  */
 export function financeAmountCells(rows: ReadonlyArray<ReadonlyArray<string>>): boolean[][] {
   const rules = rulesByRow(rows);
+  const sections = sectionByRow(rows, rules);
   return rows.map((row, index) =>
     row.map((_cell, column) => {
       const header = rules[index]?.header[column] ?? "";
@@ -182,8 +233,7 @@ export function financeAmountCells(rows: ReadonlyArray<ReadonlyArray<string>>): 
         rules[index] !== null &&
         financeHeaderIsAmount(header) &&
         !financeHeaderNamesIdentifier(header) &&
-        !financeHeaderNamesIdentifier(rowLabel) &&
-        financeHeaderIsAmount(rowLabel)
+        isFinanceLineLabel(rowLabel, sections[index] ?? "")
       );
     }),
   );
@@ -210,34 +260,41 @@ export function isSignedSpaceGroupedAmount(value: string): boolean {
 
 type RowContext = {
   readonly rules: ColumnRules | null;
+  readonly section: string;
   readonly pseudonym: (name: string) => string;
 };
 
 function scanRow(row: ReadonlyArray<string>, rowIndex: number, context: RowContext, hits: FinancePiiHit[]): string[] {
-  const { rules, pseudonym } = context;
+  const { rules, section, pseudonym } = context;
   return row.map((cell, column) => {
     const where = { row: rowIndex, column, header: rules?.header[column] ?? "" };
     const kind = rules?.kinds[column] ?? null;
     if (kind) {
-      const redacted = redactColumnCell(cell, kind, pseudonym);
-      if (redacted !== cell) {
-        hits.push({ kind, cell: where, preview: previewOf(redacted) });
+      if ((kind === "name" || kind === "email") && parsesAsAmount(cell) && amountShapedPii(cell)) {
+        // Numeric identifiers (NIK, card, or phone) inside a name/email column fall through to the
+        // identifier maskers below rather than being preserved as amounts or turned into pseudonyms.
+      } else {
+        const redacted = redactColumnCell(cell, kind, pseudonym);
+        if (redacted !== cell) {
+          hits.push({ kind, cell: where, preview: previewOf(redacted) });
+        }
+        return redacted;
       }
-      return redacted;
     }
     // The column was not named as an identifier, so a cell that reads as a number is a figure and
     // nothing below may rewrite it — except amount-shaped identifiers (NIKs, cards, phones). When
     // the column header positively names an amount (e.g. `Actual`, `Budget`, `Revenue`, `2024`) and
-    // neither header nor row label names an identifier, plus-and-space grouped amounts (`+23 960
-    // 123 456`) resolve as figures while cards, NIKs, and non-3-digit phone shapes stay masked.
+    // the row label identifies a financial line item or statement category (and neither names an
+    // identifier), plus-and-space grouped amounts (`+23 960 123 456`) resolve as figures while
+    // cards, NIKs, non-financial vendor phones, and 4-digit phone shapes stay masked.
     const headerText = rules?.header[column] ?? "";
     const rowLabel = rowLabelText(row, column);
     const isAmountContext =
+      kind === null &&
       rules !== null &&
       financeHeaderIsAmount(headerText) &&
       !financeHeaderNamesIdentifier(headerText) &&
-      !financeHeaderNamesIdentifier(rowLabel) &&
-      financeHeaderIsAmount(rowLabel);
+      isFinanceLineLabel(rowLabel, section);
     if (
       parsesAsAmount(cell) &&
       (!amountShapedPii(cell) || (isAmountContext && isSignedSpaceGroupedAmount(cell)))
@@ -262,9 +319,12 @@ function scanRow(row: ReadonlyArray<string>, rowIndex: number, context: RowConte
 /** One allocator for the whole sheet, so a person who reappears in a later block keeps their number. */
 function scanRows(rows: ReadonlyArray<ReadonlyArray<string>>): FinancePiiScan<string[][]> {
   const rules = rulesByRow(rows);
+  const sections = sectionByRow(rows, rules);
   const pseudonym = pseudonymAllocator();
   const hits: FinancePiiHit[] = [];
-  const redacted = rows.map((row, index) => scanRow(row, index, { rules: rules[index] ?? null, pseudonym }, hits));
+  const redacted = rows.map((row, index) =>
+    scanRow(row, index, { rules: rules[index] ?? null, section: sections[index] ?? "", pseudonym }, hits),
+  );
   return { hits, redacted };
 }
 
@@ -318,11 +378,7 @@ function scannablePart(line: string): string | null {
     // positively identifies a financial amount AND does not also name an identifier (`Balance
     // inquiry phone`, `Total Card`, etc.); cards, local 08xx phones, and identifier-labelled values
     // stay masked.
-    if (
-      financeHeaderIsAmount(label) &&
-      !financeHeaderNamesIdentifier(label) &&
-      isSignedSpaceGroupedAmount(value)
-    ) {
+    if (isFinanceLineLabel(label) && isSignedSpaceGroupedAmount(value)) {
       return label;
     }
     return line;

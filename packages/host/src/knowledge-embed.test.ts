@@ -733,18 +733,22 @@ describe("knowledge-embed", () => {
       sql.prepare("DELETE FROM knowledge_sources WHERE workspace_id = ?").run(owner.workspaceId);
       insertSource.run(multiBatchId, owner.workspaceId, "Large stale source", 20, createdAt);
       for (let i = 0; i < 20; i += 1) {
-        insertChunk.run(multiBatchId, owner.workspaceId, `chunk ${i} multi batch payload`);
+        const body =
+          i === 2 || i === 18
+            ? "repeated amber orchid clause"
+            : `chunk ${i} multi batch payload`;
+        insertChunk.run(multiBatchId, owner.workspaceId, body);
+        insertVector.run(
+          crypto.randomUUID(),
+          owner.workspaceId,
+          multiBatchId,
+          i,
+          sealVectorBody(body),
+          "[1,0,0]",
+          MODEL_OLD,
+          createdAt,
+        );
       }
-      insertVector.run(
-        crypto.randomUUID(),
-        owner.workspaceId,
-        multiBatchId,
-        0,
-        sealVectorBody("chunk 0 multi batch payload"),
-        "[1,0,0]",
-        MODEL_OLD,
-        createdAt,
-      );
       const beforeMulti = embeddingFetches;
       embeddedBatchInputs.length = 0;
       const migratedMulti = await reembedStaleVisibleSources(owner, MODEL_NEW);
@@ -760,6 +764,15 @@ describe("knowledge-embed", () => {
         .prepare("SELECT count(*) AS n FROM knowledge_vectors WHERE workspace_id = ? AND source_id = ? AND model LIKE '__staging__:%'")
         .get(owner.workspaceId, multiBatchId) as { n: number };
       expect(stagedCount.n).toBe(16);
+
+      // While chunks 0..15 are staged alongside active MODEL_OLD vectors, FTS chunk-index lookup
+      // must ignore staged rows so repeated bodies at chunks 2 and 18 both survive RRF fusion.
+      const ftsDuringStage = await builtinBackend.retrieve(owner, "amber orchid", { limit: 10 });
+      const orchidChunkIndexes = ftsDuringStage.chunks
+        .filter((c) => c.sourceId === multiBatchId)
+        .map((c) => c.chunkIndex)
+        .sort((a, b) => a - b);
+      expect(orchidChunkIndexes).toEqual([2, 18]);
 
       // Once quota renews (next day), reembedStaleVisibleSources resumes at chunk 16 (only 4 remaining
       // chunks) without re-charging chunks 0..15, then swaps atomically to all 20 MODEL_NEW vectors.

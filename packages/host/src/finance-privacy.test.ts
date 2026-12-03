@@ -450,5 +450,31 @@ describe("restoreFinanceAmounts PII safety", () => {
     const guardedVendor = guardFinanceInput({ sheet: vendorPhoneSheet });
     expect(guardedVendor.sheet.rows[1]).toEqual(["Vendor A", "[phone]"]);
     expect(guardedVendor.figuresText).not.toContain("62812345678");
+
+    const utilitiesSheet: FinanceSheet = {
+      name: "P&L Utilities",
+      rows: [
+        ["Item", "2024", "2023"],
+        ["Utilities", "+23 960 123 456", "+21 345 678 901"],
+        ["Rent", "5000000", "4500000"],
+      ],
+    };
+    const guardedUtilities = guardFinanceInput({ sheet: utilitiesSheet });
+    expect(guardedUtilities.sheet.rows).toEqual(utilitiesSheet.rows);
+    expect(guardedUtilities.figuresText).toContain("Utilities");
+    expect(guardedUtilities.figuresText).toContain("23960123456");
+    expect(guardedUtilities.figuresText).toContain("21345678901");
+    expect(guardedUtilities.figuresText).not.toContain("[phone]");
+
+    const payrollNikSheet: FinanceSheet = {
+      name: "Payroll IDs",
+      rows: [
+        ["Payroll Employee", "Actual"],
+        ["3273010101900001", "8500000"],
+      ],
+    };
+    const guardedPayrollNik = guardFinanceInput({ sheet: payrollNikSheet });
+    expect(guardedPayrollNik.sheet.rows[1]?.[0]).toBe("[nik]");
+    expect(guardedPayrollNik.figuresText).not.toContain("3273010101900001");
   });
 });

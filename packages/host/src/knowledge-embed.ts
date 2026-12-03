@@ -502,7 +502,7 @@ export async function reembedWorkspaceChunks(tenant: TenantContext, model: strin
 }
 
 const MAX_LAZY_REEMBED_SOURCES = 32;
-const STAGING_MODEL_PREFIX = "__staging__:";
+export const STAGING_MODEL_PREFIX = "__staging__:";
 
 function stagingModelFor(sourceCreatedAt: number, targetModel: string): string {
   return `${STAGING_MODEL_PREFIX}${sourceCreatedAt}:${targetModel}`;

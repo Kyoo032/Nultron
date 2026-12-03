@@ -723,5 +723,42 @@ describe("amount-looking PII regressions", () => {
       ["Sales", "+23 960 123 456", "+20 000 000 000"],
       ["Vendor A", "[phone]", "[phone]"],
     ]);
+
+    // 4. P&L expense categories (Utilities) and section-scoped rows preserve signed amounts under year headers,
+    //    while numeric NIKs/cards inside a Payroll Employee name column are masked rather than skipped as amounts.
+    const utilitiesAndPayrollIds = scanFinanceTablePii({
+      rows: [
+        ["Item", "2024", "2023"],
+        ["Utilities", "+23 960 123 456", "+21 345 678 901"],
+        ["Operating Expenses", "", ""],
+        ["Custom Cloud Tier", "+1 234 567 890", "+1 345 678 901"],
+        ["Balance inquiry phone", "+1 234 567 890", "+1 345 678 901"],
+      ],
+    });
+    expect(utilitiesAndPayrollIds.redacted).toEqual([
+      ["Item", "2024", "2023"],
+      ["Utilities", "+23 960 123 456", "+21 345 678 901"],
+      ["Operating Expenses", "", ""],
+      ["Custom Cloud Tier", "+1 234 567 890", "+1 345 678 901"],
+      ["Balance inquiry phone", "[phone]", "[phone]"],
+    ]);
+
+    const payrollNumericIds = scanFinanceTablePii({
+      rows: [
+        ["Payroll Employee", "Amount"],
+        ["Budi Santoso", "8.500.000"],
+        ["3273010101900001", "9.000.000"],
+        ["378 282 246 310 005", "9.500.000"],
+        ["+62 812 345 678", "10.000.000"],
+      ],
+    });
+    expect(payrollNumericIds.redacted).toEqual([
+      ["Payroll Employee", "Amount"],
+      ["Karyawan 1", "8.500.000"],
+      ["[nik]", "9.000.000"],
+      ["[card]", "9.500.000"],
+      ["[phone]", "10.000.000"],
+    ]);
+    expect(payrollNumericIds.hits.map((h) => h.kind)).toEqual(["name", "nik", "card", "phone"]);
   });
 });
