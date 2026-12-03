@@ -174,8 +174,9 @@ const GENERIC_ACCOUNT_SLOT_HEADER_RE =
 function isBankAccountCueHeader(header: string, options: { readonly allowPayrollWord?: boolean } = {}): boolean {
   const normalized = header
     .trim()
+    .replace(/_/g, " ")
     .replace(/\ba\/c\b/gi, "account")
-    .replace(/[_()[\]/:,;–—\-•·]+/g, " ")
+    .replace(/[()[\]/:,;–—\-•·]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
   if (normalized === "" || isAccountBalanceHeader(header)) {
@@ -216,6 +217,10 @@ function adjacentBankColumn(rule: ColumnRules | null, column: number, prevCell: 
   return /\bbank\b/i.test(prevHeader) && !financeHeaderIsAmount(prevHeader);
 }
 
+function isGenericAccountSlotHeader(header: string): boolean {
+  return GENERIC_ACCOUNT_SLOT_HEADER_RE.test(header.trim().replace(/_/g, " "));
+}
+
 /**
  * True when a table column has positive evidence of being an account-number slot (headerless row,
  * blank or non-period numeric header, or explicit account/routing slot heading such as `Number`,
@@ -230,7 +235,7 @@ function allowsRowBankCue(rule: ColumnRules | null, headerText: string): boolean
   if (financeHeaderIsAmount(trimmed)) {
     return false;
   }
-  if (trimmed === "" || GENERIC_ACCOUNT_SLOT_HEADER_RE.test(trimmed)) {
+  if (trimmed === "" || isGenericAccountSlotHeader(trimmed)) {
     return true;
   }
   return parsesAsAmount(trimmed) && !isPeriodHeader(trimmed) && !isPeriodLabel(trimmed);
@@ -242,7 +247,7 @@ function cueVariants(cue: string): string[] {
     return [];
   }
   const match = TRAILING_PAREN_RE.exec(trimmed);
-  const parenContent = match?.[1] ?? "";
+  const parenContent = (match?.[1] ?? "").replace(/_/g, " ");
   if (match && !PAREN_MONEY_VETO_RE.test(parenContent) && !financeHeaderIsAmount(parenContent)) {
     const base = trimmed.slice(0, match.index).trim();
     if (base !== "" && !isAccountBalanceHeader(base) && !financeHeaderIsAmount(base)) {
@@ -373,7 +378,7 @@ export function financeIdentifierCells(rows: ReadonlyArray<ReadonlyArray<string>
             isBankAccountDigits(cell) &&
             (isBankAccountCueHeader(rowLabel) ||
               (prevCell !== rowLabel && isBankAccountCueHeader(prevCell)) ||
-              (adjacentBankColumn(rule, column, prevCell) && GENERIC_ACCOUNT_SLOT_HEADER_RE.test(header.trim())))))
+              (adjacentBankColumn(rule, column, prevCell) && isGenericAccountSlotHeader(header)))))
       ) {
         return true;
       }
@@ -553,7 +558,7 @@ function scanRow(row: ReadonlyArray<string>, rowIndex: number, context: RowConte
       isBankAccountDigits(cell) &&
       (isBankAccountCueHeader(rowLabel) ||
         (prevCell !== rowLabel && isBankAccountCueHeader(prevCell)) ||
-        (adjacentBankColumn(rules, column, prevCell) && GENERIC_ACCOUNT_SLOT_HEADER_RE.test(headerText.trim())))
+        (adjacentBankColumn(rules, column, prevCell) && isGenericAccountSlotHeader(headerText)))
     ) {
       hits.push({ kind: "account", cell: where, preview: PII_MASK.account });
       return PII_MASK.account;
@@ -669,7 +674,8 @@ function scanRegisterEntry(rawEntry: string, rowLabel: string): { text: string; 
   // `BCA=1234560000`, `Payroll BCA=1234560000`) and account labels (`Account=1234567890`) are masked
   // before Finance parses them as money or hands the line to prose parsing, while bank movement
   // headers (`BCA Payment`, `BRI Payout`) keep their payment figures intact.
-  const allowPayrollBankCue = classifyFinanceHeader(rowLabel) === "name" || /\b(?:payroll|gaji)\b/i.test(rowLabel);
+  const allowPayrollBankCue =
+    classifyFinanceHeader(rowLabel) === "name" || /\b(?:payroll|gaji)\b/i.test(rowLabel.replace(/_/g, " "));
   if (isBankAccountCueHeader(key, { allowPayrollWord: allowPayrollBankCue }) && isBankAccountDigits(val)) {
     pushKind("account");
     return { text: `${maskedLeft}=${leadingWs}${PII_MASK.account}${trailingWs}`, kinds };
@@ -912,7 +918,7 @@ function scanPlainLine(line: string, index: number, hits: FinancePiiHit[]): stri
     const rawVal = line.slice(colon + 1);
     if (
       isBankAccountCueHeader(label, { allowPayrollWord: true }) &&
-      PAYROLL_BANK_QUALIFIER_RE.test(label) &&
+      PAYROLL_BANK_QUALIFIER_RE.test(label.replace(/_/g, " ")) &&
       isBankAccountDigits(rawVal)
     ) {
       const maskedLabel = maskPii(label);

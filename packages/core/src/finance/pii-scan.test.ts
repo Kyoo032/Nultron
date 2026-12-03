@@ -955,6 +955,20 @@ describe("amount-looking PII regressions", () => {
       ["Jakarta", "1250000000", "2345678901", "[account]"],
     ]);
 
+    const underscoredBankAccounts = scanFinanceTablePii({
+      rows: [
+        ["Label", "Number"],
+        ["BCA_A/C", "1234560000"],
+        ["A/C_Mandiri", "9876540000123"],
+      ],
+    });
+    expect(underscoredBankAccounts.redacted).toEqual([
+      ["Label", "Number"],
+      ["BCA_A/C", "[account]"],
+      ["A/C_Mandiri", "[account]"],
+    ]);
+    expect(scanFinanceTablePii({ figuresText: "BCA_Payroll: 1234560000" }).redacted).toBe("BCA_Payroll: [account]");
+
     const payrollTakeHome = scanFinanceTablePii({
       rows: [
         ["Employee", "Gross Pay", "Bank", "Take Home", "Custom Net"],
