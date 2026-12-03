@@ -38,6 +38,28 @@ const NAME_HEADER_VETO_RE =
  */
 const ACCOUNT_HEADER_RE =
   /no\.?\s*rek|nomor\s*rek|\b(?:rekening|norek|acct)\b|a\/c|account\s*(?:no\.?|number|#)|\bbank\s*(?:account|acct|a\/c|no\.?|number|#)/i;
+const CARD_HEADER_RE = /\b(?:credit|debit|payment|atm|bank)?\s*card\b|\bkartu\b/i;
+
+/**
+ * True when a label explicitly names a personal/financial identifier kind (phone, email, NIK,
+ * NPWP, bank account number, or card), even if it also contains an amount word such as "Balance
+ * inquiry phone" or "Total Card". Used to prevent mixed labels from suppressing PII masking on
+ * amount-shaped identifiers.
+ */
+export function financeHeaderNamesIdentifier(header: string): boolean {
+  const text = header.trim().replace(/_/g, " ");
+  if (text === "") {
+    return false;
+  }
+  return (
+    NIK_HEADER_RE.test(text) ||
+    NPWP_HEADER_RE.test(text) ||
+    EMAIL_HEADER_RE.test(text) ||
+    PHONE_HEADER_RE.test(text) ||
+    ACCOUNT_HEADER_RE.test(text) ||
+    CARD_HEADER_RE.test(text)
+  );
+}
 
 /**
  * True when a column holds figures: a header that names money, or one that names a period.

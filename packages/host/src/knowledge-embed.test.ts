@@ -451,7 +451,10 @@ describe("knowledge-embed", () => {
 
   it("lazily migrates an owner's stale private Chat vectors after a colleague switches the workspace embedding model without breaking privacy", async () => {
     const dbm = await import("@agentforge/db");
+    await import("./entitlement-db");
     await import("./tenant-state-db");
+    const { runGatewayCheck } = await import("./gateway-gate");
+    const { resetSpendGuardState } = await import("./spend-guard");
     const { agentService } = await import("./tenant");
     const { SqliteBuiltinBackend } = await import("./knowledge/backends/builtin");
     const builtinBackend = new SqliteBuiltinBackend();
@@ -482,6 +485,7 @@ describe("knowledge-embed", () => {
     vi.stubEnv("AGENTFORGE_SECRETS_KEY", "3f8a1c05d97e26b4084fa3c1e5d7290b6c48af13e02d95b7ca6318fd4e7092a5");
     saveSettings({ openaiApiKey: "sk-test-lazy-reembed-0001" }, alice);
     resetEmbedCircuit();
+    resetSpendGuardState();
 
     const MODEL_A = "text-embedding-3-small";
     const MODEL_B = "text-embedding-3-large";
@@ -491,8 +495,16 @@ describe("knowledge-embed", () => {
       verifierModel: "deepseek-v4-flash",
     });
 
+    let embeddingFetches = 0;
     const originalFetch = globalThis.fetch;
-    globalThis.fetch = (async (_input, init) => {
+    globalThis.fetch = (async (input, init) => {
+      if (String(input).endsWith("/models")) {
+        return new Response(JSON.stringify({ data: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      embeddingFetches += 1;
       const parsed = JSON.parse(String(init?.body ?? "{}")) as { model?: string; input?: string[] };
       const inputs = Array.isArray(parsed.input) ? parsed.input : [];
       // Distinct geometries per model; semantic hit for Bob's card uses a vector orthogonal to shared text.
@@ -544,6 +556,33 @@ describe("knowledge-embed", () => {
         .get(alice.workspaceId, bobCardId) as { model: string } | undefined;
       expect(bobModelBefore?.model).toBe(MODEL_A);
 
+      // Before the hosted gateway key is verified, lazy migration must fail closed (0 paid embed calls).
+      const fetchesBeforeGate = embeddingFetches;
+      await builtinBackend.retrieve(bob, "green starcloud", { limit: 4 });
+      const bobModelWhileGateClosed = sql
+        .prepare("SELECT model FROM knowledge_vectors WHERE workspace_id = ? AND source_id = ?")
+        .get(alice.workspaceId, bobCardId) as { model: string } | undefined;
+      expect(bobModelWhileGateClosed?.model).toBe(MODEL_A);
+      // Only the query embedding ran; lazy re-embedding did NOT run while the gateway gate was closed.
+      expect(embeddingFetches - fetchesBeforeGate).toBe(1);
+
+      // Verify the hosted gateway key so paid lazy migration is admitted.
+      const gate = await runGatewayCheck({ openaiApiKey: "sk-test-lazy-reembed-0001" }, { tenant: alice });
+      expect(gate.allowed).toBe(true);
+
+      // When the desk spend cap is exhausted, lazy migration must also fail closed without migrating.
+      vi.stubEnv("AGENTFORGE_DAILY_SPEND_CAP_USD", "0.01");
+      resetSpendGuardState();
+      const fetchesBeforeCap = embeddingFetches;
+      await builtinBackend.retrieve(bob, "green starcloud", { limit: 4 });
+      const bobModelUnderCap = sql
+        .prepare("SELECT model FROM knowledge_vectors WHERE workspace_id = ? AND source_id = ?")
+        .get(alice.workspaceId, bobCardId) as { model: string } | undefined;
+      expect(bobModelUnderCap?.model).toBe(MODEL_A);
+      expect(embeddingFetches - fetchesBeforeCap).toBe(1);
+      delete process.env.AGENTFORGE_DAILY_SPEND_CAP_USD;
+      resetSpendGuardState();
+
       // Alice searching under B must neither see nor migrate Bob's private card.
       const aliceHit = await builtinBackend.retrieve(alice, "green starcloud", { limit: 4 });
       expect(aliceHit.chunks.some((chunk) => chunk.sourceId === bobCardId)).toBe(false);
@@ -572,6 +611,8 @@ describe("knowledge-embed", () => {
     } finally {
       globalThis.fetch = originalFetch;
       resetEmbedCircuit();
+      delete process.env.AGENTFORGE_DAILY_SPEND_CAP_USD;
+      resetSpendGuardState();
       sql.prepare("DELETE FROM knowledge_vectors WHERE workspace_id = ?").run(alice.workspaceId);
       sql.prepare("DELETE FROM knowledge_chunks WHERE workspace_id = ?").run(alice.workspaceId);
       sql.prepare("DELETE FROM knowledge_sources WHERE workspace_id = ?").run(alice.workspaceId);

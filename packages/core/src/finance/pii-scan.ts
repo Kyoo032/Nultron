@@ -20,7 +20,13 @@
  */
 import { PII_MASK, maskPii, scanPii, type PiiKind } from "../security/pii";
 import { isNikDigits } from "../security/pii-id";
-import { classifyFinanceHeader, financeHeaderIsAmount, pseudonymAllocator, type FinanceColumnKind } from "./pii-columns";
+import {
+  classifyFinanceHeader,
+  financeHeaderIsAmount,
+  financeHeaderNamesIdentifier,
+  pseudonymAllocator,
+  type FinanceColumnKind,
+} from "./pii-columns";
 import { isDerivedLabel } from "./import-table/derived";
 import { findHeaderIndex, splitBlocks } from "./import-table/layout";
 import { cellValue } from "./import-table/numbers";
@@ -226,6 +232,8 @@ function fitsDigitRange(value: string, kind: FinanceColumnKind): boolean {
   return digits >= DIGIT_RANGE[kind].min && digits <= DIGIT_RANGE[kind].max;
 }
 
+const PLUS_SPACE_AMOUNT_RE = /^\+\d{1,3}(?:[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\ufeff]\d{3})+$/;
+
 /**
  * How much of a line the scanner may rewrite: the whole of it, only the label of `label: figure`, or
  * none of it when the line is a figure and nothing else. A person's name lives in the words, never
@@ -235,10 +243,21 @@ function scannablePart(line: string): string | null {
   const at = line.indexOf(":");
   if (at > 0 && parsesAsAmount(line.slice(at + 1))) {
     const label = line.slice(0, at);
-    if (financeHeaderIsAmount(label)) {
+    const value = line.slice(at + 1);
+    if (!amountShapedPii(value)) {
       return label;
     }
-    return amountShapedPii(line.slice(at + 1)) ? line : label;
+    // Preserve signed space-grouped amounts (e.g. `Revenue: +1 234 567 890`) only when the label
+    // positively identifies an amount AND does not also name an identifier (`Balance inquiry phone`,
+    // `Total Card`, etc.); cards, local 08xx phones, and identifier-labelled values stay masked.
+    if (
+      financeHeaderIsAmount(label) &&
+      !financeHeaderNamesIdentifier(label) &&
+      PLUS_SPACE_AMOUNT_RE.test(value.trim())
+    ) {
+      return label;
+    }
+    return line;
   }
   return parsesAsAmount(line) && !amountShapedPii(line) ? null : line;
 }

@@ -547,11 +547,17 @@ describe("amount-looking PII regressions", () => {
     ]);
   });
 
-  it("preserves signed space-grouped amounts under pasted finance labels while masking phones under non-amount labels", () => {
+  it("preserves signed space-grouped amounts under pure finance labels while masking mixed identifier labels and non-amount values", () => {
     const pasted = [
       "Revenue: +1 234 567 890",
+      "Revenue: +1\u00a0234\u00a0567\u00a0890",
       "Pendapatan 2024: +23 960 000 000",
       "Revenue (budi@contoh.co.id): +1 234 567 890",
+      "Beban Telepon: 1.500.000",
+      "Balance inquiry phone: +1 234 567 890",
+      "Total Phone: +1 234 567 890",
+      "Total Card: 378 282 246 310 005",
+      "Revenue: 378 282 246 310 005",
       "Contact: +62 812 345 678",
       "Notes: +1 212 555 019",
       "Customer Phone: +1 234 567 890",
@@ -560,8 +566,14 @@ describe("amount-looking PII regressions", () => {
     expect(scan.redacted).toBe(
       [
         "Revenue: +1 234 567 890",
+        "Revenue: +1\u00a0234\u00a0567\u00a0890",
         "Pendapatan 2024: +23 960 000 000",
         "Revenue ([email]): +1 234 567 890",
+        "Beban Telepon: 1.500.000",
+        "Balance inquiry phone: [phone]",
+        "Total Phone: [phone]",
+        "Total Card: [card]",
+        "Revenue: [card]",
         "Contact: [phone]",
         "Notes: [phone]",
         "Customer Phone: [phone]",

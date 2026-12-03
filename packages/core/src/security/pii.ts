@@ -271,15 +271,27 @@ function looksLikePlusSpacedPhone(raw: string): boolean {
   return groups.length >= 3 && /^\d{1,3}$/.test(groups[0] ?? "") && groups.slice(1).every((part) => /^\d{3,4}$/.test(part));
 }
 
-// Only match horizontal whitespace on the SAME line (`[ \t]*$`, never `\s*$` across newlines) so
-// a currency label on the preceding line (`Currency: USD\n+1-212-555-0199`) never suppresses PII.
-const PRECEDING_CURRENCY_RE = /(?:^|[ \t(:])(?:rp\.?|idr|usd|eur|sgd|myr|gbp|aud|jpy|cny|rmb|[$€£¥])[ \t]*$/i;
-const PLUS_SPACE_THOUSANDS_RE = /^\+\d{1,3}(?: \d{3})+$/;
+// Match horizontal Unicode whitespace (including U+00A0 NBSP and U+202F NNBSP) on the SAME line
+// only — never across any line break (`\n`, `\r`, `\v`, `\f`, U+0085, U+2028, U+2029) so a
+// currency label on the preceding line (`Currency: USD\n+1-212-555-0199`) never suppresses PII.
+const HORIZONTAL_SPACE_CLASS = " \\t\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff";
+const PRECEDING_CURRENCY_RE = new RegExp(
+  `(?:^|[${HORIZONTAL_SPACE_CLASS}(:])(?:rp\\.?|idr|usd|eur|sgd|myr|gbp|aud|jpy|cny|rmb|[$€£¥])[${HORIZONTAL_SPACE_CLASS}]*$`,
+  "i",
+);
+const PLUS_SPACE_THOUSANDS_RE = new RegExp(`^\\+\\d{1,3}(?:[${HORIZONTAL_SPACE_CLASS}]\\d{3})+$`);
 
 function precededByCurrency(text: string, index: number): boolean {
-  const lineStart = text.lastIndexOf("\n", Math.max(0, index - 1)) + 1;
-  const windowStart = Math.max(lineStart, index - 16);
-  return PRECEDING_CURRENCY_RE.test(text.slice(windowStart, index));
+  const start = Math.max(0, index - 16);
+  let lineStart = start;
+  for (let i = index - 1; i >= start; i -= 1) {
+    const ch = text.charCodeAt(i);
+    if (ch === 0x0a || ch === 0x0d || ch === 0x0b || ch === 0x0c || ch === 0x85 || ch === 0x2028 || ch === 0x2029) {
+      lineStart = i + 1;
+      break;
+    }
+  }
+  return PRECEDING_CURRENCY_RE.test(text.slice(lineStart, index));
 }
 
 /** A separated Luhn-valid PAN is a card even when its digit groups are uniform enough to resemble money. */

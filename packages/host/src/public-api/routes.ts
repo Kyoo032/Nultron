@@ -40,7 +40,7 @@ import {
 export { isPublicApiPath };
 import { createApiJob, failApiJob, getApiJob, sealApiJobResult, setApiJobStatus } from "./jobs";
 import { checkApiKeyRate } from "../rate-limit";
-import { spendGuardErrorResult } from "../spend-guard";
+import { enforceGenerativeRouteGuard, spendGuardErrorResult, withGenerativeGuardScope } from "../spend-guard";
 import { chatCompletionsHandler } from "./openai-facade";
 import { openApiDocument } from "./openapi";
 
@@ -247,19 +247,53 @@ const routes: PublicRoute[] = [
     if (!name || !text) {
       throw new ApiError("invalid_request", "name and text are required", 400);
     }
-    // Ingestion embeds through the gateway — same gate the session handler enforces.
+    // Ingestion embeds through the gateway — enforce gateway gate and spend/RPM guard.
     requireGatewayAllowedFor(identity.tenant);
-    const source = await addPastedSource(identity.tenant, name, text, pastedSourceType(bodyIn.type));
-    return jsonOk(source, 201);
+    const guard = enforceGenerativeRouteGuard(request, identity.tenant, {
+      bucket: "text",
+      keyId: identity.key.id,
+    });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    try {
+      const source = await withGenerativeGuardScope(
+        identity.tenant,
+        "text",
+        () => addPastedSource(identity.tenant, name, text, pastedSourceType(bodyIn.type)),
+        { reservedMicros: guard.reservedMicros },
+      );
+      return jsonOk(source, 201, undefined, guard.headers);
+    } finally {
+      guard.release();
+    }
   }),
   compile("GET", "/api/public/v1/knowledge/search", async (request, identity) => {
     const query = typeof request.query.query === "string" ? request.query.query : "";
     if (!query.trim()) {
       throw new ApiError("invalid_request", "query is required", 400);
     }
-    // Retrieval embeds the query through the gateway — same gate the session handler enforces.
+    // Retrieval embeds the query (and may lazily migrate stale vectors) through the gateway —
+    // enforce gateway gate and spend/RPM guard.
     requireGatewayAllowedFor(identity.tenant);
-    return jsonOk(await retrieveChunks(identity.tenant, query, 8));
+    const guard = enforceGenerativeRouteGuard(request, identity.tenant, {
+      bucket: "text",
+      keyId: identity.key.id,
+    });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    try {
+      const found = await withGenerativeGuardScope(
+        identity.tenant,
+        "text",
+        () => retrieveChunks(identity.tenant, query, 8),
+        { reservedMicros: guard.reservedMicros },
+      );
+      return jsonOk(found, 200, undefined, guard.headers);
+    } finally {
+      guard.release();
+    }
   }),
   compile("POST", "/api/public/v1/files", async (request, identity) => {
     const bodyIn = (request.body ?? {}) as Record<string, unknown>;

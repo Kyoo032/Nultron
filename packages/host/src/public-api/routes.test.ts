@@ -102,4 +102,45 @@ describe("public route table (F5a)", () => {
       else process.env.AGENTFORGE_PUBLIC_API = saved;
     }
   });
+
+  it("enforces desk spend cap on public knowledge search and ingest routes", async () => {
+    const { SPEND_QUOTA_EXCEEDED_CODE, resetSpendGuardState } = await import("../spend-guard");
+    const tenant = await getTenant({});
+    const savedPublic = process.env.AGENTFORGE_PUBLIC_API;
+    const savedCap = process.env.AGENTFORGE_DAILY_SPEND_CAP_USD;
+    process.env.AGENTFORGE_PUBLIC_API = "on";
+    process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = "0.01";
+    resetSpendGuardState();
+    try {
+      const { key } = createApiKey({
+        workspaceId: tenant.workspaceId,
+        tenantId: tenant.tenantId,
+        name: "spend-cap-check",
+        allowedAgents: ["*"],
+        createdBy: tenant.userId,
+      });
+      const searchRes = await dispatchPublicApi({
+        ...request("/api/public/v1/knowledge/search", "GET", { authorization: `Bearer ${key}` }),
+        query: { query: "budget" },
+      });
+      expect(searchRes.status).toBe(429);
+      if (searchRes.type === "json") {
+        expect(searchRes.body).toMatchObject({ error: { code: SPEND_QUOTA_EXCEEDED_CODE, period: "day" } });
+      }
+      const ingestRes = await dispatchPublicApi({
+        ...request("/api/public/v1/knowledge/ingest", "POST", { authorization: `Bearer ${key}` }),
+        body: { name: "Budget", text: "Quarterly figures" },
+      });
+      expect(ingestRes.status).toBe(429);
+      if (ingestRes.type === "json") {
+        expect(ingestRes.body).toMatchObject({ error: { code: SPEND_QUOTA_EXCEEDED_CODE, period: "day" } });
+      }
+    } finally {
+      if (savedPublic === undefined) delete process.env.AGENTFORGE_PUBLIC_API;
+      else process.env.AGENTFORGE_PUBLIC_API = savedPublic;
+      if (savedCap === undefined) delete process.env.AGENTFORGE_DAILY_SPEND_CAP_USD;
+      else process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = savedCap;
+      resetSpendGuardState();
+    }
+  });
 });

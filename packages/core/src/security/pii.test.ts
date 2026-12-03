@@ -481,9 +481,15 @@ describe("PII amount-boundary regressions", () => {
     expect(maskPii("Revenue: Rp +23 960 000 000")).toBe("Revenue: Rp +23 960 000 000");
     expect(maskPii("Variance +1 250 000 000")).toBe("Variance +1 250 000 000");
     expect(maskPii("Amount: USD +1 250 000 000")).toBe("Amount: USD +1 250 000 000");
+    // Nonbreaking and narrow no-break spaces inside currency amounts stay intact.
+    expect(maskPii("Amount: USD +1\u00a0234\u00a0567\u00a0890")).toBe("Amount: USD +1\u00a0234\u00a0567\u00a0890");
+    expect(maskPii("Amount: USD\u00a0+1 234 567 890")).toBe("Amount: USD\u00a0+1 234 567 890");
+    expect(maskPii("Amount: EUR\u202f+1\u202f234\u202f567\u202f890")).toBe("Amount: EUR\u202f+1\u202f234\u202f567\u202f890");
     // Currency tokens on a preceding line or before hyphenated phones must never suppress masking.
     expect(maskPii("Currency: USD\n+1-212-555-0199")).toBe("Currency: USD\n[phone]");
     expect(maskPii("Currency: USD\n+62 812 345 678")).toBe("Currency: USD\n[phone]");
+    expect(maskPii("Currency: USD\r+62\u00a0812\u00a0345\u00a0678")).toBe("Currency: USD\r[phone]");
+    expect(maskPii("Currency: USD\u2028+62 812 345 678")).toBe("Currency: USD\u2028[phone]");
     expect(maskPii("Total USD +1-212-555-0199")).toBe("Total USD [phone]");
     expect(maskPii("Total Rp +62 812-345-6789")).toBe("Total Rp [phone]");
   });

@@ -12,9 +12,11 @@ import {
 } from "@agentforge/core";
 import { sql } from "@agentforge/db";
 import { loadSettings, type SettingsScope } from "./settings-store";
+import { requireGatewayAllowedFor } from "./gateway-gate";
 import { ftsSourceFilter } from "./knowledge-text";
 import { andVisibleSource, andVisibleSourceId } from "./knowledge-visibility";
 import { openVectorBody, sealVectorBody } from "./knowledge-vector-seal";
+import { admitInternalGenerativeCall } from "./spend-guard";
 import { log } from "./log";
 
 const EMBED_BATCH = 16;
@@ -339,6 +341,10 @@ const MAX_LAZY_REEMBED_SOURCES = 32;
  * stranded on the old model.
  */
 export async function reembedStaleVisibleSources(tenant: TenantContext, targetModel: string): Promise<number> {
+  // Never downgrade existing vectors to the local fallback stub geometry.
+  if (targetModel === STUB_EMBED_MODEL) {
+    return 0;
+  }
   const ws = workspaceId(tenant);
   const generation = workspaceReembedGeneration.get(ws);
   const visible = andVisibleSource(tenant);
@@ -366,6 +372,17 @@ export async function reembedStaleVisibleSources(tenant: TenantContext, targetMo
   if (stale.length === 0) {
     return 0;
   }
+  let releaseSpend: (() => void) | null = null;
+  if (targetModel !== STUB_EMBED_MODEL) {
+    try {
+      // Paid lazy migration must honor gateway gate, entitlement, generative RPM, and desk spend
+      // cap regardless of which route entered retrieval (fail-closed: skip migration, keep search).
+      requireGatewayAllowedFor(tenant);
+      releaseSpend = admitInternalGenerativeCall(tenant, { bucket: "text" });
+    } catch {
+      return 0;
+    }
+  }
   const chunkQuery = sql.prepare(
     `SELECT body FROM knowledge_chunks
      WHERE knowledge_chunks MATCH ? AND workspace_id = ? AND source_id = ?
@@ -376,67 +393,71 @@ export async function reembedStaleVisibleSources(tenant: TenantContext, targetMo
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   let migrated = 0;
-  for (const row of stale) {
-    if (workspaceReembedGeneration.get(ws) !== generation) {
-      break;
-    }
-    const chunks = (
-      chunkQuery.all(ftsSourceFilter(row.source_id), ws, row.source_id) as Array<{ body: string }>
-    ).map((chunk) => chunk.body);
-    if (chunks.length === 0) {
-      continue;
-    }
-    try {
-      const embedded = await embedTextsWithModel(chunks, targetModel, tenant);
-      // Preserve existing vectors when live embedding degrades or returns a different model.
-      if (embedded.degraded || embedded.model !== targetModel) {
+  try {
+    for (const row of stale) {
+      if (workspaceReembedGeneration.get(ws) !== generation) {
         break;
       }
-      const createdAt = Date.now();
-      let wrote = false;
-      const tx = sql.transaction(() => {
-        if (workspaceReembedGeneration.get(ws) !== generation) {
-          return;
-        }
-        const current = sql
-          .prepare("SELECT created_at FROM knowledge_sources WHERE workspace_id = ? AND id = ?")
-          .get(ws, row.source_id) as { created_at: number } | undefined;
-        if (!current || current.created_at !== row.source_created_at) {
-          return;
-        }
-        sql
-          .prepare("DELETE FROM knowledge_vectors WHERE workspace_id = ? AND source_id = ?")
-          .run(ws, row.source_id);
-        for (let i = 0; i < chunks.length; i += 1) {
-          const embedding = embedded.vectors[i];
-          const chunk = chunks[i];
-          if (!embedding || chunk === undefined) {
-            continue;
-          }
-          insert.run(
-            crypto.randomUUID(),
-            ws,
-            row.source_id,
-            i,
-            sealVectorBody(chunk),
-            JSON.stringify(embedding),
-            embedded.model,
-            createdAt,
-          );
-        }
-        wrote = true;
-      });
-      tx.immediate();
-      if (wrote) {
-        migrated += 1;
+      const chunks = (
+        chunkQuery.all(ftsSourceFilter(row.source_id), ws, row.source_id) as Array<{ body: string }>
+      ).map((chunk) => chunk.body);
+      if (chunks.length === 0) {
+        continue;
       }
-    } catch (error) {
-      log.warn("knowledge_lazy_reembed_failed", {
-        sourceId: row.source_id,
-        detail: error instanceof Error ? error.message.slice(0, 120) : "error",
-      });
-      break;
+      try {
+        const embedded = await embedTextsWithModel(chunks, targetModel, tenant);
+        // Preserve existing vectors when live embedding degrades or returns a different model.
+        if (embedded.degraded || embedded.model !== targetModel) {
+          break;
+        }
+        const createdAt = Date.now();
+        let wrote = false;
+        const tx = sql.transaction(() => {
+          if (workspaceReembedGeneration.get(ws) !== generation) {
+            return;
+          }
+          const current = sql
+            .prepare("SELECT created_at FROM knowledge_sources WHERE workspace_id = ? AND id = ?")
+            .get(ws, row.source_id) as { created_at: number } | undefined;
+          if (!current || current.created_at !== row.source_created_at) {
+            return;
+          }
+          sql
+            .prepare("DELETE FROM knowledge_vectors WHERE workspace_id = ? AND source_id = ?")
+            .run(ws, row.source_id);
+          for (let i = 0; i < chunks.length; i += 1) {
+            const embedding = embedded.vectors[i];
+            const chunk = chunks[i];
+            if (!embedding || chunk === undefined) {
+              continue;
+            }
+            insert.run(
+              crypto.randomUUID(),
+              ws,
+              row.source_id,
+              i,
+              sealVectorBody(chunk),
+              JSON.stringify(embedding),
+              embedded.model,
+              createdAt,
+            );
+          }
+          wrote = true;
+        });
+        tx.immediate();
+        if (wrote) {
+          migrated += 1;
+        }
+      } catch (error) {
+        log.warn("knowledge_lazy_reembed_failed", {
+          sourceId: row.source_id,
+          detail: error instanceof Error ? error.message.slice(0, 120) : "error",
+        });
+        break;
+      }
     }
+  } finally {
+    releaseSpend?.();
   }
   return migrated;
 }
