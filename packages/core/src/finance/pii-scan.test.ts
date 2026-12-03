@@ -513,3 +513,71 @@ describe("scanFinanceTablePii(lineItems)", () => {
     expect(JSON.stringify(items)).toBe(before);
   });
 });
+
+describe("amount-looking PII regressions", () => {
+  it("does not classify Credit Card, Debit Card, Corporate Email, or Community Phone as amount columns, while keeping salary_idr as an amount", () => {
+    const scan = scanFinanceTablePii({
+      rows: [
+        ["Credit Card", "Debit Card", "Corporate Email", "Community Phone", "salary_idr"],
+        ["378 282 246 310 005", "4532148803436464", "person@example.com", "+62 812 345 678", "Rp +23 960 000 000"],
+      ],
+    });
+    expect(scan.redacted).toEqual([
+      ["Credit Card", "Debit Card", "Corporate Email", "Community Phone", "salary_idr"],
+      ["[card]", "[card]", "[email]", "[phone]", "Rp +23 960 000 000"],
+    ]);
+  });
+
+  it("masks amount-shaped phones, cards, and wrapped NIKs outside amount columns", () => {
+    const scan = scanFinanceTablePii({
+      rows: [
+        ["Item", "Notes"],
+        ["phone", "+62 812 345 678"],
+        ["card", "378 282 246 310 005"],
+        ["rupiah-shaped nik", "Rp 3201010101900001"],
+        ["bracketed nik", "(3201010101900001)"],
+      ],
+    });
+    expect(scan.redacted).toEqual([
+      ["Item", "Notes"],
+      ["phone", "[phone]"],
+      ["card", "[card]"],
+      ["rupiah-shaped nik", "[nik]"],
+      ["bracketed nik", "([nik])"],
+    ]);
+  });
+
+  it("preserves signed space-grouped amounts under pure finance labels while masking mixed identifier labels and non-amount values", () => {
+    const pasted = [
+      "Revenue: +1 234 567 890",
+      "Revenue: +1\u00a0234\u00a0567\u00a0890",
+      "Pendapatan 2024: +23 960 000 000",
+      "Revenue (budi@contoh.co.id): +1 234 567 890",
+      "Beban Telepon: 1.500.000",
+      "Balance inquiry phone: +1 234 567 890",
+      "Total Phone: +1 234 567 890",
+      "Total Card: 378 282 246 310 005",
+      "Revenue: 378 282 246 310 005",
+      "Contact: +62 812 345 678",
+      "Notes: +1 212 555 019",
+      "Customer Phone: +1 234 567 890",
+    ].join("\n");
+    const scan = scanFinanceTablePii({ figuresText: pasted });
+    expect(scan.redacted).toBe(
+      [
+        "Revenue: +1 234 567 890",
+        "Revenue: +1\u00a0234\u00a0567\u00a0890",
+        "Pendapatan 2024: +23 960 000 000",
+        "Revenue ([email]): +1 234 567 890",
+        "Beban Telepon: 1.500.000",
+        "Balance inquiry phone: [phone]",
+        "Total Phone: [phone]",
+        "Total Card: [card]",
+        "Revenue: [card]",
+        "Contact: [phone]",
+        "Notes: [phone]",
+        "Customer Phone: [phone]",
+      ].join("\n"),
+    );
+  });
+});

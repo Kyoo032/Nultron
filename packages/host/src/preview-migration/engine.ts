@@ -24,6 +24,11 @@ import {
 } from "@agentforge/db";
 import { appendAuditEvent } from "../audit/store";
 import { verifyAuditChain } from "../audit/verify";
+import {
+  resealDataSourceColumnWithWrapKey,
+  tryOpenDataSourceColumnWithWrapKey,
+  type SealedDataSourceColumn,
+} from "../data-sources/store";
 import { assignedEndpointSlotTag } from "../gateway-endpoint-scope";
 import { companyStateKey, TENANT_STATE_FILENAMES } from "../tenant-state-store";
 import type { MigrationManifest, GateResult, ExtractedEndpointKey, NormalisedDesk } from "./types";
@@ -403,6 +408,24 @@ function rewriteRow(table: string, input: Row, tenantId: string, desk: Normalise
     (row.organization_id === undefined || row.organization_id === null || row.organization_id === "")
   ) {
     row.organization_id = desk.orgId;
+  }
+  if (table === "data_sources" && typeof row.id === "string" && typeof row.tenant_id === "string") {
+    const fromCtx = {
+      id: row.id,
+      tenantId: typeof input.tenant_id === "string" ? input.tenant_id : row.tenant_id,
+      organizationId: typeof input.organization_id === "string" ? input.organization_id : null,
+    };
+    const toCtx = {
+      id: row.id,
+      tenantId: row.tenant_id,
+      organizationId: typeof row.organization_id === "string" ? row.organization_id : null,
+    };
+    for (const col of ["config_sealed", "secret_sealed", "table_allowlist_sealed"] as const) {
+      const val = row[col];
+      if (typeof val === "string" && val.trim()) {
+        row[col] = resealDataSourceColumnWithWrapKey(val, wrapKey, fromCtx, toCtx, col);
+      }
+    }
   }
   for (const col of USER_ID_COLUMNS[table as keyof typeof USER_ID_COLUMNS] ?? [])
     if (row[col] === "local-owner") row[col] = desk.userId;
@@ -1507,7 +1530,9 @@ function stableJsonValue(value: unknown): unknown {
   return value;
 }
 
-function canonicalizeColumnValue(table: string, col: string, value: unknown, wrapKey: Buffer): unknown {
+const DATA_SOURCE_SEALED_COLS = new Set<string>(["config_sealed", "secret_sealed", "table_allowlist_sealed"]);
+
+function canonicalizeColumnValue(table: string, col: string, value: unknown, wrapKey: Buffer, row?: Row): unknown {
   if (value === undefined || value === null) return null;
   if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
     return { $b64: Buffer.from(value).toString("base64") };
@@ -1515,6 +1540,27 @@ function canonicalizeColumnValue(table: string, col: string, value: unknown, wra
   if (typeof value === "string") {
     const trimmed = value.trim();
     if (trimmed.startsWith("{")) {
+      if (
+        table === "data_sources" &&
+        DATA_SOURCE_SEALED_COLS.has(col) &&
+        row &&
+        typeof row.id === "string" &&
+        typeof row.tenant_id === "string"
+      ) {
+        const opened = tryOpenDataSourceColumnWithWrapKey(
+          value,
+          wrapKey,
+          {
+            id: row.id,
+            tenantId: row.tenant_id,
+            organizationId: typeof row.organization_id === "string" ? row.organization_id : null,
+          },
+          col as SealedDataSourceColumn,
+        );
+        if (opened.ok) {
+          return { $sealed: stableJsonValue(opened.value) };
+        }
+      }
       try {
         const parsed = JSON.parse(value) as unknown;
         if (isEnvelope(parsed)) {
@@ -1538,7 +1584,7 @@ function rowsDigest(table: string, rowList: readonly Row[], cols: readonly strin
     .map((row) => {
       const projected: Row = {};
       for (const col of sortedCols) {
-        projected[col] = canonicalizeColumnValue(table, col, row[col], wrapKey);
+        projected[col] = canonicalizeColumnValue(table, col, row[col], wrapKey, row);
       }
       return createHash("sha256").update(JSON.stringify(projected), "utf8").digest("hex");
     })

@@ -545,12 +545,56 @@ describe("spend-guard (SEC-05)", () => {
       if (admitted.ok) {
         expect(admitted.headers["RateLimit-Remaining"]).toBe("2");
         expect(inFlightSpendMicros(tenant)).toBe(2_000_000);
-        // Inner calls inside the route scope must NOT double-burn RPM tokens.
-        withGenerativeGuardScope(tenant, admitted.bucket, () => {
-          const innerRelease = admitInternalGenerativeCall(tenant, { env, nowMs: 1_000 });
-          innerRelease();
-        });
+        // Inner calls inside the route scope must NOT double-burn RPM tokens or double-reserve outer credit.
+        withGenerativeGuardScope(
+          tenant,
+          admitted.bucket,
+          () => {
+            const innerRelease = admitInternalGenerativeCall(tenant, { env, nowMs: 1_000 });
+            expect(inFlightSpendMicros(tenant)).toBe(2_000_000);
+            innerRelease();
+          },
+          { reservedMicros: admitted.reservedMicros },
+        );
         admitted.release();
+        expect(inFlightSpendMicros(tenant)).toBe(0);
+      }
+    });
+
+    it("lets the first child claim outer route credit without double-reserving while still charging concurrent siblings", () => {
+      const tightEnv = {
+        NODE_ENV: "production",
+        AGENTFORGE_DAILY_SPEND_CAP_USD: "0.08",
+        AGENTFORGE_MONTHLY_SPEND_CAP_USD: "10",
+      };
+      const nowMs = Date.UTC(2026, 11, 3, 10, 0, 0);
+      const outer = enforceGenerativeRouteGuard(
+        { method: "POST", path: "/api/v1/documents/regenerate", body: {}, headers: {} },
+        tenant,
+        { env: tightEnv, nowMs },
+      );
+      expect(outer.ok).toBe(true);
+      if (outer.ok) {
+        expect(outer.reservedMicros).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
+        expect(inFlightSpendMicros(tenant)).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
+        withGenerativeGuardScope(
+          tenant,
+          outer.bucket,
+          () => {
+            // First child claims outer's $0.05 credit instead of double-reserving $0.10 > $0.08.
+            const first = admitInternalGenerativeCall(tenant, { env: tightEnv, nowMs });
+            expect(inFlightSpendMicros(tenant)).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
+            // A concurrent second child has no outer credit left and exceeds the $0.08 cap.
+            expect(() => admitInternalGenerativeCall(tenant, { env: tightEnv, nowMs })).toThrow(SpendGuardError);
+            first();
+            // After the first child releases, a sequential child can reuse outer credit cleanly.
+            const second = admitInternalGenerativeCall(tenant, { env: tightEnv, nowMs });
+            expect(inFlightSpendMicros(tenant)).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
+            second();
+          },
+          { reservedMicros: outer.reservedMicros },
+        );
+        outer.release();
         expect(inFlightSpendMicros(tenant)).toBe(0);
       }
     });
@@ -588,7 +632,7 @@ describe("spend-guard (SEC-05)", () => {
       rmSync(runDataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     });
 
-    it("propagates withGenerativeGuardScope into work so nested sub-calls do not double-charge RPM or in-flight spend", async () => {
+    it("propagates withGenerativeGuardScope into work so nested sub-calls do not double-charge RPM while reserving nested spend", async () => {
       process.env.AGENTFORGE_GENERATIVE_RATE_LIMIT = "on";
       process.env.AGENTFORGE_GEN_TEXT_RPM = "60";
       process.env.AGENTFORGE_GEN_TEXT_BURST = "1";
@@ -625,8 +669,25 @@ describe("spend-guard (SEC-05)", () => {
 
       expect(frames.some((f) => f.includes("Done."))).toBe(true);
       expect(sawInFlightBeforeInner).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
-      expect(sawInFlightDuringInner).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
+      expect(sawInFlightDuringInner).toBe(FALLBACK_UNPRICED_RESERVE_MICROS * 2);
       expect(inFlightSpendMicros(liveTenant)).toBe(0);
+    });
+
+    it("nested internal calls take incremental reservations and cannot pass the daily cap", () => {
+      const env = { AGENTFORGE_DAILY_SPEND_CAP_USD: "1.00", AGENTFORGE_MONTHLY_SPEND_CAP_USD: "10.00" };
+      const nowMs = Date.UTC(2026, 10, 30, 12, 0, 0);
+      resetSpendGuardState();
+      withGenerativeGuardScope(tenant, "text", () => {
+        const outerRelease = admitInternalGenerativeCall(tenant, { env, nowMs, estimatedUsd: 0.6 });
+        expect(inFlightSpendMicros(tenant)).toBe(600_000);
+        expect(() => admitInternalGenerativeCall(tenant, { env, nowMs, estimatedUsd: 0.5 })).toThrow(SpendGuardError);
+        const innerRelease = admitInternalGenerativeCall(tenant, { env, nowMs, estimatedUsd: 0.4 });
+        expect(inFlightSpendMicros(tenant)).toBe(1_000_000);
+        innerRelease();
+        expect(inFlightSpendMicros(tenant)).toBe(600_000);
+        outerRelease();
+      });
+      expect(inFlightSpendMicros(tenant)).toBe(0);
     });
 
     it("releases the in-flight spend reservation if synchronous setup throws before work starts", async () => {
@@ -762,6 +823,138 @@ describe("spend-guard (SEC-05)", () => {
         expect(rpmHit.headers?.["RateLimit-Remaining"]).toBe("0");
       }
       expect(inFlightSpendMicros(liveTenant)).toBe(0);
+    });
+
+    it("does not double-reserve spend on handlePostDocuments or handlePostKnowledgeMap when daily headroom is between one and two fallback reserves", async () => {
+      const { clearPricingCache } = await import("./account-usage");
+      const { handlePostDocuments } = await import("./handlers/jobs");
+      const { handlePostKnowledgeMap } = await import("./handlers/knowledge");
+      const { indexKnowledgeSource } = await import("./knowledge");
+      const { saveSettings } = await import("./settings-store");
+
+      const prevRuntime = process.env.AGENTFORGE_RUNTIME;
+      const originalFetch = globalThis.fetch;
+      process.env.AGENTFORGE_RUNTIME = "ai";
+      saveSettings({ openaiApiKey: "sk-test-spend-doc-0001" }, liveTenant);
+      clearPricingCache();
+
+      let embedFetches = 0;
+      globalThis.fetch = (async (input, init) => {
+        if (String(input).endsWith("/api/pricing")) {
+          // Deliberately fail pricing fetch so no cached embedding price is available.
+          return new Response("unavailable", { status: 503 });
+        }
+        embedFetches += 1;
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as { input?: string[] };
+        const inputs = Array.isArray(parsed.input) ? parsed.input : [];
+        return new Response(
+          JSON.stringify({
+            model: "text-embedding-3-small",
+            data: inputs.map((_, index) => ({ index, embedding: [0.1, 0.2, 0.3] })),
+            usage: { prompt_tokens: 10, total_tokens: 10 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as typeof fetch;
+
+      try {
+        // $0.08 daily cap sits strictly between one ($0.05) and two ($0.10) fallback reserves.
+        process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = "0.08";
+        delete process.env.AGENTFORGE_MONTHLY_SPEND_CAP_USD;
+        resetSpendGuardState();
+
+        let docInFlightDuringModel = -1;
+        runtimeHook.current = () => ({
+          async execute(input) {
+            docInFlightDuringModel = inFlightSpendMicros(liveTenant);
+            await input.onEvent({
+              type: "assistant.delta",
+              text: JSON.stringify({
+                title: "Vendor Renewal Policy",
+                sections: [
+                  {
+                    heading: "Owners review vendor terms quarterly",
+                    body: "Every recurring vendor contract is reviewed thirty days before renewal.\n\nThe desk owner confirms pricing and termination terms before signing.",
+                  },
+                ],
+              }),
+            });
+            await input.onEvent({ type: "run.completed", runId: input.runId });
+          },
+        });
+
+        const docRes = await handlePostDocuments({
+          method: "POST",
+          path: "/api/v1/documents",
+          query: {},
+          params: {},
+          headers: {},
+          body: { prompt: "Draft a short vendor policy memo" },
+        });
+        expect(docRes.type).toBe("json");
+        expect(docRes.status).toBe(200);
+        expect(docInFlightDuringModel).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
+        expect(inFlightSpendMicros(liveTenant)).toBe(0);
+
+        // Clear any stub-mode Chat cards left in liveTenant.workspaceId by earlier tests in this
+        // describe block so this assertion tests an already-indexed live source with zero stale cards.
+        const { sql: hostSql } = await import("@agentforge/db");
+        hostSql.prepare("DELETE FROM knowledge_vectors WHERE workspace_id = ?").run(liveTenant.workspaceId);
+        hostSql.prepare("DELETE FROM knowledge_chunks WHERE workspace_id = ?").run(liveTenant.workspaceId);
+        hostSql.prepare("DELETE FROM knowledge_sources WHERE workspace_id = ?").run(liveTenant.workspaceId);
+
+        const sourceId = `src-map-cap-${crypto.randomUUID()}`;
+        await indexKnowledgeSource(liveTenant, {
+          id: sourceId,
+          name: "Vendor memo",
+          type: "Paste",
+          text: "Quarterly vendor renewal timeline and risk register.",
+        });
+        db.prepare("DELETE FROM tenant_usage").run();
+        clearPricingCache();
+        resetSpendGuardState();
+        const embedFetchesBeforeMap = embedFetches;
+
+        let mapInFlightDuringModel = -1;
+        runtimeHook.current = () => ({
+          async execute(input) {
+            mapInFlightDuringModel = inFlightSpendMicros(liveTenant);
+            await input.onEvent({
+              type: "assistant.delta",
+              text: JSON.stringify({
+                overview: "Vendor renewal timeline and risk register.",
+                topics: [{ name: "Vendor Renewals", summary: "Renewal cadence.", sourceIds: [sourceId] }],
+                gaps: [],
+              }),
+            });
+            await input.onEvent({ type: "run.completed", runId: input.runId });
+          },
+        });
+
+        const mapRes = await handlePostKnowledgeMap({
+          method: "POST",
+          path: "/api/v1/knowledge/map",
+          query: {},
+          params: {},
+          headers: {},
+          body: {},
+        });
+        expect(mapRes.type).toBe("json");
+        expect(mapRes.status).toBe(200);
+        // Already-indexed source must NOT be redundantly re-embedded during Knowledge Map build.
+        expect(embedFetches - embedFetchesBeforeMap).toBe(0);
+        expect(mapInFlightDuringModel).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
+        expect(inFlightSpendMicros(liveTenant)).toBe(0);
+      } finally {
+        clearPricingCache();
+        globalThis.fetch = originalFetch;
+        runtimeHook.current = null;
+        if (prevRuntime === undefined) {
+          delete process.env.AGENTFORGE_RUNTIME;
+        } else {
+          process.env.AGENTFORGE_RUNTIME = prevRuntime;
+        }
+      }
     });
   });
 });

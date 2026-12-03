@@ -1,11 +1,12 @@
 import { sql } from "@agentforge/db";
-import { cosineSimilarity, type KnowledgeModels, type TenantContext } from "@agentforge/core";
+import type { KnowledgeModels, TenantContext } from "@agentforge/core";
 import {
   STUB_EMBED_MODEL,
   countVectorsForModel,
   deleteVectorsForSource,
   embedQuery,
   embedTextsWithModel,
+  reembedStaleVisibleSources,
   resolveVectorModel,
 } from "../../knowledge-embed";
 import { getKnowledgeModels } from "../../knowledge";
@@ -119,13 +120,15 @@ function vectorChunkIndexes(workspaceId: string, sourceIds: string[]): Map<strin
   }>;
   for (const row of rows) {
     const key = chunkKey(row.source_id, openVectorBody(row.body));
-    out.set(key, [...(out.get(key) ?? []), row.chunk_index]);
+    const indexes = out.get(key);
+    if (indexes) {
+      indexes.push(row.chunk_index);
+    } else {
+      out.set(key, [row.chunk_index]);
+    }
   }
-  for (const [key, indexes] of out) {
-    out.set(
-      key,
-      [...indexes].sort((a, b) => a - b),
-    );
+  for (const indexes of out.values()) {
+    indexes.sort((a, b) => a - b);
   }
   return out;
 }
@@ -275,6 +278,154 @@ function bodySharesStubTerm(body: string, wanted: Set<string>): boolean {
   return false;
 }
 
+/**
+ * The two reads of vector retrieval. Exported so a test can pin that scoring never selects `body`
+ * and that bodies are fetched by primary key for the winning ids only.
+ */
+export const VECTOR_QUERIES = {
+  score: (excludeCount: number, visibleSql: string) =>
+    `SELECT id, embedding, source_id, chunk_index FROM knowledge_vectors
+     WHERE workspace_id = ? AND model = ?
+       AND source_id IN (SELECT id FROM knowledge_sources WHERE workspace_id = ?${visibleSql})${
+         excludeCount > 0 ? ` AND source_id NOT IN (${new Array(excludeCount).fill("?").join(", ")})` : ""
+       }`,
+  bodies: (count: number) =>
+    `SELECT id, body FROM knowledge_vectors WHERE workspace_id = ? AND id IN (${new Array(count).fill("?").join(", ")})`,
+} as const;
+
+type VectorCandidate = { id: string; sourceId: string; chunkIndex: number; score: number };
+type VectorHit = VectorCandidate & { body: string };
+
+/** Opened bodies for these vector ids. A row deleted since scoring is simply absent. */
+function vectorBodies(workspaceId: string, ids: string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  if (ids.length === 0) {
+    return out;
+  }
+  const rows = sql.prepare(VECTOR_QUERIES.bodies(ids.length)).all(workspaceId, ...ids) as Array<{
+    id: string;
+    body: string;
+  }>;
+  for (const row of rows) {
+    out.set(row.id, openVectorBody(row.body));
+  }
+  return out;
+}
+
+/** Smallest body batch the stub filter pulls at a time, so a strict filter is not one query per row. */
+const STUB_BODY_BATCH = 16;
+
+/**
+ * Walk `candidates` (already in final rank order) and keep the first `limit` whose body passes
+ * `accept`, opening bodies in batches and stopping as soon as `limit` hits are found. With no filter
+ * the first batch is exactly the top `limit`, so only `limit` bodies are ever decrypted. Exported
+ * for tests.
+ */
+export function takeVectorHits(
+  candidates: VectorCandidate[],
+  limit: number,
+  bodiesFor: (ids: string[]) => Map<string, string>,
+  accept: ((body: string) => boolean) | null,
+): VectorHit[] {
+  const hits: VectorHit[] = [];
+  const want = Math.max(0, limit);
+  let next = 0;
+  while (hits.length < want && next < candidates.length) {
+    const size = accept === null ? want - hits.length : Math.max(want - hits.length, STUB_BODY_BATCH);
+    const batch = candidates.slice(next, next + size);
+    next += batch.length;
+    const bodies = bodiesFor(batch.map((candidate) => candidate.id));
+    for (const candidate of batch) {
+      const body = bodies.get(candidate.id);
+      if (body === undefined || (accept !== null && !accept(body))) {
+        continue;
+      }
+      hits.push({ ...candidate, body });
+      if (hits.length >= want) {
+        break;
+      }
+    }
+  }
+  return hits;
+}
+
+const IS_LITTLE_ENDIAN = new Uint8Array(new Uint32Array([0x01020304]).buffer)[0] === 0x04;
+
+/**
+ * A stored embedding as an array-like of numbers. Rows are written as JSON arrays (TEXT); a compact
+ * little-endian Float32 BLOB is read too (zero-copy when 4-byte aligned on a little-endian host,
+ * bounded DataView copy when unaligned so a pooled Node Buffer slab is never read out of bounds).
+ * Anything unreadable scores 0, as before.
+ */
+export function decodeEmbedding(stored: unknown): ArrayLike<unknown> {
+  if (typeof stored === "string") {
+    try {
+      const parsed = JSON.parse(stored) as unknown;
+      return Array.isArray(parsed) ? parsed : EMPTY_EMBEDDING;
+    } catch {
+      return EMPTY_EMBEDDING;
+    }
+  }
+  if (stored instanceof Uint8Array) {
+    const count = Math.floor(stored.byteLength / 4);
+    if (count === 0) {
+      return EMPTY_EMBEDDING;
+    }
+    if (IS_LITTLE_ENDIAN && stored.byteOffset % 4 === 0) {
+      return new Float32Array(stored.buffer, stored.byteOffset, count);
+    }
+    const view = new DataView(stored.buffer, stored.byteOffset, count * 4);
+    const out = new Float32Array(count);
+    for (let i = 0; i < count; i += 1) {
+      out[i] = view.getFloat32(i * 4, true);
+    }
+    return out;
+  }
+  return EMPTY_EMBEDDING;
+}
+
+const EMPTY_EMBEDDING: readonly unknown[] = [];
+
+/**
+ * Running squared norms of the query: `prefix[n]` is the sum of `query[i]` squared for `i < n`, in
+ * the order `cosineSimilarity` sums them. Computed once per query instead of once per stored row.
+ */
+export function queryNormPrefix(query: ArrayLike<number>): Float64Array {
+  const prefix = new Float64Array(query.length + 1);
+  let sum = 0;
+  for (let i = 0; i < query.length; i += 1) {
+    const value = query[i] ?? 0;
+    sum += value * value;
+    prefix[i + 1] = sum;
+  }
+  return prefix;
+}
+
+/**
+ * Exactly `cosineSimilarity(query, embedding.filter(isFiniteNumber))` without allocating the
+ * filtered copy: a non-finite or non-number entry is skipped and later entries shift down, as that
+ * filter did, and each accumulator sums in the same order, so the score is bit-identical.
+ */
+export function cosineWithNormPrefix(query: ArrayLike<number>, prefix: Float64Array, embedding: ArrayLike<unknown>): number {
+  let dot = 0;
+  let nb = 0;
+  let n = 0;
+  for (let i = 0; i < embedding.length && n < query.length; i += 1) {
+    const right = embedding[i];
+    if (typeof right !== "number" || !Number.isFinite(right)) {
+      continue;
+    }
+    dot += (query[n] ?? 0) * right;
+    nb += right * right;
+    n += 1;
+  }
+  const na = prefix[n] ?? 0;
+  if (na === 0 || nb === 0) {
+    return 0;
+  }
+  return dot / (Math.sqrt(na) * Math.sqrt(nb));
+}
+
 export class SqliteBuiltinBackend implements KnowledgeBackend {
   readonly id = "builtin" as const;
 
@@ -393,51 +544,55 @@ export class SqliteBuiltinBackend implements KnowledgeBackend {
     if (!trimmed) {
       return { chunks: [], model: null };
     }
-    const preferred = preferredModel === undefined ? resolveVectorModel(tenant, models.embeddingModel) : preferredModel;
+    let preferred = preferredModel === undefined ? resolveVectorModel(tenant, models.embeddingModel) : preferredModel;
+    let checkedStale = false;
+    if (!preferred) {
+      checkedStale = true;
+      const migrated = await reembedStaleVisibleSources(tenant, models.embeddingModel);
+      if (migrated > 0) {
+        preferred = resolveVectorModel(tenant, models.embeddingModel);
+      }
+    }
     if (!preferred) {
       return { chunks: [], model: null };
     }
     const { vector: queryVec, model } = await embedQuery(trimmed, preferred, tenant);
+    if (!checkedStale && model === preferred && model === models.embeddingModel) {
+      await reembedStaleVisibleSources(tenant, model);
+    }
     if (model !== preferred && countVectorsForModel(tenant, model) === 0) {
       return { chunks: [], model: null };
     }
     const stubQuery = model === STUB_EMBED_MODEL ? stubTerms(trimmed) : null;
     const ws = tenant.workspaceId;
     const visible = andVisibleSource(tenant);
+    // Scoring reads ids and embeddings only. The sealed body is opened (AES-256-GCM plus two JSON
+    // parses) for the winners alone, below, rather than for every row in the workspace.
     const rows = sql
-      .prepare(
-        `SELECT body, embedding, source_id, chunk_index FROM knowledge_vectors
-         WHERE workspace_id = ? AND model = ?
-           AND source_id IN (SELECT id FROM knowledge_sources WHERE workspace_id = ?${visible.sql})${notInClause(exclude)}`,
-      )
+      .prepare(VECTOR_QUERIES.score(exclude.length, visible.sql))
       .all(ws, model, ws, ...visible.params, ...exclude) as Array<{
-      body: string;
-      embedding: string;
+      id: string;
+      embedding: unknown;
       source_id: string;
       chunk_index: number;
     }>;
 
-    const hits = rows
-      .map((row) => {
-        let embedding: number[] = [];
-        try {
-          const parsed = JSON.parse(row.embedding) as unknown;
-          embedding = Array.isArray(parsed)
-            ? parsed.filter((value): value is number => typeof value === "number" && Number.isFinite(value))
-            : [];
-        } catch {
-          embedding = [];
-        }
-        return {
-          body: openVectorBody(row.body),
-          sourceId: row.source_id,
-          chunkIndex: row.chunk_index,
-          score: cosineSimilarity(queryVec, embedding),
-        };
-      })
-      .filter((item) => item.score >= MIN_COSINE && (stubQuery === null || bodySharesStubTerm(item.body, stubQuery)))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, limit);
+    const prefix = queryNormPrefix(queryVec);
+    const candidates: VectorCandidate[] = [];
+    for (const row of rows) {
+      const score = cosineWithNormPrefix(queryVec, prefix, decodeEmbedding(row.embedding));
+      if (score >= MIN_COSINE) {
+        candidates.push({ id: row.id, sourceId: row.source_id, chunkIndex: row.chunk_index, score });
+      }
+    }
+    // Stable sort, so equal scores keep the SQL row order exactly as the pre-lazy path did.
+    candidates.sort((a, b) => b.score - a.score);
+    const hits = takeVectorHits(
+      candidates,
+      limit,
+      (ids) => vectorBodies(ws, ids),
+      stubQuery === null ? null : (body) => bodySharesStubTerm(body, stubQuery),
+    );
 
     const names = sourceNames(tenant, [...new Set(hits.map((hit) => hit.sourceId))]);
     return {

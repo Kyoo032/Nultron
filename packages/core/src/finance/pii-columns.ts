@@ -21,7 +21,7 @@ const NPWP_HEADER_RE = /\bnpwp\b|nomor\s*pokok\s*wajib\s*pajak/i;
  * whatever else its words say. "Gaji Karyawan" is a payroll amount, not a person.
  */
 const AMOUNT_HEADER_RE =
-  /(jumlah|amount|total|gaji|salary|nominal|saldo|balance|harga|price|biaya|cost|nilai|value|debit|kredit|credit|pendapatan|revenue|beban|expense|bonus|tunjangan|allowance|potongan|deduction|netto|bruto|gross|upah|wage|qty|kuantitas|unit|jam|hour|persen|percent|rate)/i;
+  /\b(?:jumlah|amount|total|gaji|salary|nominal|saldo|balance|harga|price|biaya|cost|nilai|value|debit|kredit|credit|pendapatan|revenue|beban|expense|bonus|tunjangan|allowance|potongan|deduction|netto|bruto|gross|upah|wage|qty|kuantitas|unit|jam|hour|persen|percent|rate)\b/i;
 
 const EMAIL_HEADER_RE = /\b(?:e-?mail|surel)\b/i;
 const PHONE_HEADER_RE = /\b(?:telp|telepon|telephone|phone|hp|handphone|wa|whatsapp|mobile|seluler)\b|no\.?\s*hp/i;
@@ -38,6 +38,28 @@ const NAME_HEADER_VETO_RE =
  */
 const ACCOUNT_HEADER_RE =
   /no\.?\s*rek|nomor\s*rek|\b(?:rekening|norek|acct)\b|a\/c|account\s*(?:no\.?|number|#)|\bbank\s*(?:account|acct|a\/c|no\.?|number|#)/i;
+const CARD_HEADER_RE = /\b(?:credit|debit|payment|atm|bank)?\s*card\b|\bkartu\b/i;
+
+/**
+ * True when a label explicitly names a personal/financial identifier kind (phone, email, NIK,
+ * NPWP, bank account number, or card), even if it also contains an amount word such as "Balance
+ * inquiry phone" or "Total Card". Used to prevent mixed labels from suppressing PII masking on
+ * amount-shaped identifiers.
+ */
+export function financeHeaderNamesIdentifier(header: string): boolean {
+  const text = header.trim().replace(/_/g, " ");
+  if (text === "") {
+    return false;
+  }
+  return (
+    NIK_HEADER_RE.test(text) ||
+    NPWP_HEADER_RE.test(text) ||
+    EMAIL_HEADER_RE.test(text) ||
+    PHONE_HEADER_RE.test(text) ||
+    ACCOUNT_HEADER_RE.test(text) ||
+    CARD_HEADER_RE.test(text)
+  );
+}
 
 /**
  * True when a column holds figures: a header that names money, or one that names a period.
@@ -49,11 +71,19 @@ const ACCOUNT_HEADER_RE =
  * from there rather than spelled again here.
  */
 export function financeHeaderIsAmount(header: string): boolean {
-  const text = header.trim();
-  if (text === "" || NIK_HEADER_RE.test(text) || NPWP_HEADER_RE.test(text)) {
+  const raw = header.trim();
+  // Replace `_` with spaces so machine-style headers (`salary_idr`, `debit_card`, `net_amount`)
+  // match `\b` word boundaries cleanly while keeping `e-mail`, `a/c`, and period shapes intact.
+  const text = raw.replace(/_/g, " ");
+  if (
+    text === "" ||
+    NIK_HEADER_RE.test(text) ||
+    NPWP_HEADER_RE.test(text) ||
+    /\b(?:credit|debit)\s+card\b|\bkartu\s+(?:kredit|debit)\b/i.test(text)
+  ) {
     return false;
   }
-  return AMOUNT_HEADER_RE.test(text) || isPeriodLabel(text) || isPeriodHeader(text);
+  return AMOUNT_HEADER_RE.test(text) || isPeriodLabel(raw) || isPeriodHeader(raw);
 }
 
 /**
@@ -62,7 +92,8 @@ export function financeHeaderIsAmount(header: string): boolean {
  * Wajib Pajak" is not thrown away as a tax amount), and everything else is read after it.
  */
 export function classifyFinanceHeader(header: string): FinanceColumnKind | null {
-  const text = header.trim();
+  const raw = header.trim();
+  const text = raw.replace(/_/g, " ");
   if (text === "") {
     return null;
   }
@@ -72,7 +103,7 @@ export function classifyFinanceHeader(header: string): FinanceColumnKind | null 
   if (NPWP_HEADER_RE.test(text)) {
     return "npwp";
   }
-  if (financeHeaderIsAmount(text)) {
+  if (financeHeaderIsAmount(raw)) {
     return null;
   }
   if (EMAIL_HEADER_RE.test(text)) {

@@ -269,6 +269,7 @@ describe("ensureSchema", () => {
     expect(config.indexes.map((entry) => entry.config.name).sort()).toEqual([
       "knowledge_retrievals_ws_created_idx",
       "knowledge_retrievals_ws_source_idx",
+      "knowledge_retrievals_ws_thread_idx",
     ]);
     expect(config.indexes.every((entry) => entry.config.unique !== true)).toBe(true);
   });
@@ -447,7 +448,10 @@ describe("ensureSchema", () => {
       "kind",
     ]);
     expect(edges.columns.find((column) => column.name === "weight")?.getSQLType()).toBe("real");
-    expect(edges.indexes.map((entry) => entry.config.name)).toEqual(["knowledge_graph_edges_ws_kind_idx"]);
+    expect(edges.indexes.map((entry) => entry.config.name).sort()).toEqual([
+      "knowledge_graph_edges_ws_kind_idx",
+      "knowledge_graph_edges_ws_to_idx",
+    ]);
     const verify = getTableConfig(knowledgeVerify);
     expect(verify.name).toBe("knowledge_verify");
     expect(verify.columns.map((column) => column.name).sort()).toEqual([

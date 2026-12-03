@@ -20,7 +20,13 @@
  */
 import { PII_MASK, maskPii, scanPii, type PiiKind } from "../security/pii";
 import { isNikDigits } from "../security/pii-id";
-import { classifyFinanceHeader, financeHeaderIsAmount, pseudonymAllocator, type FinanceColumnKind } from "./pii-columns";
+import {
+  classifyFinanceHeader,
+  financeHeaderIsAmount,
+  financeHeaderNamesIdentifier,
+  pseudonymAllocator,
+  type FinanceColumnKind,
+} from "./pii-columns";
 import { isDerivedLabel } from "./import-table/derived";
 import { findHeaderIndex, splitBlocks } from "./import-table/layout";
 import { cellValue } from "./import-table/numbers";
@@ -72,6 +78,15 @@ function previewOf(value: string): string {
  */
 function parsesAsAmount(value: string): boolean {
   return cellValue(value) !== null;
+}
+
+function wholeCellNik(value: string): boolean {
+  const match = /^\s*(?:(?:rp|idr)\s*)?\(?\s*(\d{16})\s*\)?\s*$/i.exec(value);
+  return match !== null && isNikDigits(match[1] ?? "");
+}
+
+function amountShapedPii(value: string): boolean {
+  return scanPii(value).length > 0 || wholeCellNik(value);
 }
 
 /** The kinds the shared scanner found in one piece of free text, in first-seen order. */
@@ -157,8 +172,12 @@ function scanRow(row: ReadonlyArray<string>, rowIndex: number, context: RowConte
     // nothing below may rewrite it — except a bare 16-digit NIK in a non-amount / headerless column
     // (SR-187), which cannot be a round rupiah total.
     const isAmountColumn = rules !== null && financeHeaderIsAmount(rules.header[column] ?? "");
-    if (parsesAsAmount(cell) && (isAmountColumn || !isNikDigits(cell.trim()))) {
+    if (parsesAsAmount(cell) && (isAmountColumn || !amountShapedPii(cell))) {
       return cell;
+    }
+    if (wholeCellNik(cell) && scanPii(cell).length === 0) {
+      hits.push({ kind: "nik", cell: where, preview: PII_MASK.nik });
+      return PII_MASK.nik;
     }
     const masked = maskPii(cell);
     if (masked === cell) {
@@ -213,6 +232,8 @@ function fitsDigitRange(value: string, kind: FinanceColumnKind): boolean {
   return digits >= DIGIT_RANGE[kind].min && digits <= DIGIT_RANGE[kind].max;
 }
 
+const PLUS_SPACE_AMOUNT_RE = /^\+\d{1,3}(?:[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\ufeff]\d{3})+$/;
+
 /**
  * How much of a line the scanner may rewrite: the whole of it, only the label of `label: figure`, or
  * none of it when the line is a figure and nothing else. A person's name lives in the words, never
@@ -221,9 +242,24 @@ function fitsDigitRange(value: string, kind: FinanceColumnKind): boolean {
 function scannablePart(line: string): string | null {
   const at = line.indexOf(":");
   if (at > 0 && parsesAsAmount(line.slice(at + 1))) {
-    return isNikDigits(line.slice(at + 1).trim()) ? line : line.slice(0, at);
+    const label = line.slice(0, at);
+    const value = line.slice(at + 1);
+    if (!amountShapedPii(value)) {
+      return label;
+    }
+    // Preserve signed space-grouped amounts (e.g. `Revenue: +1 234 567 890`) only when the label
+    // positively identifies an amount AND does not also name an identifier (`Balance inquiry phone`,
+    // `Total Card`, etc.); cards, local 08xx phones, and identifier-labelled values stay masked.
+    if (
+      financeHeaderIsAmount(label) &&
+      !financeHeaderNamesIdentifier(label) &&
+      PLUS_SPACE_AMOUNT_RE.test(value.trim())
+    ) {
+      return label;
+    }
+    return line;
   }
-  return parsesAsAmount(line) && !isNikDigits(line.trim()) ? null : line;
+  return parsesAsAmount(line) && !amountShapedPii(line) ? null : line;
 }
 
 function scanPlainLine(line: string, index: number, hits: FinancePiiHit[]): string {
@@ -231,6 +267,17 @@ function scanPlainLine(line: string, index: number, hits: FinancePiiHit[]): stri
   if (labelled) {
     hits.push({ kind: labelled.kind, line: index, preview: previewOf(labelled.text) });
     return labelled.text;
+  }
+  if (wholeCellNik(line) && scanPii(line).length === 0) {
+    hits.push({ kind: "nik", line: index, preview: PII_MASK.nik });
+    return PII_MASK.nik;
+  }
+  const colon = line.indexOf(":");
+  const value = colon > 0 ? line.slice(colon + 1).trim() : "";
+  if (value && wholeCellNik(value) && scanPii(value).length === 0) {
+    const text = `${line.slice(0, colon + 1)} ${PII_MASK.nik}`;
+    hits.push({ kind: "nik", line: index, preview: previewOf(text) });
+    return text;
   }
   const scannable = scannablePart(line);
   if (scannable === null) {

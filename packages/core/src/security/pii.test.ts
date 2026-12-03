@@ -470,3 +470,44 @@ describe("maskPiiInJson", () => {
     expect(input.snippet).toContain("alex.rivera@example.com");
   });
 });
+
+describe("PII amount-boundary regressions", () => {
+  it("masks plus-prefixed grouped international phones and 15-digit Luhn PANs", () => {
+    expect(maskPii("Call +62 812 345 678 now")).toBe("Call [phone] now");
+    expect(maskPii("Call +1 212 555 019 now")).toBe("Call [phone] now");
+    expect(maskPii("Card 378 282 246 310 005")).toBe("Card [card]");
+    expect(maskPii("Total 23.960.000.000")).toBe("Total 23.960.000.000");
+    expect(maskPii("Balance +1,250,000")).toBe("Balance +1,250,000");
+    expect(maskPii("Revenue: Rp +23 960 000 000")).toBe("Revenue: Rp +23 960 000 000");
+    expect(maskPii("Variance +1 250 000 000")).toBe("Variance +1 250 000 000");
+    expect(maskPii("Amount: USD +1 250 000 000")).toBe("Amount: USD +1 250 000 000");
+    // Nonbreaking and narrow no-break spaces inside currency amounts stay intact.
+    expect(maskPii("Amount: USD +1\u00a0234\u00a0567\u00a0890")).toBe("Amount: USD +1\u00a0234\u00a0567\u00a0890");
+    expect(maskPii("Amount: USD\u00a0+1 234 567 890")).toBe("Amount: USD\u00a0+1 234 567 890");
+    expect(maskPii("Amount: EUR\u202f+1\u202f234\u202f567\u202f890")).toBe("Amount: EUR\u202f+1\u202f234\u202f567\u202f890");
+    // Currency tokens on a preceding line or before hyphenated phones must never suppress masking.
+    expect(maskPii("Currency: USD\n+1-212-555-0199")).toBe("Currency: USD\n[phone]");
+    expect(maskPii("Currency: USD\n+62 812 345 678")).toBe("Currency: USD\n[phone]");
+    expect(maskPii("Currency: USD\r+62\u00a0812\u00a0345\u00a0678")).toBe("Currency: USD\r[phone]");
+    expect(maskPii("Currency: USD\u2028+62 812 345 678")).toBe("Currency: USD\u2028[phone]");
+    expect(maskPii("Total USD +1-212-555-0199")).toBe("Total USD [phone]");
+    expect(maskPii("Total Rp +62 812-345-6789")).toBe("Total Rp [phone]");
+  });
+
+  it("masks PII inside standalone link query strings, fragments, and textual data payloads while leaving binary base64 intact", () => {
+    expect(maskPiiInJson("https://x.test/cb?email=a@b.com&nik=3201010101900001")).toBe(
+      "https://x.test/cb?email=[email]&nik=[nik]",
+    );
+    expect(maskPiiInJson("https://x.test/cb?email=alice%40example.com")).toBe("https://x.test/cb?email=[email]");
+    expect(maskPiiInJson("https://x.test/view#email=alice@example.com")).toBe("https://x.test/view#email=[email]");
+    expect(maskPiiInJson("data:text/plain,email a@b.com")).toBe("data:text/plain,email [email]");
+    const textDataUri = `data:text/plain;base64,${Buffer.from("email alice@example.com", "utf8").toString("base64")}`;
+    expect(maskPiiInJson(textDataUri)).toBe(
+      `data:text/plain;base64,${Buffer.from("email [email]", "utf8").toString("base64")}`,
+    );
+    const pngDataUri = "data:image/png;base64,AAAA+81234567890BBBB/4111111111111111+CCCC";
+    expect(maskPiiInJson(pngDataUri)).toBe(pngDataUri);
+    const clean = "https://vault.test/documents/9f5f740b-9c9d-4b89-af84-9e15fbe1729c";
+    expect(maskPiiInJson(clean)).toBe(clean);
+  });
+});

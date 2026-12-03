@@ -1,8 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { sql } from "@agentforge/db";
 import type { TenantContext } from "@agentforge/core";
 import { countRetrievals, recordRetrievals, recordsRetrievals } from "./knowledge-retrievals";
 import type { RetrievedChunk } from "./knowledge/backend";
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 function tenant(): TenantContext {
   return {
@@ -83,4 +87,51 @@ describe("knowledge-retrievals", () => {
     expect(() => recordRetrievals(ctx, { threadId: "t", runId: "r", backend: "builtin", chunks: [bad] })).not.toThrow();
     expect(countRetrievals(ctx)).toBe(0);
   });
+
+  it("counts only visible Chat-card retrievals in hosted mode", async () => {
+    const dbm = await import("@agentforge/db");
+    const { agentService } = await import("./tenant");
+    const mine = await dbm.ensurePortalOwner(dbm.db, {
+      tenantId: "tenant-retrieval-privacy",
+      orgId: "org-retrieval-privacy",
+      userId: "user-retrieval-mine",
+      role: "member",
+    });
+    const theirs = await dbm.ensurePortalOwner(dbm.db, {
+      tenantId: "tenant-retrieval-privacy",
+      orgId: "org-retrieval-privacy",
+      userId: "user-retrieval-theirs",
+      role: "member",
+    });
+    const chat = await agentService.ensureDefaultChat(mine);
+    const suffix = crypto.randomUUID();
+    const myThread = `thread-my-${suffix}`;
+    const theirThread = `thread-their-${suffix}`;
+    const mySource = `source-my-${suffix}`;
+    const theirSource = `source-their-${suffix}`;
+    const insertThread = sql.prepare(
+      "INSERT INTO threads (id, organization_id, workspace_id, agent_id, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    );
+    insertThread.run(myThread, mine.organizationId, mine.workspaceId, chat.agent.id, mine.userId, Date.now());
+    insertThread.run(theirThread, theirs.organizationId, theirs.workspaceId, chat.agent.id, theirs.userId, Date.now());
+    const insertSource = sql.prepare(
+      `INSERT INTO knowledge_sources (id, workspace_id, name, type, status, chunks, error, created_at, origin_kind, origin_id)
+       VALUES (?, ?, ?, 'Chat', 'Indexed', 1, NULL, ?, 'thread', ?)`,
+    );
+    insertSource.run(mySource, mine.workspaceId, "mine", Date.now(), myThread);
+    insertSource.run(theirSource, mine.workspaceId, "theirs", Date.now(), theirThread);
+    recordRetrievals(mine, {
+      backend: "builtin",
+      chunks: [
+        { ...chunk(0, 0.9), sourceId: mySource },
+        { ...chunk(1, 0.8), sourceId: theirSource },
+      ],
+    });
+
+    vi.stubEnv("AGENTFORGE_SERVER", "0");
+    expect(countRetrievals(mine)).toBe(2);
+    vi.stubEnv("AGENTFORGE_SERVER", "1");
+    expect(countRetrievals(mine)).toBe(1);
+  });
+
 });

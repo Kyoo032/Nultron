@@ -8,7 +8,7 @@
  * edited by hand fails the MAC and is ignored, logged as a security event (DFIND-160's same
  * tamper class). The log line carries the row id — never the key.
  */
-import { createHmac, hkdfSync } from "node:crypto";
+import { createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
 import { sql } from "@agentforge/db";
 import { getLocalVaultKey } from "@agentforge/db/vault-key";
 import { installDestinationAllowlist, type DestinationRule } from "@agentforge/core";
@@ -27,6 +27,13 @@ export function destinationAllowlistMac(tenantId: string, host: string, port: nu
 
 type Row = { id: string; tenant_id: string; host: string; port: number; allow_private: number; mac: string };
 
+/** Compare MAC hex text in constant time; `timingSafeEqual` itself requires equal byte length. */
+function macMatches(expected: string, actual: string): boolean {
+  const expectedBytes = Buffer.from(expected, "utf8");
+  const actualBytes = Buffer.from(actual, "utf8");
+  return expectedBytes.length === actualBytes.length && timingSafeEqual(expectedBytes, actualBytes);
+}
+
 /** Every row of one tenant whose MAC verifies; tampered rows are skipped and logged. */
 export function verifiedDestinationRules(
   tenantId: string,
@@ -37,7 +44,7 @@ export function verifiedDestinationRules(
   const out: Array<{ host: string; port: number; allowPrivate: boolean }> = [];
   for (const row of rows) {
     const expected = destinationAllowlistMac(row.tenant_id, row.host, row.port, row.allow_private === 1);
-    if (expected !== row.mac) {
+    if (!macMatches(expected, row.mac)) {
       console.warn(`security: destination_allowlist row ${row.id} failed its MAC and is ignored`);
       continue;
     }
@@ -61,7 +68,7 @@ export function installDestinationAllowlistReader(): void {
       .all(tenantId, host, port) as Row[];
     for (const row of rows) {
       const expected = destinationAllowlistMac(row.tenant_id, row.host, row.port, row.allow_private === 1);
-      if (expected !== row.mac) {
+      if (!macMatches(expected, row.mac)) {
         console.warn(`security: destination_allowlist row ${row.id} failed its MAC and is ignored`);
         continue;
       }

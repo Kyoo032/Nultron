@@ -256,7 +256,52 @@ export function ensureSchema(sqlite: Database.Database): void {
   ensureDestinationAllowlistTable(sqlite);
   ensureEmailChannelTables(sqlite);
   ensureAgentToolAllowlistTable(sqlite);
+  ensureHotPathIndexes(sqlite);
   assertKernelTables(sqlite);
+}
+
+/**
+ * Indexes for hot read paths, created here on every boot (idempotent). Every table below exists by
+ * this point: kernel tables from the migrations, the rest from the `ensure*` healers above.
+ * Index-only, so no migration file: `CREATE INDEX IF NOT EXISTS` is safe to replay on a fresh
+ * install and on a desk stamped before any of them existed. All seven are also declared in
+ * `schema.ts` so `pnpm db:push` retains them.
+ */
+export const HOT_PATH_INDEXES = [
+  { name: "threads_workspace_idx", table: "threads", columns: ["workspace_id"] },
+  {
+    name: "threads_org_user_agent_created_idx",
+    table: "threads",
+    columns: ["organization_id", "user_id", "agent_id", "created_at"],
+  },
+  {
+    name: "threads_org_ws_user_agent_created_idx",
+    table: "threads",
+    columns: ["organization_id", "workspace_id", "user_id", "agent_id", "created_at"],
+  },
+  {
+    name: "messages_org_thread_role_created_idx",
+    table: "messages",
+    columns: ["organization_id", "thread_id", "role", "created_at"],
+  },
+  { name: "knowledge_graph_edges_ws_to_idx", table: "knowledge_graph_edges", columns: ["workspace_id", "to_id"] },
+  { name: "knowledge_retrievals_ws_thread_idx", table: "knowledge_retrievals", columns: ["workspace_id", "thread_id"] },
+  { name: "tenant_usage_tenant_org_at_idx", table: "tenant_usage", columns: ["tenant_id", "organization_id", "at"] },
+] as const;
+
+/**
+ * A legacy database stamped from an older shape can lack a column the index names (an index is an
+ * optimisation, never a reason to refuse to boot), so each one is created only once its columns
+ * exist; the next boot after the column lands picks it up.
+ */
+function ensureHotPathIndexes(sqlite: Database.Database): void {
+  for (const index of HOT_PATH_INDEXES) {
+    const have = new Set(tableColumns(sqlite, index.table));
+    if (!index.columns.every((column) => have.has(column))) {
+      continue;
+    }
+    sqlite.exec(`CREATE INDEX IF NOT EXISTS ${index.name} ON ${index.table} (${index.columns.join(", ")})`);
+  }
 }
 
 /**

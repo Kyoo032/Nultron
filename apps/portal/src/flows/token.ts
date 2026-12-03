@@ -267,7 +267,9 @@ async function userClaimsOf(
   // token body: a member with no endpoint, or a blob that does not open, emits `null` and the host
   // fails closed to needs_key (DFIND-155).
   const gatewayKey =
-    user?.gatewayEndpoint && user.gatewayKeySealed ? openGatewayKey(user.gatewayKeySealed, key) : null;
+    user?.gatewayEndpoint && user.gatewayKeySealed
+      ? openGatewayKey(user.gatewayKeySealed, key, { userId, gatewayEndpoint: user.gatewayEndpoint })
+      : null;
   return {
     role: user?.role ?? "member",
     gatewayEndpoint: user?.gatewayEndpoint ?? null,

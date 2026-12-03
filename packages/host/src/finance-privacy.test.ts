@@ -334,3 +334,19 @@ describe("there is no way to turn the guard off", () => {
     expect(guardFinanceInput({ figuresText: "NIK: 3273010101900001" }).figuresText).toBe("NIK: [nik]");
   });
 });
+
+describe("restoreFinanceAmounts PII safety", () => {
+  it("never restores a masked identifier while still restoring a genuine bracketed figure", () => {
+    const nikRows = [["Employee A", "3273011508950001"]];
+    const nikMasked = [["Employee A", "[nik]"]];
+    const nikRestored = restoreFinanceAmounts(nikRows, nikMasked);
+    expect(nikRestored.rows).toEqual(nikMasked);
+    expect(nikRestored.restored).toEqual([]);
+
+    const figureRows = [["Revenue", "(23.960.000.000)"]];
+    const figureMasked = [["Revenue", "[phone])"]];
+    const figureRestored = restoreFinanceAmounts(figureRows, figureMasked);
+    expect(figureRestored.rows).toEqual(figureRows);
+    expect(figureRestored.restored).toEqual([{ row: 0, column: 1 }]);
+  });
+});

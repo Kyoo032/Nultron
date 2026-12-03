@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { randomBytes } from "crypto";
 import { type EnvLike, isServerMode, wrappingKeyFromSecret } from "@agentforge/core";
@@ -160,17 +160,29 @@ const EMPTY = Buffer.alloc(0);
  * under a key the existing `settings.enc` was not sealed with, turning a recoverable problem into
  * an unreadable vault. The message says what to do instead.
  */
-function readOrCreateMasterKeyFile(env: EnvLike): string {
+function statIdentity(file: string, stat: { ino: number; size: number; mtimeMs: number; ctimeMs: number }): string {
+  return `${file}\u0000${stat.ino}\u0000${stat.size}\u0000${stat.mtimeMs}\u0000${stat.ctimeMs}`;
+}
+
+function readOrCreateMasterKeyFile(env: EnvLike): { secret: string; fdId: string } {
   const file = resolve(localDataDir(env), MASTER_KEY_FILE);
   mkdirSync(dirname(file), { recursive: true });
   if (!existsSync(file)) {
     writeFileSync(file, randomBytes(MIN_VAULT_KEY_BYTES).toString("hex"), { encoding: "utf8", mode: 0o600 });
   }
-  const secret = readFileSync(file, "utf8").trim();
+  const fd = openSync(file, "r");
+  let secret: string;
+  let fdId: string;
+  try {
+    fdId = statIdentity(file, fstatSync(fd));
+    secret = readFileSync(fd, "utf8").trim();
+  } finally {
+    closeSync(fd);
+  }
   if (vaultKeyEntropyBytes(secret) < MIN_VAULT_KEY_BYTES) {
     throw new Error(MASTER_KEY_FILE_UNUSABLE);
   }
-  return secret;
+  return { secret, fdId };
 }
 
 let weakDeskKeyWarned = false;
@@ -186,14 +198,84 @@ export function warnWeakDeskVaultKey(env: EnvLike = process.env, warn: (message:
   }
 }
 
+/**
+ * Derived wrap keys, one slot per source. `getLocalVaultKey()` runs once per sealed row (settings,
+ * message bodies, vector bodies, tool I/O), and every call used to re-validate the env secret twice
+ * or, on a desk, `mkdir` + `exists` + read `.master-key` + SHA-256 it.
+ *
+ * Each slot is keyed by EXACTLY what the derived key depends on, so a change is never served stale:
+ * - `server` / `deskEnv`: the trimmed `AGENTFORGE_SECRETS_KEY` string. A different string is a miss
+ *   and runs the full validation again, so every refusal still fires on the value it was given.
+ * - `file`: the `.master-key` path plus its stat identity (inode, size, mtime, ctime). Editing,
+ *   rotating, restoring or deleting the file changes the identity and is re-read on the next call.
+ *
+ * Refusals are never cached. Callers get a copy, so nothing outside this module can corrupt a slot.
+ */
+type VaultKeySlot = { id: string; key: Buffer };
+const vaultKeyCache: { server?: VaultKeySlot; deskEnv?: VaultKeySlot; file?: VaultKeySlot } = {};
+
+/** Test seam: forget every memoized wrap key. */
+export function resetVaultKeyCacheForTests(): void {
+  vaultKeyCache.server = undefined;
+  vaultKeyCache.deskEnv = undefined;
+  vaultKeyCache.file = undefined;
+}
+
+function cachedKey(slot: VaultKeySlot | undefined, id: string): Buffer | null {
+  return slot && slot.id === id ? Buffer.from(slot.key) : null;
+}
+
+/** Stat identity of `.master-key`, or null when it is missing (the slow path then creates it). */
+function masterKeyIdentity(file: string): string | null {
+  try {
+    return statIdentity(file, statSync(file));
+  } catch {
+    return null;
+  }
+}
+
+function masterFileKey(env: EnvLike): Buffer {
+  const file = resolve(localDataDir(env), MASTER_KEY_FILE);
+  const before = masterKeyIdentity(file);
+  if (before) {
+    const hit = cachedKey(vaultKeyCache.file, before);
+    if (hit) {
+      return hit;
+    }
+  }
+  const { secret, fdId } = readOrCreateMasterKeyFile(env);
+  const key = wrappingKeyFromSecret(secret);
+  // Cache ONLY against the identity of the exact file descriptor we read, and only if the path
+  // still points at that same inode/stat afterwards — so a concurrent restore/replace can never
+  // bind an old key to a replacement file.
+  const after = masterKeyIdentity(file);
+  if (after && after === fdId) {
+    vaultKeyCache.file = { id: fdId, key: Buffer.from(key) };
+  }
+  return key;
+}
+
 export function getLocalVaultKey(env: EnvLike = process.env): Buffer {
   const fromEnv = env.AGENTFORGE_SECRETS_KEY?.trim();
   if (!isServerMode(env)) {
+    if (!fromEnv) {
+      return masterFileKey(env);
+    }
+    const hit = cachedKey(vaultKeyCache.deskEnv, fromEnv);
+    if (hit) {
+      return hit;
+    }
     warnWeakDeskVaultKey(env);
-    return wrappingKeyFromSecret(fromEnv || readOrCreateMasterKeyFile(env));
+    const key = wrappingKeyFromSecret(fromEnv);
+    vaultKeyCache.deskEnv = { id: fromEnv, key: Buffer.from(key) };
+    return key;
   }
   if (!fromEnv) {
     throw new Error(SERVER_VAULT_KEY_REQUIRED);
+  }
+  const hit = cachedKey(vaultKeyCache.server, fromEnv);
+  if (hit) {
+    return hit;
   }
   if (vaultKeyEntropyBytes(fromEnv) < MIN_VAULT_KEY_BYTES) {
     throw new Error(SERVER_VAULT_KEY_TOO_WEAK);
@@ -203,5 +285,7 @@ export function getLocalVaultKey(env: EnvLike = process.env): Buffer {
   if (!hasKeyLikeVariety(decodeVaultKey(fromEnv))) {
     throw new Error(SERVER_VAULT_KEY_NOT_RANDOM);
   }
-  return wrappingKeyFromSecret(fromEnv);
+  const key = wrappingKeyFromSecret(fromEnv);
+  vaultKeyCache.server = { id: fromEnv, key: Buffer.from(key) };
+  return key;
 }

@@ -165,8 +165,11 @@ export async function handlePostMeetingTranscribe(request: HostRequest): Promise
     const stream = streamJob(
       async (emit, abortSignal) => {
         try {
-          return await withGenerativeGuardScope(tenant, "text", () =>
-            transcribeMeeting(tenant, meetingId, { emit, abortSignal, language }),
+          return await withGenerativeGuardScope(
+            tenant,
+            "text",
+            () => transcribeMeeting(tenant, meetingId, { emit, abortSignal, language }),
+            { reservedMicros: guard.reservedMicros },
           );
         } finally {
           spendRelease();
@@ -205,8 +208,11 @@ export async function handlePostMeetingMinutes(request: HostRequest): Promise<Ho
     const stream = streamJob(
       async (emit, abortSignal) => {
         try {
-          return await withGenerativeGuardScope(tenant, "text", () =>
-            generateMinutes(tenant, meetingId, { emit, abortSignal, model, modelExplicit, translate, prompt }),
+          return await withGenerativeGuardScope(
+            tenant,
+            "text",
+            () => generateMinutes(tenant, meetingId, { emit, abortSignal, model, modelExplicit, translate, prompt }),
+            { reservedMicros: guard.reservedMicros },
           );
         } finally {
           spendRelease();
@@ -245,8 +251,11 @@ export async function handlePostMeetingRunStream(request: HostRequest): Promise<
     const stream = streamJob(
       async (emit, abortSignal) => {
         try {
-          return await withGenerativeGuardScope(tenant, "text", () =>
-            runMeeting(tenant, meetingId, { emit, abortSignal, model, modelExplicit, translate, prompt }),
+          return await withGenerativeGuardScope(
+            tenant,
+            "text",
+            () => runMeeting(tenant, meetingId, { emit, abortSignal, model, modelExplicit, translate, prompt }),
+            { reservedMicros: guard.reservedMicros },
           );
         } finally {
           spendRelease();

@@ -258,6 +258,16 @@ describe("table allowlist (shared door, SR-230/SR-231)", () => {
       expect(await code(my, sql), sql).toBe("table_not_allowed");
     }
     expect(await code(pg, "SELECT * FROM secret.orders")).toBe("table_not_allowed");
+    // Verified counterexamples: a subquery must not terminate the comma list, and parenthesized
+    // compound queries must not hide their later branches inside grouping parens.
+    for (const sql of [
+      "SELECT s.* FROM (SELECT 1 AS a) AS t, secret_table AS s",
+      "SELECT * FROM orders WHERE EXISTS ((SELECT 1 WHERE 1=0) UNION ALL SELECT 1 FROM pg_shadow)",
+      "SELECT ((SELECT NULL WHERE 1=0) UNION ALL SELECT password FROM secret_users LIMIT 1) FROM orders",
+    ]) {
+      expect(await code(pg, sql), sql).toBe("table_not_allowed");
+      expect(await code(my, sql), sql).toBe("table_not_allowed");
+    }
     // `TABLE x` reads a relation without FROM — refused outright.
     expect(await code(pg, "WITH orders AS (TABLE salaries) SELECT * FROM orders")).toBe("sql_read_only");
     // Function-call FROMs are not tables, and subqueries on allowlisted tables pass.

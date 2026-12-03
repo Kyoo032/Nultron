@@ -56,7 +56,33 @@ function removeNode(workspaceId: string, nodeId: string): { nodes: number; edges
  */
 export function removeGraphForSource(tenant: TenantContext, sourceId: string): GraphPruneCounts {
   try {
-    const { nodes, edges } = removeNode(tenant.workspaceId, sourceId);
+    let nodes = 0;
+    let edges = 0;
+    // If deleting a private Chat card (`origin_kind = 'thread'`), invalidate any topic node that
+    // covered it so a legacy mixed-visibility topic label derived from that private card cannot
+    // become visible to colleagues through a remaining shared-source edge.
+    const origin = sql
+      .prepare("SELECT origin_kind FROM knowledge_sources WHERE workspace_id = ? AND id = ?")
+      .get(tenant.workspaceId, sourceId) as { origin_kind: string | null } | undefined;
+    if (origin?.origin_kind === "thread") {
+      const dependentTopics = sql
+        .prepare(
+          `SELECT DISTINCT e.from_id AS id
+           FROM knowledge_graph_edges e
+           JOIN knowledge_graph_nodes n
+             ON n.workspace_id = e.workspace_id AND n.id = e.from_id
+           WHERE e.workspace_id = ? AND e.kind = 'covers' AND e.to_id = ? AND n.kind = 'topic'`,
+        )
+        .all(tenant.workspaceId, sourceId) as Array<{ id: string }>;
+      for (const topic of dependentTopics) {
+        const dropped = removeNode(tenant.workspaceId, topic.id);
+        nodes += dropped.nodes;
+        edges += dropped.edges;
+      }
+    }
+    const self = removeNode(tenant.workspaceId, sourceId);
+    nodes += self.nodes;
+    edges += self.edges;
     const retrievals = sql
       .prepare("DELETE FROM knowledge_retrievals WHERE workspace_id = ? AND source_id = ?")
       .run(tenant.workspaceId, sourceId).changes;

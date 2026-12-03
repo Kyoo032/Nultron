@@ -14,10 +14,18 @@ import type { PortalKey } from "../jwt/keys";
 const KEY_LABEL = "portal-oidc-seal-v1";
 const FORMAT = "v1";
 
+const sealKeyCache = new WeakMap<PortalKey, Buffer>();
+
 function sealKey(key: PortalKey): Buffer {
-  return createHash("sha256")
+  const cached = sealKeyCache.get(key);
+  if (cached) {
+    return cached;
+  }
+  const derived = createHash("sha256")
     .update(key.sign(Buffer.from(KEY_LABEL, "utf8")))
     .digest();
+  sealKeyCache.set(key, derived);
+  return derived;
 }
 
 /** The sealed column value: `v1.<iv>.<tag>.<ciphertext>`, all base64url. */

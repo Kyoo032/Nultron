@@ -1,6 +1,7 @@
 import {
   DEFAULT_OPENAI_BASE_URL,
   cosineSimilarity,
+  explainRunUsd,
   hasLiveProvider,
   maskPii,
   parseEmbeddingResponse,
@@ -9,11 +10,17 @@ import {
   stubEmbed,
   type KnowledgeModels,
   type TenantContext,
+  type UnpricedReason,
 } from "@agentforge/core";
 import { sql } from "@agentforge/db";
 import { loadSettings, type SettingsScope } from "./settings-store";
-import { andVisibleSource } from "./knowledge-visibility";
-import { openVectorBody, sealVectorBody } from "./knowledge-vector-seal";
+import { loadPricingCatalog } from "./account-usage";
+import { requireGatewayAllowedFor } from "./gateway-gate";
+import { ftsSourceFilter } from "./knowledge-text";
+import { andVisibleSource, andVisibleSourceId } from "./knowledge-visibility";
+import { isSealedVectorBody, openVectorBody, sealVectorBody } from "./knowledge-vector-seal";
+import { admitInternalGenerativeCall, checkSpendSpike } from "./spend-guard";
+import { recordUsage } from "./tenant-usage";
 import { log } from "./log";
 
 const EMBED_BATCH = 16;
@@ -87,9 +94,93 @@ function isStubEmbedding(scope?: SettingsScope): boolean {
   );
 }
 
+function isTenantContext(scope: SettingsScope | undefined): scope is TenantContext {
+  return (
+    typeof scope === "object" &&
+    scope !== null &&
+    typeof (scope as Partial<TenantContext>).tenantId === "string" &&
+    typeof (scope as Partial<TenantContext>).organizationId === "string" &&
+    typeof (scope as Partial<TenantContext>).workspaceId === "string"
+  );
+}
+
+/**
+ * Record one completed live `/embeddings` batch in the tenant usage ledger so cumulative daily /
+ * monthly spend caps and plan allowances account for knowledge indexing and retrieval calls.
+ *
+ * When the gateway reports token counts, refreshes the pricing catalog on a cold/expired cache via
+ * `loadPricingCatalog(baseUrl)` (keyed per gateway) so cheap embeddings are priced accurately
+ * instead of falling back to the $0.05 unpriced reserve. Strictly positive sub-microdollar
+ * estimates apply a conservative 1-microdollar floor so short embeddings still accumulate toward
+ * cumulative caps, while genuine zero-cost models remain 0 and catalog outages/omitted token
+ * counts land as unpriced.
+ */
+async function recordEmbeddingBatchUsage(
+  scope: SettingsScope | undefined,
+  model: string,
+  baseUrl: string,
+  body: unknown,
+): Promise<void> {
+  if (!isTenantContext(scope)) {
+    return;
+  }
+  const rawUsage =
+    body && typeof body === "object" && "usage" in body && body.usage && typeof body.usage === "object"
+      ? (body.usage as { prompt_tokens?: unknown; total_tokens?: unknown })
+      : null;
+  const rawTokens =
+    typeof rawUsage?.prompt_tokens === "number" && Number.isFinite(rawUsage.prompt_tokens) && rawUsage.prompt_tokens > 0
+      ? Math.floor(rawUsage.prompt_tokens)
+      : typeof rawUsage?.total_tokens === "number" && Number.isFinite(rawUsage.total_tokens) && rawUsage.total_tokens > 0
+        ? Math.floor(rawUsage.total_tokens)
+        : null;
+  const responseModel =
+    body && typeof body === "object" && "model" in body && typeof (body as { model?: unknown }).model === "string"
+      ? (body as { model: string }).model.trim() || model
+      : model;
+  try {
+    let costUsdMicros: number | null = null;
+    let unpricedReason: UnpricedReason | undefined;
+    if (rawTokens === null) {
+      unpricedReason = "usage_unknown";
+    } else {
+      const catalog = await loadPricingCatalog(baseUrl);
+      if (!catalog) {
+        unpricedReason = "catalog_unavailable";
+      } else {
+        const estimate = explainRunUsd({ model: responseModel, inputTokens: rawTokens, outputTokens: 0 }, catalog);
+        if (estimate.usd === null) {
+          unpricedReason = estimate.reason;
+        } else if (estimate.usd > 0) {
+          // Conservative 1-microdollar floor so positive sub-microdollar embedding batches still
+          // accumulate toward cumulative caps instead of rounding down to zero.
+          costUsdMicros = Math.max(1, Math.round(estimate.usd * 1_000_000));
+        } else {
+          costUsdMicros = 0;
+        }
+      }
+    }
+    const row = recordUsage(scope, {
+      mode: "knowledge",
+      model: responseModel,
+      unit: "tokens",
+      quantity: rawTokens ?? 0,
+      inputTokens: rawTokens ?? 0,
+      outputTokens: 0,
+      costUsdMicros,
+      ...(unpricedReason ? { unpricedReason } : {}),
+    });
+    if (row) {
+      void checkSpendSpike(scope).catch(() => undefined);
+    }
+  } catch {
+    // Ledger failures must never break a completed embedding batch.
+  }
+}
+
 async function liveEmbedBatch(texts: string[], model: string, scope?: SettingsScope): Promise<number[][]> {
   const settings = loadSettings(scope);
-  const key = settings.openaiApiKey;
+  const key = resolveProviderKeys(settings).openai;
   if (!key) {
     return texts.map((text) => stubEmbed(text));
   }
@@ -112,10 +203,12 @@ async function liveEmbedBatch(texts: string[], model: string, scope?: SettingsSc
   if (!res.ok) {
     throw new Error(`embeddings ${res.status}`);
   }
-  const parsed = parseEmbeddingResponse(await res.json());
+  const body = (await res.json()) as unknown;
+  const parsed = parseEmbeddingResponse(body);
   if (parsed.length !== maskedTexts.length) {
     throw new Error("embeddings response length mismatch");
   }
+  await recordEmbeddingBatchUsage(scope, model, base, body);
   return parsed;
 }
 
@@ -207,6 +300,13 @@ export function deleteVectorsForSource(tenant: TenantContext, sourceId: string):
     .run(workspaceId(tenant), sourceId);
 }
 
+/**
+ * Per-workspace monotonic re-embed generation. Bumped whenever `reembedWorkspaceChunks` starts so
+ * an older in-flight re-embed job for a superseded model cannot overwrite shared-source vectors
+ * written by a newer re-embed job.
+ */
+const workspaceReembedGeneration = new Map<string, number>();
+
 export async function indexSourceVectors(
   tenant: TenantContext,
   sourceId: string,
@@ -214,6 +314,8 @@ export async function indexSourceVectors(
   model: string,
   /** When given, vectors are written only if the source row still exists with this created_at. */
   expectSourceCreatedAt?: number,
+  /** When given, vectors are written only if no newer workspace re-embed has started. */
+  expectReembedGeneration?: number,
 ): Promise<{ degraded: boolean }> {
   if (chunks.length === 0) {
     return { degraded: false };
@@ -232,6 +334,13 @@ export async function indexSourceVectors(
     const createdAt = Date.now();
     const ws = workspaceId(tenant);
     const tx = sql.transaction(() => {
+      if (
+        expectReembedGeneration !== undefined &&
+        workspaceReembedGeneration.get(ws) !== expectReembedGeneration
+      ) {
+        // A newer workspace re-embed superseded this run; do not overwrite newer model vectors.
+        return;
+      }
       if (expectSourceCreatedAt !== undefined) {
         const row = sql
           .prepare("SELECT created_at FROM knowledge_sources WHERE workspace_id = ? AND id = ?")
@@ -275,20 +384,218 @@ export async function indexSourceVectors(
   return { degraded };
 }
 
+/**
+ * True when `sourceId` already has a complete, sealed vector set matching `chunks` and `model` —
+ * so rebuilding a Knowledge Map never wastes gateway embedding calls or spend budget on
+ * already-current sources.
+ */
+function sourceVectorsUpToDate(
+  workspace: string,
+  sourceId: string,
+  chunks: readonly string[],
+  model: string,
+): boolean {
+  const existing = sql
+    .prepare(
+      `SELECT model, chunk_index, body
+       FROM knowledge_vectors
+       WHERE workspace_id = ? AND source_id = ?
+       ORDER BY chunk_index`,
+    )
+    .all(workspace, sourceId) as Array<{
+    model: string;
+    chunk_index: number;
+    body: string;
+  }>;
+  if (existing.length !== chunks.length) {
+    return false;
+  }
+  for (let i = 0; i < chunks.length; i += 1) {
+    const row = existing[i];
+    if (
+      !row ||
+      row.model !== model ||
+      row.chunk_index !== i ||
+      !isSealedVectorBody(row.body) ||
+      openVectorBody(row.body) !== chunks[i]
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export async function reembedWorkspaceChunks(tenant: TenantContext, model: string): Promise<void> {
+  const ws = workspaceId(tenant);
+  const generation = (workspaceReembedGeneration.get(ws) ?? 0) + 1;
+  workspaceReembedGeneration.set(ws, generation);
+  const visible = andVisibleSourceId(tenant, "knowledge_chunks.source_id");
   const rows = sql
-    .prepare(`SELECT source_id, body FROM knowledge_chunks WHERE workspace_id = ? ORDER BY source_id, rowid`)
-    .all(workspaceId(tenant)) as Array<{ source_id: string; body: string }>;
-  const bySource = new Map<string, string[]>();
+    .prepare(
+      `SELECT knowledge_chunks.source_id AS source_id, knowledge_chunks.body AS body,
+              knowledge_sources.created_at AS source_created_at
+       FROM knowledge_chunks
+       JOIN knowledge_sources
+         ON knowledge_sources.id = knowledge_chunks.source_id
+        AND knowledge_sources.workspace_id = knowledge_chunks.workspace_id
+       WHERE knowledge_chunks.workspace_id = ?${visible.sql}
+       ORDER BY knowledge_chunks.source_id, knowledge_chunks.rowid`,
+    )
+    .all(ws, ...visible.params) as Array<{ source_id: string; body: string; source_created_at: number }>;
+  const bySource = new Map<string, { chunks: string[]; sourceCreatedAt: number }>();
   for (const row of rows) {
-    const list = bySource.get(row.source_id) ?? [];
-    list.push(row.body);
-    bySource.set(row.source_id, list);
+    const entry = bySource.get(row.source_id) ?? { chunks: [], sourceCreatedAt: row.source_created_at };
+    entry.chunks.push(row.body);
+    bySource.set(row.source_id, entry);
   }
-  sql.prepare("DELETE FROM knowledge_vectors WHERE workspace_id = ?").run(workspaceId(tenant));
-  for (const [sourceId, chunks] of bySource) {
-    await indexSourceVectors(tenant, sourceId, chunks, model);
+  // There is deliberately no workspace-wide vector wipe here. `indexSourceVectors` replaces exactly
+  // one visible source's rows inside its created_at-checked transaction; on a hosted desk a colleague's
+  // private Chat vectors are outside that set and stay untouched. Sources that already hold a
+  // complete, sealed vector set for `model` and this source revision are skipped to avoid redundant
+  // gateway embedding calls.
+  for (const [sourceId, entry] of bySource) {
+    if (workspaceReembedGeneration.get(ws) !== generation) {
+      break;
+    }
+    if (sourceVectorsUpToDate(ws, sourceId, entry.chunks, model)) {
+      continue;
+    }
+    await indexSourceVectors(tenant, sourceId, entry.chunks, model, entry.sourceCreatedAt, generation);
   }
+}
+
+const MAX_LAZY_REEMBED_SOURCES = 32;
+
+/**
+ * Lazily migrate visible sources whose vectors are still stored under an older embedding model to
+ * `targetModel`.
+ *
+ * When colleague A changes the workspace embedding model on a hosted desk, `reembedWorkspaceChunks`
+ * intentionally leaves colleague B's private Chat cards untouched so A never reads or wipes B's
+ * vectors. On B's next retrieval, this migrates only B's visible stale sources to `targetModel`
+ * (preserving existing vectors on failure or degraded fallback) so private Chat cards are never
+ * stranded on the old model.
+ */
+export async function reembedStaleVisibleSources(tenant: TenantContext, targetModel: string): Promise<number> {
+  // Never downgrade existing vectors to the local fallback stub geometry.
+  if (targetModel === STUB_EMBED_MODEL) {
+    return 0;
+  }
+  const ws = workspaceId(tenant);
+  const generation = workspaceReembedGeneration.get(ws);
+  const visible = andVisibleSource(tenant);
+  const stale = sql
+    .prepare(
+      `SELECT DISTINCT knowledge_sources.id AS source_id, knowledge_sources.created_at AS source_created_at
+       FROM knowledge_sources
+       JOIN knowledge_vectors
+         ON knowledge_vectors.source_id = knowledge_sources.id
+        AND knowledge_vectors.workspace_id = knowledge_sources.workspace_id
+       WHERE knowledge_sources.workspace_id = ?
+         AND knowledge_vectors.model != ?${visible.sql}
+         AND NOT EXISTS (
+           SELECT 1 FROM knowledge_vectors existing
+           WHERE existing.workspace_id = knowledge_sources.workspace_id
+             AND existing.source_id = knowledge_sources.id
+             AND existing.model = ?
+         )
+       LIMIT ${MAX_LAZY_REEMBED_SOURCES}`,
+    )
+    .all(ws, targetModel, ...visible.params, targetModel) as Array<{
+    source_id: string;
+    source_created_at: number;
+  }>;
+  if (stale.length === 0) {
+    return 0;
+  }
+  let releaseSpend: (() => void) | null = null;
+  if (targetModel !== STUB_EMBED_MODEL) {
+    try {
+      // Paid lazy migration must honor gateway gate, entitlement, generative RPM, and desk spend
+      // cap regardless of which route entered retrieval (fail-closed: skip migration, keep search).
+      requireGatewayAllowedFor(tenant);
+      releaseSpend = admitInternalGenerativeCall(tenant, { bucket: "text" });
+    } catch {
+      return 0;
+    }
+  }
+  const chunkQuery = sql.prepare(
+    `SELECT body FROM knowledge_chunks
+     WHERE knowledge_chunks MATCH ? AND workspace_id = ? AND source_id = ?
+     ORDER BY rowid`,
+  );
+  const insert = sql.prepare(
+    `INSERT INTO knowledge_vectors (id, workspace_id, source_id, chunk_index, body, embedding, model, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  let migrated = 0;
+  try {
+    for (const row of stale) {
+      if (workspaceReembedGeneration.get(ws) !== generation) {
+        break;
+      }
+      const chunks = (
+        chunkQuery.all(ftsSourceFilter(row.source_id), ws, row.source_id) as Array<{ body: string }>
+      ).map((chunk) => chunk.body);
+      if (chunks.length === 0) {
+        continue;
+      }
+      try {
+        const embedded = await embedTextsWithModel(chunks, targetModel, tenant);
+        // Preserve existing vectors when live embedding degrades or returns a different model.
+        if (embedded.degraded || embedded.model !== targetModel) {
+          break;
+        }
+        const createdAt = Date.now();
+        let wrote = false;
+        const tx = sql.transaction(() => {
+          if (workspaceReembedGeneration.get(ws) !== generation) {
+            return;
+          }
+          const current = sql
+            .prepare("SELECT created_at FROM knowledge_sources WHERE workspace_id = ? AND id = ?")
+            .get(ws, row.source_id) as { created_at: number } | undefined;
+          if (!current || current.created_at !== row.source_created_at) {
+            return;
+          }
+          sql
+            .prepare("DELETE FROM knowledge_vectors WHERE workspace_id = ? AND source_id = ?")
+            .run(ws, row.source_id);
+          for (let i = 0; i < chunks.length; i += 1) {
+            const embedding = embedded.vectors[i];
+            const chunk = chunks[i];
+            if (!embedding || chunk === undefined) {
+              continue;
+            }
+            insert.run(
+              crypto.randomUUID(),
+              ws,
+              row.source_id,
+              i,
+              sealVectorBody(chunk),
+              JSON.stringify(embedding),
+              embedded.model,
+              createdAt,
+            );
+          }
+          wrote = true;
+        });
+        tx.immediate();
+        if (wrote) {
+          migrated += 1;
+        }
+      } catch (error) {
+        log.warn("knowledge_lazy_reembed_failed", {
+          sourceId: row.source_id,
+          detail: error instanceof Error ? error.message.slice(0, 120) : "error",
+        });
+        break;
+      }
+    }
+  } finally {
+    releaseSpend?.();
+  }
+  return migrated;
 }
 
 export function countVectorsForModel(tenant: TenantContext, model: string): number {
@@ -383,11 +690,22 @@ export async function searchVectors(
   if (!trimmed) {
     return { hits: [], model: null };
   }
-  const preferred = preferredModel === undefined ? resolveVectorModel(tenant, models.embeddingModel) : preferredModel;
+  let preferred = preferredModel === undefined ? resolveVectorModel(tenant, models.embeddingModel) : preferredModel;
+  let checkedStale = false;
+  if (!preferred) {
+    checkedStale = true;
+    const migrated = await reembedStaleVisibleSources(tenant, models.embeddingModel);
+    if (migrated > 0) {
+      preferred = resolveVectorModel(tenant, models.embeddingModel);
+    }
+  }
   if (!preferred) {
     return { hits: [], model: null };
   }
   const { vector: queryVec, model } = await embedQuery(trimmed, preferred, tenant);
+  if (!checkedStale && model === preferred && model === models.embeddingModel) {
+    await reembedStaleVisibleSources(tenant, model);
+  }
   // The embedder fell back (or was already down) while this workspace holds rows of another model:
   // there is nothing here this vector can be compared against, so the answer is "no vector hits".
   if (model !== preferred && countVectorsForModel(tenant, model) === 0) {

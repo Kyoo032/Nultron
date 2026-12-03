@@ -60,8 +60,35 @@ function legacyTimedDeskUsage(tenant: TenantContext): TimestampedRunUsage[] {
 const PRICING_TTL_MS = 10 * 60 * 1000;
 const THIS_KEY_TTL_MS = 2 * 60 * 1000;
 
-let pricingCache: { at: number; baseURL: string; catalog: PricingCatalog } | null = null;
+const MAX_PRICING_CACHE_ENTRIES = 16;
+
+const pricingCache = new Map<string, { at: number; catalog: PricingCatalog }>();
 let thisKeyCache: { at: number; id: string; state: ThisKeyState } | null = null;
+
+function normalizePricingCacheKey(baseURL: string | undefined): string {
+  const trimmed = baseURL?.trim().replace(/\/+$/, "") || "";
+  if (!trimmed) {
+    return "";
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return `${parsed.origin.toLowerCase()}${parsed.pathname.replace(/\/+$/, "")}`;
+  } catch {
+    return trimmed.toLowerCase();
+  }
+}
+
+function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, maxEntries: number): void {
+  map.delete(key);
+  while (map.size >= maxEntries) {
+    const oldest = map.keys().next();
+    if (oldest.done) {
+      break;
+    }
+    map.delete(oldest.value);
+  }
+  map.set(key, value);
+}
 
 /**
  * The gateway key travels on every call below, so the endpoint must be the pinned one and never the
@@ -120,14 +147,16 @@ export function customerThisKey(state: ThisKeyState): CustomerThisKeyState {
 }
 
 async function thisKeyFor(settings: StoredSecrets): Promise<CustomerThisKeyState> {
-  const baseURL = gatewayBaseUrlFor(settings);
-  const id = thisKeyCacheId(baseURL, settings.openaiApiKey);
+  const providerKeys = resolveProviderKeys(settings);
+  const baseURL = providerKeys.openaiBaseUrl;
+  const apiKey = providerKeys.openai;
+  const id = thisKeyCacheId(baseURL, apiKey);
   if (thisKeyCache && thisKeyCache.id === id && Date.now() - thisKeyCache.at < THIS_KEY_TTL_MS) {
     return customerThisKey(thisKeyCache.state);
   }
   const state = await loadThisKeyState({
     baseURL,
-    apiKey: settings.openaiApiKey,
+    apiKey,
   });
   thisKeyCache = { at: Date.now(), id, state };
   return customerThisKey(state);
@@ -193,44 +222,48 @@ export function deskTokens(records: readonly RunUsageRecord[]): DeskTokensPayloa
   };
 }
 
-/** A failed pricing fetch is remembered too, so an offline desk pays the timeout once, not per request. */
+/** A failed pricing fetch is remembered per gateway too, so an offline desk pays the timeout once, not per request. */
 const PRICING_FAIL_TTL_MS = 2 * 60 * 1000;
-let pricingFailure: { at: number; baseURL: string; error: unknown } | null = null;
+const pricingFailure = new Map<string, { at: number; error: unknown }>();
 const pricingInFlight = new Map<string, Promise<PricingCatalog | null>>();
 
 export function clearPricingCache(): void {
-  pricingCache = null;
-  pricingFailure = null;
+  pricingCache.clear();
+  pricingFailure.clear();
   pricingInFlight.clear();
 }
 
 async function pricingFor(baseURL: string | undefined): Promise<PricingCatalog> {
-  const key = baseURL?.trim() || "";
-  if (pricingCache && pricingCache.baseURL === key && Date.now() - pricingCache.at < PRICING_TTL_MS) {
-    return pricingCache.catalog;
+  const key = normalizePricingCacheKey(baseURL);
+  const now = Date.now();
+  const cached = pricingCache.get(key);
+  if (cached && now - cached.at < PRICING_TTL_MS) {
+    return cached.catalog;
   }
-  if (pricingFailure && pricingFailure.baseURL === key && Date.now() - pricingFailure.at < PRICING_FAIL_TTL_MS) {
-    throw pricingFailure.error;
+  const failed = pricingFailure.get(key);
+  if (failed && now - failed.at < PRICING_FAIL_TTL_MS) {
+    throw failed.error;
   }
   try {
     const catalog = await fetchPricingCatalog({ baseURL });
-    pricingCache = { at: Date.now(), baseURL: key, catalog };
-    pricingFailure = null;
+    setBoundedMap(pricingCache, key, { at: Date.now(), catalog }, MAX_PRICING_CACHE_ENTRIES);
+    pricingFailure.delete(key);
     return catalog;
   } catch (error) {
-    pricingFailure = { at: Date.now(), baseURL: key, error };
+    setBoundedMap(pricingFailure, key, { at: Date.now(), error }, MAX_PRICING_CACHE_ENTRIES);
     throw error;
   }
 }
 
 /**
- * Catalog already in memory, or null. Never fetches: synchronous metering paths call this and must
- * not block on network I/O.
+ * Catalog already in memory for `baseURL`, or null. Never fetches: synchronous metering paths call
+ * this and must not block on network I/O.
  */
 export function cachedPricingCatalog(baseURL: string | undefined): PricingCatalog | null {
-  const key = baseURL?.trim() || "";
-  if (pricingCache && pricingCache.baseURL === key && Date.now() - pricingCache.at < PRICING_TTL_MS) {
-    return pricingCache.catalog;
+  const key = normalizePricingCacheKey(baseURL);
+  const cached = pricingCache.get(key);
+  if (cached && Date.now() - cached.at < PRICING_TTL_MS) {
+    return cached.catalog;
   }
   return null;
 }
@@ -251,7 +284,7 @@ export async function loadPricingCatalog(
   if (process.env.AGENTFORGE_RUNTIME === "stub" && !options?.allowStub) {
     return null;
   }
-  const key = baseURL?.trim() || "";
+  const key = normalizePricingCacheKey(baseURL);
   const pending = pricingInFlight.get(key);
   if (pending) {
     return pending;
@@ -279,7 +312,7 @@ export async function loadLocalAccountUsage(
     }
   }
   return {
-    thisKey: settings.openaiApiKey
+    thisKey: resolveProviderKeys(settings).openai
       ? { status: "error", message: "This-key usage updates after you generate." }
       : { status: "needs_key" },
     desk: deskTokens([...fromRuns, ...deskRecords(tenant)]),
@@ -290,7 +323,9 @@ export async function loadAccountUsage(settings: StoredSecrets, tenant: TenantCo
   // The price catalog is no longer shown here, but loading it keeps `cachedPricingCatalog` warm for
   // the metering hot path (`usage-record.ts`). Started alongside this-key so an offline desk pays one
   // timeout, not two in a row (this sits on GET /settings, which the app shell waits for).
-  const pricingEarly = settings.openaiApiKey ? pricingFor(gatewayBaseUrlFor(settings)).catch(() => null) : null;
+  const pricingEarly = resolveProviderKeys(settings).openai
+    ? pricingFor(gatewayBaseUrlFor(settings)).catch(() => null)
+    : null;
   const [thisKey, runRows] = await Promise.all([thisKeyFor(settings), listRunUsage(tenant)]);
   const fromRuns: RunUsageRecord[] = [];
   for (const row of runRows) {
@@ -362,12 +397,12 @@ export async function loadRangeUsage(
   const [thisKey, runRows] = await Promise.all([thisKeyFor(settings), listRunUsage(tenant)]);
   const timed = [...timedRunsInRange(runRows, range, now), ...timedDeskInRange(tenant, range, now)];
 
-  if (!settings.openaiApiKey && timed.length === 0) {
+  if (!resolveProviderKeys(settings).openai && timed.length === 0) {
     return { range, thisKey, desk: deskTokens([]), buckets: emptyBuckets(range, now) };
   }
 
   // Not shown, but kept warm for metering (see `loadAccountUsage`).
-  if (settings.openaiApiKey) {
+  if (resolveProviderKeys(settings).openai) {
     await pricingFor(gatewayBaseUrlFor(settings)).catch(() => null);
   }
 

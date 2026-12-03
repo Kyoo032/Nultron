@@ -249,7 +249,64 @@ function amountBody(raw: string): string {
  * grouping survives it. A currency mark never enters the match at all — the phone pattern holds no
  * letters — so `Rp (1.250.000.000)` is judged on its digits like any other figure.
  */
+/**
+ * `+62 812 345 678` and `+1 212 555 019` group like thousands once the sign is peeled, but the
+ * leading `+` and spaces are how an international phone is written. Sign-bearing amounts keep their
+ * dots or commas (`+23.960.000.000`, `+1,250,000`), or end in round millions (`+1 250 000 000`),
+ * so this veto is deliberately narrow.
+ */
+function looksLikePlusSpacedPhone(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("+") || !/^\+[\d\s]+$/.test(trimmed) || !/\s/.test(trimmed)) {
+    return false;
+  }
+  if (/\s000\s+000$/.test(trimmed)) {
+    return false;
+  }
+  const digits = digitsOnly(trimmed);
+  if (digits.length < 10 || digits.length > 15) {
+    return false;
+  }
+  const groups = trimmed.slice(1).trim().split(/\s+/);
+  return groups.length >= 3 && /^\d{1,3}$/.test(groups[0] ?? "") && groups.slice(1).every((part) => /^\d{3,4}$/.test(part));
+}
+
+// Match horizontal Unicode whitespace (including U+00A0 NBSP and U+202F NNBSP) on the SAME line
+// only — never across any line break (`\n`, `\r`, `\v`, `\f`, U+0085, U+2028, U+2029) so a
+// currency label on the preceding line (`Currency: USD\n+1-212-555-0199`) never suppresses PII.
+const HORIZONTAL_SPACE_CLASS = " \\t\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff";
+const PRECEDING_CURRENCY_RE = new RegExp(
+  `(?:^|[${HORIZONTAL_SPACE_CLASS}(:])(?:rp\\.?|idr|usd|eur|sgd|myr|gbp|aud|jpy|cny|rmb|[$€£¥])[${HORIZONTAL_SPACE_CLASS}]*$`,
+  "i",
+);
+const PLUS_SPACE_THOUSANDS_RE = new RegExp(`^\\+\\d{1,3}(?:[${HORIZONTAL_SPACE_CLASS}]\\d{3})+$`);
+
+function precededByCurrency(text: string, index: number): boolean {
+  const start = Math.max(0, index - 16);
+  let lineStart = start;
+  for (let i = index - 1; i >= start; i -= 1) {
+    const ch = text.charCodeAt(i);
+    if (ch === 0x0a || ch === 0x0d || ch === 0x0b || ch === 0x0c || ch === 0x85 || ch === 0x2028 || ch === 0x2029) {
+      lineStart = i + 1;
+      break;
+    }
+  }
+  return PRECEDING_CURRENCY_RE.test(text.slice(lineStart, index));
+}
+
+/** A separated Luhn-valid PAN is a card even when its digit groups are uniform enough to resemble money. */
+function looksLikeSeparatedPan(raw: string): boolean {
+  if (!/[ -]/.test(raw)) {
+    return false;
+  }
+  const digits = digitsOnly(raw);
+  return digits.length >= 13 && digits.length <= 19 && passesLuhn(digits) && CARD_PREFIX_RE.test(digits);
+}
+
 function looksLikeAmount(raw: string): boolean {
+  if (looksLikePlusSpacedPhone(raw) || looksLikeSeparatedPan(raw)) {
+    return false;
+  }
   const body = amountBody(raw);
   return GROUPED_THOUSANDS_RE.test(body) || ROUND_TOTAL_RE.test(body) || PLAIN_DECIMAL_RE.test(body);
 }
@@ -357,6 +414,9 @@ export function scanPii(text: string): PiiFinding[] {
     const digits = digitsOnly(raw);
     // Avoid short numbers (years, codes) and unformatted quantities (market cap).
     if (digits.length < 10 || digits.length > 15 || !hasPhoneFormatting(raw) || looksLikeAmount(raw)) {
+      continue;
+    }
+    if (PLUS_SPACE_THOUSANDS_RE.test(raw.trim()) && precededByCurrency(text, match.index)) {
       continue;
     }
     if (slicedFromNumber(text, match.index, raw)) {
@@ -489,10 +549,118 @@ const SKIP_JSON_MASK_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 const STANDALONE_LINK_RE = /^(?:https?:\/\/|\/api\/|data:)\S+$/i;
+const MAX_TEXT_DATA_URI_BASE64_CHARS = 65_536;
+
+function safeDecodeUriComponent(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+/**
+ * Mask PII in a URL `?query` or `#fragment` body (without the leading `?` or `#`). Decodes
+ * percent-encoded parameter values (`email=alice%40example.com`) so encoded PII cannot slip past,
+ * while leaving clean segments byte-for-byte identical.
+ */
+function maskUrlParamsSegment(segment: string): { text: string; changed: boolean } {
+  if (!segment) {
+    return { text: segment, changed: false };
+  }
+  let changed = false;
+  const parts = segment.split("&").map((part) => {
+    const eq = part.indexOf("=");
+    if (eq < 0) {
+      const decoded = safeDecodeUriComponent(part);
+      if (scanPii(decoded).length === 0 && scanPii(part).length === 0) {
+        return part;
+      }
+      changed = true;
+      return maskPii(decoded);
+    }
+    const keyPart = part.slice(0, eq);
+    const valPart = part.slice(eq + 1);
+    const decodedKey = safeDecodeUriComponent(keyPart);
+    const decodedVal = safeDecodeUriComponent(valPart);
+    const keyDirty = scanPii(decodedKey).length > 0 || scanPii(keyPart).length > 0;
+    const valDirty = scanPii(decodedVal).length > 0 || scanPii(valPart).length > 0;
+    if (!keyDirty && !valDirty) {
+      return part;
+    }
+    changed = true;
+    return `${keyDirty ? maskPii(decodedKey) : keyPart}=${valDirty ? maskPii(decodedVal) : valPart}`;
+  });
+  return changed ? { text: parts.join("&"), changed: true } : { text: segment, changed: false };
+}
+
+/**
+ * Links stay technically intact, but a query string, fragment, or textual `data:` payload is still
+ * text a person can write PII into. Binary `data:*;base64,...` media URIs are left untouched so
+ * image/audio bytes are never corrupted; clean URLs and UUID paths pass through byte-for-byte.
+ */
+function maskStandaloneLinkPii(value: string): string {
+  const trimmed = value.trim();
+  if (!STANDALONE_LINK_RE.test(trimmed)) {
+    return maskPii(value);
+  }
+  if (/^data:/i.test(trimmed)) {
+    const comma = trimmed.indexOf(",");
+    if (comma < 0) {
+      return value;
+    }
+    const meta = trimmed.slice(5, comma).toLowerCase();
+    const isBase64 = /(?:^|;)base64(?:$|;)/.test(meta);
+    const mediaType = meta.split(";")[0]?.trim() ?? "";
+    const isTextual =
+      mediaType === "" ||
+      mediaType.startsWith("text/") ||
+      mediaType === "application/json" ||
+      mediaType === "application/x-www-form-urlencoded" ||
+      mediaType === "image/svg+xml";
+    const payload = trimmed.slice(comma + 1);
+    if (isBase64) {
+      if (!isTextual || payload.length > MAX_TEXT_DATA_URI_BASE64_CHARS) {
+        return value;
+      }
+      const decoded = Buffer.from(payload, "base64").toString("utf8");
+      if (scanPii(decoded).length === 0) {
+        return value;
+      }
+      const masked = maskPii(decoded);
+      return `${trimmed.slice(0, comma + 1)}${Buffer.from(masked, "utf8").toString("base64")}`;
+    }
+    const decoded = safeDecodeUriComponent(payload);
+    if (scanPii(decoded).length === 0 && scanPii(payload).length === 0) {
+      return value;
+    }
+    return `${trimmed.slice(0, comma + 1)}${maskPii(decoded)}`;
+  }
+  const queryAt = trimmed.indexOf("?");
+  const hashAt = trimmed.indexOf("#");
+  const hasQuery = queryAt >= 0 && (hashAt < 0 || queryAt < hashAt);
+  const hasHash = hashAt >= 0;
+  if (!hasQuery && !hasHash) {
+    return value;
+  }
+  const baseEnd = hasQuery ? queryAt : hashAt;
+  const queryRaw = hasQuery ? trimmed.slice(queryAt + 1, hasHash ? hashAt : trimmed.length) : "";
+  const hashRaw = hasHash ? trimmed.slice(hashAt + 1) : "";
+  const queryMasked = hasQuery ? maskUrlParamsSegment(queryRaw) : { text: "", changed: false };
+  const hashMasked = hasHash ? maskUrlParamsSegment(hashRaw) : { text: "", changed: false };
+  if (!queryMasked.changed && !hashMasked.changed) {
+    return value;
+  }
+  const base = trimmed.slice(0, baseEnd);
+  return `${base}${hasQuery ? `?${queryMasked.text}` : ""}${hasHash ? `#${hashMasked.text}` : ""}`;
+}
 
 function maskPiiJsonWalk(value: unknown, key: string | undefined, seen: WeakSet<object>): unknown {
   if (typeof value === "string") {
-    if ((key && SKIP_JSON_MASK_KEYS.has(key)) || STANDALONE_LINK_RE.test(value.trim())) {
+    if (STANDALONE_LINK_RE.test(value.trim())) {
+      return maskStandaloneLinkPii(value);
+    }
+    if (key && SKIP_JSON_MASK_KEYS.has(key)) {
       return value;
     }
     return maskPii(value);

@@ -219,7 +219,9 @@ export async function handlePostImages(request: HostRequest): Promise<HostResult
           };
         }
         releaseSpend = spend.release;
-        const result = await withGenerativeGuardScope(tenant, "media", () => generateStudioImage(tenant, parsed));
+        const result = await withGenerativeGuardScope(tenant, "media", () => generateStudioImage(tenant, parsed), {
+          reservedMicros: spend.reservedMicros,
+        });
         return jsonOk(result, 201, undefined, rate.headers);
       } finally {
         releaseSpend?.();
@@ -307,7 +309,9 @@ export async function handlePostVideos(request: HostRequest): Promise<HostResult
           };
         }
         releaseSpend = spend.release;
-        const result = await withGenerativeGuardScope(tenant, "media", () => generateStudioVideo(tenant, parsed));
+        const result = await withGenerativeGuardScope(tenant, "media", () => generateStudioVideo(tenant, parsed), {
+          reservedMicros: spend.reservedMicros,
+        });
         return jsonOk(result, 201, undefined, rate.headers);
       } finally {
         releaseSpend?.();
@@ -398,7 +402,9 @@ export async function handlePostMusic(request: HostRequest): Promise<HostResult>
           };
         }
         releaseSpend = spend.release;
-        const result = await withGenerativeGuardScope(tenant, "media", () => generateStudioMusic(tenant, parsed));
+        const result = await withGenerativeGuardScope(tenant, "media", () => generateStudioMusic(tenant, parsed), {
+          reservedMicros: spend.reservedMicros,
+        });
         return jsonOk(result, 201, undefined, rate.headers);
       } finally {
         releaseSpend?.();
@@ -420,7 +426,12 @@ export async function handlePostMusicLyrics(request: HostRequest): Promise<HostR
     }
     releaseSpend = guard.release;
     const result = await withRunSlot(tenant, () =>
-      withGenerativeGuardScope(tenant, "text", () => writeStudioLyrics(tenant, parseLyricsWriteBody(request.body ?? {}))),
+      withGenerativeGuardScope(
+        tenant,
+        "text",
+        () => writeStudioLyrics(tenant, parseLyricsWriteBody(request.body ?? {})),
+        { reservedMicros: guard.reservedMicros },
+      ),
     );
     return jsonOk(result, 200, undefined, guard.headers);
   } catch (error) {
@@ -442,8 +453,11 @@ export async function handlePostDocuments(request: HostRequest): Promise<HostRes
     }
     releaseSpend = guard.release;
     const result = await withRunSlot(tenant, () =>
-      withGenerativeGuardScope(tenant, "text", () =>
-        generateDocumentDraft(tenant, request.body ?? null, request.abortSignal),
+      withGenerativeGuardScope(
+        tenant,
+        "text",
+        () => generateDocumentDraft(tenant, request.body ?? null, request.abortSignal),
+        { reservedMicros: guard.reservedMicros },
       ),
     );
     return jsonOk(result, 200, undefined, guard.headers);
@@ -466,8 +480,11 @@ export async function handlePostDocumentsRegen(request: HostRequest): Promise<Ho
     }
     releaseSpend = guard.release;
     const result = await withRunSlot(tenant, () =>
-      withGenerativeGuardScope(tenant, "text", () =>
-        regenerateDocumentSection(tenant, request.body ?? null, request.abortSignal),
+      withGenerativeGuardScope(
+        tenant,
+        "text",
+        () => regenerateDocumentSection(tenant, request.body ?? null, request.abortSignal),
+        { reservedMicros: guard.reservedMicros },
       ),
     );
     return jsonOk(result, 200, undefined, guard.headers);
@@ -508,8 +525,11 @@ export async function handlePostPresentations(request: HostRequest): Promise<Hos
     }
     releaseSpend = guard.release;
     const result = await withRunSlot(tenant, () =>
-      withGenerativeGuardScope(tenant, "text", () =>
-        generatePresentationOutline(tenant, request.body ?? null, undefined, request.abortSignal),
+      withGenerativeGuardScope(
+        tenant,
+        "text",
+        () => generatePresentationOutline(tenant, request.body ?? null, undefined, request.abortSignal),
+        { reservedMicros: guard.reservedMicros },
       ),
     );
     return jsonOk(result, 200, undefined, guard.headers);
@@ -535,8 +555,11 @@ export async function handlePostPresentationsStream(request: HostRequest): Promi
     const stream = streamJob(
       async (emit, abortSignal) => {
         try {
-          return await withGenerativeGuardScope(tenant, "text", () =>
-            generatePresentationOutline(tenant, request.body ?? null, emit, abortSignal),
+          return await withGenerativeGuardScope(
+            tenant,
+            "text",
+            () => generatePresentationOutline(tenant, request.body ?? null, emit, abortSignal),
+            { reservedMicros: guard.reservedMicros },
           );
         } finally {
           spendRelease();
@@ -565,8 +588,11 @@ export async function handlePostPresentationsRegen(request: HostRequest): Promis
     }
     releaseSpend = guard.release;
     const result = await withRunSlot(tenant, () =>
-      withGenerativeGuardScope(tenant, "text", () =>
-        regeneratePresentationSlide(tenant, request.body ?? null, request.abortSignal),
+      withGenerativeGuardScope(
+        tenant,
+        "text",
+        () => regeneratePresentationSlide(tenant, request.body ?? null, request.abortSignal),
+        { reservedMicros: guard.reservedMicros },
       ),
     );
     return jsonOk(result, 200, undefined, guard.headers);
@@ -608,8 +634,11 @@ export async function handlePostResearch(request: HostRequest): Promise<HostResu
     }
     releaseSpend = guard.release;
     const result = await withRunSlot(tenant, () =>
-      withGenerativeGuardScope(tenant, "text", () =>
-        generateResearchNotes(tenant, request.body ?? null, undefined, request.abortSignal),
+      withGenerativeGuardScope(
+        tenant,
+        "text",
+        () => generateResearchNotes(tenant, request.body ?? null, undefined, request.abortSignal),
+        { reservedMicros: guard.reservedMicros },
       ),
     );
     return jsonOk(result, 200, undefined, guard.headers);
@@ -636,8 +665,11 @@ export async function handlePostResearchStream(request: HostRequest): Promise<Ho
     const stream = streamJob(
       async (emit, abortSignal) => {
         try {
-          return await withGenerativeGuardScope(tenant, "text", () =>
-            generateResearchNotes(tenant, request.body ?? null, emit, abortSignal),
+          return await withGenerativeGuardScope(
+            tenant,
+            "text",
+            () => generateResearchNotes(tenant, request.body ?? null, emit, abortSignal),
+            { reservedMicros: guard.reservedMicros },
           );
         } finally {
           spendRelease();
@@ -666,8 +698,11 @@ export async function handlePostData(request: HostRequest): Promise<HostResult> 
     }
     releaseSpend = guard.release;
     const result = await withRunSlot(tenant, () =>
-      withGenerativeGuardScope(tenant, "text", () =>
-        analyzeDataset(tenant, request.body ?? null, undefined, request.abortSignal),
+      withGenerativeGuardScope(
+        tenant,
+        "text",
+        () => analyzeDataset(tenant, request.body ?? null, undefined, request.abortSignal),
+        { reservedMicros: guard.reservedMicros },
       ),
     );
     return jsonOk(result, 200, undefined, guard.headers);
@@ -694,8 +729,11 @@ export async function handlePostDataStream(request: HostRequest): Promise<HostRe
     const stream = streamJob(
       async (emit, abortSignal) => {
         try {
-          return await withGenerativeGuardScope(tenant, "text", () =>
-            analyzeDataset(tenant, request.body ?? null, emit, abortSignal),
+          return await withGenerativeGuardScope(
+            tenant,
+            "text",
+            () => analyzeDataset(tenant, request.body ?? null, emit, abortSignal),
+            { reservedMicros: guard.reservedMicros },
           );
         } finally {
           spendRelease();

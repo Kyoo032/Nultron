@@ -428,9 +428,10 @@ function buildSpendQuotaRefusal(
  * call in the window, plus all active in-flight reservations for this desk so concurrent bursts
  * cannot slip past the cap.
  */
-export function admitGenerativeSpend(
+function admitGenerativeSpendMicros(
   tenant: TenantContext,
-  options: AdmitSpendOptions = {},
+  reserveMicros: number,
+  options: Omit<AdmitSpendOptions, "estimatedUsd"> = {},
 ): SpendAdmissionResult {
   const env = options.env ?? process.env;
   const caps = spendQuotaCapsMicros(env, options.active);
@@ -439,10 +440,7 @@ export function admitGenerativeSpend(
   }
   const nowMs = options.nowMs ?? Date.now();
   const readTotals = options.totalsFor ?? tenantUsageTotals;
-  const reserveMicros =
-    typeof options.estimatedUsd === "number" && Number.isFinite(options.estimatedUsd) && options.estimatedUsd > 0
-      ? Math.max(1, Math.round(options.estimatedUsd * MICROS_PER_USD))
-      : FALLBACK_UNPRICED_RESERVE_MICROS;
+  const needed = Math.max(0, Math.round(reserveMicros));
   // Track in-flight reservations desk-wide (`tenantKey(tenant)`) so concurrent browser sessions
   // and API keys (`keyId`) on the same desk always sum together against the desk's daily/monthly caps.
   const key = tenantKey(tenant);
@@ -451,58 +449,47 @@ export function admitGenerativeSpend(
   if (caps.day !== null) {
     const day = utcDayWindow(nowMs);
     const dayTotals = readTotals(tenant, { from: day.start, to: day.end });
-    if (effectiveSpendMicros(dayTotals) + inFlight + reserveMicros > caps.day) {
+    if (effectiveSpendMicros(dayTotals) + inFlight + needed > caps.day) {
       return buildSpendQuotaRefusal(tenant, "day", day.retryAfterSeconds);
     }
   }
   if (caps.month !== null) {
     const month = utcMonthWindow(nowMs);
     const monthTotals = readTotals(tenant, { from: month.start, to: month.end });
-    if (effectiveSpendMicros(monthTotals) + inFlight + reserveMicros > caps.month) {
+    if (effectiveSpendMicros(monthTotals) + inFlight + needed > caps.month) {
       return buildSpendQuotaRefusal(tenant, "month", month.retryAfterSeconds);
     }
   }
 
-  inFlightReservations.set(key, inFlight + reserveMicros);
+  if (needed === 0) {
+    return { allowed: true, release: () => undefined, reservedMicros: 0 };
+  }
+  inFlightReservations.set(key, inFlight + needed);
   let released = false;
   const release = (): void => {
     if (released) {
       return;
     }
     released = true;
-    const remaining = (inFlightReservations.get(key) ?? 0) - reserveMicros;
+    const remaining = (inFlightReservations.get(key) ?? 0) - needed;
     if (remaining > 0) {
       inFlightReservations.set(key, remaining);
     } else {
       inFlightReservations.delete(key);
     }
   };
-  return { allowed: true, release, reservedMicros: reserveMicros };
+  return { allowed: true, release, reservedMicros: needed };
 }
 
-/** Verify spend caps have not been crossed without taking a second in-flight reservation. */
-function assertSpendQuotaNotExceeded(tenant: TenantContext, options: AdmitSpendOptions = {}): void {
-  const env = options.env ?? process.env;
-  const caps = spendQuotaCapsMicros(env, options.active);
-  if (caps.day === null && caps.month === null) {
-    return;
-  }
-  const nowMs = options.nowMs ?? Date.now();
-  const readTotals = options.totalsFor ?? tenantUsageTotals;
-  if (caps.day !== null) {
-    const day = utcDayWindow(nowMs);
-    const dayTotals = readTotals(tenant, { from: day.start, to: day.end });
-    if (effectiveSpendMicros(dayTotals) >= caps.day) {
-      throw buildSpendQuotaRefusal(tenant, "day", day.retryAfterSeconds).error;
-    }
-  }
-  if (caps.month !== null) {
-    const month = utcMonthWindow(nowMs);
-    const monthTotals = readTotals(tenant, { from: month.start, to: month.end });
-    if (effectiveSpendMicros(monthTotals) >= caps.month) {
-      throw buildSpendQuotaRefusal(tenant, "month", month.retryAfterSeconds).error;
-    }
-  }
+export function admitGenerativeSpend(
+  tenant: TenantContext,
+  options: AdmitSpendOptions = {},
+): SpendAdmissionResult {
+  const reserveMicros =
+    typeof options.estimatedUsd === "number" && Number.isFinite(options.estimatedUsd) && options.estimatedUsd > 0
+      ? Math.max(1, Math.round(options.estimatedUsd * MICROS_PER_USD))
+      : FALLBACK_UNPRICED_RESERVE_MICROS;
+  return admitGenerativeSpendMicros(tenant, reserveMicros, options);
 }
 
 // ----------------------------------------------------------------------------- (c) spend-spike alert
@@ -820,12 +807,23 @@ export function requireHighCostConfirmation(input: HighCostCheckInput): HighCost
 type GuardScope = {
   readonly tenantKey: string;
   readonly bucket: GenerativeBucket;
+  /** Unclaimed outer reservation micros that a first nested child call may reuse without double-reserving. */
+  availableOuterMicros: number;
 };
 
 const guardScope = new AsyncLocalStorage<GuardScope>();
 
-export function withGenerativeGuardScope<T>(tenant: TenantContext, bucket: GenerativeBucket, fn: () => T): T {
-  return guardScope.run({ tenantKey: tenantKey(tenant), bucket }, fn);
+export function withGenerativeGuardScope<T>(
+  tenant: TenantContext,
+  bucket: GenerativeBucket,
+  fn: () => T,
+  options: { readonly reservedMicros?: number } = {},
+): T {
+  const initial =
+    typeof options.reservedMicros === "number" && Number.isFinite(options.reservedMicros) && options.reservedMicros > 0
+      ? Math.round(options.reservedMicros)
+      : 0;
+  return guardScope.run({ tenantKey: tenantKey(tenant), bucket, availableOuterMicros: initial }, fn);
 }
 
 export function inferGenerativeBucket(path: string): GenerativeBucket {
@@ -858,6 +856,7 @@ export type GenerativeRouteGuardResult =
       readonly bucket: GenerativeBucket;
       readonly headers: Record<string, string>;
       readonly release: () => void;
+      readonly reservedMicros: number;
     };
 
 /**
@@ -917,16 +916,18 @@ export function enforceGenerativeRouteGuard(
     return { ok: false, response };
   }
 
-  return { ok: true, bucket, headers: rate.headers, release: spend.release };
+  return { ok: true, bucket, headers: rate.headers, release: spend.release, reservedMicros: spend.reservedMicros };
 }
 
 /**
  * Internal entrypoint guard for `runs.ts`, `job-regen.ts`, `team-propose.ts`, and `voice/ask.ts`.
  *
  * When already inside an outer route's `withGenerativeGuardScope` for the same tenant, avoids
- * burning a second RPM token on multi-step sub-calls while still halting if the desk has crossed
- * its daily or monthly spend cap. When called directly (bypassing owned HTTP handlers), enforces
- * BOTH generative RPM AND spend quota reservation.
+ * burning a second RPM token on multi-step sub-calls, reuses any unclaimed outer reservation
+ * credit before adding incremental in-flight spend (so a single guarded call is never
+ * double-reserved while concurrent or higher-cost nested calls still reserve their delta), and
+ * always checks daily/monthly caps. When called directly (bypassing owned HTTP handlers),
+ * enforces BOTH generative RPM AND spend quota reservation.
  */
 export function admitInternalGenerativeCall(
   tenant: TenantContext,
@@ -940,12 +941,35 @@ export function admitInternalGenerativeCall(
 ): () => void {
   const outer = guardScope.getStore();
   if (outer && outer.tenantKey === tenantKey(tenant)) {
-    assertSpendQuotaNotExceeded(tenant, {
-      env: options.env,
+    const env = options.env ?? process.env;
+    const caps = spendQuotaCapsMicros(env, options.active);
+    if (caps.day === null && caps.month === null) {
+      return () => undefined;
+    }
+    const reserveMicros =
+      typeof options.estimatedUsd === "number" && Number.isFinite(options.estimatedUsd) && options.estimatedUsd > 0
+        ? Math.max(1, Math.round(options.estimatedUsd * MICROS_PER_USD))
+        : FALLBACK_UNPRICED_RESERVE_MICROS;
+    const claimedOuter = Math.min(reserveMicros, Math.max(0, outer.availableOuterMicros));
+    const extraMicros = reserveMicros - claimedOuter;
+    const spend = admitGenerativeSpendMicros(tenant, extraMicros, {
+      env,
       nowMs: options.nowMs,
       active: options.active,
     });
-    return () => undefined;
+    if (!spend.allowed) {
+      throw spend.error;
+    }
+    outer.availableOuterMicros -= claimedOuter;
+    let released = false;
+    return () => {
+      if (released) {
+        return;
+      }
+      released = true;
+      outer.availableOuterMicros += claimedOuter;
+      spend.release();
+    };
   }
   const bucket = options.bucket ?? "text";
   const rate = checkGenerativeRateLimit(tenant, bucket, {
