@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { readFiguresText, type FinanceSheet, type LineItem } from "@agentforge/core/finance";
+import {
+  computeFinance,
+  lineItemsFromRows,
+  readFiguresText,
+  type FinanceSheet,
+  type LineItem,
+} from "@agentforge/core/finance";
+import { financePromptBlock } from "./finance-brief-build";
 import {
   EMPTY_FINANCE_PII,
   FINANCE_PII_SAMPLE_MAX,
@@ -522,5 +529,57 @@ describe("restoreFinanceAmounts PII safety", () => {
       ].join("\n"),
     );
     expect(guardedPasted.pii.kinds).toEqual(["nik"]);
+  });
+
+  it("masks bank-cued account numbers in pasted registers and bank-named sheet columns before financePromptBlock", () => {
+    // 1. Pasted register using a bank name as a line label or brace column header.
+    const pastedRegister = [
+      "BCA: 1234567890 {Gross Pay=10000000; Net Pay=9000000}",
+      "Karyawan 1: 9000000 {BCA=5566778899; Gross Pay=10000000; Net Pay=9000000}",
+      "Karyawan 2: 10800000 {Mandiri=9876543210123; Gross Pay=12000000; Net Pay=10800000}",
+    ].join("\n");
+    const guardedRegister = guardFinanceInput({ figuresText: pastedRegister });
+    expect(guardedRegister.pii.kinds).toEqual(["account"]);
+    expect(guardedRegister.figuresText).not.toContain("1234567890");
+    expect(guardedRegister.figuresText).not.toContain("5566778899");
+    expect(guardedRegister.figuresText).not.toContain("9876543210123");
+    expect(guardedRegister.figuresText).toContain("BCA: [account]");
+    expect(guardedRegister.figuresText).toContain("BCA=[account]");
+    expect(guardedRegister.figuresText).toContain("Mandiri=[account]");
+
+    const parsed = readFiguresText(guardedRegister.figuresText);
+    const { items } = lineItemsFromRows(parsed.rows);
+    const inputs = { items, params: {} };
+    const prompt = financePromptBlock(inputs, computeFinance(inputs.items, inputs.params));
+    expect(prompt).not.toContain("1234567890");
+    expect(prompt).not.toContain("1,234,567,890");
+    expect(prompt).not.toContain("5566778899");
+    expect(prompt).not.toContain("5,566,778,899");
+    expect(prompt).not.toContain("9876543210123");
+    expect(parsed.rows).toHaveLength(2);
+    expect(parsed.rows[0]?.columns).toEqual([
+      { label: "Gross Pay", amount: 10000000 },
+      { label: "Net Pay", amount: 9000000 },
+    ]);
+
+    // 2. Uploaded payroll sheet with a bank-named column header (`BCA`) must not restore or emit
+    //    account numbers into figuresText or financePromptBlock.
+    const bankHeaderSheet: FinanceSheet = {
+      name: "Payroll Bank",
+      rows: [
+        ["Payroll Employee", "BCA", "Gross Pay", "Net Pay"],
+        ["Budi Santoso", "1234567890", "10000000", "9000000"],
+        ["Siti Aminah", "5566778899", "12000000", "10800000"],
+        ["Andi Kurniawan", "1122334455", "8000000", "7200000"],
+      ],
+    };
+    const guardedSheet = guardFinanceInput({ sheet: bankHeaderSheet });
+    expect(guardedSheet.sheet.rows.slice(1).map((r) => r[1])).toEqual(["[account]", "[account]", "[account]"]);
+    expect(guardedSheet.pii.kinds).toEqual(expect.arrayContaining(["name", "account"]));
+    expect(guardedSheet.figuresText).not.toContain("1234567890");
+    expect(guardedSheet.figuresText).not.toContain("5566778899");
+    expect(guardedSheet.figuresText).not.toContain("1122334455");
+    expect(guardedSheet.figuresText).toContain("Gross Pay=10000000");
+    expect(guardedSheet.figuresText).toContain("Net Pay=10800000");
   });
 });

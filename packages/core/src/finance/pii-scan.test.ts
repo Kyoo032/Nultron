@@ -766,22 +766,73 @@ describe("amount-looking PII regressions", () => {
     expect(payrollNumericIds.hits.map((h) => h.kind)).toEqual(["name", "nik", "nik", "card", "phone"]);
 
     // 5. Register-formatted lines (`Karyawan 1: 9000000 {Gross Pay=10000000; ...}`) survive a second
-    //    figures-text redaction pass while PII inside either the label or the braces is still masked.
+    //    figures-text redaction pass while PII inside the label, the lead value, or any brace entry
+    //    (including bank-cued account numbers like `BCA: 1234567890` or `{BCA=1234567890}`) is masked.
     const registerText = [
       "Karyawan 1: 9000000 {Gross Pay=10000000; Tax Withheld=1000000; Net Pay=9000000; +Reimbursement=500000}",
       "Karyawan 2 (budi@contoh.co.id): 10800000 {Gross Pay=12000000; Net Pay=10800000}",
       "Karyawan 3: 9000000 {Phone=+62 812 345 678}",
       "Karyawan 4: 9000000 {Gross Pay=3273010101900001}",
       "Karyawan 5: Budi Santoso",
+      "BCA: 1234567890 {Gross Pay=10000000; Net Pay=9000000}",
+      "Bank Mandiri (Payroll): 9876543210123 {Gross Pay=12000000}",
+      "Karyawan 6: 9000000 {BCA=1234567890; +Mandiri=9876543210123; Gross Pay=10000000}",
+      "Vendor A: 9000000 {BCA=1234567890; No. HP=1234567890; Bank Account=1234560000; Gross Pay=10000000}",
+      "No. Rekening: 1234567890 {Gross Pay=10000000; Net Pay=9000000}",
     ].join("\n");
-    expect(scanFinanceTablePii({ figuresText: registerText }).redacted).toBe(
+    const registerScan = scanFinanceTablePii({ figuresText: registerText });
+    expect(registerScan.redacted).toBe(
       [
         "Karyawan 1: 9000000 {Gross Pay=10000000; Tax Withheld=1000000; Net Pay=9000000; +Reimbursement=500000}",
         "Karyawan 2 ([email]): 10800000 {Gross Pay=12000000; Net Pay=10800000}",
-        "Karyawan 3: [name]",
-        "Karyawan 4: [name]",
+        "Karyawan 3: 9000000 {Phone=[phone]}",
+        "Karyawan 4: 9000000 {Gross Pay=[nik]}",
         "Karyawan 5: [name]",
+        "BCA: [account] {Gross Pay=10000000; Net Pay=9000000}",
+        "Bank Mandiri (Payroll): [account] {Gross Pay=12000000}",
+        "Karyawan 6: 9000000 {BCA=[account]; +Mandiri=[account]; Gross Pay=10000000}",
+        "Vendor A: 9000000 {BCA=[account]; No. HP=[phone]; Bank Account=[account]; Gross Pay=10000000}",
+        "No. Rekening: [account] {Gross Pay=10000000; Net Pay=9000000}",
       ].join("\n"),
     );
+    expect(registerScan.redacted).not.toContain("1234567890");
+    expect(registerScan.redacted).not.toContain("9876543210123");
+    expect(registerScan.redacted).not.toContain("1234560000");
+
+    // 6. Bank-cued plain lines and sheet columns mask account numbers while keeping formatted or
+    //    round bank balances and explicit `Saldo Rekening` balances intact.
+    const bankLines = [
+      "BCA: 1234567890",
+      "Bank BCA: 1234567890",
+      "BCA (Payroll): 1234567890",
+      "Mandiri: 9876543210123",
+      "BCA: 1.250.000.000",
+      "BCA: 1250000000",
+      "Saldo Rekening: 1250000000",
+    ].join("\n");
+    expect(scanFinanceTablePii({ figuresText: bankLines }).redacted).toBe(
+      [
+        "BCA: [account]",
+        "Bank BCA: [account]",
+        "BCA (Payroll): [account]",
+        "Mandiri: [account]",
+        "BCA: 1.250.000.000",
+        "BCA: 1250000000",
+        "Saldo Rekening: 1250000000",
+      ].join("\n"),
+    );
+
+    const bankColumnSheet = scanFinanceTablePii({
+      rows: [
+        ["Payroll Employee", "BCA", "Bank", "Number", "Gross Pay"],
+        ["Budi Santoso", "1234567890", "Mandiri", "9876543210123", "10.000.000"],
+        ["Cash Balance", "1.250.000.000", "BRI", "1250000000", "5.000.000"],
+      ],
+    });
+    expect(bankColumnSheet.redacted).toEqual([
+      ["Payroll Employee", "BCA", "Bank", "Number", "Gross Pay"],
+      ["Karyawan 1", "[account]", "Mandiri", "[account]", "10.000.000"],
+      ["Karyawan 2", "1.250.000.000", "BRI", "1250000000", "5.000.000"],
+    ]);
   });
 });

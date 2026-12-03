@@ -52,10 +52,16 @@ const NAME_HEADER_VETO_RE =
  * money went ("Bank Nusantara Sejahtera") — masking that as `[account]` hid a fact that identifies
  * nobody and cost the reader the payout route, so the word only counts with a number word beside it.
  */
-const ACCOUNT_HEADER_RE =
-  /no\.?\s*rek|nomor\s*rek|\b(?:rekening|norek|acct)\b|a\/c|account\s*(?:no\.?|number|#)|\bbank\s*(?:account|acct|a\/c|no\.?|number|#)/i;
-const EXPLICIT_ACCOUNT_NUMBER_RE =
-  /no\.?\s*rek|nomor\s*rek|\bnorek\b|account\s*(?:no\.?|number|#)|bank\s*(?:no\.?|number|#)/i;
+const BANK_OR_NAME_PART =
+  "(?:bank|bca|bri|bni|mandiri|bsi|permata|danamon|btn|panin|maybank|mega|uob|hsbc|citibank|jago|seabank|jenius|blu|cimb(?:\\s+niaga)?|ocbc(?:\\s+nisp)?)";
+const ACCOUNT_HEADER_RE = new RegExp(
+  `no\\.?\\s*rek|nomor\\s*rek|\\b(?:rekening|norek|acct)\\b|a\\/c|account\\s*(?:no\\.?|number|#)|\\b${BANK_OR_NAME_PART}\\s*(?:account|acct|a\\/c|no\\.?|number|#)`,
+  "i",
+);
+const EXPLICIT_ACCOUNT_NUMBER_RE = new RegExp(
+  `no\\.?\\s*rek|nomor\\s*rek|\\bnorek\\b|account\\s*(?:no\\.?|number|#)|\\b${BANK_OR_NAME_PART}\\s*(?:no\\.?|number|#)`,
+  "i",
+);
 const CARD_HEADER_RE = /\b(?:credit|debit|payment|atm|bank)?\s*card\b|\bkartu\b/i;
 const TAX_ID_HEADER_RE = /\btax\s*(?:id|no\.?|number|code)\b/i;
 const EXPENSE_MODIFIER_RE = /\b(?:beban|biaya|expense|cost)\b/i;
@@ -65,7 +71,8 @@ function isPhoneExpenseHeader(text: string): boolean {
   return PHONE_HEADER_RE.test(text) && EXPENSE_MODIFIER_RE.test(text) && !EXPLICIT_PHONE_NUMBER_RE.test(text);
 }
 
-function isAccountBalanceHeader(text: string): boolean {
+export function isAccountBalanceHeader(header: string): boolean {
+  const text = header.trim().replace(/_/g, " ");
   return ACCOUNT_HEADER_RE.test(text) && BALANCE_MODIFIER_RE.test(text) && !EXPLICIT_ACCOUNT_NUMBER_RE.test(text);
 }
 
