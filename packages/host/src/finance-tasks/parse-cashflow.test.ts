@@ -501,6 +501,30 @@ describe("a bank export", () => {
     expect(rowAt(parsedTitleCase.items, "Operating cash out", "Jan")?.amount).toBe(300);
     expect(rowAt(parsedTitleCase.items, "Operating cash in", "Jan")?.amount).toBe(0);
 
+    // Lone `Payments received` heading keeps positive customer receipts as cash inflows (not
+    // misclassified as cash out via the word `payments`).
+    const paymentsReceivedSheet: FinanceSheet = {
+      name: "Cash Flow",
+      rows: [
+        ["Item", "Period", "Amount"],
+        ["Payments received"],
+        ["Customer A", "Jan", "1200"],
+      ],
+    };
+    const guardedPaymentsReceived = guardFinanceInput({ sheet: paymentsReceivedSheet });
+    const parsedPaymentsReceived = (await parse(guardedPaymentsReceived.figuresText)) as {
+      items: CashflowItem[];
+    };
+    expect(rowAt(parsedPaymentsReceived.items, "Operating cash in", "Jan")?.amount).toBe(1_200);
+    expect(rowAt(parsedPaymentsReceived.items, "Operating cash out", "Jan")?.amount).toBe(0);
+
+    // Continuity note about current reporting currency (`unchanged from last year`) is NOT a
+    // prior-year restriction and still supplies EUR for bare amounts.
+    const unchangedReportingCurrency = (await parse(
+      "Sheet: Cash Flow\nReceipt (Jan): 1200\nNote: The reporting currency remains EUR, unchanged from last year.",
+    )) as { currency: string; items: CashflowItem[] };
+    expect(unchangedReportingCurrency.currency).toBe("EUR");
+
     // Standalone USD sheet with Indonesian row labels and an `Amount ($)` header must report USD,
     // not fall back to IDR from Indonesian labels.
     const indonesianUsdDollarHeader: FinanceSheet = {

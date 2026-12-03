@@ -1150,11 +1150,16 @@ describe("restoreFinanceAmounts PII safety", () => {
       name: "Balance Sheet",
       rows: [
         ["Item", "Period", "Amount"],
-        ["Current Assets", "Jan", "300"],
+        ["USD Cash Account", "Jan", "300"],
         ["All amounts are in IDR."],
       ],
     };
     const guardedRatioWhole = guardFinanceInput({ sheet: ratioWithWholeStatementIdr });
     expect(readRatioRows(guardedRatioWhole.figuresText).currency).toBe("IDR");
+
+    const ratioWithContinuityEur = readRatioRows(
+      "Sheet: Balance Sheet\nCurrent Assets (Jan): 300\nNote: The reporting currency remains EUR, unchanged from last year.",
+    );
+    expect(ratioWithContinuityEur.currency).toBe("EUR");
   });
 });

@@ -18,8 +18,8 @@ const DEFAULTED = 0.6;
 /** The side came from the sheet's own section heading or from the sign, not from the words. */
 const FROM_CONTEXT = 0.9;
 
-const INFLOW_SECTION = /kas masuk|pemasukan|penerimaan|cash in|inflow|receipts|income|pendapatan|revenue/i;
-const OUTFLOW_SECTION = /kas keluar|pengeluaran|cash out|outflow|payments|expense|beban|biaya/i;
+const INFLOW_SECTION = /kas masuk|pemasukan|penerimaan|cash in|inflow|receipts|payments?\s+received|income|pendapatan|revenue/i;
+const OUTFLOW_SECTION = /kas keluar|pengeluaran|cash out|outflow|payments(?!\s+received)|expense|beban|biaya/i;
 
 const INFLOW_LABEL =
   /penjualan|pendapatan|omzet|revenue|sales|income|bunga|interest|hibah|grant|refund|pengembalian|subscription|invoice/i;

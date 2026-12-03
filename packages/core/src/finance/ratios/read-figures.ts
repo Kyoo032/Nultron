@@ -131,29 +131,92 @@ function readRatioCurrencyFrom(text: string): string {
 }
 
 /**
- * The currency the text is written in, preferring currencies carried on data/header lines over
- * whole-statement denomination footnotes and excluding scoped currency notes (such as prior-year
- * currency footnotes) from overriding current figures.
+ * Extract only the numeric value fields (wide period cells and narrow amount values) from ratio
+ * figures text so currency words inside account labels (`USD Cash Account`) do not masquerade as
+ * explicit amount-cell currency markers.
+ */
+function ratioAmountFields(lines: readonly string[]): string[] {
+  const fields: string[] = [];
+  let header: Header | null = null;
+  for (const line of lines) {
+    if (NOTE_LINE.test(line)) {
+      continue;
+    }
+    if (SHEET_LINE.test(line)) {
+      header = null;
+      continue;
+    }
+    if (line.includes(CELL_SEPARATOR)) {
+      const cells = line.split(CELL_SEPARATOR).map((cell) => cell.trim());
+      const next = readHeader(cells);
+      if (next) {
+        header = next;
+        continue;
+      }
+      if (header) {
+        for (const column of header.columns) {
+          const cell = cells[column.index] ?? "";
+          if (readRatioAmount(cell) !== null) {
+            fields.push(cell);
+          }
+        }
+      }
+      continue;
+    }
+    const match = NARROW_LINE.exec(line);
+    const val = match?.[2]?.trim() ?? "";
+    if (val !== "" && readRatioAmount(val) !== null) {
+      fields.push(val);
+    }
+  }
+  return fields;
+}
+
+/**
+ * The currency the text is written in, prioritizing currency markers on parsed amount values, then
+ * explicit currency declarations / whole-statement denomination notes / structural sheet headers,
+ * then unscoped notes, and only finally incidental non-note text (such as prose inputs).
  */
 export function readRatioCurrency(text: string): string {
   const lines = text
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line !== "");
-  const nonNoteLines = lines.filter((line) => !NOTE_LINE.test(line));
-  const fromData = readRatioCurrencyFrom(nonNoteLines.join("\n"));
-  if (fromData) {
-    return fromData;
+  const amountFields = ratioAmountFields(lines);
+  const fromAmounts = readRatioCurrencyFrom(amountFields.join("\n"));
+  if (fromAmounts) {
+    return fromAmounts;
   }
-  const noteLines = lines.filter((line) => NOTE_LINE.test(line));
-  for (const line of noteLines) {
+  for (const line of lines) {
     const declared = parseDenominationStatement(line);
     if (declared && RATIO_CURRENCY_CODES.has(declared)) {
       return declared;
     }
   }
+  const structuralLines = lines.filter((line) => {
+    if (SHEET_LINE.test(line)) {
+      return true;
+    }
+    if (!line.includes(CELL_SEPARATOR)) {
+      return false;
+    }
+    return readHeader(line.split(CELL_SEPARATOR).map((cell) => cell.trim())) !== null;
+  });
+  const fromStructural = readRatioCurrencyFrom(structuralLines.join("\n"));
+  if (fromStructural) {
+    return fromStructural;
+  }
+  const noteLines = lines.filter((line) => NOTE_LINE.test(line));
   const unscopedNotes = noteLines.filter((line) => !isScopedCurrencyNote(line));
-  return readRatioCurrencyFrom(unscopedNotes.join("\n"));
+  const fromNotes = readRatioCurrencyFrom(unscopedNotes.join("\n"));
+  if (fromNotes) {
+    return fromNotes;
+  }
+  if (amountFields.length === 0) {
+    const nonNoteLines = lines.filter((line) => !NOTE_LINE.test(line));
+    return readRatioCurrencyFrom(nonNoteLines.join("\n"));
+  }
+  return "";
 }
 
 /**
