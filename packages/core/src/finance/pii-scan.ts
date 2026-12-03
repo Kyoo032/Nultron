@@ -151,30 +151,29 @@ const PAREN_MONEY_VETO_RE =
 const KNOWN_BANK_NAME_RE =
   /\b(?:bca|bri|bni|mandiri|bsi|permata|danamon|btn|panin|maybank|mega|uob|hsbc|citibank|jago|seabank|jenius|blu|cimb(?:\s+niaga)?|ocbc(?:\s+nisp)?)\b/i;
 const BANK_ENTITY_VETO_RE = /\b(?:pt|cv|tbk|ud|inc|ltd|llc|corp|persero|yayasan|koperasi)\b/i;
-const BANK_AMOUNT_HEADER_VETO_RE =
-  /\b(?:saldo|balance|kas|cash|total|subtotal|sub-total|jumlah|amount|nilai|value|revenue|pendapatan|sales|penjualan|profit|laba|loss|rugi|expense|expenses|beban|biaya|cost|fee|fees|interest|bunga|dividends?|deposit|deposits|withdrawal|withdrawals|setoran|penarikan|mutasi|inflow|outflow|opening|closing|beginning|ending|budget|anggaran|actual|actuals|variance|forecast|tax|pajak|loan|pinjaman|debt|utang|hutang|credit|debit|kredit|refund|refunds|collection|collections|receipt|receipts|penerimaan|pengeluaran|settlement|settlements)\b/i;
 const PERIOD_WORD_RE =
   /\b(?:(?:19|20)\d{2}|fy\s*\d{2,4}|q[1-4]|h[12]|jan(?:uary|uari)?|feb(?:ruary|ruari)?|mar(?:ch|et)?|apr(?:il)?|may|mei|jun(?:e|i)?|jul(?:y|i)?|aug(?:ust)?|agu(?:stus)?|agt|sep(?:t(?:ember)?)?|oct(?:ober)?|okt(?:ober)?|nov(?:ember)?|nop(?:ember)?|dec(?:ember)?|des(?:ember)?|ytd|mtd|qtd|monthly|quarterly|annual|yearly|bulanan|tahunan)\b/i;
-const PAYROLL_BANK_QUALIFIER_RE = /\b(?:payroll|gaji|transfer|tujuan|payout|disbursement)\b/i;
-const GENERIC_NUMBER_SLOT_HEADER_RE = /^(?:no\.?|nomor|number|num|#|id|kode|code)$/i;
+const PAYROLL_BANK_QUALIFIER_RE = /\b(?:payroll|transfer|tujuan|destination)\b/i;
+const GENERIC_ACCOUNT_SLOT_HEADER_RE =
+  /^(?:no\.?|nomor|number|num|#|id|kode|code|ref(?:erence)?|destination|tujuan|target|beneficiary|recipient|route|routing|bank\s+details?|details?|info)$/i;
 
 /**
- * True when a label or column header names a specific bank without any balance, money, period, or
- * corporate-entity qualifier (`BCA`, `Bank BCA`, `Payroll BCA`, `BCA (Payroll)`, `Mandiri`, `BRI`).
- * Used to catch bank account numbers ending in `0000` (which free-prose `pii-id.ts` skips as round
- * totals) without touching bank balances (`BCA November Balance`, `Saldo BCA`, `Kas Bank BCA`).
+ * True when a label or column header names a specific bank without any balance, movement, amount,
+ * period, or corporate-entity qualifier (`BCA`, `Bank BCA`, `Mandiri`, `BRI`). Delegates directly
+ * to {@link financeHeaderIsAmount} so movement/balance headings (`BCA Payment`, `BRI Payout`,
+ * `BCA November Balance`, `Saldo BCA`) always take precedence over the ambiguous bank cue.
  */
-function isBankAccountCueHeader(header: string): boolean {
+function isBankAccountCueHeader(header: string, options: { readonly allowPayrollWord?: boolean } = {}): boolean {
   const text = header.trim().replace(/_/g, " ");
+  if (text === "" || !KNOWN_BANK_NAME_RE.test(text) || BANK_ENTITY_VETO_RE.test(text)) {
+    return false;
+  }
+  const checkText = options.allowPayrollWord ? text.replace(/\bpayroll\b/gi, "").trim() : text;
   if (
-    text === "" ||
-    !KNOWN_BANK_NAME_RE.test(text) ||
-    BANK_ENTITY_VETO_RE.test(text) ||
-    BANK_AMOUNT_HEADER_VETO_RE.test(text) ||
-    PERIOD_WORD_RE.test(text) ||
+    checkText === "" ||
+    financeHeaderIsAmount(checkText) ||
     isAccountBalanceHeader(text) ||
-    isPeriodHeader(text) ||
-    isPeriodLabel(text)
+    PERIOD_WORD_RE.test(text)
   ) {
     return false;
   }
@@ -197,32 +196,52 @@ function isBankAccountDigits(value: string): boolean {
   return digits.length >= 9 && digits.length <= 20;
 }
 
+function rowHasPersonColumn(rule: ColumnRules | null): boolean {
+  return (
+    rule?.kinds.some((k) => k === "name" || k === "nik" || k === "npwp" || k === "email" || k === "phone") === true
+  );
+}
+
+function adjacentBankColumn(rule: ColumnRules | null, column: number, prevCell: string): boolean {
+  if (!rule || column <= 0 || prevCell.trim() === "") {
+    return false;
+  }
+  const prevHeader = (rule.header[column - 1] ?? "").trim().replace(/_/g, " ");
+  return /\bbank\b/i.test(prevHeader) && !financeHeaderIsAmount(prevHeader);
+}
+
 /**
- * True when a table column has no semantic non-identifier heading (headerless row, blank header,
- * generic `Number`/`No.`/`ID` slot, or a headerless key-value sheet whose first row held a number)
- * so a bank name in the row label or adjacent cell may legitimately cue an account number there.
- * Named transaction/monetary columns (`Withdrawal`, `Deposit`, custom columns) stay protected.
+ * True when a table column may legitimately inherit an account cue from the row label or adjacent
+ * cell: headerless rows, blank/numeric headers, explicit account-slot headers (`Number`, `No.`,
+ * `Destination`, `Tujuan`, `Route`, `Beneficiary`), or any non-amount column directly beside a
+ * bank-name cell in a person/payroll table. Named monetary/transaction columns stay protected.
  */
-function allowsRowBankCue(rule: ColumnRules | null, headerText: string): boolean {
+function allowsRowBankCue(rule: ColumnRules | null, headerText: string, prevCell: string): boolean {
   if (rule === null) {
     return true;
   }
   const trimmed = headerText.trim();
-  if (trimmed === "" || GENERIC_NUMBER_SLOT_HEADER_RE.test(trimmed)) {
+  if (financeHeaderIsAmount(trimmed)) {
+    return false;
+  }
+  if (trimmed === "" || GENERIC_ACCOUNT_SLOT_HEADER_RE.test(trimmed)) {
     return true;
   }
-  return parsesAsAmount(trimmed) && !isPeriodHeader(trimmed) && !isPeriodLabel(trimmed);
+  if (parsesAsAmount(trimmed) && !isPeriodHeader(trimmed) && !isPeriodLabel(trimmed)) {
+    return true;
+  }
+  return rowHasPersonColumn(rule) && isBankAccountCueHeader(prevCell);
 }
 
 function cueVariants(cue: string): string[] {
   const trimmed = cue.trim();
-  if (trimmed === "" || isAccountBalanceHeader(trimmed)) {
+  if (trimmed === "" || isAccountBalanceHeader(trimmed) || financeHeaderIsAmount(trimmed)) {
     return [];
   }
   const match = TRAILING_PAREN_RE.exec(trimmed);
   if (match && !PAREN_MONEY_VETO_RE.test(match[1] ?? "")) {
     const base = trimmed.slice(0, match.index).trim();
-    if (base !== "" && !isAccountBalanceHeader(base)) {
+    if (base !== "" && !isAccountBalanceHeader(base) && !financeHeaderIsAmount(base)) {
       return [trimmed, base];
     }
   }
@@ -332,20 +351,25 @@ export function financeIdentifierCells(rows: ReadonlyArray<ReadonlyArray<string>
         !financeHeaderNamesIdentifier(header) &&
         isFinanceLineLabel(rowLabel);
       const ignoreSignedSpacePhone = isAmountContext && isSignedSpaceGroupedAmount(cell);
+      const allowPayrollWord = rowHasPersonColumn(rule);
       if (
         rule &&
         (maskCuedValue(header, cell, { ignoreSignedSpacePhone }).kinds.length > 0 ||
-          (isBankAccountCueHeader(header) && isBankAccountDigits(cell) && !isFinanceLineLabel(rowLabel)))
+          (isBankAccountCueHeader(header, { allowPayrollWord }) &&
+            isBankAccountDigits(cell) &&
+            !isFinanceLineLabel(rowLabel)))
       ) {
         return true;
       }
       if (
-        allowsRowBankCue(rule, header) &&
+        allowsRowBankCue(rule, header, prevCell) &&
         (maskCuedValue(rowLabel, cell, { ignoreSignedSpacePhone }).kinds.length > 0 ||
           (prevCell !== rowLabel && maskCuedValue(prevCell, cell, { ignoreSignedSpacePhone }).kinds.length > 0) ||
           (!isFinanceLineLabel(rowLabel) &&
             isBankAccountDigits(cell) &&
-            (isBankAccountCueHeader(rowLabel) || (prevCell !== rowLabel && isBankAccountCueHeader(prevCell)))))
+            (isBankAccountCueHeader(rowLabel) ||
+              (prevCell !== rowLabel && isBankAccountCueHeader(prevCell)) ||
+              (adjacentBankColumn(rule, column, prevCell) && GENERIC_ACCOUNT_SLOT_HEADER_RE.test(header.trim())))))
       ) {
         return true;
       }
@@ -491,14 +515,15 @@ function scanRow(row: ReadonlyArray<string>, rowIndex: number, context: RowConte
     if (
       kind === null &&
       rules !== null &&
-      isBankAccountCueHeader(headerText) &&
+      isBankAccountCueHeader(headerText, { allowPayrollWord: rowHasPersonColumn(rules) }) &&
       isBankAccountDigits(cell) &&
       !isFinanceLineLabel(rowLabel)
     ) {
       hits.push({ kind: "account", cell: where, preview: PII_MASK.account });
       return PII_MASK.account;
     }
-    const rowCueAllowed = kind === null && allowsRowBankCue(rules, headerText);
+    const prevCell = column > 0 ? (row[column - 1] ?? "") : "";
+    const rowCueAllowed = kind === null && allowsRowBankCue(rules, headerText, prevCell);
     const rowCued = rowCueAllowed
       ? maskCuedValue(rowLabel, cell, { ignoreSignedSpacePhone: allowSignedAmount })
       : { masked: cell, kinds: [] };
@@ -508,7 +533,6 @@ function scanRow(row: ReadonlyArray<string>, rowIndex: number, context: RowConte
       }
       return rowCued.masked;
     }
-    const prevCell = column > 0 ? (row[column - 1] ?? "") : "";
     const prevCued =
       rowCueAllowed && prevCell !== rowLabel
         ? maskCuedValue(prevCell, cell, { ignoreSignedSpacePhone: allowSignedAmount })
@@ -523,7 +547,9 @@ function scanRow(row: ReadonlyArray<string>, rowIndex: number, context: RowConte
       rowCueAllowed &&
       !isFinanceLineLabel(rowLabel) &&
       isBankAccountDigits(cell) &&
-      (isBankAccountCueHeader(rowLabel) || (prevCell !== rowLabel && isBankAccountCueHeader(prevCell)))
+      (isBankAccountCueHeader(rowLabel) ||
+        (prevCell !== rowLabel && isBankAccountCueHeader(prevCell)) ||
+        (adjacentBankColumn(rules, column, prevCell) && GENERIC_ACCOUNT_SLOT_HEADER_RE.test(headerText.trim())))
     ) {
       hits.push({ kind: "account", cell: where, preview: PII_MASK.account });
       return PII_MASK.account;
@@ -637,8 +663,10 @@ function scanRegisterEntry(rawEntry: string, rowLabel: string): { text: string; 
 
   // Pair the register column header with its value so bank-cued account numbers (`BCA=1234567890`,
   // `BCA=1234560000`, `Payroll BCA=1234560000`) and account labels (`Account=1234567890`) are masked
-  // before Finance parses them as money or hands the line to prose parsing.
-  if (isBankAccountCueHeader(key) && isBankAccountDigits(val)) {
+  // before Finance parses them as money or hands the line to prose parsing, while bank movement
+  // headers (`BCA Payment`, `BRI Payout`) keep their payment figures intact.
+  const allowPayrollBankCue = classifyFinanceHeader(rowLabel) === "name" || /\b(?:payroll|gaji)\b/i.test(rowLabel);
+  if (isBankAccountCueHeader(key, { allowPayrollWord: allowPayrollBankCue }) && isBankAccountDigits(val)) {
     pushKind("account");
     return { text: `${maskedLeft}=${leadingWs}${PII_MASK.account}${trailingWs}`, kinds };
   }
@@ -715,34 +743,42 @@ function scanRegisterLine(line: string, index: number, hits: FinancePiiHit[]): s
     }
   }
 
-  const maskedEntries = rawEntries.map((entry) => {
-    const scanned = scanRegisterEntry(entry, label);
+  const scannedEntries = rawEntries.map((entry) => scanRegisterEntry(entry, label));
+  const maskedEntries = scannedEntries.map((scanned) => {
     for (const found of scanned.kinds) {
       pushKind(found);
     }
     return scanned.text;
   });
 
-  // When a multi-column bank transaction sheet (e.g. `Bank | Withdrawal | Deposit`) is serialized
-  // into register form (`BCA: 1375123456 {Withdrawal=1250123456; Deposit=1375123456}`), the lead
-  // figure repeats one of the validated monetary columns verbatim and is not an account number.
+  // When a multi-column bank register (e.g. `Bank | Withdrawal | Deposit | Reversal`, or any custom
+  // numeric columns with >= 2 clean amount columns) is serialized into register form
+  // (`BCA: 1122300000 {Withdrawal=1250000000; Deposit=1375000000; Reversal=1122300000}`), the lead
+  // figure repeats one of the clean, non-identifier numeric brace columns verbatim.
+  const cleanNumericEntries = rawEntries.flatMap((rawEntry, entryIndex) => {
+    const scanned = scannedEntries[entryIndex];
+    if (!scanned || scanned.kinds.length > 0) {
+      return [];
+    }
+    const eq = rawEntry.indexOf("=");
+    if (eq <= 0) {
+      return [];
+    }
+    const key = rawEntry.slice(0, eq).trim().replace(/^\+/, "").trim();
+    const val = rawEntry.slice(eq + 1).trim();
+    if (
+      key === "" ||
+      identifierHeaderMaskKind(key) !== null ||
+      isBankAccountCueHeader(key) ||
+      !parsesAsAmount(val) ||
+      amountShapedPii(val)
+    ) {
+      return [];
+    }
+    return [{ key, val }];
+  });
   const leadMatchesAmountColumn =
-    leadIsAmount &&
-    rawEntries.some((rawEntry) => {
-      const eq = rawEntry.indexOf("=");
-      if (eq <= 0) {
-        return false;
-      }
-      const key = rawEntry.slice(0, eq).trim().replace(/^\+/, "").trim();
-      const val = rawEntry.slice(eq + 1).trim();
-      return (
-        val === lead &&
-        financeHeaderIsAmount(key) &&
-        !financeHeaderNamesIdentifier(key) &&
-        !isBankAccountCueHeader(key) &&
-        !amountShapedPii(val)
-      );
-    });
+    leadIsAmount && cleanNumericEntries.length >= 2 && cleanNumericEntries.some((entry) => entry.val === lead);
 
   let maskedLeadSlice = leadSlice;
   const leadingWs = leadSlice.slice(0, leadSlice.length - leadSlice.trimStart().length);
@@ -755,7 +791,11 @@ function scanRegisterLine(line: string, index: number, hits: FinancePiiHit[]): s
   } else if (wholeCellNik(lead) && scanPii(lead).length === 0) {
     maskedLeadSlice = `${leadingWs}${PII_MASK.nik}${trailingWs}`;
     pushKind("nik");
-  } else if (!leadMatchesAmountColumn && isBankAccountCueHeader(label) && isBankAccountDigits(lead)) {
+  } else if (
+    !leadMatchesAmountColumn &&
+    isBankAccountCueHeader(label, { allowPayrollWord: true }) &&
+    isBankAccountDigits(lead)
+  ) {
     maskedLeadSlice = `${leadingWs}${PII_MASK.account}${trailingWs}`;
     pushKind("account");
   } else if (!leadMatchesAmountColumn) {
@@ -863,7 +903,11 @@ function scanPlainLine(line: string, index: number, hits: FinancePiiHit[]): stri
   if (colon > 0 && parsesAsAmount(line.slice(colon + 1))) {
     const label = line.slice(0, colon);
     const rawVal = line.slice(colon + 1);
-    if (isBankAccountCueHeader(label) && PAYROLL_BANK_QUALIFIER_RE.test(label) && isBankAccountDigits(rawVal)) {
+    if (
+      isBankAccountCueHeader(label, { allowPayrollWord: true }) &&
+      PAYROLL_BANK_QUALIFIER_RE.test(label) &&
+      isBankAccountDigits(rawVal)
+    ) {
       const maskedLabel = maskPii(label);
       const leadingWs = rawVal.slice(0, rawVal.length - rawVal.trimStart().length);
       const trailingWs = rawVal.slice(rawVal.trimEnd().length);

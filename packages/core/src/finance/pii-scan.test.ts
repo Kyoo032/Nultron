@@ -897,5 +897,43 @@ describe("amount-looking PII regressions", () => {
     expect(zeroTailScan.redacted).not.toContain("9876540000");
     expect(zeroTailScan.redacted).not.toContain("1234567890000");
     expect(zeroTailScan.redacted).not.toContain("1122330000");
+
+    // 8. Bank movement headings (`BCA Payment`, `BRI Payout`, `Payment BCA`) take precedence over
+    //    ambiguous bank-name cues in both sheets and registers; custom bank register lead columns
+    //    (`Reversal`, `CustomNet`) survive second-pass redaction; and payroll sheets placing account
+    //    numbers beside bank names under `Destination` mask those accounts.
+    const branchPayments = scanFinanceTablePii({
+      rows: [
+        ["Branch", "BCA Payment", "BRI Payout", "Payment BCA"],
+        ["Jakarta", "1234560000", "9876540000", "1234567890"],
+      ],
+    });
+    expect(branchPayments.redacted).toEqual([
+      ["Branch", "BCA Payment", "BRI Payout", "Payment BCA"],
+      ["Jakarta", "1234560000", "9876540000", "1234567890"],
+    ]);
+    expect(branchPayments.hits).toEqual([]);
+
+    const customBankRegister = [
+      "Jakarta: 9876540000 {BCA Payment=1234560000; BRI Payout=9876540000}",
+      "BCA: 1122300000 {Withdrawal=1250000000; Deposit=1375000000; Reversal=1122300000}",
+      "BCA: 1122300000 {Withdrawal=1250000000; CustomNet=1122300000}",
+    ].join("\n");
+    expect(scanFinanceTablePii({ figuresText: customBankRegister }).redacted).toBe(customBankRegister);
+
+    const payrollDestinationSheet = scanFinanceTablePii({
+      rows: [
+        ["Payroll Employee", "Bank", "Destination", "Gross Pay", "Net Pay"],
+        ["Budi Santoso", "BCA", "1234567890", "10000000", "9000000"],
+        ["Siti Aminah", "Mandiri", "9876540000123", "12000000", "10800000"],
+        ["Andi Kurniawan", "DBS", "1122334455", "8000000", "7200000"],
+      ],
+    });
+    expect(payrollDestinationSheet.redacted).toEqual([
+      ["Payroll Employee", "Bank", "Destination", "Gross Pay", "Net Pay"],
+      ["Karyawan 1", "BCA", "[account]", "10000000", "9000000"],
+      ["Karyawan 2", "Mandiri", "[account]", "12000000", "10800000"],
+      ["Karyawan 3", "DBS", "[account]", "8000000", "7200000"],
+    ]);
   });
 });

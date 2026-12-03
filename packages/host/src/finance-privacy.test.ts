@@ -629,5 +629,65 @@ describe("restoreFinanceAmounts PII safety", () => {
     expect(guardedProseRegister.figuresText).not.toContain("9876540000");
     expect(guardedProseRegister.figuresText).toContain("BCA=[account]");
     expect(guardedProseRegister.figuresText).toContain("Payroll BCA=[account]");
+
+    // 5. Branch bank-payment workbook round-trip (`Branch | BCA Payment | BRI Payout`) keeps plain
+    //    integer payment amounts intact across both sheet and figuresText guards.
+    const branchPaymentSheet: FinanceSheet = {
+      name: "Branch Payments",
+      rows: [
+        ["Branch", "BCA Payment", "BRI Payout"],
+        ["Jakarta", "1234560000", "9876540000"],
+        ["Surabaya", "2345670000", "8765430000"],
+        ["Bandung", "3456780000", "7654320000"],
+      ],
+    };
+    const guardedBranch = guardFinanceInput({ sheet: branchPaymentSheet });
+    expect(guardedBranch.sheet.rows).toEqual(branchPaymentSheet.rows);
+    expect(guardedBranch.pii).toEqual(EMPTY_FINANCE_PII);
+    expect(guardedBranch.figuresText).toContain("BCA Payment=1234560000");
+    expect(guardedBranch.figuresText).toContain("BRI Payout=9876540000");
+    const reGuardedBranch = guardFinanceInput({ figuresText: guardedBranch.figuresText });
+    expect(reGuardedBranch.figuresText).toBe(guardedBranch.figuresText);
+    expect(readFiguresText(reGuardedBranch.figuresText).deterministic).toBe(true);
+
+    // 6. Bank register with a custom lead column (`Reversal`, `CustomNet`) survives both guards
+    //    and parses deterministically as table rows.
+    const customBankTxSheet: FinanceSheet = {
+      name: "Bank Reversals",
+      rows: [
+        ["Bank", "Withdrawal", "Deposit", "Reversal"],
+        ["BCA", "1250000000", "1375000000", "1122300000"],
+        ["Mandiri", "500000000", "600000000", "450000000"],
+        ["BRI", "300000000", "400000000", "250000000"],
+      ],
+    };
+    const guardedReversals = guardFinanceInput({ sheet: customBankTxSheet });
+    expect(guardedReversals.pii).toEqual(EMPTY_FINANCE_PII);
+    const reGuardedReversals = guardFinanceInput({ figuresText: guardedReversals.figuresText });
+    expect(reGuardedReversals.figuresText).toBe(guardedReversals.figuresText);
+    const parsedReversals = readFiguresText(reGuardedReversals.figuresText);
+    expect(parsedReversals.deterministic).toBe(true);
+    expect(parsedReversals.rows).toHaveLength(3);
+    expect(parsedReversals.rows[0]?.label).toBe("BCA");
+    expect(parsedReversals.rows[0]?.amount).toBe(1122300000);
+
+    // 7. Payroll sheet placing account numbers beside bank names under `Destination` masks all
+    //    account numbers before figuresText / parseFiguresProse and retains pay columns.
+    const payrollDestination: FinanceSheet = {
+      name: "Payroll Payouts",
+      rows: [
+        ["Payroll Employee", "Bank", "Destination", "Gross Pay", "Net Pay"],
+        ["Budi Santoso", "BCA", "1234567890", "10000000", "9000000"],
+        ["Siti Aminah", "Mandiri", "9876540000123", "12000000", "10800000"],
+        ["Andi Kurniawan", "DBS", "1122334455", "8000000", "7200000"],
+      ],
+    };
+    const guardedDest = guardFinanceInput({ sheet: payrollDestination });
+    expect(guardedDest.sheet.rows.slice(1).map((r) => r[2])).toEqual(["[account]", "[account]", "[account]"]);
+    expect(guardedDest.figuresText).not.toContain("1234567890");
+    expect(guardedDest.figuresText).not.toContain("9876540000123");
+    expect(guardedDest.figuresText).not.toContain("1122334455");
+    expect(guardedDest.figuresText).toContain("Gross Pay=10000000");
+    expect(guardedDest.figuresText).toContain("Net Pay=10800000");
   });
 });
