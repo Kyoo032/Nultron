@@ -11,6 +11,12 @@
  * total of the rows above it is tagged `[subtotal]` so the parse step can leave it out of the items.
  */
 import {
+  financeHeaderIsAmount,
+  financeHeaderNamesIdentifier,
+  isBankAccountCueHeader,
+  isBankAccountDigits,
+} from "../pii-columns";
+import {
   FINANCE_FIGURES_TEXT_MAX,
   type FinanceFiguresText,
   type FinanceImportWarning,
@@ -141,6 +147,12 @@ function narrowLines(
   const contexts = rowContexts(block.body, labelAt);
   const flags = derivedFlags(block.body, contexts, [value], style);
   const fallbackLabel = block.header[value] || "Amount";
+  const valueHeader = (block.header[value] ?? "").trim();
+  const hasValidatedAmountHeader =
+    valueHeader !== "" &&
+    !/[{}=;]/.test(valueHeader) &&
+    financeHeaderIsAmount(valueHeader) &&
+    !financeHeaderNamesIdentifier(valueHeader);
   const emitted = block.body.flatMap((row, index) => {
     const context = contexts[index] ?? { section: "", kind: "row" as const, label: "" };
     if (context.kind === "note") {
@@ -152,9 +164,21 @@ function narrowLines(
     }
     const name = (label >= 0 ? row[label] : "") || fallbackLabel;
     const when = period >= 0 ? (row[period] ?? "") : "";
+    const baseLine = `${tagged(flags[index] ?? false, context.section, name)}${when ? ` (${when})` : ""}: ${figure}`;
+    // When a narrow row under a validated amount column (`Item | Amount`) happens to carry a
+    // bank-cue label and an unformatted 9–20 digit figure (`BCA_Payroll | 1234560000`), retain the
+    // amount header inline so the second-pass figures-text privacy guard preserves the amount while
+    // unstructured pasted lines (`BCA_Payroll: 1234560000`) continue masking account numbers.
+    const line =
+      when === "" &&
+      hasValidatedAmountHeader &&
+      isBankAccountCueHeader(name, { allowPayrollWord: true }) &&
+      isBankAccountDigits(figure)
+        ? `${baseLine} {${valueHeader}=${figure}}`
+        : baseLine;
     return [
       {
-        line: `${tagged(flags[index] ?? false, context.section, name)}${when ? ` (${when})` : ""}: ${figure}`,
+        line,
         dropped: "",
       },
     ];

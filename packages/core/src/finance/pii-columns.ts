@@ -66,6 +66,12 @@ const CARD_HEADER_RE = /\b(?:credit|debit|payment|atm|bank)?\s*card\b|\bkartu\b/
 const TAX_ID_HEADER_RE = /\btax\s*(?:id|no\.?|number|code)\b/i;
 const EXPENSE_MODIFIER_RE = /\b(?:beban|biaya|expense|cost)\b/i;
 const BALANCE_MODIFIER_RE = /\b(?:saldo|balance)\b/i;
+/**
+ * Ledger headings that mention `rekening` or `account` as a financial statement or accounting
+ * category rather than an account number (`Rekening Koran` = bank statement, `Rekening Bank` =
+ * cash-in-bank ledger line, `Accounts Payable/Receivable`), matching `security/pii-id.ts`.
+ */
+const LEDGER_ACCOUNT_LABEL_RE = /\b(?:rekening\s+(?:bank|koran)|accounts?\s+(?:payable|receivable))\b/i;
 
 function isPhoneExpenseHeader(text: string): boolean {
   return PHONE_HEADER_RE.test(text) && EXPENSE_MODIFIER_RE.test(text) && !EXPLICIT_PHONE_NUMBER_RE.test(text);
@@ -73,7 +79,62 @@ function isPhoneExpenseHeader(text: string): boolean {
 
 export function isAccountBalanceHeader(header: string): boolean {
   const text = header.trim().replace(/_/g, " ");
-  return ACCOUNT_HEADER_RE.test(text) && BALANCE_MODIFIER_RE.test(text) && !EXPLICIT_ACCOUNT_NUMBER_RE.test(text);
+  return (
+    ACCOUNT_HEADER_RE.test(text) &&
+    (BALANCE_MODIFIER_RE.test(text) || LEDGER_ACCOUNT_LABEL_RE.test(text)) &&
+    !EXPLICIT_ACCOUNT_NUMBER_RE.test(text)
+  );
+}
+
+const SPECIFIC_BANK_NAME_PART =
+  "(?:bca|bri|bni|mandiri|bsi|permata|danamon|btn|panin|maybank|mega|uob|hsbc|citibank|jago|seabank|jenius|blu|cimb(?:\\s+niaga)?|ocbc(?:\\s+nisp)?)";
+const BANK_CUE_MODIFIER_PART =
+  "(?:bank|transfer|tujuan|destination|utama|primary|main|secondary|va|virtual\\s+account|iban|account|acct|a\\/c|rek(?:ening)?|no\\.?|nomor|number|#)";
+const BANK_ACCOUNT_HEADER_RE = new RegExp(
+  `^(?:${BANK_CUE_MODIFIER_PART}\\s+)*${SPECIFIC_BANK_NAME_PART}(?:\\s+${BANK_CUE_MODIFIER_PART})*$`,
+  "i",
+);
+const PAYROLL_BANK_ACCOUNT_HEADER_RE = new RegExp(
+  `^(?:(?:${BANK_CUE_MODIFIER_PART}|payroll)\\s+)*${SPECIFIC_BANK_NAME_PART}(?:\\s+(?:${BANK_CUE_MODIFIER_PART}|payroll))*$`,
+  "i",
+);
+
+/**
+ * Positive allowlist for bank-account cue headers (`BCA`, `Bank BCA`, `Mandiri`, `Transfer BCA`,
+ * `BCA Utama`, and `Payroll BCA` / `BCA / Payroll` / `BCA_Payroll` when `allowPayrollWord` is
+ * enabled). Any header carrying another word (`BCA Loan`, `BCA Payment`, `BCA November Balance`,
+ * `PT Baja Karya Mandiri`) returns `false`.
+ */
+export function isBankAccountCueHeader(header: string, options: { readonly allowPayrollWord?: boolean } = {}): boolean {
+  const normalized = header
+    .trim()
+    .replace(/_/g, " ")
+    .replace(/\ba\/c\b/gi, "account")
+    .replace(/[()[\]/:,;–—\-•·]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (normalized === "" || isAccountBalanceHeader(header)) {
+    return false;
+  }
+  return options.allowPayrollWord
+    ? PAYROLL_BANK_ACCOUNT_HEADER_RE.test(normalized)
+    : BANK_ACCOUNT_HEADER_RE.test(normalized);
+}
+
+/**
+ * True for an unformatted account-number digit run (9–20 digits, plain or hyphen/space-grouped
+ * without currency symbols, decimal/thousand dots or commas, signs, or accounting brackets).
+ */
+export function isBankAccountDigits(value: string): boolean {
+  const trimmed = value.trim();
+  if (!/^\d(?:[ -]?\d){8,19}$/.test(trimmed)) {
+    return false;
+  }
+  if (/^\d{1,3}(?: \d{3})+$/.test(trimmed) || /^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return false;
+  }
+  const digits = trimmed.replace(/\D/g, "");
+  return digits.length >= 9 && digits.length <= 20;
 }
 
 /**
@@ -153,7 +214,7 @@ export function classifyFinanceHeader(header: string): FinanceColumnKind | null 
   if (NAME_HEADER_RE.test(text) && !NAME_HEADER_VETO_RE.test(text)) {
     return "name";
   }
-  return ACCOUNT_HEADER_RE.test(text) ? "account" : null;
+  return ACCOUNT_HEADER_RE.test(text) && !isAccountBalanceHeader(raw) ? "account" : null;
 }
 
 /**

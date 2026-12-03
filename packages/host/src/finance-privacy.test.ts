@@ -741,14 +741,17 @@ describe("restoreFinanceAmounts PII safety", () => {
     expect(parsedSparse.rows).toHaveLength(3);
     expect(parsedSparse.rows[0]).toMatchObject({ label: "BCA", amount: 1375000000 });
 
-    // 9. Narrow `Item | Amount` sheet with `BCA_Payroll | 1234560000` survives both sheet import
-    //    and second-pass figuresText parsing, while `Label | Number` with `BCA (Interest_A/C)` masks
-    //    the account number in both sheet and figuresText.
+    // 9. Narrow `Item | Amount` sheet with `BCA_Payroll | 1234560000` and
+    //    `BCA (Credit Card Interest) | 1255123456` survives both sheet import and second-pass
+    //    figuresText parsing, while unstructured pasted `BCA_Payroll: 1234560000` masks to `[account]`,
+    //    `Label | Number` with `BCA (Interest_A/C)` masks the account number, and `Item | Details`
+    //    preserves `Rekening Koran | Rp 125.512.345` while masking `No. Rekening | 1234567890`.
     const narrowPayrollExpense: FinanceSheet = {
       name: "Expenses",
       rows: [
         ["Item", "Amount"],
         ["BCA_Payroll", "1234560000"],
+        ["BCA (Credit Card Interest)", "1255123456"],
         ["Rent", "200000000"],
       ],
     };
@@ -760,8 +763,13 @@ describe("restoreFinanceAmounts PII safety", () => {
     expect(parsedNarrowPayroll.deterministic).toBe(true);
     expect(parsedNarrowPayroll.rows.map((r) => [r.label, r.amount])).toEqual([
       ["BCA_Payroll", 1234560000],
+      ["BCA (Credit Card Interest)", 1255123456],
       ["Rent", 200000000],
     ]);
+
+    expect(guardFinanceInput({ figuresText: "BCA_Payroll: 1234560000\nPayroll BCA: 9876540000" }).figuresText).toBe(
+      "BCA_Payroll: [account]\nPayroll BCA: [account]",
+    );
 
     const interestAccountSheet: FinanceSheet = {
       name: "Accounts",
@@ -773,5 +781,21 @@ describe("restoreFinanceAmounts PII safety", () => {
     const guardedInterestAccount = guardFinanceInput({ sheet: interestAccountSheet });
     expect(guardedInterestAccount.sheet.rows[1]).toEqual(["BCA (Interest_A/C)", "[account]"]);
     expect(guardedInterestAccount.figuresText).not.toContain("1234567890");
+
+    const ledgerDetails: FinanceSheet = {
+      name: "Ledger",
+      rows: [
+        ["Item", "Details"],
+        ["Rekening Koran", "Rp 125.512.345"],
+        ["Rent", "Rp 20.000.000"],
+        ["Utilities", "Rp 5.000.000"],
+        ["No. Rekening", "1234567890"],
+      ],
+    };
+    const guardedLedgerDetails = guardFinanceInput({ sheet: ledgerDetails });
+    expect(guardedLedgerDetails.sheet.rows[1]).toEqual(["Rekening Koran", "Rp 125.512.345"]);
+    expect(guardedLedgerDetails.sheet.rows[4]).toEqual(["No. Rekening", "[account]"]);
+    expect(guardedLedgerDetails.figuresText).toContain("Rekening Koran: Rp 125512345");
+    expect(guardedLedgerDetails.figuresText).not.toContain("1234567890");
   });
 });

@@ -881,7 +881,10 @@ describe("amount-looking PII regressions", () => {
       "BCA: 1234560000 {Gross Pay=10000000; Net Pay=9000000}",
       "Transfer BCA: 1234560000",
       "BCA Destination: 4455660000",
+      "Payroll BCA: 1234560000",
       "BCA_Payroll: 1234560000",
+      "BCA / Payroll: 3344550000",
+      "BCA_Payroll: 1234560000 {Amount=1234560000}",
       "BCA: 1375123456 {Withdrawal=1250123456; Deposit=1375123456}",
     ].join("\n");
     const zeroTailScan = scanFinanceTablePii({ figuresText: zeroTailRegister });
@@ -893,13 +896,17 @@ describe("amount-looking PII regressions", () => {
         "BCA: [account] {Gross Pay=10000000; Net Pay=9000000}",
         "Transfer BCA: [account]",
         "BCA Destination: [account]",
-        "BCA_Payroll: 1234560000",
+        "Payroll BCA: [account]",
+        "BCA_Payroll: [account]",
+        "BCA / Payroll: [account]",
+        "BCA_Payroll: 1234560000 {Amount=1234560000}",
         "BCA: 1375123456 {Withdrawal=1250123456; Deposit=1375123456}",
       ].join("\n"),
     );
     expect(zeroTailScan.redacted).not.toContain("9876540000");
     expect(zeroTailScan.redacted).not.toContain("5566770000");
     expect(zeroTailScan.redacted).not.toContain("4455660000");
+    expect(zeroTailScan.redacted).not.toContain("3344550000");
     expect(zeroTailScan.redacted).not.toContain("1234567890000");
     expect(zeroTailScan.redacted).not.toContain("1122330000");
 
@@ -972,10 +979,30 @@ describe("amount-looking PII regressions", () => {
       ["BCA (Interest_A/C)", "[account]"],
       ["BCA (Interest_A/C)", "[account]"],
     ]);
-    expect(scanFinanceTablePii({ figuresText: "BCA_Payroll: 1234560000" }).redacted).toBe("BCA_Payroll: 1234560000");
+    expect(scanFinanceTablePii({ figuresText: "BCA_Payroll: 1234560000" }).redacted).toBe("BCA_Payroll: [account]");
     expect(scanFinanceTablePii({ figuresText: "BCA (Interest_A/C): 1234567890" }).redacted).toBe(
       "BCA (Interest_A/C): [account]",
     );
+    expect(scanFinanceTablePii({ figuresText: "BCA (Credit Card Interest): 1255123456" }).redacted).toBe(
+      "BCA (Credit Card Interest): 1255123456",
+    );
+
+    // 10. Ledger statement labels (`Rekening Koran`, `Rekening Bank`) and currency-formatted cells
+    //     under generic headings (`Details`) are never masked, while explicit account rows still mask.
+    const ledgerDetailsSheet = scanFinanceTablePii({
+      rows: [
+        ["Item", "Details"],
+        ["Rekening Koran", "Rp 125.512.345"],
+        ["Rekening Bank", "1250000000"],
+        ["No. Rekening", "1234567890"],
+      ],
+    });
+    expect(ledgerDetailsSheet.redacted).toEqual([
+      ["Item", "Details"],
+      ["Rekening Koran", "Rp 125.512.345"],
+      ["Rekening Bank", "1250000000"],
+      ["No. Rekening", "[account]"],
+    ]);
 
     const payrollTakeHome = scanFinanceTablePii({
       rows: [
