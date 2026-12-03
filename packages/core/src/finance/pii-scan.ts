@@ -196,8 +196,8 @@ function allowsRowBankCue(rule: ColumnRules | null, headerText: string): boolean
 /**
  * Shared row-slot identifier classification used by both {@link scanRow} and
  * {@link financeIdentifierCells} under generic headings (`Number`, `Details`). Requires a positive
- * row-level identifier header (never `Rekening Koran` / `Rekening Bank`) and rejects currency- or
- * separator-formatted monetary cells (`Rp 125.512.345`).
+ * row-level identifier header (never `Rekening Koran`) and rejects currency- or separator-formatted
+ * monetary cells (`Rp 125.512.345`).
  */
 function rowSlotIdentifierKind(
   rule: ColumnRules | null,
@@ -603,7 +603,7 @@ function scanRegisterEntry(rawEntry: string, rowLabel: string): { text: string; 
   const rawLeft = rawEntry.slice(0, eq);
   const rawRight = rawEntry.slice(eq + 1);
   const leftTrim = rawLeft.trim();
-  const key = leftTrim.startsWith("+") ? leftTrim.slice(1).trim() : leftTrim;
+  const key = leftTrim.startsWith("+") || leftTrim.startsWith("@") ? leftTrim.slice(1).trim() : leftTrim;
   const val = rawRight.trim();
   if (key === "") {
     const masked = maskPii(rawEntry);
@@ -726,7 +726,7 @@ function scanRegisterLine(line: string, index: number, hits: FinancePiiHit[]): s
   const hasPair = rawEntries.some((entry) => {
     const trimmed = entry.trim();
     const eq = trimmed.indexOf("=");
-    return eq > 0 && trimmed.slice(0, eq).replace(/^\+/, "").trim() !== "" && trimmed.slice(eq + 1).trim() !== "";
+    return eq > 0 && trimmed.slice(0, eq).replace(/^[+@]/, "").trim() !== "" && trimmed.slice(eq + 1).trim() !== "";
   });
   if (!hasPair) {
     return null;
@@ -767,7 +767,7 @@ function scanRegisterLine(line: string, index: number, hits: FinancePiiHit[]): s
     if (eq <= 0) {
       return [];
     }
-    const key = rawEntry.slice(0, eq).trim().replace(/^\+/, "").trim();
+    const key = rawEntry.slice(0, eq).trim().replace(/^[+@]/, "").trim();
     const val = rawEntry.slice(eq + 1).trim();
     if (
       key === "" ||
@@ -791,7 +791,13 @@ function scanRegisterLine(line: string, index: number, hits: FinancePiiHit[]): s
   const trailingWs = leadSlice.slice(leadSlice.trimEnd().length);
   const allowSignedLead = isFinanceLineLabel(label) && isSignedSpaceGroupedAmount(lead);
 
-  if (labelKind !== null && labelKind !== "name" && labelKind !== "email" && fitsDigitRange(lead, labelKind)) {
+  if (
+    labelKind !== null &&
+    labelKind !== "name" &&
+    labelKind !== "email" &&
+    !(labelKind === "account" && FORMATTED_MONEY_CELL_RE.test(lead)) &&
+    fitsDigitRange(lead, labelKind)
+  ) {
     maskedLeadSlice = `${leadingWs}${PII_MASK[labelKind]}${trailingWs}`;
     pushKind(labelKind);
   } else if (wholeCellNik(lead) && scanPii(lead).length === 0) {
@@ -842,6 +848,9 @@ function redactLabelledLine(line: string): { text: string; kind: FinanceColumnKi
   const kind = classifyFinanceHeader(line.slice(0, at));
   const value = line.slice(at + 1).trim();
   if (!kind || value === "") {
+    return null;
+  }
+  if (kind === "account" && FORMATTED_MONEY_CELL_RE.test(value)) {
     return null;
   }
   if (kind === "name" || kind === "email" ? parsesAsAmount(value) : !fitsDigitRange(value, kind)) {

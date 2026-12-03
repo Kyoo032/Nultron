@@ -68,10 +68,11 @@ const EXPENSE_MODIFIER_RE = /\b(?:beban|biaya|expense|cost)\b/i;
 const BALANCE_MODIFIER_RE = /\b(?:saldo|balance)\b/i;
 /**
  * Ledger headings that mention `rekening` or `account` as a financial statement or accounting
- * category rather than an account number (`Rekening Koran` = bank statement, `Rekening Bank` =
- * cash-in-bank ledger line, `Accounts Payable/Receivable`), matching `security/pii-id.ts`.
+ * category rather than an account number (`Rekening Koran` = bank statement, `Accounts
+ * Payable/Receivable`). Deliberately excludes `Rekening Bank`, which in pasted Indonesian text
+ * commonly introduces a real bank account number (`Rekening Bank: 1234567890`).
  */
-const LEDGER_ACCOUNT_LABEL_RE = /\b(?:rekening\s+(?:bank|koran)|accounts?\s+(?:payable|receivable))\b/i;
+const LEDGER_ACCOUNT_LABEL_RE = /\b(?:rekening\s+koran|accounts?\s+(?:payable|receivable))\b/i;
 
 function isPhoneExpenseHeader(text: string): boolean {
   return PHONE_HEADER_RE.test(text) && EXPENSE_MODIFIER_RE.test(text) && !EXPLICIT_PHONE_NUMBER_RE.test(text);

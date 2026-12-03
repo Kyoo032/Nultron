@@ -21,6 +21,8 @@ const CELL_SEPARATOR = " | ";
 const SHEET_LINE = /^Sheet:\s*/;
 const NOTE_LINE = /^(Note|Catatan|Ledger):/i;
 const NARROW_LINE = /^(.*?)\s*:\s*([^:]+)$/;
+/** Privacy-only amount-header tail written by `narrowLines` (`{@Amount=1234560000}`). */
+const PRIVACY_TAIL = /\s*\{@[^{}]*\}\s*$/;
 /** `Beban Sewa (Jan): 12000000` — a narrow row that carries its own period in brackets. */
 const NARROW_PERIOD = /^(.*?)\s*\(([^()]*)\)\s*$/;
 const CURRENCY_PREFIX = /^(rp|idr|usd|eur|gbp|sgd|\$|€|£)\s*/i;
@@ -96,7 +98,7 @@ function wideRows(cells: readonly string[], header: Header, currency: string): R
 }
 
 function narrowRow(line: string, currency: string): RatioRowInput[] {
-  const match = NARROW_LINE.exec(line);
+  const match = NARROW_LINE.exec(line.replace(PRIVACY_TAIL, ""));
   const amount = readRatioAmount(match?.[2] ?? "");
   if (!match || amount === null) {
     return [];

@@ -3,6 +3,8 @@ import {
   computeFinance,
   lineItemsFromRows,
   readFiguresText,
+  readRatioRows,
+  readRegister,
   type FinanceSheet,
   type LineItem,
 } from "@agentforge/core/finance";
@@ -797,5 +799,82 @@ describe("restoreFinanceAmounts PII safety", () => {
     expect(guardedLedgerDetails.sheet.rows[4]).toEqual(["No. Rekening", "[account]"]);
     expect(guardedLedgerDetails.figuresText).toContain("Rekening Koran: Rp 125512345");
     expect(guardedLedgerDetails.figuresText).not.toContain("1234567890");
+
+    // 10. Narrow privacy-only `{@Amount=...}` annotations preserve bank-labeled expense rows
+    //     without attaching `columns` to `FigureRow` (so mixed payroll + expense sheets never
+    //     distort `readRegister`), single-named-column registers retain statistics when one amount
+    //     column has a blank header, and pasted `Rekening Bank: 1234567890` masks before prose
+    //     fallback while currency-formatted `Rekening Bank: Rp 1.250.000.000` stays intact.
+    const mixedRegisterAndExpenses: FinanceSheet = {
+      name: "Payroll and Expenses",
+      rows: [
+        ["Payroll Employee", "Gross Pay", "Net Pay"],
+        ["Budi Santoso", "35000000", "30000000"],
+        ["Siti Aminah", "30000000", "25000000"],
+        ["Andi Kurniawan", "40000000", "35000000"],
+        ["", "", ""],
+        ["Item", "Amount", ""],
+        ["BCA_Payroll", "1234560000", ""],
+        ["Rent", "200000000", ""],
+      ],
+    };
+    const guardedMixed = guardFinanceInput({ sheet: mixedRegisterAndExpenses });
+    const reGuardedMixed = guardFinanceInput({ figuresText: guardedMixed.figuresText });
+    expect(reGuardedMixed.figuresText).toBe(guardedMixed.figuresText);
+    const parsedMixed = readFiguresText(reGuardedMixed.figuresText);
+    expect(parsedMixed.deterministic).toBe(true);
+    const expenseRow = parsedMixed.rows.find((row) => row.label === "BCA_Payroll");
+    expect(expenseRow).toMatchObject({ label: "BCA_Payroll", amount: 1234560000 });
+    expect(expenseRow?.columns).toBeUndefined();
+    const mixedRegister = readRegister(lineItemsFromRows(parsedMixed.rows).items);
+    expect(mixedRegister).not.toBeNull();
+    expect(mixedRegister?.rows).toHaveLength(3);
+    expect(mixedRegister?.payout).toBe(90000000);
+    const ratioMixed = readRatioRows(reGuardedMixed.figuresText);
+    expect(ratioMixed.rows.find((row) => row.label === "BCA_Payroll")?.amount).toBe(1234560000);
+
+    const periodNarrowPayroll: FinanceSheet = {
+      name: "Monthly Expenses",
+      rows: [
+        ["Item", "Period", "Amount"],
+        ["BCA_Payroll", "Jan", "1234560000"],
+        ["Rent", "Jan", "200000000"],
+      ],
+    };
+    const guardedPeriodNarrow = guardFinanceInput({ sheet: periodNarrowPayroll });
+    const reGuardedPeriodNarrow = guardFinanceInput({ figuresText: guardedPeriodNarrow.figuresText });
+    expect(reGuardedPeriodNarrow.figuresText).toBe(guardedPeriodNarrow.figuresText);
+    const parsedPeriodNarrow = readFiguresText(reGuardedPeriodNarrow.figuresText);
+    expect(parsedPeriodNarrow.rows[0]).toMatchObject({ label: "BCA_Payroll", period: "Jan", amount: 1234560000 });
+    expect(parsedPeriodNarrow.rows[0]?.columns).toBeUndefined();
+
+    const blankHeaderRegister: FinanceSheet = {
+      name: "Partial Header Payroll",
+      rows: [
+        ["Payroll Employee", "", "Net Pay"],
+        ["Budi Santoso", "10000000", "9000000"],
+        ["Siti Aminah", "12000000", "10800000"],
+        ["Andi Kurniawan", "8000000", "7200000"],
+      ],
+    };
+    const guardedBlankHeader = guardFinanceInput({ sheet: blankHeaderRegister });
+    const parsedBlankHeader = readFiguresText(guardedBlankHeader.figuresText);
+    const blankHeaderReading = readRegister(lineItemsFromRows(parsedBlankHeader.rows).items);
+    expect(blankHeaderReading).not.toBeNull();
+    expect(blankHeaderReading?.rows).toHaveLength(3);
+    expect(blankHeaderReading?.payout).toBe(27000000);
+    expect(blankHeaderReading?.columns.map((column) => column.label)).toEqual(["Net Pay"]);
+
+    const pastedRekeningBank = guardFinanceInput({
+      figuresText: "Rekening Bank: 1234567890\nRekening Bank: 1234560000\nPlease review my transfer.",
+    });
+    expect(pastedRekeningBank.pii.kinds).toEqual(["account"]);
+    expect(pastedRekeningBank.figuresText).not.toContain("1234567890");
+    expect(pastedRekeningBank.figuresText).not.toContain("1234560000");
+    expect(pastedRekeningBank.figuresText).toContain("Rekening Bank: [account]");
+
+    const formattedRekeningBank = guardFinanceInput({ figuresText: "Rekening Bank: Rp 1.250.000.000" });
+    expect(formattedRekeningBank.pii).toEqual(EMPTY_FINANCE_PII);
+    expect(formattedRekeningBank.figuresText).toBe("Rekening Bank: Rp 1.250.000.000");
   });
 });

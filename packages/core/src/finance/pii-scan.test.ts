@@ -884,7 +884,8 @@ describe("amount-looking PII regressions", () => {
       "Payroll BCA: 1234560000",
       "BCA_Payroll: 1234560000",
       "BCA / Payroll: 3344550000",
-      "BCA_Payroll: 1234560000 {Amount=1234560000}",
+      "BCA_Payroll: 1234560000 {@Amount=1234560000}",
+      "BCA_Payroll (Jan): 1234560000 {@Amount=1234560000}",
       "BCA: 1375123456 {Withdrawal=1250123456; Deposit=1375123456}",
     ].join("\n");
     const zeroTailScan = scanFinanceTablePii({ figuresText: zeroTailRegister });
@@ -899,7 +900,8 @@ describe("amount-looking PII regressions", () => {
         "Payroll BCA: [account]",
         "BCA_Payroll: [account]",
         "BCA / Payroll: [account]",
-        "BCA_Payroll: 1234560000 {Amount=1234560000}",
+        "BCA_Payroll: 1234560000 {@Amount=1234560000}",
+        "BCA_Payroll (Jan): 1234560000 {@Amount=1234560000}",
         "BCA: 1375123456 {Withdrawal=1250123456; Deposit=1375123456}",
       ].join("\n"),
     );
@@ -987,22 +989,31 @@ describe("amount-looking PII regressions", () => {
       "BCA (Credit Card Interest): 1255123456",
     );
 
-    // 10. Ledger statement labels (`Rekening Koran`, `Rekening Bank`) and currency-formatted cells
-    //     under generic headings (`Details`) are never masked, while explicit account rows still mask.
+    // 10. Ledger statement labels (`Rekening Koran`) and currency-formatted cells under generic
+    //     headings (`Details`) are never masked, while bare account numbers under `Rekening Bank`
+    //     or `No. Rekening` (both in sheets and pasted lines) are masked to `[account]`.
     const ledgerDetailsSheet = scanFinanceTablePii({
       rows: [
         ["Item", "Details"],
         ["Rekening Koran", "Rp 125.512.345"],
-        ["Rekening Bank", "1250000000"],
+        ["Rekening Bank", "Rp 1.250.000.000"],
+        ["Rekening Bank", "1234567890"],
         ["No. Rekening", "1234567890"],
       ],
     });
     expect(ledgerDetailsSheet.redacted).toEqual([
       ["Item", "Details"],
       ["Rekening Koran", "Rp 125.512.345"],
-      ["Rekening Bank", "1250000000"],
+      ["Rekening Bank", "Rp 1.250.000.000"],
+      ["Rekening Bank", "[account]"],
       ["No. Rekening", "[account]"],
     ]);
+    expect(scanFinanceTablePii({ figuresText: "Rekening Bank: 1234567890\nRekening Bank: 1234560000" }).redacted).toBe(
+      "Rekening Bank: [account]\nRekening Bank: [account]",
+    );
+    expect(scanFinanceTablePii({ figuresText: "Rekening Bank: Rp 1.250.000.000" }).redacted).toBe(
+      "Rekening Bank: Rp 1.250.000.000",
+    );
 
     const payrollTakeHome = scanFinanceTablePii({
       rows: [

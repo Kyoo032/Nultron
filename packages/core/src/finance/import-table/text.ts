@@ -167,14 +167,14 @@ function narrowLines(
     const baseLine = `${tagged(flags[index] ?? false, context.section, name)}${when ? ` (${when})` : ""}: ${figure}`;
     // When a narrow row under a validated amount column (`Item | Amount`) happens to carry a
     // bank-cue label and an unformatted 9–20 digit figure (`BCA_Payroll | 1234560000`), retain the
-    // amount header inline so the second-pass figures-text privacy guard preserves the amount while
-    // unstructured pasted lines (`BCA_Payroll: 1234560000`) continue masking account numbers.
+    // amount header as a privacy-only `{@Header=value}` annotation so the second-pass privacy guard
+    // preserves the amount while `readFiguresText` strips it before constructing `FigureRow.columns`
+    // and unstructured pasted lines (`BCA_Payroll: 1234560000`) continue masking account numbers.
     const line =
-      when === "" &&
       hasValidatedAmountHeader &&
       isBankAccountCueHeader(name, { allowPayrollWord: true }) &&
       isBankAccountDigits(figure)
-        ? `${baseLine} {${valueHeader}=${figure}}`
+        ? `${baseLine} {@${valueHeader}=${figure}}`
         : baseLine;
     return [
       {

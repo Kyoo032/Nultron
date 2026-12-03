@@ -203,6 +203,11 @@ function compactRows(cells: readonly string[], order: number, style: NumberStyle
  */
 function readColumns(text: string, style: NumberStyle): RegisterCell[] {
   return text.split(";").flatMap((entry) => {
+    // Entries prefixed with `@` (`{@Amount=1234560000}`) are privacy-only amount-header annotations
+    // from `narrowLines` and must never become register columns on `FigureRow`.
+    if (entry.trimStart().startsWith("@")) {
+      return [];
+    }
     const pair = REGISTER_PAIR.exec(entry);
     const amount = pair ? readAmount(pair[3] ?? "", style) : null;
     const label = (pair?.[2] ?? "").trim();

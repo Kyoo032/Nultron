@@ -125,7 +125,7 @@ export function commonLabelPrefix(labels: readonly string[]): string {
 export function readRegister(items: readonly LineItem[]): RegisterReading | null {
   const rows = items.filter((item) => (item.columns ?? []).length > 0);
   const labels = columnLabels(rows);
-  if (rows.length < 2 || labels.length < 2) {
+  if (rows.length < 2 || labels.length === 0) {
     return null;
   }
   const netLabel = netLabelOf(rows, labels);
