@@ -443,6 +443,26 @@ describe("a bank export", () => {
     )) as { currency: string; items: CashflowItem[] };
     expect(pastedMultiCurrencyList.currency).toBe("USD");
 
+    // Unprefixed uppercase scoped currency note inside `CASH OUT` stays a note (never replaces
+    // the `CASH OUT` section heading) and does not override `$` currency on current figures.
+    const uppercaseScopedNoteInCashOut: FinanceSheet = {
+      name: "Cash Flow",
+      rows: [
+        ["Item", "Period", "Amount ($)"],
+        ["CASH OUT"],
+        ["AMOUNTS IN SGD, PRIOR YEAR ONLY."],
+        ["Rent", "Jan", "300"],
+      ],
+    };
+    const guardedScopedNote = guardFinanceInput({ sheet: uppercaseScopedNoteInCashOut });
+    const parsedScopedNote = (await parse(guardedScopedNote.figuresText)) as {
+      currency: string;
+      items: CashflowItem[];
+    };
+    expect(parsedScopedNote.currency).toBe("USD");
+    expect(rowAt(parsedScopedNote.items, "Operating cash out", "Jan")?.amount).toBe(300);
+    expect(rowAt(parsedScopedNote.items, "Operating cash in", "Jan")?.amount).toBe(0);
+
     // Standalone USD sheet with Indonesian row labels and an `Amount ($)` header must report USD,
     // not fall back to IDR from Indonesian labels.
     const indonesianUsdDollarHeader: FinanceSheet = {

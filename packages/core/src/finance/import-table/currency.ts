@@ -97,6 +97,21 @@ function normalizeDenominationToken(raw: string): string {
 }
 
 /**
+ * True when a single-cell row is a standalone currency note (either whole-statement such as
+ * `All amounts are in SGD.` or scoped such as `AMOUNTS IN SGD, PRIOR YEAR ONLY.`), while refusing
+ * section headings that merely embed denomination text (`CASH OUT - AMOUNTS IN USD`). Used by
+ * `isNoteRow` so scoped uppercase notes stay notes instead of replacing an active section heading.
+ */
+export function isCurrencyNoteStatement(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (trimmed === "") {
+    return false;
+  }
+  const body = trimmed.replace(NOTE_PREFIX_RE, "").trim();
+  return WHOLE_STATEMENT_DENOMINATION_RE.test(body);
+}
+
+/**
  * Returns the explicit ISO currency code declared by a standalone whole-statement denomination
  * footnote (optionally prefixed with `Note:` / `Catatan:`), or `null` for section headings,
  * scoped prior-year notes, multi-currency lists, or incidental currency mentions.

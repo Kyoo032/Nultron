@@ -7,7 +7,7 @@
  * eleven months gone without a word. So candidate rows are *scored* instead, and a key/value row
  * above the header is kept as a fact line rather than dropped or promoted.
  */
-import { parseDenominationStatement } from "./currency";
+import { isCurrencyNoteStatement } from "./currency";
 import type { FinanceSheetFact } from "./limits";
 import { cellValue } from "./numbers";
 import { isPeriodLabel } from "./periods";
@@ -88,7 +88,7 @@ export function isNoteRow(row: ReadonlyArray<string>): boolean {
   const text = row.find((cell) => cell.trim() !== "")?.trim() ?? "";
   return (
     isSectionHeading(row) &&
-    (NOTE_PREFIX.test(text) || parseDenominationStatement(text) !== null || text.length >= NOTE_MIN_CHARS)
+    (NOTE_PREFIX.test(text) || isCurrencyNoteStatement(text) || text.length >= NOTE_MIN_CHARS)
   );
 }
 
