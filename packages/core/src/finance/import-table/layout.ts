@@ -100,7 +100,11 @@ export function headingDepth(text: string): 1 | 2 {
 
 /** The running "ASET / Aset Lancar" path after this heading is seen. */
 export function pushHeading(path: ReadonlyArray<string>, text: string): string[] {
-  return headingDepth(text) === 1 ? [text] : [...path.slice(0, 1), text];
+  if (headingDepth(text) === 1) {
+    return [text];
+  }
+  const root = path[0];
+  return root !== undefined && headingDepth(root) === 1 ? [root, text] : [text];
 }
 
 export type SheetBlock = {

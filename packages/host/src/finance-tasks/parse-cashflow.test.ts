@@ -535,9 +535,14 @@ describe("a bank export", () => {
     expect(rowAt(parsedPaymentsReceived.items, "Operating cash in", "Jan")?.amount).toBe(1_200);
     expect(rowAt(parsedPaymentsReceived.items, "Operating cash out", "Jan")?.amount).toBe(0);
 
-    // A lone dual-direction heading (`Receipts and Disbursements`) must not tag negative one-off
-    // payments as inflows and collapse their cost behaviour into `fixed`.
-    for (const heading of ["Receipts and Disbursements", "RECEIPTS AND DISBURSEMENTS", "Cash In and Out"]) {
+    // A lone dual-direction heading (`Receipts and Disbursements`, `CASH IN / CASH OUT`) must not
+    // tag negative one-off payments as inflows and collapse their cost behaviour into `fixed`.
+    for (const heading of [
+      "Receipts and Disbursements",
+      "RECEIPTS AND DISBURSEMENTS",
+      "Cash In and Out",
+      "CASH IN / CASH OUT",
+    ]) {
       const dualDirectionSheet: FinanceSheet = {
         name: "Cash Flow",
         rows: [
@@ -557,6 +562,71 @@ describe("a bank export", () => {
       expect(janOut?.breakdown?.oneOff).toBe(1_200);
       expect(janOut?.breakdown?.fixed).toBe(0);
     }
+
+    // Unsigned workbooks preserve cash-out direction under `CASH OUT` -> `Income Tax` and under
+    // `CASH IN / CASH OUT` -> `Cash Out`.
+    for (const headings of [
+      ["CASH OUT", "Income Tax"],
+      ["CASH IN / CASH OUT", "Cash Out"],
+    ]) {
+      const nestedOutflowSheet: FinanceSheet = {
+        name: "Cash Flow",
+        rows: [
+          ["Item", "Jan", "Feb"],
+          [headings[0] ?? ""],
+          [headings[1] ?? ""],
+          ["Corporate tax", "100", "200"],
+        ],
+      };
+      const guardedNested = guardFinanceInput({ sheet: nestedOutflowSheet });
+      const parsedNested = (await parse(guardedNested.figuresText)) as {
+        items: CashflowItem[];
+      };
+      expect(rowAt(parsedNested.items, "Operating cash in", "Jan")?.amount).toBe(0);
+      expect(rowAt(parsedNested.items, "Operating cash out", "Jan")?.amount).toBe(100);
+      expect(rowAt(parsedNested.items, "Operating cash in", "Feb")?.amount).toBe(0);
+      expect(rowAt(parsedNested.items, "Operating cash out", "Feb")?.amount).toBe(200);
+    }
+
+    // Unsectioned, unsigned rows starting at zero keep label-based expense classification rather
+    // than turning a later positive magnitude into receipts; signed rows preceded by zero and a
+    // positive refund keep their one-off expense behaviour for later negative periods.
+    const zeroLeadingUnsignedSheet: FinanceSheet = {
+      name: "Cash Flow",
+      rows: [
+        ["Item", "Jan", "Feb"],
+        ["Office renovation", "0", "1200"],
+      ],
+    };
+    const guardedUnsignedZero = guardFinanceInput({ sheet: zeroLeadingUnsignedSheet });
+    const parsedUnsignedZero = (await parse(guardedUnsignedZero.figuresText)) as {
+      items: CashflowItem[];
+    };
+    expect(rowAt(parsedUnsignedZero.items, "Operating cash in", "Feb")?.amount).toBe(0);
+    const febUnsignedOut = rowAt(parsedUnsignedZero.items, "Operating cash out", "Feb");
+    expect(febUnsignedOut?.amount).toBe(1_200);
+    expect(febUnsignedOut?.breakdown?.oneOff).toBe(1_200);
+    expect(febUnsignedOut?.breakdown?.fixed).toBe(0);
+
+    const signedRefundThenExpenseSheet: FinanceSheet = {
+      name: "Cash Flow",
+      rows: [
+        ["Item", "Jan", "Feb", "Mar"],
+        ["Sales", "5000", "5000", "5000"],
+        ["Office renovation", "0", "200", "-1200"],
+      ],
+    };
+    const guardedSignedRefund = guardFinanceInput({ sheet: signedRefundThenExpenseSheet });
+    const parsedSignedRefund = (await parse(guardedSignedRefund.figuresText)) as {
+      items: CashflowItem[];
+    };
+    expect(rowAt(parsedSignedRefund.items, "Operating cash in", "Feb")?.amount).toBe(5_200);
+    expect(rowAt(parsedSignedRefund.items, "Operating cash out", "Feb")?.amount).toBe(0);
+    expect(rowAt(parsedSignedRefund.items, "Operating cash in", "Mar")?.amount).toBe(5_000);
+    const marOut = rowAt(parsedSignedRefund.items, "Operating cash out", "Mar");
+    expect(marOut?.amount).toBe(1_200);
+    expect(marOut?.breakdown?.oneOff).toBe(1_200);
+    expect(marOut?.breakdown?.fixed).toBe(0);
 
     // Continuity note about current reporting currency (`unchanged from last year`) supplies EUR
     // for bare amounts, while past-only comparative wording (`were reported in EUR last year`)

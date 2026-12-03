@@ -28,6 +28,7 @@ import {
   foldCategories,
   foldPeriodOrder,
   cashflowLedgerFromSentence,
+  isFinancingCategory,
   isPeriodLabel,
   isScopedCurrencyNote,
   isSignedBook,
@@ -419,10 +420,21 @@ export const parseCashflowInput: FinanceTaskParser = async (_tenant: TenantConte
   const language: "id" | "en" = INDONESIAN.test(typed) ? "id" : "en";
   // Each category keeps its own figure per period, so the studio can move it between variable, fixed
   // and one-off later and have every derived number fold again from the same place.
+  // Distinguish a signed ledger (at least one negative operating amount) from an unsigned workbook
+  // before using cell amounts as directional hints: unsigned rows rely on section and label rules,
+  // while signed categories with any negative period preserve their outflow cost behaviour even if
+  // an earlier period held zero or a positive refund.
+  const signedBook = categoryRows.some(
+    (row) => !isFinancingCategory(row.label) && row.cells.some((cell) => cell.amount < 0),
+  );
   const categories: CashflowCategory[] = categoryRows.map((row) => {
-    const representativeAmount = row.cells.find((cell) => cell.amount !== 0)?.amount ?? row.cells[0]?.amount;
+    const amountHint = signedBook
+      ? (row.cells.find((cell) => cell.amount < 0)?.amount ??
+        row.cells.find((cell) => cell.amount !== 0)?.amount ??
+        row.cells[0]?.amount)
+      : undefined;
     return {
-      ...classifyCashflowLabel(row.label, { section: row.section, amount: representativeAmount }),
+      ...classifyCashflowLabel(row.label, { section: row.section, amount: amountHint }),
       amounts: row.cells.map((cell) => ({ period: cell.period, amount: cell.amount })),
     };
   });

@@ -20,7 +20,11 @@ const DEFAULTED = 0.6;
 const FROM_CONTEXT = 0.9;
 
 const INFLOW_LABEL =
-  /penjualan|pendapatan|omzet|revenue|sales|income|bunga|interest|hibah|grant|refund|pengembalian|subscription|invoice/i;
+  /\b(?:penjualan|pendapatan|omzet|bunga|interest|hibah|grant|refund|pengembalian|invoice|receipts?|penerimaan|pemasukan|cash[\s-]+in(?:flows?)?|kas[\s-]+masuk|inflows?)\b|\bincomes?\b(?!\s+tax(?:es|ation)?\b)|\brevenues?\b(?!\s+tax(?:es)?\b)|\bsales\b(?!\s+tax(?:es)?\b)|\bsubscription\b(?!\s+fee\b)/i;
+
+/** Already-aggregated cash-out summary lines ("Kas keluar", "Cash out", "Operating cash out"). */
+const SUMMARY_OUTFLOW_LABEL =
+  /^(?:total\s+)?(?:operating\s+)?(?:kas[\s-]+keluar|cash[\s-]+out(?:flows?)?|pengeluaran|outflows?)$/i;
 
 /** A single event. It is real money and it is not a monthly cost, so it never enters a per-period base. */
 const ONE_OFF =
@@ -60,8 +64,8 @@ function behaviourOf(label: string): { behaviour: CostBehaviour; confident: bool
   if (VARIABLE.test(label)) {
     return { behaviour: "variable", confident: true };
   }
-  // Rent, payroll, marketing and the utilities are the fixed base every cash book has.
-  return { behaviour: "fixed", confident: roleOf(label) !== undefined };
+  // Rent, payroll, marketing, utilities, and already-aggregated cash-out summary lines are the fixed base.
+  return { behaviour: "fixed", confident: roleOf(label) !== undefined || SUMMARY_OUTFLOW_LABEL.test(label.trim()) };
 }
 
 function kindOf(label: string, hint: CashflowClassifyHint): { kind: CashflowRowKind; confidence: number } {
@@ -78,7 +82,12 @@ function kindOf(label: string, hint: CashflowClassifyHint): { kind: CashflowRowK
   if (hint.amount !== undefined && hint.amount !== 0) {
     return { kind: hint.amount < 0 ? "outflow" : "inflow", confidence: FROM_CONTEXT };
   }
-  return INFLOW_LABEL.test(label) ? { kind: "inflow", confidence: STRONG } : { kind: "outflow", confidence: DEFAULTED };
+  if (INFLOW_LABEL.test(label)) {
+    return { kind: "inflow", confidence: STRONG };
+  }
+  return SUMMARY_OUTFLOW_LABEL.test(label.trim())
+    ? { kind: "outflow", confidence: STRONG }
+    : { kind: "outflow", confidence: DEFAULTED };
 }
 
 /** One row classified, with the confidence the studio decides whether to ask about. */

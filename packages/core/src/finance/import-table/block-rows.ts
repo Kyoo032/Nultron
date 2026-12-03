@@ -23,7 +23,7 @@ export type RowContext = {
 };
 
 const INFLOW_SECTION_RE =
-  /\b(?:kas[\s-]+masuk|pemasukan|penerimaan|cash[\s-]+in(?:flows?)?|inflows?|receipts?|payments?\s+(?:received|from\s+(?:customers?|clients?))|incomes?|pendapatan|revenues?)\b/i;
+  /\b(?:kas[\s-]+masuk|pemasukan|penerimaan|cash[\s-]+in(?:flows?)?|inflows?|receipts?|payments?\s+(?:received|from\s+(?:customers?|clients?))|pendapatan)\b|\bincomes?\b(?!\s+(?:tax(?:es|ation)?|statement)\b)|\brevenues?\b(?!\s+tax(?:es)?\b)/i;
 const OUTFLOW_SECTION_RE =
   /\b(?:kas[\s-]+keluar|pengeluaran|cash[\s-]+out(?:flows?)?|outflows?|disbursements?|expenses?|beban|biaya)\b|\bpayments?\b(?!\s+(?:received|from\s+(?:customers?|clients?)))/i;
 /** Shorthand headings that name both sides without repeating the prefix ("Cash In and Out", "Kas Masuk dan Keluar"). */
@@ -52,24 +52,45 @@ function segmentDirection(text: string): SegmentDirection {
   return null;
 }
 
+/** Collapse literal spaced slashes inside a single heading so `" / "` always marks a true parent/child boundary. */
+function headingSegment(label: string): string {
+  return label.replace(/\s+\/\s+/g, "/");
+}
+
 /**
  * Unambiguous cash-flow direction named by a section heading (or nested `PARENT / Child` path),
- * returning `null` for neutral or dual-direction headings (`Receipts and Disbursements`,
- * `Cash In / Cash Out`, `Kas Masuk dan Keluar`) so callers defer to the row's amount sign.
+ * walking from the most specific heading to its parent and returning `null` for neutral or
+ * dual-direction headings (`Receipts and Disbursements`, `Cash In / Cash Out`, `Kas Masuk dan
+ * Keluar`) so callers defer to the row's amount sign or label.
  */
 export function cashflowSectionDirection(section: string): "inflow" | "outflow" | null {
-  const whole = segmentDirection(section);
-  if (whole === "inflow" || whole === "outflow") {
-    return whole;
+  const trimmed = section.trim();
+  if (trimmed === "") {
+    return null;
   }
-  if (whole === "both" && section.includes(" / ")) {
-    const parts = section.split(" / ").map((part) => segmentDirection(part));
-    const leaf = parts.at(-1);
-    const parent = parts.slice(0, -1);
-    // Only let an unambiguous child refine a dual-direction or neutral parent
-    // (`RECEIPTS AND DISBURSEMENTS / Cash Out`), never split a single slash heading (`Cash In / Cash Out`).
-    if ((leaf === "inflow" || leaf === "outflow") && parent.every((dir) => dir === "both" || dir === null)) {
-      return leaf;
+  if (!trimmed.includes(" / ")) {
+    const dir = segmentDirection(trimmed);
+    return dir === "inflow" || dir === "outflow" ? dir : null;
+  }
+  const parts = trimmed
+    .split(" / ")
+    .map((part) => part.trim())
+    .filter((part) => part !== "");
+  if (
+    parts.length === 2 &&
+    segmentDirection(parts[0] ?? "") !== "both" &&
+    segmentDirection(parts[1] ?? "") !== "both" &&
+    DUAL_DIRECTION_SECTION_RE.test(trimmed)
+  ) {
+    return null;
+  }
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const dir = segmentDirection(parts[index] ?? "");
+    if (dir === "inflow" || dir === "outflow") {
+      return dir;
+    }
+    if (dir === "both") {
+      return null;
     }
   }
   return null;
@@ -91,15 +112,18 @@ export function rowContexts(body: ReadonlyArray<ReadonlyArray<string>>, labelAt:
   const headings = body.filter((row) => isSectionHeading(row) && !isNoteRow(row));
   const useAll = headings.length >= 2;
   const all: RowContext[] = [];
+  let path: string[] = [];
   for (const row of body) {
-    const section = all.at(-1)?.section ?? "";
-    const path = section === "" ? [] : section.split(" / ");
+    const section = path.join(" / ");
     const label = (row[labelAt] ?? row.find((cell) => cell.trim() !== "") ?? "").trim();
     if (isNoteRow(row)) {
       all.push({ section, kind: "note", label });
     } else if (isSectionHeading(row)) {
       const opens = useAll || headingDepth(label) === 1 || isUnambiguousCashflowDirectionHeading(label);
-      all.push({ section: opens ? pushHeading(path, label).join(" / ") : section, kind: "heading", label });
+      if (opens) {
+        path = pushHeading(path, headingSegment(label));
+      }
+      all.push({ section: path.join(" / "), kind: "heading", label });
     } else {
       all.push({ section, kind: "row", label });
     }

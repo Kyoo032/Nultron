@@ -67,5 +67,15 @@ describe("a bank export with no sections", () => {
       kind: "outflow",
       behaviour: "oneOff",
     });
+    expect(classifyCashflowLabel("Corporate tax", { section: "CASH OUT / Income Tax" })).toMatchObject({
+      kind: "outflow",
+    });
+    expect(classifyCashflowLabel("Corporate tax", { section: "CASH IN/CASH OUT / Cash Out" })).toMatchObject({
+      kind: "outflow",
+    });
+    expect(classifyCashflowLabel("Office renovation", { section: "CASH IN/CASH OUT", amount: -1_200 })).toMatchObject({
+      kind: "outflow",
+      behaviour: "oneOff",
+    });
   });
 });

@@ -185,33 +185,43 @@ function isRatioDataLine(line: string, header: Header | null): boolean {
   return val !== "" && readRatioAmount(val) !== null;
 }
 
-const TITLE_CURRENCY_TOKEN = "(?:IDR|Rp\\.?|USD|EUR|GBP|\\$|€|£)";
-const TITLE_SCALE_PART =
-  "(?:(?:in\\s+|dalam\\s+)?(?:thousands?|millions?|billions?|ribu(?:an)?|juta(?:an)?|miliar(?:an)?|milyar(?:an)?|000s?))";
+const TITLE_CURRENCY_CODE = "(?:IDR|Rp\\.?|Rupiah|USD|EUR|GBP)";
+const TITLE_CURRENCY_SYMBOL = "(?:\\$|€|£)";
+const TITLE_SCALE_NUMBER_PART = "['’]?000(?:[,.'’]?000)*(?:['’]?s)?";
+const TITLE_SCALE_WORD_PART =
+  "(?:thousands?|millions?|billions?|mm|mn|bn|k|m|b|ribu(?:an)?|juta(?:an)?|miliar(?:an)?|milyar(?:an)?|rb|jt)";
 const TITLE_PARENS_CURRENCY_RE = new RegExp(
-  `\\(\\s*(?:(?:in|dalam)\\s+)?(${TITLE_CURRENCY_TOKEN})(?:\\s*[,/-]?\\s*${TITLE_SCALE_PART})?\\s*\\)`,
+  `\\(\\s*(?:(?:in|dalam)\\s+)?(?:(?:${TITLE_SCALE_NUMBER_PART}|${TITLE_SCALE_WORD_PART})\\s+(?:of\\s+)?)?(?:(${TITLE_CURRENCY_CODE})(?:\\s*[,/\\-–—]?\\s*${TITLE_SCALE_NUMBER_PART}|(?:\\s*[,/\\-–—]\\s*|\\s+)(?:(?:in|dalam)\\s+)?${TITLE_SCALE_WORD_PART})?|(${TITLE_CURRENCY_SYMBOL})(?:\\s*[,/\\-–—]?\\s*(?:(?:in|dalam)\\s+)?(?:${TITLE_SCALE_NUMBER_PART}|${TITLE_SCALE_WORD_PART}))?)\\s*\\)`,
   "gi",
 );
 const TITLE_DASH_CURRENCY_RE = new RegExp(
-  `\\s[-–—]\\s*(?:(?:in|dalam)\\s+)?(${TITLE_CURRENCY_TOKEN})(?:\\s+${TITLE_SCALE_PART})?\\s*:?\\s*$`,
+  `\\s[-–—]\\s*(?:(?:in|dalam)\\s+)?(?:(?:${TITLE_SCALE_NUMBER_PART}|${TITLE_SCALE_WORD_PART})\\s+(?:of\\s+)?)?(?:(${TITLE_CURRENCY_CODE})(?:\\s*[,/\\-–—]?\\s*${TITLE_SCALE_NUMBER_PART}|(?:\\s*[,/\\-–—]\\s*|\\s+)(?:(?:in|dalam)\\s+)?${TITLE_SCALE_WORD_PART})?|(${TITLE_CURRENCY_SYMBOL})(?:\\s*[,/\\-–—]?\\s*(?:(?:in|dalam)\\s+)?(?:${TITLE_SCALE_NUMBER_PART}|${TITLE_SCALE_WORD_PART}))?)\\s*:?\\s*$`,
   "i",
 );
 const TITLE_IN_CURRENCY_RE = new RegExp(
-  `\\s+(?:in|dalam)\\s+(${TITLE_CURRENCY_TOKEN})(?:\\s+${TITLE_SCALE_PART})?\\s*:?\\s*$`,
+  `\\s+(?:in|dalam)\\s+(?:(?:${TITLE_SCALE_NUMBER_PART}|${TITLE_SCALE_WORD_PART})\\s+(?:of\\s+)?)?(?:(${TITLE_CURRENCY_CODE})(?:\\s*[,/\\-–—]?\\s*${TITLE_SCALE_NUMBER_PART}|(?:\\s*[,/\\-–—]\\s*|\\s+)(?:(?:in|dalam)\\s+)?${TITLE_SCALE_WORD_PART})?|(${TITLE_CURRENCY_SYMBOL})(?:\\s*[,/\\-–—]?\\s*(?:(?:in|dalam)\\s+)?(?:${TITLE_SCALE_NUMBER_PART}|${TITLE_SCALE_WORD_PART}))?)\\s*:?\\s*$`,
   "i",
 );
 const STATEMENT_HEADING_NOUN_RE =
   /\b(?:balance\s+sheet|income\s+statement|profit\s*(?:and|&)\s*loss|p\s*&\s*l|cash\s*flow|trial\s+balance|statement\s+of|financial\s+(?:statements?|position|summary|ratios|highlights|report|results|overview|performance)|financials|management\s+accounts|monthly\s+accounts|(?:annual|quarterly)\s+report|key\s+ratios|neraca(?:\s+saldo)?|laba\s+rugi|laporan\s+(?:keuangan|laba\s+rugi|posisi\s+keuangan|arus\s+kas)|arus\s+kas|(?:ringkasan|ikhtisar|rasio)\s+keuangan)\b/i;
 const TITLE_NOTE_PREFIX_RE = /^(?:note|notes|footnote|catatan|keterangan|disclaimer|remark)\b/i;
 const TITLE_PROSE_CLAUSE_RE =
-  /\b(?:was|were|is|are|been|being|has|have|had|will|would|should|could|must|translated|converted|excluded|included|consolidated|prepared|please|adalah|merupakan|dikonversi|diterjemahkan)\b/i;
+  /\b(?:was|were|is|are|been|being|has|have|had|will|would|should|could|must|translated|converted|excluded|included|please|adalah|merupakan|dikonversi|diterjemahkan)\b/i;
 const TITLE_MAX_CHARS = 80;
+
+function normalizeRatioTitleToken(raw: string | undefined): string {
+  if (!raw) {
+    return "";
+  }
+  return /^rupiah$/i.test(raw.trim()) ? "IDR" : readRatioCurrencyFrom(raw);
+}
 
 /**
  * Extract a currency code only from an explicit currency qualifier on a concise standalone
- * statement heading (`Balance Sheet (EUR)`, `Neraca (Rp jutaan)`, `Income Statement - GBP`,
- * `Balance Sheet in EUR`), never from free-form introductory prose (`USD subsidiary balances were
- * translated for consolidation.`) or non-statement captions (`Foreign subsidiaries (USD)`).
+ * statement heading (`Consolidated Balance Sheet (EUR)`, `Balance Sheet (EUR '000)`,
+ * `Neraca (Rp jutaan)`, `Income Statement - GBP`, `Balance Sheet in EUR`), never from free-form
+ * introductory prose (`USD subsidiary balances were translated for consolidation.`) or
+ * non-statement captions (`Foreign subsidiaries (USD)`).
  */
 function ratioTitleCurrency(line: string): string {
   const trimmed = line.trim();
@@ -229,14 +239,14 @@ function ratioTitleCurrency(line: string): string {
   }
   const codes = new Set<string>();
   for (const match of trimmed.matchAll(TITLE_PARENS_CURRENCY_RE)) {
-    const code = match[1] ? readRatioCurrencyFrom(match[1]) : "";
+    const code = normalizeRatioTitleToken(match[1] ?? match[2]);
     if (code) {
       codes.add(code);
     }
   }
   const suffix = TITLE_DASH_CURRENCY_RE.exec(trimmed) ?? TITLE_IN_CURRENCY_RE.exec(trimmed);
-  if (suffix?.[1]) {
-    const code = readRatioCurrencyFrom(suffix[1]);
+  if (suffix) {
+    const code = normalizeRatioTitleToken(suffix[1] ?? suffix[2]);
     if (code) {
       codes.add(code);
     }

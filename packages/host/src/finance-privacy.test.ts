@@ -1195,5 +1195,19 @@ describe("restoreFinanceAmounts PII safety", () => {
       "Balance Sheet (USD)\nAccount (EUR) | Jan | Feb\nCurrent Assets | 300 | 400",
     );
     expect(ratioWithTitleAndStrongerHeader.currency).toBe("EUR");
+
+    // Heading modifiers (`Consolidated`) and conventional accounting scale notations (`'000`,
+    // `in thousands of EUR`) on statement titles retain EUR even above a conflicting USD note.
+    for (const title of [
+      "Consolidated Balance Sheet (EUR)",
+      "Balance Sheet (EUR '000)",
+      "Balance Sheet (in thousands of EUR)",
+    ]) {
+      const parsedTitle = readRatioRows(
+        `${title}\nAccount | Jan | Feb\nCurrent Assets | 300 | 400\nNote: USD equivalents not shown`,
+      );
+      expect(parsedTitle.currency).toBe("EUR");
+      expect(parsedTitle.rows.every((row) => row.currency === "EUR")).toBe(true);
+    }
   });
 });
