@@ -31,6 +31,7 @@ import {
 import { isDerivedLabel } from "./import-table/derived";
 import { findHeaderIndex, splitBlocks } from "./import-table/layout";
 import { cellValue } from "./import-table/numbers";
+import { isPeriodHeader, isPeriodLabel } from "./import-table/periods";
 import { roleOf } from "./line-item-normalise";
 import type { LineItem } from "./types";
 
@@ -146,6 +147,72 @@ function rulesByRow(rows: ReadonlyArray<ReadonlyArray<string>>): Array<ColumnRul
 const TRAILING_PAREN_RE = /\s*\(([^()]+)\)\s*$/;
 const PAREN_MONEY_VETO_RE =
   /\b(?:saldo|balance|kas|cash|dividends?|revenue|pendapatan|profit|laba|loss|rugi|total|subtotal|jumlah|amount|nilai|value|fee|biaya|beban|expense|cost|interest|bunga)\b/i;
+
+const KNOWN_BANK_NAME_RE =
+  /\b(?:bca|bri|bni|mandiri|bsi|permata|danamon|btn|panin|maybank|mega|uob|hsbc|citibank|jago|seabank|jenius|blu|cimb(?:\s+niaga)?|ocbc(?:\s+nisp)?)\b/i;
+const BANK_ENTITY_VETO_RE = /\b(?:pt|cv|tbk|ud|inc|ltd|llc|corp|persero|yayasan|koperasi)\b/i;
+const BANK_AMOUNT_HEADER_VETO_RE =
+  /\b(?:saldo|balance|kas|cash|total|subtotal|sub-total|jumlah|amount|nilai|value|revenue|pendapatan|sales|penjualan|profit|laba|loss|rugi|expense|expenses|beban|biaya|cost|fee|fees|interest|bunga|dividends?|deposit|deposits|withdrawal|withdrawals|setoran|penarikan|mutasi|inflow|outflow|opening|closing|beginning|ending|budget|anggaran|actual|actuals|variance|forecast|tax|pajak|loan|pinjaman|debt|utang|hutang|credit|debit|kredit|refund|refunds|collection|collections|receipt|receipts|penerimaan|pengeluaran|settlement|settlements)\b/i;
+const PERIOD_WORD_RE =
+  /\b(?:(?:19|20)\d{2}|fy\s*\d{2,4}|q[1-4]|h[12]|jan(?:uary|uari)?|feb(?:ruary|ruari)?|mar(?:ch|et)?|apr(?:il)?|may|mei|jun(?:e|i)?|jul(?:y|i)?|aug(?:ust)?|agu(?:stus)?|agt|sep(?:t(?:ember)?)?|oct(?:ober)?|okt(?:ober)?|nov(?:ember)?|nop(?:ember)?|dec(?:ember)?|des(?:ember)?|ytd|mtd|qtd|monthly|quarterly|annual|yearly|bulanan|tahunan)\b/i;
+const PAYROLL_BANK_QUALIFIER_RE = /\b(?:payroll|gaji|transfer|tujuan|payout|disbursement)\b/i;
+const GENERIC_NUMBER_SLOT_HEADER_RE = /^(?:no\.?|nomor|number|num|#|id|kode|code)$/i;
+
+/**
+ * True when a label or column header names a specific bank without any balance, money, period, or
+ * corporate-entity qualifier (`BCA`, `Bank BCA`, `Payroll BCA`, `BCA (Payroll)`, `Mandiri`, `BRI`).
+ * Used to catch bank account numbers ending in `0000` (which free-prose `pii-id.ts` skips as round
+ * totals) without touching bank balances (`BCA November Balance`, `Saldo BCA`, `Kas Bank BCA`).
+ */
+function isBankAccountCueHeader(header: string): boolean {
+  const text = header.trim().replace(/_/g, " ");
+  if (
+    text === "" ||
+    !KNOWN_BANK_NAME_RE.test(text) ||
+    BANK_ENTITY_VETO_RE.test(text) ||
+    BANK_AMOUNT_HEADER_VETO_RE.test(text) ||
+    PERIOD_WORD_RE.test(text) ||
+    isAccountBalanceHeader(text) ||
+    isPeriodHeader(text) ||
+    isPeriodLabel(text)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * True for an unformatted account-number digit run (9–20 digits, plain or hyphen/space-grouped
+ * without currency symbols, decimal/thousand dots or commas, signs, or accounting brackets).
+ */
+function isBankAccountDigits(value: string): boolean {
+  const trimmed = value.trim();
+  if (!/^\d(?:[ -]?\d){8,19}$/.test(trimmed)) {
+    return false;
+  }
+  if (/^\d{1,3}(?: \d{3})+$/.test(trimmed) || /^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return false;
+  }
+  const digits = trimmed.replace(/\D/g, "");
+  return digits.length >= 9 && digits.length <= 20;
+}
+
+/**
+ * True when a table column has no semantic non-identifier heading (headerless row, blank header,
+ * generic `Number`/`No.`/`ID` slot, or a headerless key-value sheet whose first row held a number)
+ * so a bank name in the row label or adjacent cell may legitimately cue an account number there.
+ * Named transaction/monetary columns (`Withdrawal`, `Deposit`, custom columns) stay protected.
+ */
+function allowsRowBankCue(rule: ColumnRules | null, headerText: string): boolean {
+  if (rule === null) {
+    return true;
+  }
+  const trimmed = headerText.trim();
+  if (trimmed === "" || GENERIC_NUMBER_SLOT_HEADER_RE.test(trimmed)) {
+    return true;
+  }
+  return parsesAsAmount(trimmed) && !isPeriodHeader(trimmed) && !isPeriodLabel(trimmed);
+}
 
 function cueVariants(cue: string): string[] {
   const trimmed = cue.trim();
@@ -265,13 +332,20 @@ export function financeIdentifierCells(rows: ReadonlyArray<ReadonlyArray<string>
         !financeHeaderNamesIdentifier(header) &&
         isFinanceLineLabel(rowLabel);
       const ignoreSignedSpacePhone = isAmountContext && isSignedSpaceGroupedAmount(cell);
-      if (rule && maskCuedValue(header, cell, { ignoreSignedSpacePhone }).kinds.length > 0) {
+      if (
+        rule &&
+        (maskCuedValue(header, cell, { ignoreSignedSpacePhone }).kinds.length > 0 ||
+          (isBankAccountCueHeader(header) && isBankAccountDigits(cell) && !isFinanceLineLabel(rowLabel)))
+      ) {
         return true;
       }
       if (
-        (rule === null || !financeHeaderIsAmount(header)) &&
+        allowsRowBankCue(rule, header) &&
         (maskCuedValue(rowLabel, cell, { ignoreSignedSpacePhone }).kinds.length > 0 ||
-          (prevCell !== rowLabel && maskCuedValue(prevCell, cell, { ignoreSignedSpacePhone }).kinds.length > 0))
+          (prevCell !== rowLabel && maskCuedValue(prevCell, cell, { ignoreSignedSpacePhone }).kinds.length > 0) ||
+          (!isFinanceLineLabel(rowLabel) &&
+            isBankAccountDigits(cell) &&
+            (isBankAccountCueHeader(rowLabel) || (prevCell !== rowLabel && isBankAccountCueHeader(prevCell)))))
       ) {
         return true;
       }
@@ -402,7 +476,8 @@ function scanRow(row: ReadonlyArray<string>, rowIndex: number, context: RowConte
     const allowSignedAmount = isAmountContext && isSignedSpaceGroupedAmount(cell);
 
     // Mask values recognized as PII when paired with their column header (e.g. `BCA`, `Mandiri`,
-    // `Account`) or with a row label in non-amount/headerless columns (`BCA | 1234567890`).
+    // `Account`), including bank-cued account numbers ending in `0000` on non-financial rows, or
+    // with a row label / adjacent cell when the column has no semantic heading (`Number`, headerless).
     const headerCued =
       kind === null && rules !== null
         ? maskCuedValue(headerText, cell, { ignoreSignedSpacePhone: allowSignedAmount })
@@ -413,10 +488,20 @@ function scanRow(row: ReadonlyArray<string>, rowIndex: number, context: RowConte
       }
       return headerCued.masked;
     }
-    const rowCued =
-      kind === null && (rules === null || !financeHeaderIsAmount(headerText))
-        ? maskCuedValue(rowLabel, cell, { ignoreSignedSpacePhone: allowSignedAmount })
-        : { masked: cell, kinds: [] };
+    if (
+      kind === null &&
+      rules !== null &&
+      isBankAccountCueHeader(headerText) &&
+      isBankAccountDigits(cell) &&
+      !isFinanceLineLabel(rowLabel)
+    ) {
+      hits.push({ kind: "account", cell: where, preview: PII_MASK.account });
+      return PII_MASK.account;
+    }
+    const rowCueAllowed = kind === null && allowsRowBankCue(rules, headerText);
+    const rowCued = rowCueAllowed
+      ? maskCuedValue(rowLabel, cell, { ignoreSignedSpacePhone: allowSignedAmount })
+      : { masked: cell, kinds: [] };
     if (rowCued.kinds.length > 0) {
       for (const found of rowCued.kinds) {
         hits.push({ kind: found, cell: where, preview: previewOf(rowCued.masked) });
@@ -425,7 +510,7 @@ function scanRow(row: ReadonlyArray<string>, rowIndex: number, context: RowConte
     }
     const prevCell = column > 0 ? (row[column - 1] ?? "") : "";
     const prevCued =
-      kind === null && prevCell !== rowLabel && (rules === null || !financeHeaderIsAmount(headerText))
+      rowCueAllowed && prevCell !== rowLabel
         ? maskCuedValue(prevCell, cell, { ignoreSignedSpacePhone: allowSignedAmount })
         : { masked: cell, kinds: [] };
     if (prevCued.kinds.length > 0) {
@@ -433,6 +518,15 @@ function scanRow(row: ReadonlyArray<string>, rowIndex: number, context: RowConte
         hits.push({ kind: found, cell: where, preview: previewOf(prevCued.masked) });
       }
       return prevCued.masked;
+    }
+    if (
+      rowCueAllowed &&
+      !isFinanceLineLabel(rowLabel) &&
+      isBankAccountDigits(cell) &&
+      (isBankAccountCueHeader(rowLabel) || (prevCell !== rowLabel && isBankAccountCueHeader(prevCell)))
+    ) {
+      hits.push({ kind: "account", cell: where, preview: PII_MASK.account });
+      return PII_MASK.account;
     }
 
     if (parsesAsAmount(cell) && (!amountShapedPii(cell) || allowSignedAmount)) {
@@ -541,8 +635,13 @@ function scanRegisterEntry(rawEntry: string, rowLabel: string): { text: string; 
     return { text: `${maskedLeft}=${leadingWs}${PII_MASK.nik}${trailingWs}`, kinds };
   }
 
-  // Pair the register column header with its value so bank-cued account numbers (`BCA=1234567890`)
-  // and account labels (`Account=1234567890`) are masked before Finance parses them as money.
+  // Pair the register column header with its value so bank-cued account numbers (`BCA=1234567890`,
+  // `BCA=1234560000`, `Payroll BCA=1234560000`) and account labels (`Account=1234567890`) are masked
+  // before Finance parses them as money or hands the line to prose parsing.
+  if (isBankAccountCueHeader(key) && isBankAccountDigits(val)) {
+    pushKind("account");
+    return { text: `${maskedLeft}=${leadingWs}${PII_MASK.account}${trailingWs}`, kinds };
+  }
   const cued = maskCuedValue(key, rawRight, { ignoreSignedSpacePhone: allowSignedAmount });
   if (cued.kinds.length > 0) {
     for (const found of cued.kinds) {
@@ -587,7 +686,9 @@ function scanRegisterLine(line: string, index: number, hits: FinancePiiHit[]): s
   if (inner.trim() === "" || inner.includes("{") || inner.includes("}")) {
     return null;
   }
-  if (!parsesAsAmount(lead)) {
+  const leadIsAmount = parsesAsAmount(lead);
+  const labelKind = identifierHeaderMaskKind(label);
+  if (!leadIsAmount && (labelKind === "name" || labelKind === "email")) {
     return null;
   }
   const rawEntries = inner.split(";");
@@ -614,7 +715,35 @@ function scanRegisterLine(line: string, index: number, hits: FinancePiiHit[]): s
     }
   }
 
-  const labelKind = identifierHeaderMaskKind(label);
+  const maskedEntries = rawEntries.map((entry) => {
+    const scanned = scanRegisterEntry(entry, label);
+    for (const found of scanned.kinds) {
+      pushKind(found);
+    }
+    return scanned.text;
+  });
+
+  // When a multi-column bank transaction sheet (e.g. `Bank | Withdrawal | Deposit`) is serialized
+  // into register form (`BCA: 1375123456 {Withdrawal=1250123456; Deposit=1375123456}`), the lead
+  // figure repeats one of the validated monetary columns verbatim and is not an account number.
+  const leadMatchesAmountColumn =
+    leadIsAmount &&
+    rawEntries.some((rawEntry) => {
+      const eq = rawEntry.indexOf("=");
+      if (eq <= 0) {
+        return false;
+      }
+      const key = rawEntry.slice(0, eq).trim().replace(/^\+/, "").trim();
+      const val = rawEntry.slice(eq + 1).trim();
+      return (
+        val === lead &&
+        financeHeaderIsAmount(key) &&
+        !financeHeaderNamesIdentifier(key) &&
+        !isBankAccountCueHeader(key) &&
+        !amountShapedPii(val)
+      );
+    });
+
   let maskedLeadSlice = leadSlice;
   const leadingWs = leadSlice.slice(0, leadSlice.length - leadSlice.trimStart().length);
   const trailingWs = leadSlice.slice(leadSlice.trimEnd().length);
@@ -626,14 +755,17 @@ function scanRegisterLine(line: string, index: number, hits: FinancePiiHit[]): s
   } else if (wholeCellNik(lead) && scanPii(lead).length === 0) {
     maskedLeadSlice = `${leadingWs}${PII_MASK.nik}${trailingWs}`;
     pushKind("nik");
-  } else {
+  } else if (!leadMatchesAmountColumn && isBankAccountCueHeader(label) && isBankAccountDigits(lead)) {
+    maskedLeadSlice = `${leadingWs}${PII_MASK.account}${trailingWs}`;
+    pushKind("account");
+  } else if (!leadMatchesAmountColumn) {
     const cuedLead = maskCuedValue(label, leadSlice, { ignoreSignedSpacePhone: allowSignedLead });
     if (cuedLead.kinds.length > 0) {
       maskedLeadSlice = cuedLead.masked;
       for (const found of cuedLead.kinds) {
         pushKind(found);
       }
-    } else if (amountShapedPii(lead) && !allowSignedLead) {
+    } else if (!leadIsAmount || (amountShapedPii(lead) && !allowSignedLead)) {
       const maskedLead = maskPii(leadSlice);
       if (maskedLead !== leadSlice) {
         maskedLeadSlice = maskedLead;
@@ -643,14 +775,6 @@ function scanRegisterLine(line: string, index: number, hits: FinancePiiHit[]): s
       }
     }
   }
-
-  const maskedEntries = rawEntries.map((entry) => {
-    const scanned = scanRegisterEntry(entry, label);
-    for (const found of scanned.kinds) {
-      pushKind(found);
-    }
-    return scanned.text;
-  });
 
   const redacted = `${maskedLabel}:${maskedLeadSlice}{${maskedEntries.join(";")}}${line.slice(close + 1)}`;
   for (const found of lineKinds) {
@@ -739,6 +863,17 @@ function scanPlainLine(line: string, index: number, hits: FinancePiiHit[]): stri
   if (colon > 0 && parsesAsAmount(line.slice(colon + 1))) {
     const label = line.slice(0, colon);
     const rawVal = line.slice(colon + 1);
+    if (isBankAccountCueHeader(label) && PAYROLL_BANK_QUALIFIER_RE.test(label) && isBankAccountDigits(rawVal)) {
+      const maskedLabel = maskPii(label);
+      const leadingWs = rawVal.slice(0, rawVal.length - rawVal.trimStart().length);
+      const trailingWs = rawVal.slice(rawVal.trimEnd().length);
+      const text = `${maskedLabel}:${leadingWs}${PII_MASK.account}${trailingWs}`;
+      const kinds = [...new Set([...(maskedLabel !== label ? freeTextKinds(label) : []), "account" as const])];
+      for (const found of kinds) {
+        hits.push({ kind: found, line: index, preview: previewOf(text) });
+      }
+      return text;
+    }
     const allowSigned = isFinanceLineLabel(label) && isSignedSpaceGroupedAmount(rawVal);
     const cued = maskCuedValue(label, rawVal, { ignoreSignedSpacePhone: allowSigned });
     if (cued.kinds.length > 0) {

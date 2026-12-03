@@ -30,7 +30,7 @@ const COMPENSATION_AMOUNT_RE =
  * `Payroll Employee` or `Sales Employee`.
  */
 const FINANCE_LINE_AMOUNT_RE =
-  /\b(?:payroll|cogs|hpp|figure|figures|angka|sales|penjualan|omzet|omset|opex|capex|discount|diskon|net|actual|actuals|aktual|realisasi|realisation|budget|anggaran|plan|rencana|forecast|proyeksi|projected|target|estimate|estimasi|ytd|mtd|qtd|variance|varians|selisih|rkap|prior|previous|current|change|delta|diff|difference|profit|laba|loss|rugi|income|penghasilan|margin|ebitda|ebit|cash|kas|cashflow|arus\s+kas|asset|assets|aset|liability|liabilities|liabilitas|kewajiban|equity|ekuitas|modal|debt|utang|hutang|tax|pajak|fee|commission|komisi|interest|bunga|dividend|dividen|rent|sewa|inflow|outflow|spend|spending|depreciation|depresiasi|amortization|amortisasi|inventory|persediaan|receivable|piutang|payable|allocation|alokasi|investment|investasi)\b/i;
+  /\b(?:payroll|cogs|hpp|figure|figures|angka|sales|penjualan|omzet|omset|opex|capex|discount|diskon|net|actual|actuals|aktual|realisasi|realisation|budget|anggaran|plan|rencana|forecast|proyeksi|projected|target|estimate|estimasi|ytd|mtd|qtd|variance|varians|selisih|rkap|prior|previous|current|change|delta|diff|difference|profit|laba|loss|rugi|income|penghasilan|margin|ebitda|ebit|cash|kas|cashflow|arus\s+kas|asset|assets|aset|liability|liabilities|liabilitas|kewajiban|equity|ekuitas|modal|debt|utang|hutang|tax|pajak|fee|commission|komisi|interest|bunga|dividend|dividen|rent|sewa|inflow|outflow|spend|spending|depreciation|depresiasi|amortization|amortisasi|inventory|persediaan|receivable|piutang|payable|allocation|alokasi|investment|investasi|withdrawal|withdrawals|deposit|deposits|penarikan|setoran|mutasi|payout|payouts|disbursement|disbursements|payment|payments|pembayaran|collection|collections|receipt|receipts|penerimaan|pengeluaran|opening|closing|beginning|ending|refund|refunds|settlement|settlements)\b/i;
 
 const EMAIL_HEADER_RE = /\b(?:e-?mail|surel)\b/i;
 const PHONE_HEADER_RE = /\b(?:telp|telepon|telephone|phone|hp|handphone|wa|whatsapp|mobile|seluler)\b|no\.?\s*hp/i;
@@ -55,11 +55,11 @@ const NAME_HEADER_VETO_RE =
 const BANK_OR_NAME_PART =
   "(?:bank|bca|bri|bni|mandiri|bsi|permata|danamon|btn|panin|maybank|mega|uob|hsbc|citibank|jago|seabank|jenius|blu|cimb(?:\\s+niaga)?|ocbc(?:\\s+nisp)?)";
 const ACCOUNT_HEADER_RE = new RegExp(
-  `no\\.?\\s*rek|nomor\\s*rek|\\b(?:rekening|norek|acct)\\b|a\\/c|account\\s*(?:no\\.?|number|#)|\\b${BANK_OR_NAME_PART}\\s*(?:account|acct|a\\/c|no\\.?|number|#)`,
+  `\\bno\\b\\.?\\s*rek|\\bnomor\\s*rek|\\b(?:rekening|norek|acct)\\b|\\ba\\/c\\b|\\baccount\\s*(?:(?:no|number)\\b\\.?|#)|\\b${BANK_OR_NAME_PART}\\s*(?:(?:account|acct|a\\/c|no|number)\\b\\.?|#)`,
   "i",
 );
 const EXPLICIT_ACCOUNT_NUMBER_RE = new RegExp(
-  `no\\.?\\s*rek|nomor\\s*rek|\\bnorek\\b|account\\s*(?:no\\.?|number|#)|\\b${BANK_OR_NAME_PART}\\s*(?:no\\.?|number|#)`,
+  `\\bno\\b\\.?\\s*rek|\\bnomor\\s*rek|\\bnorek\\b|\\baccount\\s*(?:(?:no|number)\\b\\.?|#)|\\b${BANK_OR_NAME_PART}\\s*(?:(?:no|number)\\b\\.?|#)`,
   "i",
 );
 const CARD_HEADER_RE = /\b(?:credit|debit|payment|atm|bank)?\s*card\b|\bkartu\b/i;

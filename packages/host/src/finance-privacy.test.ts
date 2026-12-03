@@ -581,5 +581,53 @@ describe("restoreFinanceAmounts PII safety", () => {
     expect(guardedSheet.figuresText).not.toContain("1122334455");
     expect(guardedSheet.figuresText).toContain("Gross Pay=10000000");
     expect(guardedSheet.figuresText).toContain("Net Pay=10800000");
+
+    // 3. `BCA November Balance` and `Bank | Withdrawal | Deposit` transaction sheets preserve all
+    //    balances and transaction figures across both sheet import and second-pass figuresText guard.
+    const novemberSheet: FinanceSheet = {
+      name: "November Balances",
+      rows: [
+        ["Item", "BCA November Balance"],
+        ["Operating Cash", "1250123456"],
+        ["Reserve Cash", "9876543210"],
+      ],
+    };
+    const guardedNovember = guardFinanceInput({ sheet: novemberSheet });
+    expect(guardedNovember.sheet.rows).toEqual(novemberSheet.rows);
+    expect(guardedNovember.figuresText).toContain("1250123456");
+    expect(guardedNovember.figuresText).toContain("9876543210");
+    expect(guardedNovember.pii).toEqual(EMPTY_FINANCE_PII);
+
+    const bankTxSheet: FinanceSheet = {
+      name: "Bank Transactions",
+      rows: [
+        ["Bank", "Withdrawal", "Deposit"],
+        ["BCA", "1250123456", "1375123456"],
+        ["Mandiri", "500123456", "600123456"],
+        ["BRI", "300123456", "400123456"],
+      ],
+    };
+    const guardedBankTx = guardFinanceInput({ sheet: bankTxSheet });
+    expect(guardedBankTx.sheet.rows).toEqual(bankTxSheet.rows);
+    expect(guardedBankTx.pii).toEqual(EMPTY_FINANCE_PII);
+    expect(guardedBankTx.figuresText).toContain("Withdrawal=1250123456");
+    expect(guardedBankTx.figuresText).toContain("Deposit=1375123456");
+    const reGuardedBankTx = guardFinanceInput({ figuresText: guardedBankTx.figuresText });
+    expect(reGuardedBankTx.figuresText).toBe(guardedBankTx.figuresText);
+    expect(reGuardedBankTx.pii).toEqual(EMPTY_FINANCE_PII);
+
+    // 4. Pasted payroll registers mask bank-cued account numbers ending in `0000` even when prose
+    //    fallback (`parseFiguresProse`) is triggered by non-table notes.
+    const prosePayrollRegister = [
+      "Karyawan 1: 9000000 {BCA=1234560000; Gross Pay=10000000}",
+      "Karyawan 2: 10800000 {Payroll BCA=9876540000; Gross Pay=12000000}",
+      "Please check these payroll figures.",
+    ].join("\n");
+    const guardedProseRegister = guardFinanceInput({ figuresText: prosePayrollRegister });
+    expect(guardedProseRegister.pii.kinds).toEqual(["account"]);
+    expect(guardedProseRegister.figuresText).not.toContain("1234560000");
+    expect(guardedProseRegister.figuresText).not.toContain("9876540000");
+    expect(guardedProseRegister.figuresText).toContain("BCA=[account]");
+    expect(guardedProseRegister.figuresText).toContain("Payroll BCA=[account]");
   });
 });

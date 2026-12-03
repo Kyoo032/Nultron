@@ -826,13 +826,76 @@ describe("amount-looking PII regressions", () => {
       rows: [
         ["Payroll Employee", "BCA", "Bank", "Number", "Gross Pay"],
         ["Budi Santoso", "1234567890", "Mandiri", "9876543210123", "10.000.000"],
+        ["Siti Aminah", "1234560000", "BNI", "0123450000", "12.000.000"],
         ["Cash Balance", "1.250.000.000", "BRI", "1250000000", "5.000.000"],
       ],
     });
     expect(bankColumnSheet.redacted).toEqual([
       ["Payroll Employee", "BCA", "Bank", "Number", "Gross Pay"],
       ["Karyawan 1", "[account]", "Mandiri", "[account]", "10.000.000"],
-      ["Karyawan 2", "1.250.000.000", "BRI", "1250000000", "5.000.000"],
+      ["Karyawan 2", "[account]", "BNI", "[account]", "12.000.000"],
+      ["Karyawan 3", "1.250.000.000", "BRI", "1250000000", "5.000.000"],
     ]);
+
+    // 7. Word-bounded account headers keep `BCA November Balance`, `Account November Balance`, and
+    //    `Bank Notes` out of account masking; bank transaction sheets (`Bank | Withdrawal | Deposit`)
+    //    keep transaction figures intact; and pasted payroll registers mask bank-cued account numbers
+    //    ending in `0000` (even when prose fallback is needed).
+    for (const header of ["BCA November Balance", "Account November Balance", "Bank Notes", "Bank Accounting"]) {
+      expect({ header, kind: classifyFinanceHeader(header) }).toEqual({ header, kind: null });
+    }
+    expect(financeHeaderIsAmount("BCA November Balance")).toBe(true);
+    expect(financeHeaderIsAmount("Withdrawal")).toBe(true);
+    expect(financeHeaderIsAmount("Deposit")).toBe(true);
+
+    const novemberBalanceSheet = scanFinanceTablePii({
+      rows: [
+        ["Item", "BCA November Balance", "Account November Balance"],
+        ["Operating Cash", "1250123456", "9876543210"],
+      ],
+    });
+    expect(novemberBalanceSheet.redacted).toEqual([
+      ["Item", "BCA November Balance", "Account November Balance"],
+      ["Operating Cash", "1250123456", "9876543210"],
+    ]);
+    expect(novemberBalanceSheet.hits).toEqual([]);
+
+    const bankTxSheet = scanFinanceTablePii({
+      rows: [
+        ["Bank", "Withdrawal", "Deposit", "Custom Flow"],
+        ["BCA", "1250123456", "1375123456", "1122334455"],
+        ["Mandiri", "500123456", "600123456", "2233445566"],
+      ],
+    });
+    expect(bankTxSheet.redacted).toEqual([
+      ["Bank", "Withdrawal", "Deposit", "Custom Flow"],
+      ["BCA", "1250123456", "1375123456", "1122334455"],
+      ["Mandiri", "500123456", "600123456", "2233445566"],
+    ]);
+    expect(bankTxSheet.hits).toEqual([]);
+
+    const zeroTailRegister = [
+      "Karyawan 1: 9000000 {BCA=1234560000; Gross Pay=10000000}",
+      "Karyawan 2: 10800000 {Payroll BCA=9876540000; Mandiri=1234567890000; Gross Pay=12000000}",
+      "Vendor A: pending {BCA=1122330000; Note=manual review}",
+      "BCA: 1234560000 {Gross Pay=10000000; Net Pay=9000000}",
+      "Payroll BCA: 1234560000",
+      "BCA: 1375123456 {Withdrawal=1250123456; Deposit=1375123456}",
+    ].join("\n");
+    const zeroTailScan = scanFinanceTablePii({ figuresText: zeroTailRegister });
+    expect(zeroTailScan.redacted).toBe(
+      [
+        "Karyawan 1: 9000000 {BCA=[account]; Gross Pay=10000000}",
+        "Karyawan 2: 10800000 {Payroll BCA=[account]; Mandiri=[account]; Gross Pay=12000000}",
+        "Vendor A: pending {BCA=[account]; Note=manual review}",
+        "BCA: [account] {Gross Pay=10000000; Net Pay=9000000}",
+        "Payroll BCA: [account]",
+        "BCA: 1375123456 {Withdrawal=1250123456; Deposit=1375123456}",
+      ].join("\n"),
+    );
+    expect(zeroTailScan.redacted).not.toContain("1234560000");
+    expect(zeroTailScan.redacted).not.toContain("9876540000");
+    expect(zeroTailScan.redacted).not.toContain("1234567890000");
+    expect(zeroTailScan.redacted).not.toContain("1122330000");
   });
 });
