@@ -49,7 +49,7 @@ const NARROW_LINE = /^(.*?)\s*\(([^()]*)\)\s*:\s*(.+)$/;
 const PLAIN_LINE = /^([^:]+):\s*(.+)$/;
 const ISO_DAY = /^(\d{4}-\d{1,2})-\d{1,2}$/;
 const SKIP_LINE = /^(sheet|ledger|note)\s*:/i;
-const CURRENCY_DECLARATION = /^(?:currency|mata\s+uang|unit|denomination)\s*:/i;
+const CURRENCY_DECLARATION = /^(?:currency|mata\s+uang|unit|denomination)\s*:\s*(IDR|Rp\.?|USD|\$|EUR|€|GBP|£|SGD)\s*$/i;
 const OPENING_LABEL = /saldo\s*awal|kas\s*awal|opening\s*(cash|balance)|beginning\s*(cash|balance)/i;
 /** Indonesian markers in the source decide which language the confirmed rows are named in. */
 const INDONESIAN = /kas masuk|kas keluar|saldo|pemasukan|pengeluaran|penjualan|pendapatan|biaya|beban|bulan|jumlah/i;
@@ -232,6 +232,29 @@ function subtotalWarnings(rows: readonly SourceRow[], folds: ReadonlyMap<string,
     );
 }
 
+function declaredCurrencyOf(line: string): string | null {
+  if (line.includes("|")) {
+    return null;
+  }
+  const token = CURRENCY_DECLARATION.exec(line)?.[1]?.toUpperCase().replace(/\.$/, "");
+  if (!token) {
+    return null;
+  }
+  if (token === "RP") {
+    return "IDR";
+  }
+  if (token === "$") {
+    return "USD";
+  }
+  if (token === "€") {
+    return "EUR";
+  }
+  if (token === "£") {
+    return "GBP";
+  }
+  return token;
+}
+
 function currencyOf(text: string, language: "id" | "en"): string {
   // Prefer explicit currency marks carried by valid parsed amount cells over standalone currency
   // declarations (`Currency: EUR`), sheet/header/note metadata, or non-numeric placeholders
@@ -247,8 +270,7 @@ function currencyOf(text: string, language: "id" | "en"): string {
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line !== "");
-  const declaredLines = lines.filter((line) => CURRENCY_DECLARATION.test(line));
-  const fromDeclared = CURRENCY_MARK.find(([pattern]) => pattern.test(declaredLines.join("\n")))?.[1];
+  const fromDeclared = lines.map(declaredCurrencyOf).find((code) => code !== null);
   if (fromDeclared) {
     return fromDeclared;
   }
