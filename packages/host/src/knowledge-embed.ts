@@ -19,7 +19,13 @@ import { requireGatewayAllowedFor } from "./gateway-gate";
 import { ftsSourceFilter } from "./knowledge-text";
 import { andVisibleSource, andVisibleSourceId } from "./knowledge-visibility";
 import { isSealedVectorBody, openVectorBody, sealVectorBody } from "./knowledge-vector-seal";
-import { admitInternalGenerativeCall, checkSpendSpike } from "./spend-guard";
+import {
+  SpendGuardError,
+  admitGenerativeSpendOnly,
+  admitInternalGenerativeCall,
+  checkSpendSpike,
+  withInternalGenerativeRateScope,
+} from "./spend-guard";
 import { recordUsage } from "./tenant-usage";
 import { log } from "./log";
 
@@ -216,34 +222,62 @@ function allStubbed(texts: string[], degraded: boolean): EmbeddedTexts {
   return { vectors: texts.map((text) => stubEmbed(text)), model: STUB_EMBED_MODEL, degraded };
 }
 
-async function embedLive(texts: string[], model: string, scope?: SettingsScope): Promise<EmbeddedTexts> {
+async function embedLive(
+  texts: string[],
+  model: string,
+  scope?: SettingsScope,
+  beforeLiveBatch?: () => () => void,
+): Promise<EmbeddedTexts> {
   if (Date.now() < embedDownUntil) {
     return allStubbed(texts, true);
   }
   const out: number[][] = [];
   for (let i = 0; i < texts.length; i += EMBED_BATCH) {
     const batch = texts.slice(i, i + EMBED_BATCH);
+    const releaseBatch = beforeLiveBatch?.();
     try {
-      out.push(...(await liveEmbedBatch(batch, model, scope)));
-    } catch (error) {
-      let failure: unknown = error;
-      if (isRetryableEmbedError(error)) {
-        try {
-          out.push(...(await liveEmbedBatch(batch, model, scope)));
-          continue;
-        } catch (retryError) {
-          failure = retryError;
+      try {
+        out.push(...(await liveEmbedBatch(batch, model, scope)));
+      } catch (error) {
+        let failure: unknown = error;
+        if (isRetryableEmbedError(error)) {
+          try {
+            out.push(...(await liveEmbedBatch(batch, model, scope)));
+            continue;
+          } catch (retryError) {
+            failure = retryError;
+          }
         }
+        embedDownUntil = Date.now() + EMBED_DOWN_MS;
+        log.warn("knowledge_embed_unavailable", {
+          localVectorMinutes: EMBED_DOWN_MS / 60_000,
+          detail: failure instanceof Error ? failure.message.slice(0, 80) : "error",
+        });
+        return allStubbed(texts, true);
       }
-      embedDownUntil = Date.now() + EMBED_DOWN_MS;
-      log.warn("knowledge_embed_unavailable", {
-        localVectorMinutes: EMBED_DOWN_MS / 60_000,
-        detail: failure instanceof Error ? failure.message.slice(0, 80) : "error",
-      });
-      return allStubbed(texts, true);
+    } finally {
+      releaseBatch?.();
     }
   }
   return { vectors: out, model, degraded: false };
+}
+
+async function embedTextsWithBatchGate(
+  texts: string[],
+  model: string,
+  scope?: SettingsScope,
+  beforeLiveBatch?: () => () => void,
+): Promise<EmbeddedTexts> {
+  if (texts.length === 0) {
+    return { vectors: [], model, degraded: false };
+  }
+  if (isStubEmbedding(scope)) {
+    return allStubbed(texts, false);
+  }
+  if (Date.now() < embedDownUntil) {
+    return allStubbed(texts, true);
+  }
+  return enqueueLive(() => embedLive(texts, model, scope, beforeLiveBatch));
 }
 
 /**
@@ -258,16 +292,7 @@ export async function embedTextsWithModel(
   model: string,
   scope?: SettingsScope,
 ): Promise<EmbeddedTexts> {
-  if (texts.length === 0) {
-    return { vectors: [], model, degraded: false };
-  }
-  if (isStubEmbedding(scope)) {
-    return allStubbed(texts, false);
-  }
-  if (Date.now() < embedDownUntil) {
-    return allStubbed(texts, true);
-  }
-  return enqueueLive(() => embedLive(texts, model, scope));
+  return embedTextsWithBatchGate(texts, model, scope);
 }
 
 export async function embedTexts(texts: string[], model: string, scope?: SettingsScope): Promise<number[][]> {
@@ -289,9 +314,21 @@ export async function embedQuery(query: string, model: string, scope?: SettingsS
   if (model === STUB_EMBED_MODEL) {
     return { vector: stubEmbed(query), model: STUB_EMBED_MODEL };
   }
-  const { vectors, model: used } = await embedTextsWithModel([query], model, scope);
-  const vec = vectors[0];
-  return vec ? { vector: vec, model: used } : { vector: stubEmbed(query), model: STUB_EMBED_MODEL };
+  try {
+    const { vectors, model: used } = await embedTextsWithBatchGate(
+      [query],
+      model,
+      scope,
+      isTenantContext(scope) ? () => admitGenerativeSpendOnly(scope) : undefined,
+    );
+    const vec = vectors[0];
+    return vec ? { vector: vec, model: used } : { vector: stubEmbed(query), model: STUB_EMBED_MODEL };
+  } catch (error) {
+    if (error instanceof SpendGuardError) {
+      return { vector: stubEmbed(query), model: STUB_EMBED_MODEL };
+    }
+    throw error;
+  }
 }
 
 export function deleteVectorsForSource(tenant: TenantContext, sourceId: string): void {
@@ -477,8 +514,9 @@ const MAX_LAZY_REEMBED_SOURCES = 32;
  * stranded on the old model.
  */
 export async function reembedStaleVisibleSources(tenant: TenantContext, targetModel: string): Promise<number> {
-  // Never downgrade existing vectors to the local fallback stub geometry.
-  if (targetModel === STUB_EMBED_MODEL) {
+  // Never downgrade existing vectors to the local fallback stub geometry, and skip work when no
+  // live embedder is available or the endpoint circuit is open.
+  if (targetModel === STUB_EMBED_MODEL || isStubEmbedding(tenant) || Date.now() < embedDownUntil) {
     return 0;
   }
   const ws = workspaceId(tenant);
@@ -508,16 +546,12 @@ export async function reembedStaleVisibleSources(tenant: TenantContext, targetMo
   if (stale.length === 0) {
     return 0;
   }
-  let releaseSpend: (() => void) | null = null;
-  if (targetModel !== STUB_EMBED_MODEL) {
-    try {
-      // Paid lazy migration must honor gateway gate, entitlement, generative RPM, and desk spend
-      // cap regardless of which route entered retrieval (fail-closed: skip migration, keep search).
-      requireGatewayAllowedFor(tenant);
-      releaseSpend = admitInternalGenerativeCall(tenant, { bucket: "text" });
-    } catch {
-      return 0;
-    }
+  try {
+    // Paid lazy migration must honor gateway gate, entitlement, generative RPM, and desk spend
+    // cap regardless of which route entered retrieval (fail-closed: skip migration, keep search).
+    requireGatewayAllowedFor(tenant);
+  } catch {
+    return 0;
   }
   const chunkQuery = sql.prepare(
     `SELECT body FROM knowledge_chunks
@@ -529,7 +563,7 @@ export async function reembedStaleVisibleSources(tenant: TenantContext, targetMo
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   let migrated = 0;
-  try {
+  const runRebuild = async (): Promise<number> => {
     for (const row of stale) {
       if (workspaceReembedGeneration.get(ws) !== generation) {
         break;
@@ -541,7 +575,11 @@ export async function reembedStaleVisibleSources(tenant: TenantContext, targetMo
         continue;
       }
       try {
-        const embedded = await embedTextsWithModel(chunks, targetModel, tenant);
+        // Admit each live `/embeddings` batch against the current ledger and release its
+        // reservation after metering so multi-source / multi-batch rebuilds never exceed caps.
+        const embedded = await embedTextsWithBatchGate(chunks, targetModel, tenant, () =>
+          admitInternalGenerativeCall(tenant, { bucket: "text" }),
+        );
         // Preserve existing vectors when live embedding degrades or returns a different model.
         if (embedded.degraded || embedded.model !== targetModel) {
           break;
@@ -585,6 +623,9 @@ export async function reembedStaleVisibleSources(tenant: TenantContext, targetMo
           migrated += 1;
         }
       } catch (error) {
+        if (error instanceof SpendGuardError) {
+          break;
+        }
         log.warn("knowledge_lazy_reembed_failed", {
           sourceId: row.source_id,
           detail: error instanceof Error ? error.message.slice(0, 120) : "error",
@@ -592,10 +633,13 @@ export async function reembedStaleVisibleSources(tenant: TenantContext, targetMo
         break;
       }
     }
-  } finally {
-    releaseSpend?.();
+    return migrated;
+  };
+  try {
+    return await withInternalGenerativeRateScope(tenant, "text", runRebuild);
+  } catch {
+    return migrated;
   }
-  return migrated;
 }
 
 export function countVectorsForModel(tenant: TenantContext, model: string): number {
@@ -692,7 +736,7 @@ export async function searchVectors(
   }
   let preferred = preferredModel === undefined ? resolveVectorModel(tenant, models.embeddingModel) : preferredModel;
   let checkedStale = false;
-  if (!preferred) {
+  if (!preferred || (preferred === STUB_EMBED_MODEL && models.embeddingModel !== STUB_EMBED_MODEL)) {
     checkedStale = true;
     const migrated = await reembedStaleVisibleSources(tenant, models.embeddingModel);
     if (migrated > 0) {

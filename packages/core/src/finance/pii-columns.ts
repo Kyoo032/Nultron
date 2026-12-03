@@ -19,13 +19,19 @@ const NPWP_HEADER_RE = /\bnpwp\b|nomor\s*pokok\s*wajib\s*pajak/i;
 /**
  * An amount header outranks every rule below it: a column of money is never an identifying column,
  * whatever else its words say. "Gaji Karyawan" is a payroll amount, not a person.
+ *
+ * Covers standard currency/measure headers, budget/actual scenario columns (matching
+ * `./import-table/periods.ts`), and common P&L / balance-sheet / cash-flow labels. Explicit
+ * identifier headers (NIK, NPWP, email, card, tax ID, non-expense phone, non-balance account, or
+ * explicit name columns) always take precedence in {@link financeHeaderIsAmount}.
  */
 const AMOUNT_HEADER_RE =
-  /\b(?:jumlah|amount|total|gaji|salary|nominal|saldo|balance|harga|price|biaya|cost|nilai|value|debit|kredit|credit|pendapatan|revenue|beban|expense|bonus|tunjangan|allowance|potongan|deduction|netto|bruto|gross|upah|wage|qty|kuantitas|unit|jam|hour|persen|percent|rate)\b/i;
+  /\b(?:jumlah|amount|total|subtotal|sub-total|gaji|salary|payroll|nominal|saldo|balance|harga|price|biaya|cost|cogs|hpp|nilai|value|figure|figures|angka|debit|kredit|credit|pendapatan|revenue|sales|penjualan|omzet|omset|beban|expense|opex|capex|bonus|tunjangan|allowance|potongan|deduction|discount|diskon|netto|bruto|gross|net|upah|wage|qty|kuantitas|unit|jam|hour|persen|percent|rate|actual|actuals|aktual|realisasi|realisation|budget|anggaran|plan|rencana|forecast|proyeksi|projected|target|estimate|estimasi|ytd|mtd|qtd|variance|varians|selisih|rkap|prior|previous|current|change|delta|diff|difference|profit|laba|loss|rugi|income|penghasilan|margin|ebitda|ebit|cash|kas|cashflow|arus\s+kas|asset|assets|aset|liability|liabilities|liabilitas|kewajiban|equity|ekuitas|modal|debt|utang|hutang|tax|pajak|fee|commission|komisi|interest|bunga|dividend|dividen|rent|sewa|inflow|outflow|spend|spending|depreciation|depresiasi|amortization|amortisasi|inventory|persediaan|receivable|piutang|payable|allocation|alokasi|investment|investasi)\b/i;
 
 const EMAIL_HEADER_RE = /\b(?:e-?mail|surel)\b/i;
 const PHONE_HEADER_RE = /\b(?:telp|telepon|telephone|phone|hp|handphone|wa|whatsapp|mobile|seluler)\b|no\.?\s*hp/i;
 const NAME_HEADER_RE = /\b(?:nama|name|karyawan|employee|pegawai|penerima|payee|staff)\b/i;
+const EXPLICIT_NAME_WORD_RE = /\b(?:nama|name)\b/i;
 
 /** "Nama Akun", "Account Name", "Nama Barang" title a ledger line, not a person. */
 const NAME_HEADER_VETO_RE =
@@ -39,12 +45,15 @@ const NAME_HEADER_VETO_RE =
 const ACCOUNT_HEADER_RE =
   /no\.?\s*rek|nomor\s*rek|\b(?:rekening|norek|acct)\b|a\/c|account\s*(?:no\.?|number|#)|\bbank\s*(?:account|acct|a\/c|no\.?|number|#)/i;
 const CARD_HEADER_RE = /\b(?:credit|debit|payment|atm|bank)?\s*card\b|\bkartu\b/i;
+const TAX_ID_HEADER_RE = /\btax\s*(?:id|no\.?|number|code)\b/i;
+const EXPENSE_MODIFIER_RE = /\b(?:beban|biaya|expense|cost)\b/i;
+const BALANCE_MODIFIER_RE = /\b(?:saldo|balance)\b/i;
 
 /**
  * True when a label explicitly names a personal/financial identifier kind (phone, email, NIK,
- * NPWP, bank account number, or card), even if it also contains an amount word such as "Balance
- * inquiry phone" or "Total Card". Used to prevent mixed labels from suppressing PII masking on
- * amount-shaped identifiers.
+ * NPWP, tax ID, bank account number, or card), even if it also contains an amount word such as
+ * "Balance inquiry phone" or "Total Card". Used to prevent mixed labels from suppressing PII
+ * masking on amount-shaped identifiers.
  */
 export function financeHeaderNamesIdentifier(header: string): boolean {
   const text = header.trim().replace(/_/g, " ");
@@ -54,6 +63,7 @@ export function financeHeaderNamesIdentifier(header: string): boolean {
   return (
     NIK_HEADER_RE.test(text) ||
     NPWP_HEADER_RE.test(text) ||
+    TAX_ID_HEADER_RE.test(text) ||
     EMAIL_HEADER_RE.test(text) ||
     PHONE_HEADER_RE.test(text) ||
     ACCOUNT_HEADER_RE.test(text) ||
@@ -79,7 +89,12 @@ export function financeHeaderIsAmount(header: string): boolean {
     text === "" ||
     NIK_HEADER_RE.test(text) ||
     NPWP_HEADER_RE.test(text) ||
-    /\b(?:credit|debit)\s+card\b|\bkartu\s+(?:kredit|debit)\b/i.test(text)
+    TAX_ID_HEADER_RE.test(text) ||
+    EMAIL_HEADER_RE.test(text) ||
+    CARD_HEADER_RE.test(text) ||
+    EXPLICIT_NAME_WORD_RE.test(text) ||
+    (PHONE_HEADER_RE.test(text) && !EXPENSE_MODIFIER_RE.test(text)) ||
+    (ACCOUNT_HEADER_RE.test(text) && !BALANCE_MODIFIER_RE.test(text))
   ) {
     return false;
   }

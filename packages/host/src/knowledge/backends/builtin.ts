@@ -546,7 +546,7 @@ export class SqliteBuiltinBackend implements KnowledgeBackend {
     }
     let preferred = preferredModel === undefined ? resolveVectorModel(tenant, models.embeddingModel) : preferredModel;
     let checkedStale = false;
-    if (!preferred) {
+    if (!preferred || (preferred === STUB_EMBED_MODEL && models.embeddingModel !== STUB_EMBED_MODEL)) {
       checkedStale = true;
       const migrated = await reembedStaleVisibleSources(tenant, models.embeddingModel);
       if (migrated > 0) {

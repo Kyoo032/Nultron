@@ -349,4 +349,56 @@ describe("restoreFinanceAmounts PII safety", () => {
     expect(figureRestored.rows).toEqual(figureRows);
     expect(figureRestored.restored).toEqual([{ row: 0, column: 1 }]);
   });
+
+  it("preserves and restores signed space-grouped amounts under Actual/Budget columns while never restoring real phones or cards", () => {
+    const actualSheet: FinanceSheet = {
+      name: "Actuals",
+      rows: [
+        ["Item", "Actual"],
+        ["Sales", "+23 960 123 456"],
+        ["COGS", "+12 345 678 901"],
+      ],
+    };
+    const guarded = guardFinanceInput({ sheet: actualSheet });
+    expect(guarded.sheet.rows).toEqual(actualSheet.rows);
+    expect(guarded.figuresText).toContain("23960123456");
+    expect(guarded.figuresText).toContain("12345678901");
+    expect(guarded.figuresText).not.toContain("[phone]");
+    expect(guarded.pii).toEqual(EMPTY_FINANCE_PII);
+
+    const budgetActualSheet: FinanceSheet = {
+      name: "Budget vs Actual",
+      rows: [
+        ["Item", "Budget", "Actual"],
+        ["Sales", "+20 000 000 000", "+23 960 123 456"],
+      ],
+    };
+    const guardedWide = guardFinanceInput({ sheet: budgetActualSheet });
+    expect(guardedWide.sheet.rows).toEqual(budgetActualSheet.rows);
+    expect(guardedWide.figuresText).toContain("23960123456");
+    expect(guardedWide.pii).toEqual(EMPTY_FINANCE_PII);
+
+    // If an over-eager phone masker eats a signed amount under Actual, restoreFinanceAmounts puts it back,
+    // while leaving a phone under Notes or an identifier row/card permanently masked.
+    const mixedBefore = [
+      ["Item", "Actual", "Notes"],
+      ["Sales", "+23 960 123 456", "+62 812 345 678"],
+      ["Balance inquiry phone", "+1 234 567 890", "+1 234 567 890"],
+      ["Card", "378 282 246 310 005", "378 282 246 310 005"],
+    ];
+    const mixedMasked = [
+      ["Item", "Actual", "Notes"],
+      ["Sales", "[phone]", "[phone]"],
+      ["Balance inquiry phone", "[phone]", "[phone]"],
+      ["Card", "[card]", "[card]"],
+    ];
+    const healed = restoreFinanceAmounts(mixedBefore, mixedMasked);
+    expect(healed.rows).toEqual([
+      ["Item", "Actual", "Notes"],
+      ["Sales", "+23 960 123 456", "[phone]"],
+      ["Balance inquiry phone", "[phone]", "[phone]"],
+      ["Card", "[card]", "[card]"],
+    ]);
+    expect(healed.restored).toEqual([{ row: 1, column: 1 }]);
+  });
 });

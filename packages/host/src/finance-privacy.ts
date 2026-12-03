@@ -20,8 +20,10 @@ import { ApiError, isNikDigits, scanPii } from "@agentforge/core";
 import type { PiiKind } from "@agentforge/core";
 import {
   cellValue,
+  financeAmountCells,
   financeFiguresFromSheet,
   financeIdentifierCells,
+  isSignedSpaceGroupedAmount,
   scanFinanceTablePii,
   type FinanceImportWarning,
   type FinancePiiHit,
@@ -103,16 +105,18 @@ export function restoreFinanceAmounts(
   redacted: ReadonlyArray<ReadonlyArray<string>>,
 ): { rows: string[][]; restored: FinanceRestoredCell[] } {
   const identifying = financeIdentifierCells(rows);
+  const amountColumn = financeAmountCells(rows);
   const restored: FinanceRestoredCell[] = [];
   const healed = redacted.map((row, rowIndex) =>
     row.map((after, column) => {
       const before = rows[rowIndex]?.[column] ?? after;
       const amount = cellValue(before);
+      const allowedSignedAmount = amountColumn[rowIndex]?.[column] === true && isSignedSpaceGroupedAmount(before);
       if (
         identifying[rowIndex]?.[column] === true ||
         amount === null ||
         cellValue(after) === amount ||
-        originallyPii(before)
+        (originallyPii(before) && !allowedSignedAmount)
       ) {
         return after;
       }

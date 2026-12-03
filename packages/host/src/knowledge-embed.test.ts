@@ -9,13 +9,15 @@ import {
   embedTexts,
   embedTextsWithModel,
   indexSourceVectors,
+  reembedStaleVisibleSources,
   reembedWorkspaceChunks,
   resetEmbedCircuit,
   retrieveVectorChunks,
+  searchVectors,
   STUB_EMBED_MODEL,
 } from "./knowledge-embed";
 import { getKnowledgeModels, indexKnowledgeSource, putKnowledgeModels } from "./knowledge";
-import { isSealedVectorBody, openVectorBody } from "./knowledge-vector-seal";
+import { isSealedVectorBody, openVectorBody, sealVectorBody } from "./knowledge-vector-seal";
 import { saveSettings } from "./settings-store";
 import { withAssignedGatewayEndpoint } from "./gateway-endpoint-scope";
 
@@ -498,7 +500,7 @@ describe("knowledge-embed", () => {
     let embeddingFetches = 0;
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (async (input, init) => {
-      if (String(input).endsWith("/models")) {
+      if (String(input).includes("/models")) {
         return new Response(JSON.stringify({ data: [] }), {
           status: 200,
           headers: { "content-type": "application/json" },
@@ -570,7 +572,7 @@ describe("knowledge-embed", () => {
       const gate = await runGatewayCheck({ openaiApiKey: "sk-test-lazy-reembed-0001" }, { tenant: alice });
       expect(gate.allowed).toBe(true);
 
-      // When the desk spend cap is exhausted, lazy migration must also fail closed without migrating.
+      // When the desk spend cap is exhausted, neither query embedding nor lazy migration may send paid calls.
       vi.stubEnv("AGENTFORGE_DAILY_SPEND_CAP_USD", "0.01");
       resetSpendGuardState();
       const fetchesBeforeCap = embeddingFetches;
@@ -579,7 +581,7 @@ describe("knowledge-embed", () => {
         .prepare("SELECT model FROM knowledge_vectors WHERE workspace_id = ? AND source_id = ?")
         .get(alice.workspaceId, bobCardId) as { model: string } | undefined;
       expect(bobModelUnderCap?.model).toBe(MODEL_A);
-      expect(embeddingFetches - fetchesBeforeCap).toBe(1);
+      expect(embeddingFetches - fetchesBeforeCap).toBe(0);
       delete process.env.AGENTFORGE_DAILY_SPEND_CAP_USD;
       resetSpendGuardState();
 
@@ -621,4 +623,290 @@ describe("knowledge-embed", () => {
     }
   });
 
+  it("enforces desk spend caps per batch during lazy stale-vector rebuilds and retains unmigrated vectors", async () => {
+    const dbm = await import("@agentforge/db");
+    await import("./entitlement-db");
+    await import("./tenant-state-db");
+    const { runGatewayCheck } = await import("./gateway-gate");
+    const { resetSpendGuardState } = await import("./spend-guard");
+    const { SqliteBuiltinBackend } = await import("./knowledge/backends/builtin");
+    const builtinBackend = new SqliteBuiltinBackend();
+
+    const label = crypto.randomUUID().slice(0, 8);
+    const owner = await dbm.ensurePortalOwner(dbm.db, {
+      tenantId: `tenant-cap-reembed-${label}`,
+      orgId: `org-cap-reembed-${label}`,
+      userId: `usr-cap-reembed-${label}`,
+      role: "owner",
+    });
+
+    vi.stubEnv("AGENTFORGE_SERVER", "1");
+    vi.stubEnv("AGENTFORGE_RUNTIME", "ai");
+    vi.stubEnv("AGENTFORGE_SECRETS_KEY", "3f8a1c05d97e26b4084fa3c1e5d7290b6c48af13e02d95b7ca6318fd4e7092a5");
+    saveSettings({ openaiApiKey: "sk-test-cap-reembed-0001" }, owner);
+    resetEmbedCircuit();
+    resetSpendGuardState();
+
+    const MODEL_OLD = "text-embedding-3-small";
+    const MODEL_NEW = "text-embedding-3-large";
+    putKnowledgeModels(owner, {
+      embeddingModel: MODEL_NEW,
+      brainModel: "gpt-5.6-luna",
+      verifierModel: "deepseek-v4-flash",
+    });
+
+    let embeddingFetches = 0;
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input, init) => {
+      if (String(input).includes("/models")) {
+        return new Response(JSON.stringify({ data: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      embeddingFetches += 1;
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as { input?: string[] };
+      const inputs = Array.isArray(parsed.input) ? parsed.input : [];
+      // Omit `usage` so each batch records as unpriced ($0.05 conservative reserve).
+      return new Response(
+        JSON.stringify({ data: inputs.map((_, index) => ({ index, embedding: [0, 1, 0] })) }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    const sourceIds = [`src-cap-1-${label}`, `src-cap-2-${label}`, `src-cap-3-${label}`];
+    const multiBatchId = `src-cap-multi-${label}`;
+    try {
+      const gate = await runGatewayCheck({ openaiApiKey: "sk-test-cap-reembed-0001" }, { tenant: owner });
+      expect(gate.allowed).toBe(true);
+
+      const createdAt = Date.now();
+      const insertSource = sql.prepare(
+        `INSERT INTO knowledge_sources (id, workspace_id, name, type, status, chunks, error, created_at)
+         VALUES (?, ?, ?, 'Paste', 'Indexed', ?, NULL, ?)`,
+      );
+      const insertChunk = sql.prepare("INSERT INTO knowledge_chunks (source_id, workspace_id, body) VALUES (?, ?, ?)");
+      const insertVector = sql.prepare(
+        `INSERT INTO knowledge_vectors (id, workspace_id, source_id, chunk_index, body, embedding, model, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const [idx, id] of sourceIds.entries()) {
+        insertSource.run(id, owner.workspaceId, `Stale ${idx + 1}`, 1, createdAt);
+        insertChunk.run(id, owner.workspaceId, `alpha stale source ${idx + 1}`);
+        insertVector.run(
+          crypto.randomUUID(),
+          owner.workspaceId,
+          id,
+          0,
+          sealVectorBody(`alpha stale source ${idx + 1}`),
+          "[1,0,0]",
+          MODEL_OLD,
+          createdAt,
+        );
+      }
+
+      // Daily cap = $0.06: only one unpriced batch ($0.05 reserve) fits across the 3 stale sources.
+      vi.stubEnv("AGENTFORGE_DAILY_SPEND_CAP_USD", "0.06");
+      resetSpendGuardState();
+      const before = embeddingFetches;
+      const result = await builtinBackend.retrieve(owner, "alpha stale", { limit: 4 });
+      // Exactly 1 live batch ran (source 1 migrated); sources 2 & 3 stopped on cap and query fell back cleanly.
+      expect(embeddingFetches - before).toBe(1);
+      expect(result.chunks.length).toBeGreaterThan(0);
+
+      const modelsBySource = sourceIds.map((id) => {
+        const row = sql
+          .prepare("SELECT model FROM knowledge_vectors WHERE workspace_id = ? AND source_id = ?")
+          .get(owner.workspaceId, id) as { model: string } | undefined;
+        return row?.model;
+      });
+      expect(modelsBySource.filter((m) => m === MODEL_NEW)).toHaveLength(1);
+      expect(modelsBySource.filter((m) => m === MODEL_OLD)).toHaveLength(2);
+
+      // Multi-batch single source (20 chunks = 2 batches of 16 + 4) must also stop before batch 2
+      // and retain its existing vectors without tripping the outage circuit breaker.
+      sql.prepare("DELETE FROM tenant_usage WHERE tenant_id = ?").run(owner.tenantId);
+      sql.prepare("DELETE FROM knowledge_vectors WHERE workspace_id = ?").run(owner.workspaceId);
+      sql.prepare("DELETE FROM knowledge_chunks WHERE workspace_id = ?").run(owner.workspaceId);
+      sql.prepare("DELETE FROM knowledge_sources WHERE workspace_id = ?").run(owner.workspaceId);
+      insertSource.run(multiBatchId, owner.workspaceId, "Large stale source", 20, createdAt);
+      for (let i = 0; i < 20; i += 1) {
+        insertChunk.run(multiBatchId, owner.workspaceId, `chunk ${i} multi batch payload`);
+      }
+      insertVector.run(
+        crypto.randomUUID(),
+        owner.workspaceId,
+        multiBatchId,
+        0,
+        sealVectorBody("chunk 0 multi batch payload"),
+        "[1,0,0]",
+        MODEL_OLD,
+        createdAt,
+      );
+      const beforeMulti = embeddingFetches;
+      const migratedMulti = await reembedStaleVisibleSources(owner, MODEL_NEW);
+      expect(migratedMulti).toBe(0);
+      expect(embeddingFetches - beforeMulti).toBe(1);
+      const retained = sql
+        .prepare("SELECT model FROM knowledge_vectors WHERE workspace_id = ? AND source_id = ?")
+        .get(owner.workspaceId, multiBatchId) as { model: string } | undefined;
+      expect(retained?.model).toBe(MODEL_OLD);
+    } finally {
+      globalThis.fetch = originalFetch;
+      delete process.env.AGENTFORGE_DAILY_SPEND_CAP_USD;
+      resetEmbedCircuit();
+      resetSpendGuardState();
+      sql.prepare("DELETE FROM tenant_usage WHERE tenant_id = ?").run(owner.tenantId);
+      sql.prepare("DELETE FROM knowledge_vectors WHERE workspace_id = ?").run(owner.workspaceId);
+      sql.prepare("DELETE FROM knowledge_chunks WHERE workspace_id = ?").run(owner.workspaceId);
+      sql.prepare("DELETE FROM knowledge_sources WHERE workspace_id = ?").run(owner.workspaceId);
+      sql.prepare("DELETE FROM knowledge_settings WHERE workspace_id = ?").run(owner.workspaceId);
+    }
+  });
+
+  it("migrates older live-model cards when only stub fallback and old-model rows exist across both search paths", async () => {
+    const dbm = await import("@agentforge/db");
+    await import("./entitlement-db");
+    await import("./tenant-state-db");
+    const { runGatewayCheck } = await import("./gateway-gate");
+    const { resetSpendGuardState } = await import("./spend-guard");
+    const { agentService } = await import("./tenant");
+    const { SqliteBuiltinBackend } = await import("./knowledge/backends/builtin");
+    const builtinBackend = new SqliteBuiltinBackend();
+
+    const label = crypto.randomUUID().slice(0, 8);
+    const alice = await dbm.ensurePortalOwner(dbm.db, {
+      tenantId: `tenant-stub-strand-${label}`,
+      orgId: `org-stub-strand-${label}`,
+      userId: `usr-stub-strand-${label}-alice`,
+      role: "member",
+    });
+    const bob = await dbm.ensurePortalOwner(dbm.db, {
+      tenantId: `tenant-stub-strand-${label}`,
+      orgId: `org-stub-strand-${label}`,
+      userId: `usr-stub-strand-${label}-bob`,
+      role: "member",
+    });
+    const chat = await agentService.ensureDefaultChat(alice);
+    const bobThreadId = `thread-stub-strand-${label}`;
+    sql
+      .prepare(
+        `INSERT INTO threads (id, organization_id, workspace_id, agent_id, user_id, title, created_at)
+         VALUES (?, ?, ?, ?, ?, 'Bob private thread', ?)`,
+      )
+      .run(bobThreadId, bob.organizationId, bob.workspaceId, chat.agent.id, bob.userId, Date.now());
+
+    vi.stubEnv("AGENTFORGE_SERVER", "1");
+    vi.stubEnv("AGENTFORGE_RUNTIME", "ai");
+    vi.stubEnv("AGENTFORGE_SECRETS_KEY", "3f8a1c05d97e26b4084fa3c1e5d7290b6c48af13e02d95b7ca6318fd4e7092a5");
+    saveSettings({ openaiApiKey: "sk-test-stub-strand-0001" }, alice);
+    resetEmbedCircuit();
+    resetSpendGuardState();
+
+    const MODEL_OLD = "text-embedding-3-small";
+    const MODEL_NEW = "text-embedding-3-large";
+    const knowledgeModels = {
+      embeddingModel: MODEL_NEW,
+      brainModel: "gpt-5.6-luna",
+      verifierModel: "deepseek-v4-flash",
+    };
+    putKnowledgeModels(alice, knowledgeModels);
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input, init) => {
+      if (String(input).includes("/models")) {
+        return new Response(JSON.stringify({ data: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as { input?: string[] };
+      const inputs = Array.isArray(parsed.input) ? parsed.input : [];
+      const data = inputs.map((text, index) => ({
+        index,
+        embedding: text.includes("cobalt aurora") || text.includes("blue polar") ? [0, 1, 0] : [1, 0, 0],
+      }));
+      return new Response(JSON.stringify({ data }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const sharedStubId = `src-stub-shared-${label}`;
+    const bobOldId = `src-old-bob-${label}`;
+    const seedMixed = () => {
+      const createdAt = Date.now();
+      sql.prepare("DELETE FROM knowledge_vectors WHERE workspace_id = ?").run(alice.workspaceId);
+      sql.prepare("DELETE FROM knowledge_chunks WHERE workspace_id = ?").run(alice.workspaceId);
+      sql.prepare("DELETE FROM knowledge_sources WHERE workspace_id = ?").run(alice.workspaceId);
+      const insertSource = sql.prepare(
+        `INSERT INTO knowledge_sources (id, workspace_id, name, type, status, chunks, error, created_at, origin_kind, origin_id)
+         VALUES (?, ?, ?, 'Paste', 'Indexed', 1, NULL, ?, ?, ?)`,
+      );
+      insertSource.run(sharedStubId, alice.workspaceId, "Shared stub note", createdAt, null, null);
+      insertSource.run(bobOldId, alice.workspaceId, "Bob old-model card", createdAt, "thread", bobThreadId);
+      const insertChunk = sql.prepare("INSERT INTO knowledge_chunks (source_id, workspace_id, body) VALUES (?, ?, ?)");
+      insertChunk.run(sharedStubId, alice.workspaceId, "shared fallback handbook guidance");
+      insertChunk.run(bobOldId, alice.workspaceId, "private cobalt aurora report");
+      const insertVector = sql.prepare(
+        `INSERT INTO knowledge_vectors (id, workspace_id, source_id, chunk_index, body, embedding, model, created_at)
+         VALUES (?, ?, ?, 0, ?, ?, ?, ?)`,
+      );
+      insertVector.run(
+        crypto.randomUUID(),
+        alice.workspaceId,
+        sharedStubId,
+        sealVectorBody("shared fallback handbook guidance"),
+        JSON.stringify(stubEmbed("shared fallback handbook guidance")),
+        STUB_EMBED_MODEL,
+        createdAt,
+      );
+      insertVector.run(
+        crypto.randomUUID(),
+        alice.workspaceId,
+        bobOldId,
+        sealVectorBody("private cobalt aurora report"),
+        JSON.stringify([0, 0, 1]),
+        MODEL_OLD,
+        createdAt,
+      );
+    };
+
+    try {
+      // 1. While the gateway gate is closed (migration denied), both paths fall back to stub search cleanly.
+      seedMixed();
+      const deniedBuiltin = await builtinBackend.retrieve(bob, "fallback handbook", { limit: 4 });
+      expect(deniedBuiltin.vectorModel).toBe(STUB_EMBED_MODEL);
+      expect(deniedBuiltin.chunks.some((c) => c.sourceId === sharedStubId)).toBe(true);
+      const deniedDirect = await searchVectors(bob, "fallback handbook", knowledgeModels, 4);
+      expect(deniedDirect.model).toBe(STUB_EMBED_MODEL);
+      expect(deniedDirect.hits.some((h) => h.sourceId === sharedStubId)).toBe(true);
+
+      // Verify the gateway gate so guarded migration is admitted.
+      const gate = await runGatewayCheck({ openaiApiKey: "sk-test-stub-strand-0001" }, { tenant: alice });
+      expect(gate.allowed).toBe(true);
+
+      // 2. Built-in backend retrieve migrates stub + old-model rows to MODEL_NEW and recalls Bob's card.
+      seedMixed();
+      const builtinMigrated = await builtinBackend.retrieve(bob, "blue polar", { limit: 4 });
+      expect(builtinMigrated.vectorModel).toBe(MODEL_NEW);
+      expect(builtinMigrated.chunks.some((c) => c.sourceId === bobOldId)).toBe(true);
+
+      // 3. Direct searchVectors also migrates stub + old-model rows to MODEL_NEW and recalls Bob's card.
+      seedMixed();
+      const directMigrated = await searchVectors(bob, "blue polar", knowledgeModels, 4);
+      expect(directMigrated.model).toBe(MODEL_NEW);
+      expect(directMigrated.hits.some((h) => h.sourceId === bobOldId)).toBe(true);
+    } finally {
+      globalThis.fetch = originalFetch;
+      resetEmbedCircuit();
+      resetSpendGuardState();
+      sql.prepare("DELETE FROM tenant_usage WHERE tenant_id = ?").run(alice.tenantId);
+      sql.prepare("DELETE FROM knowledge_vectors WHERE workspace_id = ?").run(alice.workspaceId);
+      sql.prepare("DELETE FROM knowledge_chunks WHERE workspace_id = ?").run(alice.workspaceId);
+      sql.prepare("DELETE FROM knowledge_sources WHERE workspace_id = ?").run(alice.workspaceId);
+      sql.prepare("DELETE FROM knowledge_settings WHERE workspace_id = ?").run(alice.workspaceId);
+      sql.prepare("DELETE FROM threads WHERE id = ?").run(bobThreadId);
+    }
+  });
 });

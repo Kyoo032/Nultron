@@ -992,6 +992,65 @@ export function admitInternalGenerativeCall(
   return spend.release;
 }
 
+/**
+ * Run `fn` inside a generative guard scope for `tenant` so multi-batch internal loops
+ * (such as lazy stale-vector migration) check the generative rate limit once rather than burning
+ * an RPM token on every batch, while still enforcing daily/monthly spend caps per batch via
+ * `admitInternalGenerativeCall`.
+ *
+ * If already inside an outer guard scope for the same tenant, reuses it unchanged (preserving
+ * any unclaimed `availableOuterMicros`). Otherwise checks the rate limit up front and opens a
+ * fresh scope with `reservedMicros: 0` so each nested batch reserves its own spend.
+ */
+export function withInternalGenerativeRateScope<T>(
+  tenant: TenantContext,
+  bucket: GenerativeBucket,
+  fn: () => T,
+  options: { readonly env?: EnvLike; readonly nowMs?: number; readonly active?: boolean } = {},
+): T {
+  const outer = guardScope.getStore();
+  if (outer && outer.tenantKey === tenantKey(tenant)) {
+    return fn();
+  }
+  const rate = checkGenerativeRateLimit(tenant, bucket, {
+    env: options.env,
+    nowMs: options.nowMs,
+    active: options.active,
+  });
+  if (!rate.allowed && rate.error) {
+    throw rate.error;
+  }
+  return withGenerativeGuardScope(tenant, bucket, fn, { reservedMicros: 0 });
+}
+
+/**
+ * Spend-cap-only admission for internal helper calls such as query embeddings (`embedQuery`).
+ *
+ * When already inside an outer `withGenerativeGuardScope` for `tenant`, delegates to
+ * `admitInternalGenerativeCall` so it reuses any unclaimed outer reservation while enforcing the
+ * live daily/monthly cap. Outside a guard scope, checks daily/monthly spend caps without consuming
+ * a generative RPM token (no-op when no spend cap is configured).
+ */
+export function admitGenerativeSpendOnly(
+  tenant: TenantContext,
+  options: {
+    readonly estimatedUsd?: number | null;
+    readonly env?: EnvLike;
+    readonly nowMs?: number;
+    readonly active?: boolean;
+  } = {},
+): () => void {
+  const outer = guardScope.getStore();
+  if (outer && outer.tenantKey === tenantKey(tenant)) {
+    return admitInternalGenerativeCall(tenant, { bucket: outer.bucket, ...options });
+  }
+  const spend = admitGenerativeSpend(tenant, options);
+  if (!spend.allowed) {
+    throw spend.error;
+  }
+  return spend.release;
+}
+
 /** Test hook: clears all in-memory RPM buckets, in-flight reservations, and spike dedupe stamps. */
 export function resetSpendGuardState(): void {
   genLimiters = null;

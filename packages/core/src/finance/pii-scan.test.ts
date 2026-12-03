@@ -580,4 +580,104 @@ describe("amount-looking PII regressions", () => {
       ].join("\n"),
     );
   });
+
+  it("preserves signed space-grouped amounts under Actual/Budget headers and pasted finance labels while keeping identifiers masked", () => {
+    const sheet = scanFinanceTablePii({
+      rows: [
+        ["Item", "Actual", "Budget", "Variance", "Actual Phone", "Budget Email", "Sales Name", "Notes"],
+        [
+          "Sales",
+          "+23 960 123 456",
+          "+20 000 000 000",
+          "+3 960 123 456",
+          "+62 812 345 678",
+          "sales@example.com",
+          "Budi Santoso",
+          "+23 960 123 456",
+        ],
+        [
+          "COGS",
+          "+12\u00a0345\u00a0678\u00a0901",
+          "Rp +11 000 000 000",
+          "+1 345 678 901",
+          "+1 234 567 890",
+          "ops@example.com",
+          "Siti Aminah",
+          "+62 812 345 678",
+        ],
+        [
+          "Balance inquiry phone",
+          "+1 234 567 890",
+          "+1 212 555 0199",
+          "378 282 246 310 005",
+          "+1 234 567 890",
+          "help@example.com",
+          "Andi",
+          "3273010101900001",
+        ],
+      ],
+    });
+    expect(sheet.redacted).toEqual([
+      ["Item", "Actual", "Budget", "Variance", "Actual Phone", "Budget Email", "Sales Name", "Notes"],
+      [
+        "Sales",
+        "+23 960 123 456",
+        "+20 000 000 000",
+        "+3 960 123 456",
+        "[phone]",
+        "[email]",
+        "Karyawan 1",
+        "[phone]",
+      ],
+      [
+        "COGS",
+        "+12\u00a0345\u00a0678\u00a0901",
+        "Rp +11 000 000 000",
+        "+1 345 678 901",
+        "[phone]",
+        "[email]",
+        "Karyawan 2",
+        "[phone]",
+      ],
+      [
+        "Balance inquiry phone",
+        "[phone]",
+        "[phone]",
+        "[card]",
+        "[phone]",
+        "[email]",
+        "Karyawan 3",
+        "[nik]",
+      ],
+    ]);
+
+    const pasted = [
+      "COGS: +23 960 123 456",
+      "Sales: +1 234 567 890",
+      "EBITDA: +1\u00a0234\u00a0567\u00a0890",
+      "Actual: +23 960 123 456",
+      "Budget: +12 345 678 901",
+      "HPP: +9 876 543 210",
+      "COGS: +1 212 555 0199",
+      "Actual: 378 282 246 310 005",
+      "Actual Phone: +23 960 123 456",
+      "Sales Phone: +1 234 567 890",
+      "Tax ID: +1 234 567 890",
+    ].join("\n");
+    expect(scanFinanceTablePii({ figuresText: pasted }).redacted).toBe(
+      [
+        "COGS: +23 960 123 456",
+        "Sales: +1 234 567 890",
+        "EBITDA: +1\u00a0234\u00a0567\u00a0890",
+        "Actual: +23 960 123 456",
+        "Budget: +12 345 678 901",
+        "HPP: +9 876 543 210",
+        "COGS: [phone]",
+        "Actual: [card]",
+        "Actual Phone: [phone]",
+        "Sales Phone: [phone]",
+        "Tax ID: [phone]",
+      ].join("\n"),
+    );
+  });
 });

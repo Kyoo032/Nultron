@@ -151,6 +151,58 @@ export function financeIdentifierCells(rows: ReadonlyArray<ReadonlyArray<string>
   return rows.map((row, index) => row.map((_cell, column) => (rules[index]?.kinds[column] ?? null) !== null));
 }
 
+function rowLabelText(row: ReadonlyArray<string>, column: number): string {
+  for (let i = 0; i < column; i += 1) {
+    const cell = (row[i] ?? "").trim();
+    if (cell !== "" && !/^\d+$/.test(cell)) {
+      return cell;
+    }
+  }
+  return "";
+}
+
+/**
+ * Which cells sit in a positively recognized financial amount column (e.g. `Actual`, `Budget`,
+ * `Revenue`, `2024`, `salary_idr`) whose header and row label do not name an identifier.
+ *
+ * Shared between {@link scanRow} and `restoreFinanceAmounts` (`packages/host/src/finance-privacy.ts`)
+ * so ambiguous signed space-grouped amounts (e.g. `+23 960 123 456`) stay consistent end-to-end.
+ */
+export function financeAmountCells(rows: ReadonlyArray<ReadonlyArray<string>>): boolean[][] {
+  const rules = rulesByRow(rows);
+  return rows.map((row, index) =>
+    row.map((_cell, column) => {
+      const header = rules[index]?.header[column] ?? "";
+      const rowLabel = rowLabelText(row, column);
+      return (
+        rules[index] !== null &&
+        financeHeaderIsAmount(header) &&
+        !financeHeaderNamesIdentifier(header) &&
+        !financeHeaderNamesIdentifier(rowLabel)
+      );
+    }),
+  );
+}
+
+const HORIZ_WS = "[ \\t\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff]";
+const SIGNED_SPACE_AMOUNT_RE = new RegExp(
+  `^\\s*\\(?${HORIZ_WS}*(?:(?:[A-Za-z]{3}\\.?|rp|\\$|€|£|¥)${HORIZ_WS}*)?\\+\\d{1,3}(?:${HORIZ_WS}\\d{3})+(?:[.,]\\d{1,2})?(?:${HORIZ_WS}*(?:%|idr|usd|eur|gbp|sgd|jpy|aud))?${HORIZ_WS}*\\)?\\s*$`,
+  "i",
+);
+
+/**
+ * True for a plus-signed, 3-digit-space-grouped figure (e.g. `+23 960 123 456`,
+ * `+1\u00a0234\u00a0567\u00a0890`, `Rp +23 960 000 000`) that matches both Finance's number
+ * parser and the generic phone detector. Rejects cards, NIKs, local `08xx` numbers, and 4-digit
+ * phone groups such as `+1 212 555 0199`.
+ */
+export function isSignedSpaceGroupedAmount(value: string): boolean {
+  const trimmed = value.trim();
+  const balancedParens =
+    (trimmed.startsWith("(") && trimmed.endsWith(")")) || (!trimmed.startsWith("(") && !trimmed.endsWith(")"));
+  return balancedParens && SIGNED_SPACE_AMOUNT_RE.test(trimmed);
+}
+
 type RowContext = {
   readonly rules: ColumnRules | null;
   readonly pseudonym: (name: string) => string;
@@ -169,10 +221,21 @@ function scanRow(row: ReadonlyArray<string>, rowIndex: number, context: RowConte
       return redacted;
     }
     // The column was not named as an identifier, so a cell that reads as a number is a figure and
-    // nothing below may rewrite it — except a bare 16-digit NIK in a non-amount / headerless column
-    // (SR-187), which cannot be a round rupiah total.
-    const isAmountColumn = rules !== null && financeHeaderIsAmount(rules.header[column] ?? "");
-    if (parsesAsAmount(cell) && (isAmountColumn || !amountShapedPii(cell))) {
+    // nothing below may rewrite it — except amount-shaped identifiers (NIKs, cards, phones). When
+    // the column header positively names an amount (e.g. `Actual`, `Budget`, `Revenue`, `2024`) and
+    // neither header nor row label names an identifier, plus-and-space grouped amounts (`+23 960
+    // 123 456`) resolve as figures while cards, NIKs, and non-3-digit phone shapes stay masked.
+    const headerText = rules?.header[column] ?? "";
+    const rowLabel = rowLabelText(row, column);
+    const isAmountColumn =
+      rules !== null &&
+      financeHeaderIsAmount(headerText) &&
+      !financeHeaderNamesIdentifier(headerText) &&
+      !financeHeaderNamesIdentifier(rowLabel);
+    if (
+      parsesAsAmount(cell) &&
+      (!amountShapedPii(cell) || (isAmountColumn && isSignedSpaceGroupedAmount(cell)))
+    ) {
       return cell;
     }
     if (wholeCellNik(cell) && scanPii(cell).length === 0) {
@@ -232,8 +295,6 @@ function fitsDigitRange(value: string, kind: FinanceColumnKind): boolean {
   return digits >= DIGIT_RANGE[kind].min && digits <= DIGIT_RANGE[kind].max;
 }
 
-const PLUS_SPACE_AMOUNT_RE = /^\+\d{1,3}(?:[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\ufeff]\d{3})+$/;
-
 /**
  * How much of a line the scanner may rewrite: the whole of it, only the label of `label: figure`, or
  * none of it when the line is a figure and nothing else. A person's name lives in the words, never
@@ -247,13 +308,14 @@ function scannablePart(line: string): string | null {
     if (!amountShapedPii(value)) {
       return label;
     }
-    // Preserve signed space-grouped amounts (e.g. `Revenue: +1 234 567 890`) only when the label
-    // positively identifies an amount AND does not also name an identifier (`Balance inquiry phone`,
-    // `Total Card`, etc.); cards, local 08xx phones, and identifier-labelled values stay masked.
+    // Preserve signed space-grouped amounts (e.g. `COGS: +23 960 123 456`) only when the label
+    // positively identifies a financial amount AND does not also name an identifier (`Balance
+    // inquiry phone`, `Total Card`, etc.); cards, local 08xx phones, and identifier-labelled values
+    // stay masked.
     if (
       financeHeaderIsAmount(label) &&
       !financeHeaderNamesIdentifier(label) &&
-      PLUS_SPACE_AMOUNT_RE.test(value.trim())
+      isSignedSpaceGroupedAmount(value)
     ) {
       return label;
     }
