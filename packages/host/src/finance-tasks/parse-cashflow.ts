@@ -49,6 +49,7 @@ const NARROW_LINE = /^(.*?)\s*\(([^()]*)\)\s*:\s*(.+)$/;
 const PLAIN_LINE = /^([^:]+):\s*(.+)$/;
 const ISO_DAY = /^(\d{4}-\d{1,2})-\d{1,2}$/;
 const SKIP_LINE = /^(sheet|ledger|note)\s*:/i;
+const CURRENCY_DECLARATION = /^(?:currency|mata\s+uang|unit|denomination)\s*:/i;
 const OPENING_LABEL = /saldo\s*awal|kas\s*awal|opening\s*(cash|balance)|beginning\s*(cash|balance)/i;
 /** Indonesian markers in the source decide which language the confirmed rows are named in. */
 const INDONESIAN = /kas masuk|kas keluar|saldo|pemasukan|pengeluaran|penjualan|pendapatan|biaya|beban|bulan|jumlah/i;
@@ -232,10 +233,10 @@ function subtotalWarnings(rows: readonly SourceRow[], folds: ReadonlyMap<string,
 }
 
 function currencyOf(text: string, language: "id" | "en"): string {
-  // Prefer explicit currency marks carried by valid parsed amount cells over titles, notes, or
-  // non-numeric placeholders (e.g. `Pending EUR conversion` inside a `Sheet: USD` / `Sheet: SGD`
-  // table). Fall back to sheet/header/note lines next, and full prose only when no structured rows
-  // existed (e.g. "Jan in €20,000, out €26,000").
+  // Prefer explicit currency marks carried by valid parsed amount cells over standalone currency
+  // declarations (`Currency: EUR`), sheet/header/note metadata, or non-numeric placeholders
+  // (`Pending EUR conversion`). Fall back to full prose only when no structured rows existed
+  // (e.g. "Jan in €20,000, out €26,000").
   const style = numberStyle(text);
   const parsedAmountCells = amountFieldTexts(text).filter((cell) => readAmount(cell, style) !== null);
   const fromAmounts = CURRENCY_MARK.find(([pattern]) => pattern.test(parsedAmountCells.join("\n")))?.[1];
@@ -246,6 +247,11 @@ function currencyOf(text: string, language: "id" | "en"): string {
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line !== "");
+  const declaredLines = lines.filter((line) => CURRENCY_DECLARATION.test(line));
+  const fromDeclared = CURRENCY_MARK.find(([pattern]) => pattern.test(declaredLines.join("\n")))?.[1];
+  if (fromDeclared) {
+    return fromDeclared;
+  }
   const headerAt = wideHeaderAt(lines);
   const metadataLines = lines.filter((line, index) => SKIP_LINE.test(line) || index === headerAt);
   const fromMetadata = CURRENCY_MARK.find(([pattern]) => pattern.test(metadataLines.join("\n")))?.[1];

@@ -203,6 +203,17 @@ describe("a bank export", () => {
     ].join("\n");
     const parsedSgd = (await parse(withSgdTitle)) as { currency: string; items: CashflowItem[] };
     expect(parsedSgd.currency).toBe("SGD");
+
+    const declaredEuro = [
+      "Currency: EUR",
+      "Opening cash: 90000",
+      "Label | Jan | Feb",
+      "Cash in | 12000 | 13000",
+      "Rent | -2500 | -2700",
+    ].join("\n");
+    const parsedDeclaredEuro = (await parse(declaredEuro)) as { currency: string; items: CashflowItem[] };
+    expect(parsedDeclaredEuro.currency).toBe("EUR");
+    expect(rowAt(parsedDeclaredEuro.items, "Operating cash in", "Jan")?.amount).toBe(12_000);
   });
 });
 
