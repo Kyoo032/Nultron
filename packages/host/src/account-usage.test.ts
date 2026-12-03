@@ -19,6 +19,7 @@ const {
   loadAccountUsage,
   loadPricingCatalog,
   loadRangeUsage,
+  quotaUsedPercent,
 } = await import("./account-usage");
 
 const tenant: TenantContext = {
@@ -123,5 +124,22 @@ describe("account-usage (SEC-07 key name strip & PRD-3 cold-cache pricing)", () 
     expect(a?.models[0]?.modelName).toBe("suno_music");
     expect(b).toBe(a);
     expect(cachedPricingCatalog(baseUrl)).toBe(a);
+  });
+});
+
+describe("quotaUsedPercent", () => {
+  it("reports a percentage for a real allowance, including zero used of a positive quota", () => {
+    expect(quotaUsedPercent(0, 2, false)).toBe(0);
+    expect(quotaUsedPercent(0.5, 1.5, false)).toBe(25);
+  });
+
+  it("withholds the percentage when the capacity is zero, so no empty meter is drawn", () => {
+    // A gateway reporting 0 used and 0 available is not "0% used" — there is no percentage.
+    expect(quotaUsedPercent(0, 0, false)).toBeNull();
+  });
+
+  it("withholds it for an unlimited quota or a missing remaining figure", () => {
+    expect(quotaUsedPercent(1, 5, true)).toBeNull();
+    expect(quotaUsedPercent(1, null, false)).toBeNull();
   });
 });

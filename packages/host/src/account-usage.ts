@@ -103,8 +103,10 @@ export function quotaUsedPercent(used: number, remaining: number | null, unlimit
   }
   const spent = Number.isFinite(used) ? Math.max(0, used) : 0;
   const total = spent + Math.max(0, remaining);
+  // Zero capacity is not a measurement: a gateway that reports 0 used and 0 available has an
+  // undefined percentage, and "0% used" would draw an empty meter on a key with no room left.
   if (total <= 0) {
-    return 0;
+    return null;
   }
   return Math.min(100, Math.max(0, Math.round((spent / total) * 100)));
 }
