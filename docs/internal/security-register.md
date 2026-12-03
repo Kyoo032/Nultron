@@ -8432,3 +8432,68 @@ Gate: `pnpm ci:local --only audit:deployed` and the host tests, including the vo
 `PR validation` routed same-repository PRs to `[self-hosted, linux, dell-g15]`. Both Dell runners carry those labels, so a PR's unreviewed code could be scheduled on `dell-g15-nultron-deploy`, whose `nultron-deploy` user may run the preview rollout and verify scripts as root (`/etc/sudoers.d`, `NOPASSWD` for `/opt/nultron-preview/lib/preview-{rollout,verify}.sh`). The CI runner `dell-g15-nultron` (user `gh-runner`) now also carries `nultron-ci`, and the job requires it (`.github/workflows/pr-validation.yml:21`). The deploy runner does not have that label, so PR code can no longer reach it. Fork PRs still run on GitHub-hosted runners and need approval (`all_external_contributors`).
 
 Gate: the `checks` job of a same-repo PR reports `Runner name: dell-g15-nultron`.
+
+
+### SR-268 {#sr-268}
+
+**External SQL table-allowlist bypasses (comma-join after subquery and parenthesized compound `UNION`), SQLite dataset guard identifier-quote bypass, and non-tightening `dataSourceLimits` / non-constant-time allowlist MAC (extends [SR-222](#sr-222), [SR-230](#sr-230), [SR-231](#sr-231), [SR-252](#sr-252)).** Critical. Status: Closed in tree (2026-12-03, `fix/security-audit-and-perf`, `nultron-enterprise`).
+
+Evidence & fix:
+- `packages/host/src/data-sources/sql-query.ts`: `tableReferences` broke out of the comma-join loop on `FROM (SELECT ...) AS t, secret_table` and pushed `false` on outer `(` in `((SELECT ...) UNION ALL SELECT ... FROM secret_table)`, returning `[]` or omitting `secret_table` on both PostgreSQL and MySQL. Reworked balanced subquery consumption, nested compound set-operation scanning, fail-closed parenthesized join refusal, and Postgres `ONLY` handling.
+- `packages/host/src/sql-guard.ts`: `maskLiterals` ignored SQLite `[...]` and backtick identifier delimiters (`SELECT 1 AS ['], (SELECT ...) -- ']`). Added `[...]` and backtick lexing so quotes inside identifiers cannot hide live SQL.
+- `packages/host/src/data-sources/sql-guard.ts` & `allowlist.ts`: clamped `dataSourceLimits()` to tightening positive integers (`<= default`, `>= 1`), refused backticks under Postgres dialect, added Postgres catalog/config bypass functions (`pg_notify`, `pg_stat_get_activity`, `pg_ls_logical*`, `pg_get_*def`, `current_setting`) to `FORBIDDEN_FUNCTIONS`, and switched `allowlist.ts` MAC comparisons to byte-length-checked `timingSafeEqual`.
+- `packages/host/src/data-sources/store.ts`: replaced plaintext-tolerant `openPayload` on `config_sealed`, `secret_sealed`, and `table_allowlist_sealed` with strict `decryptJson` + `data-source:${id}:${tenantId}:${column}` AAD binding (preserving authenticated fallback for legacy pre-AAD envelopes, never plaintext).
+
+Gate: `packages/host/src/data-sources/sql-guard.property.test.ts`, `sql-guard.test.ts`, `mysql.test.ts`, and `packages/host/src/sql-guard.test.ts`.
+
+### SR-269 {#sr-269}
+
+**AES-256-GCM truncated auth tag (4-byte) and arbitrary IV length acceptance in core envelopes & portal gateway keys, plus missing row/endpoint AAD on `users.gateway_key_sealed`.** Critical. Status: Closed in tree (2026-12-03, `fix/security-audit-and-perf`, `nultron-enterprise`).
+
+Evidence & fix:
+- `packages/core/src/crypto/envelope.ts`: `decryptJson` now enforces `iv.length === 12`, `tag.length === 16`, and passes `{ authTagLength: 16 }` to `createDecipheriv("aes-256-gcm", ...)` (previously Node 22 accepted 4-byte tags and arbitrary IV lengths).
+- `apps/portal/src/gateway-key.ts`, `accounts/operations.ts`, `flows/token.ts`: `openGatewayKey` enforces 12-byte IV / 16-byte tag + `{ authTagLength: 16 }`; new `v: 2` envelopes bind `userId` and `gatewayEndpoint` via GCM AAD while legacy `v: 1` migrated envelopes remain readable; `gatewayKeyWrap` and `apps/portal/src/oidc/seal.ts` `sealKey` now memoize per `PortalKey` via `WeakMap`.
+
+Gate: `packages/core/src/crypto/envelope.property.test.ts` (`fast-check`), `envelope.test.ts`, `apps/portal/src/gateway-key.test.ts`, and `apps/portal/src/oidc/seal.test.ts`.
+
+### SR-270 {#sr-270}
+
+**Cross-gateway bearer key leak and rotation-mismatch bypass (extends DFIND-155 / [SR-216](#sr-216)).** High. Status: Closed in tree (2026-12-03, `fix/security-audit-and-perf`, `nultron-enterprise`).
+
+Evidence & fix:
+- `packages/host/src/auth/session-store.ts`: `createHostSessionStore().readEndpointKey(id, expectedEndpoint)` previously dropped its 2nd argument `expectedEndpoint`, defeating the concurrent rotation mismatch guard; `purgeExpired` also skipped clearing `endpoint_key_sealed` when `refresh_sealed` was already `NULL`. Both are fixed.
+- `packages/host/src/account-usage.ts` and `packages/host/src/knowledge-embed.ts`: replaced raw `settings.openaiApiKey` reads with `resolveProviderKeys(settings).openai` matching `resolveProviderKeys(settings).openaiBaseUrl`, preventing company Toko keys from being sent to assigned Pusat endpoints and letting assigned portal-issued keys work when no company key is stored.
+
+Gate: `packages/host/src/auth/session-store.test.ts`, `account-usage.test.ts`, and `knowledge-embed.test.ts`.
+
+### SR-271 {#sr-271}
+
+**Finance NIK un-masking in `restoreFinanceAmounts`, space-stripped phones/PANs/wrapped NIKs bypassing Finance redaction, and core `maskPii` `+`-grouped phone / 15-digit PAN / JSON URL-query gaps (extends [SR-187](#sr-187), [SR-261](#sr-261)).** High. Status: Closed in tree (2026-12-03, `fix/security-audit-and-perf`, `nultron-enterprise`).
+
+Evidence & fix:
+- `packages/host/src/finance-privacy.ts`, `packages/core/src/finance/pii-scan.ts`, `pii-columns.ts`: `restoreFinanceAmounts` no longer restores masked NIKs/phones/PANs in non-amount columns; `AMOUNT_HEADER_RE` adds `\b` boundaries so `Credit Card`/`Corporate Email`/`Community Phone` are not classified as amount headers; `scanRow`/`scannablePart` mask spaced phones, Luhn PANs, and currency/parenthesized NIKs outside amount columns.
+- `packages/core/src/security/pii.ts`: fixed `looksLikeAmount` so `+`-prefixed grouped phones (`+62 812 345 678`, `+1 212 555 019`) and Luhn-valid 15-digit PANs (`378 282 246 310 005`) are masked; `maskPiiInJson` masks PII embedded inside URL query strings and `data:` payloads while keeping clean URLs and UUIDs intact.
+
+Gate: `packages/core/src/security/pii-finance.property.test.ts` (`fast-check`), `pii.test.ts`, `packages/core/src/finance/pii-scan.test.ts`, and `packages/host/src/finance-privacy.test.ts`.
+
+### SR-272 {#sr-272}
+
+**Nested generative spend-guard reservation bypass, ungated Education Exam `/embeddings` retrieval, and premature Edit spend release on post-enqueue DB throw (extends [SR-138](#sr-138), [SR-258](#sr-258)).** Medium. Status: Closed in tree (2026-12-03, `fix/security-audit-and-perf`, `nultron-enterprise`).
+
+Evidence & fix:
+- `packages/host/src/spend-guard.ts`: `admitInternalGenerativeCall` inside an outer `withGenerativeGuardScope` now enforces `effectiveSpendMicros + inFlight + reserveMicros <= cap` and takes an incremental reservation instead of ignoring in-flight spend and `estimatedUsd`.
+- `packages/host/src/handlers/education.ts`: `handlePostEducationExam` enforces `requireGatewayAllowedFor(tenant)` and spend-guard admission/release around `retrieveChunks`.
+- `packages/host/src/handlers/edit.ts`: guards `held` release so a post-enqueue DB error after `enqueueEditJob` cannot prematurely release an active background job's reservation/slot.
+
+Gate: `packages/host/src/spend-guard.test.ts`, `packages/host/src/handlers/education.test.ts`, and `pnpm verify:paid-gate`.
+
+### SR-273 {#sr-273}
+
+**Tenant purge `agent_tool_allowlist` orphans, hosted `reembedWorkspaceChunks` private-Chat cross-processing & orphan-vector resurrection, `countRetrievals` count leak, and orphaned legacy `topic` node visibility (extends [SR-65](#sr-65), [SR-155](#sr-155)).** Medium. Status: Closed in tree (2026-12-03, `fix/security-audit-and-perf`, `nultron-enterprise`).
+
+Evidence & fix:
+- `packages/db/src/tenant-purge.ts`: deletes `agent_tool_allowlist` rows for the tenant's agents inside the purge transaction before `organizations` cascades `agents`.
+- `packages/host/src/knowledge-embed.ts`: `reembedWorkspaceChunks` scopes reads via `andVisibleSourceId`, replaces vectors per visible source instead of wiping the whole workspace, and passes `expectSourceCreatedAt` to prevent deleted-source vector resurrection.
+- `packages/host/src/knowledge-retrievals.ts` & `packages/host/src/knowledge-visibility.ts`: `countRetrievals` filters by `andVisibleSourceId` in hosted mode; `visibleGraphNodes` requires a `topic` node to cover at least one visible source and zero hidden sources.
+
+Gate: `packages/db/src/tenant-purge.test.ts`, `packages/host/src/knowledge-embed.test.ts`, `knowledge-retrievals.test.ts`, `knowledge-visibility.test.ts`, and `knowledge-team-privacy.test.ts`.

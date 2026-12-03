@@ -264,15 +264,16 @@ export function ensureSchema(sqlite: Database.Database): void {
  * Indexes for hot read paths, created here on every boot (idempotent). Every table below exists by
  * this point: kernel tables from the migrations, the rest from the `ensure*` healers above.
  * Index-only, so no migration file: `CREATE INDEX IF NOT EXISTS` is safe to replay on a fresh
- * install and on a desk stamped before any of them existed.
- *
- * The threads, messages and tenant_usage entries are also declared in `schema.ts`. The
- * knowledge_graph_edges (inbound edges: the primary key covers (workspace, from) but not
- * (workspace, to)) and knowledge_retrievals (per-thread retrieval cleanup) entries are boot-only for
- * now, because `ensure-schema.test.ts` pins those two tables' declared index lists exactly.
+ * install and on a desk stamped before any of them existed. All seven are also declared in
+ * `schema.ts` so `pnpm db:push` retains them.
  */
 export const HOT_PATH_INDEXES = [
   { name: "threads_workspace_idx", table: "threads", columns: ["workspace_id"] },
+  {
+    name: "threads_org_user_agent_created_idx",
+    table: "threads",
+    columns: ["organization_id", "user_id", "agent_id", "created_at"],
+  },
   {
     name: "threads_org_ws_user_agent_created_idx",
     table: "threads",

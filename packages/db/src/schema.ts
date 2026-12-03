@@ -455,6 +455,8 @@ export const threads = sqliteTable(
     index("threads_org_user_idx").on(table.organizationId, table.userId),
     // Workspace delete cascades and per-desk sweeps look threads up by desk alone.
     index("threads_workspace_idx").on(table.workspaceId),
+    // Past-session recall per agent (`listPastSessionsForAgent` filters org+user+agent ordered by created_at).
+    index("threads_org_user_agent_created_idx").on(table.organizationId, table.userId, table.agentId, table.createdAt),
     // Per-desk thread lists: (org, desk, user[, agent]) ordered by created_at.
     index("threads_org_ws_user_agent_created_idx").on(
       table.organizationId,
@@ -675,6 +677,7 @@ export const knowledgeRetrievals = sqliteTable(
   (table) => [
     index("knowledge_retrievals_ws_created_idx").on(table.workspaceId, table.createdAt),
     index("knowledge_retrievals_ws_source_idx").on(table.workspaceId, table.sourceId),
+    index("knowledge_retrievals_ws_thread_idx").on(table.workspaceId, table.threadId),
   ],
 );
 
@@ -715,6 +718,7 @@ export const knowledgeGraphEdges = sqliteTable(
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.fromId, table.toId, table.kind] }),
     index("knowledge_graph_edges_ws_kind_idx").on(table.workspaceId, table.kind),
+    index("knowledge_graph_edges_ws_to_idx").on(table.workspaceId, table.toId),
   ],
 );
 
