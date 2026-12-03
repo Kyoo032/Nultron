@@ -205,6 +205,10 @@ describe("spend-guard (SEC-05)", () => {
           error: { code: SPEND_QUOTA_EXCEEDED_CODE, period: "day", retryAfterSeconds: 12 * 3600 },
         });
         expect(b.headers["Retry-After"]).toBe(String(12 * 3600));
+        // DFIND-230: the customer is told which window is full, never a dollar cap.
+        const told = JSON.stringify(b.error.payload);
+        expect(told).toContain("daily usage limit");
+        expect(told).not.toMatch(/\$|\bUSD\b|1\.00/);
       }
       expect(auditEvents.some((e) => e.event === "limit.hit" && e.rule === "daily_spend_quota")).toBe(true);
 

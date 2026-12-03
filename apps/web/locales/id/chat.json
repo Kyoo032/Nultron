@@ -152,7 +152,7 @@
     "planSeats": "{plan} · {used} dari {cap} seat",
     "planName": "Paket: {plan}",
     "unlimited": "Pemakaian · Tanpa batas",
-    "remaining": "Pemakaian · {left}",
+    "percentUsed": "Kuota · {percent}% terpakai",
     "error": "Pemakaian tidak tersedia"
   },
   "enhance": {

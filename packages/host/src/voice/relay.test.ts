@@ -1981,9 +1981,12 @@ describe("voice relay", () => {
     expect(transcribeCalls).toBe(0);
     expect(
       opened.box.frames.some(
-        (frame) => frame.type === "caption" && frame.role === "assistant" && frame.text.toLowerCase().includes("spend"),
+        (frame) =>
+          frame.type === "caption" && frame.role === "assistant" && frame.text.toLowerCase().includes("usage limit"),
       ),
     ).toBe(true);
+    // DFIND-230: the caption names the limit, never a dollar cap.
+    expect(opened.box.frames.some((frame) => frame.type === "caption" && /\$\d/.test(frame.text))).toBe(false);
     expect(inFlightSpendMicros(tenant)).toBe(0);
 
     // Part 2: spend cap allows the $0.05 talker reservation on top of prior ledger rows,

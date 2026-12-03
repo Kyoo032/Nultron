@@ -85,8 +85,9 @@ describe("account-usage (SEC-07 key name strip & PRD-3 cold-cache pricing)", () 
     expect(account.thisKey.status).toBe("ok");
     if (account.thisKey.status === "ok") {
       expect("name" in account.thisKey.data).toBe(false);
-      expect(account.thisKey.data.usedUsd).toBeCloseTo(0.5, 6);
-      expect(account.thisKey.data.remainingUsd).toBeCloseTo(1.5, 6);
+      // DFIND-230: 0.5 used of 2.0 is reported as 25%, and no USD figure leaves the host.
+      expect(account.thisKey.data).toEqual({ usedPercent: 25, unlimited: false });
+      expect(JSON.stringify(account)).not.toMatch(/usedUsd|remainingUsd|"usd"|"display"/);
     }
 
     const range = await loadRangeUsage(settings, tenant, "day");

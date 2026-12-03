@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { formatUsd } from "@agentforge/core/gateway";
 import { findTier } from "@agentforge/core/plans";
 import { Link } from "@/lib/nav";
 import { readSettings } from "@/lib/settings-read";
@@ -9,18 +8,15 @@ import { useHostCapabilities } from "@/lib/host-capabilities";
 import { t } from "@/lib/i18n";
 import { parseGatewayGate } from "@/lib/gateway-gate";
 import { fetchAccountPlan, type AccountPlan } from "@/lib/plans-api";
-import { remainingUsageLabel } from "@/lib/chat-usage-label";
+import { quotaUsageLabel } from "@/lib/chat-usage-label";
 
 type ThisKeyUsage =
   | { status: "needs_key" }
   | {
       status: "ok";
       data: {
-        name?: string;
-        usedUsd?: number;
-        remainingUsd?: number | null;
+        usedPercent?: number | null;
         unlimited?: boolean;
-        expiresAt?: string;
       };
     }
   | { status: "error"; message: string };
@@ -110,7 +106,7 @@ export function ChatUsageChip() {
           setTitle(undefined);
           return;
         }
-        setLabel(remainingUsageLabel(thisKey.data.remainingUsd, formatUsd));
+        setLabel(quotaUsageLabel(thisKey.data.usedPercent));
         setTitle(undefined);
       } catch {
         if (!cancelled) setLabel(t("chat.usage.error"));

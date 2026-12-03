@@ -1121,8 +1121,8 @@ export {
   stubEnhancePrompt,
 } from "./enhance-prompt";
 export type { EnhanceSurface } from "./enhance-prompt";
-// Phase 9: the placeholder plan catalog the pricing page renders (`@agentforge/core/plans`).
-export { PLAN_CATALOG_CURRENCY, PLAN_TIERS, findTier, formatPlanPrice, matchTier } from "./plans/catalog";
+// Phase 9: the plan catalog the pricing page renders (`@agentforge/core/plans`). Starter and Pro, no prices.
+export { PLAN_TIERS, findTier, matchTier } from "./plans/catalog";
 export type { PlanTier } from "./plans/catalog";
 
 // Per-key model availability and the gateway catalog (2026-11-11): what a key can actually use.

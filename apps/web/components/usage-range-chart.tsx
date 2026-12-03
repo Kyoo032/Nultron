@@ -1,6 +1,7 @@
 "use client";
 
-import { BAR_COLORS, type RangeUsage } from "./usage-panel";
+import { BAR_COLORS, tokenLabel, totalTokens, type RangeUsage } from "./usage-panel";
+import { t } from "@/lib/i18n";
 
 type Props = {
   buckets: RangeUsage["buckets"];
@@ -15,17 +16,14 @@ const PAD_R = 10;
 const PAD_T = 14;
 const PAD_B = 32;
 
-export function trimLeadingEmptyBuckets<T extends { usd: number; models: unknown[] }>(
-  buckets: T[],
-  minKeep: number,
-): T[] {
+export function trimLeadingEmptyBuckets<T extends { models: unknown[] }>(buckets: T[], minKeep: number): T[] {
   if (buckets.length <= minKeep) {
     return buckets;
   }
   let first = 0;
   while (first < buckets.length - minKeep) {
     const bucket = buckets[first];
-    if (!bucket || bucket.usd > 0 || bucket.models.length > 0) {
+    if (!bucket || bucket.models.length > 0) {
       break;
     }
     first += 1;
@@ -33,35 +31,22 @@ export function trimLeadingEmptyBuckets<T extends { usd: number; models: unknown
   return buckets.slice(first);
 }
 
-function axisUsd(value: number): string {
-  if (value <= 0) {
-    return "$0";
+/** Compact axis label for a token count: 0, 950, 12K, 3.4M. Never money (DFIND-230). */
+export function axisTokens(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) {
+    return "0";
   }
-  if (value < 0.01) {
-    return `$${value.toFixed(4)}`;
-  }
-  if (value < 1) {
-    return `$${value.toFixed(2)}`;
-  }
-  return `$${value.toFixed(value >= 10 ? 0 : 2)}`;
+  return new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(value);
 }
 
-/** Hand-rolled stacked bars by bucket × model. No chart library. */
+/** Hand-rolled stacked bars of tokens by bucket × model. No chart library. */
 export function UsageRangeChart({ buckets, productName = "Nultron", minKeep = 7 }: Props) {
   const visible = trimLeadingEmptyBuckets(buckets, minKeep);
-  const hasSpend = visible.some((bucket) => bucket.usd > 0 || bucket.models.some((row) => row.usd > 0));
-  const hasRuns = visible.some((bucket) => bucket.models.length > 0);
-  if (visible.length === 0 || (!hasSpend && !hasRuns)) {
+  const hasTokens = visible.some((bucket) => bucket.models.some((row) => totalTokens(row) > 0));
+  if (visible.length === 0 || !hasTokens) {
     return (
       <p className="mt-4 text-sm text-[var(--text-2)]" data-testid="usage-range-empty">
-        No {productName} runs in this range.
-      </p>
-    );
-  }
-  if (!hasSpend && hasRuns) {
-    return (
-      <p className="mt-4 text-sm text-[var(--text-2)]" data-testid="usage-range-empty">
-        Runs in this range are not priced yet.
+        {t("usage.chart.empty", { productName })}
       </p>
     );
   }
@@ -75,12 +60,14 @@ export function UsageRangeChart({ buckets, productName = "Nultron", minKeep = 7 
     }
   }
 
-  const maxUsd = visible.reduce((max, bucket) => Math.max(max, bucket.usd), 0);
+  const bucketTotal = (bucket: (typeof visible)[number]) =>
+    bucket.models.reduce((sum, row) => sum + totalTokens(row), 0);
+  const maxTokens = visible.reduce((max, bucket) => Math.max(max, bucketTotal(bucket)), 0);
   const plotW = CHART_W - PAD_L - PAD_R;
   const plotH = CHART_H - PAD_T - PAD_B;
   const gap = visible.length > 10 ? 6 : 10;
   const barW = Math.max(10, (plotW - gap * (visible.length - 1)) / visible.length);
-  const ticks = [maxUsd, maxUsd / 2, 0];
+  const ticks = [maxTokens, maxTokens / 2, 0];
   const labelEvery = visible.length > 8 ? 2 : 1;
 
   return (
@@ -89,10 +76,10 @@ export function UsageRangeChart({ buckets, productName = "Nultron", minKeep = 7 
         viewBox={`0 0 ${CHART_W} ${CHART_H}`}
         className="h-auto w-full text-[var(--text)]"
         role="img"
-        aria-label="Spend by model over time"
+        aria-label={t("usage.chart.aria")}
       >
         {ticks.map((tick) => {
-          const y = PAD_T + (maxUsd > 0 ? (1 - tick / maxUsd) * plotH : plotH);
+          const y = PAD_T + (maxTokens > 0 ? (1 - tick / maxTokens) * plotH : plotH);
           return (
             <g key={`tick-${tick}`}>
               <line
@@ -110,7 +97,7 @@ export function UsageRangeChart({ buckets, productName = "Nultron", minKeep = 7 
                 className="fill-current"
                 style={{ fontSize: 12, opacity: 0.55 }}
               >
-                {axisUsd(tick)}
+                {axisTokens(tick)}
               </text>
             </g>
           );
@@ -121,9 +108,9 @@ export function UsageRangeChart({ buckets, productName = "Nultron", minKeep = 7 
           const segments = modelOrder
             .map((model) => {
               const row = bucket.models.find((item) => item.model === model);
-              return { model, usd: row?.usd ?? 0 };
+              return { model, tokens: totalTokens(row) };
             })
-            .filter((seg) => seg.usd > 0);
+            .filter((seg) => seg.tokens > 0);
           const showLabel = i === visible.length - 1 || i % labelEvery === 0;
 
           return (
@@ -137,7 +124,7 @@ export function UsageRangeChart({ buckets, productName = "Nultron", minKeep = 7 
                 strokeOpacity="0.25"
               />
               {segments.map((seg) => {
-                const h = maxUsd > 0 ? (seg.usd / maxUsd) * plotH : 0;
+                const h = maxTokens > 0 ? (seg.tokens / maxTokens) * plotH : 0;
                 y -= h;
                 const colorIndex = modelOrder.indexOf(seg.model);
                 return (
@@ -150,7 +137,11 @@ export function UsageRangeChart({ buckets, productName = "Nultron", minKeep = 7 
                     fill={BAR_COLORS[colorIndex % BAR_COLORS.length]}
                   >
                     <title>
-                      {bucket.label}: {seg.model} · ${seg.usd.toFixed(4)}
+                      {t("usage.chart.barTitle", {
+                        label: bucket.label,
+                        model: seg.model,
+                        tokens: tokenLabel(seg.tokens),
+                      })}
                     </title>
                   </rect>
                 );

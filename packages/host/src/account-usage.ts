@@ -1,23 +1,16 @@
 import {
   asRunUsageRecord,
   buildUsageBuckets,
-  estimateDeskByModel,
-  estimateDeskUsd,
   fetchPricingCatalog,
-  formatUsd,
   isServerMode,
   listUsageBucketFrames,
   loadThisKeyState,
-  summarizeUsageDesk,
   usageBucketKey,
-  type DeskModelSpend,
   type PricingCatalog,
   type RunUsageRecord,
   type StoredSecrets,
   type ThisKeyState,
   type TimestampedRunUsage,
-  type UsageBucket,
-  redactSecrets,
   resolveProviderKeys,
   type UsageRange,
 } from "@agentforge/core";
@@ -92,80 +85,110 @@ export function clearThisKeyCache(): void {
 }
 
 /**
- * SEC-07: never expose the gateway key's internal label (`thisKey.data.name`) on `/api/v1/settings`
- * or `/api/v1/usage`. Zero UI consumers read it, and it leaks operator/tenant naming metadata.
+ * What a customer may be told about the gateway key's quota (DFIND-230): how much of it is used, as
+ * a whole percentage, and nothing in money. Token quota is never shown as dollars (Rizky,
+ * 2026-11-26 11:27 WIB), so the USD figures the gateway reports stay on the host.
+ *
+ * SEC-07 is kept by construction: the key's internal label (`name`) is not copied either.
  */
-function stripThisKeyName(state: ThisKeyState): ThisKeyState {
+export type CustomerThisKeyState =
+  | { status: "needs_key" }
+  | { status: "ok"; data: { usedPercent: number | null; unlimited: boolean } }
+  | Extract<ThisKeyState, { status: "error" }>;
+
+/** Whole per cent of the key's quota used, 0–100; `null` when the gateway reports no limit to divide by. */
+export function quotaUsedPercent(used: number, remaining: number | null, unlimited: boolean): number | null {
+  if (unlimited || remaining === null || !Number.isFinite(remaining)) {
+    return null;
+  }
+  const spent = Number.isFinite(used) ? Math.max(0, used) : 0;
+  const total = spent + Math.max(0, remaining);
+  if (total <= 0) {
+    return 0;
+  }
+  return Math.min(100, Math.max(0, Math.round((spent / total) * 100)));
+}
+
+export function customerThisKey(state: ThisKeyState): CustomerThisKeyState {
   if (state.status !== "ok") {
     return state;
   }
-  const { name: _dropped, ...safeData } = state.data;
-  return { status: "ok", data: safeData };
+  const { usedUsd, remainingUsd, unlimited } = state.data;
+  return { status: "ok", data: { usedPercent: quotaUsedPercent(usedUsd, remainingUsd, unlimited), unlimited } };
 }
 
-async function thisKeyFor(settings: StoredSecrets): Promise<ThisKeyState> {
+async function thisKeyFor(settings: StoredSecrets): Promise<CustomerThisKeyState> {
   const baseURL = gatewayBaseUrlFor(settings);
   const id = thisKeyCacheId(baseURL, settings.openaiApiKey);
   if (thisKeyCache && thisKeyCache.id === id && Date.now() - thisKeyCache.at < THIS_KEY_TTL_MS) {
-    return thisKeyCache.state;
+    return customerThisKey(thisKeyCache.state);
   }
-  const state = stripThisKeyName(
-    await loadThisKeyState({
-      baseURL,
-      apiKey: settings.openaiApiKey,
-    }),
-  );
+  const state = await loadThisKeyState({
+    baseURL,
+    apiKey: settings.openaiApiKey,
+  });
   thisKeyCache = { at: Date.now(), id, state };
-  return state;
+  return customerThisKey(state);
 }
 
-export type DeskModelSpendPayload = {
+/** One model's token use on this desk. Tokens only: usage is never shown to a customer in money (DFIND-230). */
+export type DeskModelTokensPayload = {
   model: string;
-  usd: number;
-  display: string;
   runCount: number;
   inputTokens: number;
   outputTokens: number;
-  unknown: boolean;
+};
+
+export type DeskTokensPayload = {
+  runCount: number;
+  modelCount: number;
+  inputTokens: number;
+  outputTokens: number;
+  byModel: DeskModelTokensPayload[];
 };
 
 export type AccountUsagePayload = {
-  thisKey: ThisKeyState;
-  desk: {
-    usd: number;
-    display: string;
-    unknownCount: number;
-    pricedCount: number;
-    byModel: DeskModelSpendPayload[];
-    error?: string;
-  };
+  thisKey: CustomerThisKeyState;
+  desk: DeskTokensPayload;
+};
+
+export type UsageBucketTokens = {
+  key: string;
+  label: string;
+  models: DeskModelTokensPayload[];
 };
 
 export type RangeUsagePayload = {
   range: UsageRange;
-  thisKey: ThisKeyState;
-  desk: {
-    usd: number;
-    display: string;
-    unknownCount: number;
-    pricedCount: number;
-    modelCount: number;
-    byModel: DeskModelSpendPayload[];
-    error?: string;
-  };
-  buckets: UsageBucket[];
+  thisKey: CustomerThisKeyState;
+  desk: DeskTokensPayload;
+  buckets: UsageBucketTokens[];
 };
 
-function serializeByModel(rows: DeskModelSpend[]): DeskModelSpendPayload[] {
-  return rows.map((row) => ({
-    model: row.model,
-    usd: row.usd,
-    display: row.usd > 0 ? formatUsd(row.usd) : row.unknown ? "—" : formatUsd(0),
-    runCount: row.runCount,
-    inputTokens: row.inputTokens,
-    outputTokens: row.outputTokens,
-    unknown: row.unknown,
-  }));
+function tokenCount(value: number): number {
+  return Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
+}
+
+/** Per-model token totals, heaviest first, and the desk totals over them. Needs no price catalog. */
+export function deskTokens(records: readonly RunUsageRecord[]): DeskTokensPayload {
+  const groups = new Map<string, DeskModelTokensPayload>();
+  for (const record of records) {
+    const row = groups.get(record.model) ?? { model: record.model, runCount: 0, inputTokens: 0, outputTokens: 0 };
+    row.runCount += 1;
+    row.inputTokens += tokenCount(record.inputTokens);
+    row.outputTokens += tokenCount(record.outputTokens);
+    groups.set(record.model, row);
+  }
+  const byModel = [...groups.values()].sort(
+    (a, b) => b.inputTokens + b.outputTokens - (a.inputTokens + a.outputTokens) || a.model.localeCompare(b.model),
+  );
+  return {
+    runCount: byModel.reduce((sum, row) => sum + row.runCount, 0),
+    modelCount: byModel.length,
+    inputTokens: byModel.reduce((sum, row) => sum + row.inputTokens, 0),
+    outputTokens: byModel.reduce((sum, row) => sum + row.outputTokens, 0),
+    byModel,
+  };
 }
 
 /** A failed pricing fetch is remembered too, so an offline desk pays the timeout once, not per request. */
@@ -253,31 +276,19 @@ export async function loadLocalAccountUsage(
       fromRuns.push(record);
     }
   }
-  const records = [...fromRuns, ...deskRecords(tenant)];
-  const unknownCount = records.length;
   return {
     thisKey: settings.openaiApiKey
-      ? { status: "error", message: "This-key spend updates after you generate." }
+      ? { status: "error", message: "This-key usage updates after you generate." }
       : { status: "needs_key" },
-    desk: {
-      usd: 0,
-      display: formatUsd(0),
-      unknownCount,
-      pricedCount: 0,
-      byModel: [],
-    },
+    desk: deskTokens([...fromRuns, ...deskRecords(tenant)]),
   };
 }
 
 export async function loadAccountUsage(settings: StoredSecrets, tenant: TenantContext): Promise<AccountUsagePayload> {
-  // With a key both gateway calls are needed; start pricing alongside this-key so an offline desk pays
-  // one timeout, not two in a row (this sits on GET /settings, which the app shell waits for).
-  const pricingEarly = settings.openaiApiKey
-    ? pricingFor(gatewayBaseUrlFor(settings)).then(
-        (catalog) => ({ catalog, error: null as unknown }),
-        (error: unknown) => ({ catalog: null, error }),
-      )
-    : null;
+  // The price catalog is no longer shown here, but loading it keeps `cachedPricingCatalog` warm for
+  // the metering hot path (`usage-record.ts`). Started alongside this-key so an offline desk pays one
+  // timeout, not two in a row (this sits on GET /settings, which the app shell waits for).
+  const pricingEarly = settings.openaiApiKey ? pricingFor(gatewayBaseUrlFor(settings)).catch(() => null) : null;
   const [thisKey, runRows] = await Promise.all([thisKeyFor(settings), listRunUsage(tenant)]);
   const fromRuns: RunUsageRecord[] = [];
   for (const row of runRows) {
@@ -286,58 +297,16 @@ export async function loadAccountUsage(settings: StoredSecrets, tenant: TenantCo
       fromRuns.push(record);
     }
   }
-  const records = [...fromRuns, ...deskRecords(tenant)];
-
-  if (!settings.openaiApiKey && records.length === 0) {
-    return {
-      thisKey,
-      desk: {
-        usd: 0,
-        display: formatUsd(0),
-        unknownCount: 0,
-        pricedCount: 0,
-        byModel: [],
-      },
-    };
+  if (pricingEarly) {
+    await pricingEarly;
   }
-
-  try {
-    const early = pricingEarly ? await pricingEarly : null;
-    if (early?.error) {
-      throw early.error;
-    }
-    const catalog = early?.catalog ?? (await pricingFor(gatewayBaseUrlFor(settings)));
-    const desk = estimateDeskUsd(records, catalog);
-    return {
-      thisKey,
-      desk: {
-        usd: desk.usd,
-        display: formatUsd(desk.usd),
-        unknownCount: desk.unknownCount,
-        pricedCount: desk.pricedCount,
-        byModel: serializeByModel(estimateDeskByModel(records, catalog)),
-      },
-    };
-  } catch (error) {
-    return {
-      thisKey,
-      desk: {
-        usd: 0,
-        display: formatUsd(0),
-        unknownCount: 0,
-        pricedCount: 0,
-        byModel: [],
-        error: error instanceof Error ? error.message : "Could not load gateway prices",
-      },
-    };
-  }
+  return { thisKey, desk: deskTokens([...fromRuns, ...deskRecords(tenant)]) };
 }
 
-function emptyBuckets(range: UsageRange, now: Date): UsageBucket[] {
+function emptyBuckets(range: UsageRange, now: Date): UsageBucketTokens[] {
   return listUsageBucketFrames(range, now).map((frame) => ({
     key: frame.key,
     label: frame.label,
-    usd: 0,
     models: [],
   }));
 }
@@ -381,7 +350,7 @@ function timedRunsInRange(
   return timed;
 }
 
-/** Timestamped SQLite runs, plus tenant ledger rows and any legacy desk-usage.json rows. */
+/** Timestamped SQLite runs, plus tenant ledger rows and any legacy desk-usage.json rows. Tokens only. */
 export async function loadRangeUsage(
   settings: StoredSecrets,
   tenant: TenantContext,
@@ -392,42 +361,28 @@ export async function loadRangeUsage(
   const timed = [...timedRunsInRange(runRows, range, now), ...timedDeskInRange(tenant, range, now)];
 
   if (!settings.openaiApiKey && timed.length === 0) {
-    return {
-      range,
-      thisKey,
-      desk: {
-        usd: 0,
-        display: formatUsd(0),
-        unknownCount: 0,
-        pricedCount: 0,
-        modelCount: 0,
-        byModel: [],
-      },
-      buckets: emptyBuckets(range, now),
-    };
+    return { range, thisKey, desk: deskTokens([]), buckets: emptyBuckets(range, now) };
   }
 
-  let catalog: PricingCatalog | null = null;
-  let pricingError: string | undefined;
-  try {
-    catalog = await pricingFor(gatewayBaseUrlFor(settings));
-  } catch (error) {
-    pricingError = redactSecrets(error instanceof Error ? error.message : "Could not load gateway prices");
+  // Not shown, but kept warm for metering (see `loadAccountUsage`).
+  if (settings.openaiApiKey) {
+    await pricingFor(gatewayBaseUrlFor(settings)).catch(() => null);
   }
 
-  const desk = summarizeUsageDesk(timed, catalog);
   return {
     range,
     thisKey,
-    desk: {
-      usd: desk.usd,
-      display: formatUsd(desk.usd),
-      unknownCount: desk.unknownCount,
-      pricedCount: desk.pricedCount,
-      modelCount: desk.modelCount,
-      byModel: serializeByModel(desk.byModel),
-      ...(pricingError ? { error: pricingError } : {}),
-    },
-    buckets: buildUsageBuckets(timed, range, catalog, now),
+    desk: deskTokens(timed),
+    // Bucketing ignores prices; the catalog argument only fills the USD figures dropped below.
+    buckets: buildUsageBuckets(timed, range, null, now).map((bucket) => ({
+      key: bucket.key,
+      label: bucket.label,
+      models: bucket.models.map((row) => ({
+        model: row.model,
+        runCount: row.runCount,
+        inputTokens: row.inputTokens,
+        outputTokens: row.outputTokens,
+      })),
+    })),
   };
 }

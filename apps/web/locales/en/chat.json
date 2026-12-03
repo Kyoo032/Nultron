@@ -152,7 +152,7 @@
     "planSeats": "{plan} · {used} of {cap} seats",
     "planName": "Plan: {plan}",
     "unlimited": "Usage · Unlimited",
-    "remaining": "Usage · {left}",
+    "percentUsed": "Quota · {percent}% used",
     "error": "Usage unavailable"
   },
   "enhance": {

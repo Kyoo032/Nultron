@@ -22,7 +22,7 @@ delete process.env.DATABASE_URL;
 delete process.env.AGENTFORGE_SERVER;
 
 import { calendarMonthPeriod } from "@agentforge/core";
-import { PLAN_CATALOG_CURRENCY, PLAN_TIERS } from "@agentforge/core/plans";
+import { PLAN_TIERS } from "@agentforge/core/plans";
 import { dispatch } from "../router";
 import { createSession } from "../auth/session";
 import { createMemorySessionStore } from "../auth/session-store";
@@ -404,9 +404,9 @@ describe("the account screen's two routes", () => {
    * A tenant with no `tenant_plan` row has been sold nothing, and the account screen has to say so.
    *
    * This read used to label from `currentPlanRecord`, which fills in `defaultPlanRecord` —
-   * personal, `seatCap: null`, `active` — so that entitlement enforcement fails OPEN. Those are
-   * exactly the Personal tier's two columns, so `matchTier` named it, and every tenant nobody had
-   * sold anything to was told on Settings that they were on Personal / Active.
+   * personal, `active` — so that entitlement enforcement fails OPEN. That kind is the one Starter
+   * provisions, so `matchTier` named it, and every tenant nobody had sold anything to was told on
+   * Settings that they were on a plan.
    */
   it("says a tenant nobody has sold anything to is on no tier", async () => {
     const fresh = await send(request({ method: "GET", path: "/api/v1/billing/plan", headers: { cookie } }));
@@ -416,25 +416,31 @@ describe("the account screen's two routes", () => {
   });
 
   it("labels the stored plan with the catalog tier it was cut from", async () => {
-    // The host stores an entitlement, not a tier. `matchTier` is what turns the kind and the seat
-    // cap back into a name the account screen can print — once there is a row to read it off.
+    // The host stores an entitlement, not a tier. `matchTier` turns the stored kind back into the
+    // one package that provisions it — once there is a row to read it off.
     await send(delivery({ eventId: "evt-personal", entitlement: { kind: "personal", seatCap: null } }));
-    const personal = await send(request({ method: "GET", path: "/api/v1/billing/plan", headers: { cookie } }));
-    expect(body(personal).tierId).toBe("personal");
+    const starter = await send(request({ method: "GET", path: "/api/v1/billing/plan", headers: { cookie } }));
+    expect(body(starter).tierId).toBe("starter");
 
     await send(delivery({ eventId: "evt-ent", entitlement: { kind: "enterprise", seatCap: 20 } }));
-    const enterprise = await send(request({ method: "GET", path: "/api/v1/billing/plan", headers: { cookie } }));
-    expect(body(enterprise)).toMatchObject({ kind: "enterprise", seatCap: 20, tierId: "enterprise" });
-
-    // A hand-set cap matches no tier, and saying `null` is better than guessing at a name.
-    await send(delivery({ eventId: "evt-odd", entitlement: { kind: "enterprise", seatCap: 7 } }));
-    const custom = await send(request({ method: "GET", path: "/api/v1/billing/plan", headers: { cookie } }));
-    expect(body(custom).tierId).toBeNull();
+    const pro = await send(request({ method: "GET", path: "/api/v1/billing/plan", headers: { cookie } }));
+    expect(body(pro)).toMatchObject({ kind: "enterprise", seatCap: 20, tierId: "pro" });
   });
 
-  it("carries no token field of any kind — nobody is metered against a token budget", async () => {
-    const result = await send(request({ method: "GET", path: "/api/v1/billing/plan", headers: { cookie } }));
-    expect(JSON.stringify(body(result)).toLowerCase()).not.toContain("token");
+  it("reports the bundled token quota only as a whole percentage (DFIND-230, DFIND-231)", async () => {
+    // No quota written yet: nothing to show.
+    const none = await send(request({ method: "GET", path: "/api/v1/billing/plan", headers: { cookie } }));
+    expect(body(none).quotaUsedPercent).toBeNull();
+
+    savePlanRecord({
+      ...currentPlanRecord(IDENTITY.tenantId, T0),
+      allowanceUsdMicros: 8_000_000,
+      spentUsdMicros: 2_000_000,
+      ...calendarMonthPeriod(T0),
+      updatedAt: T0,
+    });
+    const quarter = await send(request({ method: "GET", path: "/api/v1/billing/plan", headers: { cookie } }));
+    expect(body(quarter).quotaUsedPercent).toBe(25);
   });
 
   it("never raises an allowance by itself — only the webhook does", async () => {
@@ -474,33 +480,35 @@ describe("GET /api/v1/billing/plans", () => {
     // anything — a price list telling a stranger they had already paid.
     const result = await send(plans({ headers: { cookie } }));
     expect(json(result).status).toBe(200);
-    expect(body(result)).toEqual({
-      currency: PLAN_CATALOG_CURRENCY,
-      tiers: PLAN_TIERS,
-      current: null,
-    });
+    expect(body(result)).toEqual({ tiers: PLAN_TIERS, current: null });
   });
 
   it("names the tier once one has actually been sold", async () => {
     await send(delivery({ eventId: "evt-plans-personal", entitlement: { kind: "personal", seatCap: null } }));
-    expect(body(await send(plans({ headers: { cookie } }))).current).toBe("personal");
+    expect(body(await send(plans({ headers: { cookie } }))).current).toBe("starter");
   });
 
-  it("is exactly the two owner-approved tiers, and no token allowance", () => {
-    expect(PLAN_TIERS.map((tier) => tier.id)).toEqual(["personal", "enterprise"]);
-    for (const tier of PLAN_TIERS) {
-      expect(Object.keys(tier)).not.toContain("tokenAllowance");
+  it("is exactly Starter and Pro, with no price and no currency on the wire (DFIND-229)", async () => {
+    expect(PLAN_TIERS.map((tier) => tier.id)).toEqual(["starter", "pro"]);
+    const wire = JSON.stringify(body(await send(plans({ headers: { cookie } }))));
+    for (const banned of [
+      "currency",
+      "priceMinor",
+      "IDR",
+      "299000",
+      "2999000",
+      "placeholder",
+      "seatCap",
+      "tier.personal",
+      "tier.enterprise",
+    ]) {
+      expect(wire, banned).not.toContain(banned);
     }
   });
 
   it("follows the tenant's plan when the webhook moves it", async () => {
     await send(delivery({ eventId: "evt-plans-ent", entitlement: { kind: "enterprise", seatCap: 20 } }));
-    expect(body(await send(plans({ headers: { cookie } }))).current).toBe("enterprise");
-  });
-
-  it("reports no tier rather than guessing when the stored plan matches none", async () => {
-    await send(delivery({ eventId: "evt-plans-odd", entitlement: { kind: "enterprise", seatCap: 3 } }));
-    expect(body(await send(plans({ headers: { cookie } }))).current).toBeNull();
+    expect(body(await send(plans({ headers: { cookie } }))).current).toBe("pro");
   });
 
   it("answers the catalog off server mode so a desk can render pricing", async () => {
@@ -508,7 +516,7 @@ describe("GET /api/v1/billing/plans", () => {
     delete process.env.AGENTFORGE_SERVER;
     const result = await dispatch(plans(), { serverMode: false, sessionStore: store, now: () => T0 });
     expect(json(result).status).toBe(200);
-    expect(body(result)).toEqual({ currency: PLAN_CATALOG_CURRENCY, tiers: PLAN_TIERS, current: null });
+    expect(body(result)).toEqual({ tiers: PLAN_TIERS, current: null });
   });
 
   it("is not behind the gateway gate: a blocked tenant can still read what it could buy", async () => {

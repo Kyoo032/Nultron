@@ -53,40 +53,44 @@ describe("the plans namespace", () => {
     }
   });
 
-  it("carries the Personal and Enterprise claims in both languages", () => {
-    const text = (locale: "en" | "id") => JSON.stringify(load(locale));
-    const english = text("en");
-    for (const phrase of [
-      "for one owner",
-      "complement from DPS",
-      "buying a lot of tokens",
-      "web-based",
-      "Contact DPS",
-      "no checkout",
-      "unified knowledge base",
-      "traffic",
-      "implementation and maintenance",
-      "Seats and tokens are charged separately",
-    ]) {
+  it("offers Starter and Pro, with no price, seat or per-user copy, in both languages (DFIND-229)", () => {
+    for (const locale of ["en", "id"] as const) {
+      const text = JSON.stringify(load(locale));
+      expect(text, locale).toContain("Starter");
+      expect(text, locale).toContain("Pro");
+      for (const banned of [
+        "Personal",
+        "Enterprise",
+        "per user",
+        "per pengguna",
+        "Seats and tokens",
+        "Kursi dan token",
+        "Indicative pricing",
+        "Harga indikatif",
+        "299",
+        "IDR",
+        "Rp ",
+        "$",
+      ]) {
+        expect(text, `${locale}: ${banned}`).not.toContain(banned);
+      }
+    }
+    expect(JSON.stringify(load("en"))).toContain("Contact us");
+    expect(JSON.stringify(load("id"))).toContain("Hubungi kami");
+  });
+
+  it("explains the licence as a bundled token quota reset monthly and forfeited when unused (DFIND-231)", () => {
+    const english = JSON.stringify(load("en"));
+    for (const phrase of ["bundled token quota", "resets every month", "unused quota is forfeited", "percentage"]) {
       expect(english, phrase).toContain(phrase);
     }
-    expect(english).not.toContain("One seat");
-    const indonesian = text("id");
-    for (const phrase of [
-      "untuk satu pemilik",
-      "pelengkap dari DPS",
-      "banyak token",
-      "berbasis web",
-      "Hubungi DPS",
-      "pembelian mandiri",
-      "Knowledge Base terpadu",
-      "lalu lintas",
-      "implementasi dan pemeliharaan",
-      "Kursi dan token ditagih secara terpisah",
-    ]) {
+    const indonesian = JSON.stringify(load("id"));
+    for (const phrase of ["kuota token bundel", "direset setiap bulan", "hangus", "persentase"]) {
       expect(indonesian, phrase).toContain(phrase);
     }
-    expect(indonesian).not.toContain("Satu seat");
+    for (const text of [english, indonesian]) {
+      expect(text).not.toMatch(/never refused|not metered|unmetered|tidak pernah ditolak/i);
+    }
   });
 
   it("is registered with the translator, so a tier renders as a sentence rather than a key", () => {
@@ -97,9 +101,9 @@ describe("the plans namespace", () => {
         for (const key of catalogKeys()) {
           expect(t(key), `${locale} / ${key}`).not.toBe(key);
         }
-        expect(t("plans.placeholderNotice")).not.toBe("plans.placeholderNotice");
-        // The seat line is the one piece of tier copy that takes a number.
-        expect(t("plans.seats.capped", { count: 20 })).toContain("20");
+        expect(t("plans.price.contact")).not.toBe("plans.price.contact");
+        // The quota line is the one piece of plan copy that takes a number, and it is a percentage.
+        expect(t("plans.account.quotaUsed", { percent: 42 })).toContain("42%");
       } finally {
         resetLocaleForTests();
       }

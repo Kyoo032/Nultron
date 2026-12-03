@@ -14,7 +14,7 @@ import { applyLocale, resetLocaleForTests, t } from "./i18n";
 const PAYLOAD = {
   range: "week",
   thisKey: { status: "needs_key" },
-  desk: { usd: 1.5, display: "$1.50", unknownCount: 0, pricedCount: 1, modelCount: 1, byModel: [] },
+  desk: { runCount: 2, modelCount: 1, inputTokens: 1_200, outputTokens: 300, byModel: [] },
   buckets: [],
 };
 
@@ -39,7 +39,7 @@ describe("fetchRangeUsage", () => {
     expect(fetcher).toHaveBeenCalledWith("/api/v1/usage?range=week", { signal: controller.signal });
     expect(result?.error).toBeNull();
     expect(result?.usage?.range).toBe("week");
-    expect(result?.usage?.desk.display).toBe("$1.50");
+    expect(result?.usage?.desk.inputTokens).toBe(1_200);
   });
 
   it("drops an answer that lands after its range was switched away", async () => {

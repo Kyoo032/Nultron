@@ -9,7 +9,7 @@ const DAY_MS = 86_400_000;
 function payload(range: UsageRange, keys: string[]): Pick<RangeUsage, "range" | "buckets"> {
   return {
     range,
-    buckets: keys.map((key) => ({ key, label: key, usd: 0, models: [] })),
+    buckets: keys.map((key) => ({ key, label: key, models: [] })),
   };
 }
 
