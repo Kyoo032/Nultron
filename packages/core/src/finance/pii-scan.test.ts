@@ -724,22 +724,24 @@ describe("amount-looking PII regressions", () => {
       ["Vendor A", "[phone]", "[phone]"],
     ]);
 
-    // 4. P&L expense categories (Utilities) and section-scoped rows preserve signed amounts under year headers,
-    //    while numeric NIKs/cards inside a Payroll Employee name column are masked rather than skipped as amounts.
-    const utilitiesAndPayrollIds = scanFinanceTablePii({
+    // 4. P&L expense categories (Utilities) preserve signed amounts under year headers while vendor
+    //    rows even under an Operating Expenses section heading keep international phones masked;
+    //    numeric NIKs/cards/phones in a Payroll Employee name column receive distinct parser-safe
+    //    pseudonyms with their true detected identifier kind in hit metadata.
+    const utilitiesAndVendorPhones = scanFinanceTablePii({
       rows: [
         ["Item", "2024", "2023"],
-        ["Utilities", "+23 960 123 456", "+21 345 678 901"],
         ["Operating Expenses", "", ""],
-        ["Custom Cloud Tier", "+1 234 567 890", "+1 345 678 901"],
+        ["Utilities", "+23 960 123 456", "+21 345 678 901"],
+        ["Vendor A", "+62 812 345 678", "+1 234 567 890"],
         ["Balance inquiry phone", "+1 234 567 890", "+1 345 678 901"],
       ],
     });
-    expect(utilitiesAndPayrollIds.redacted).toEqual([
+    expect(utilitiesAndVendorPhones.redacted).toEqual([
       ["Item", "2024", "2023"],
-      ["Utilities", "+23 960 123 456", "+21 345 678 901"],
       ["Operating Expenses", "", ""],
-      ["Custom Cloud Tier", "+1 234 567 890", "+1 345 678 901"],
+      ["Utilities", "+23 960 123 456", "+21 345 678 901"],
+      ["Vendor A", "[phone]", "[phone]"],
       ["Balance inquiry phone", "[phone]", "[phone]"],
     ]);
 
@@ -748,6 +750,7 @@ describe("amount-looking PII regressions", () => {
         ["Payroll Employee", "Amount"],
         ["Budi Santoso", "8.500.000"],
         ["3273010101900001", "9.000.000"],
+        ["3273014107950123", "9.250.000"],
         ["378 282 246 310 005", "9.500.000"],
         ["+62 812 345 678", "10.000.000"],
       ],
@@ -755,10 +758,11 @@ describe("amount-looking PII regressions", () => {
     expect(payrollNumericIds.redacted).toEqual([
       ["Payroll Employee", "Amount"],
       ["Karyawan 1", "8.500.000"],
-      ["[nik]", "9.000.000"],
-      ["[card]", "9.500.000"],
-      ["[phone]", "10.000.000"],
+      ["Karyawan 2", "9.000.000"],
+      ["Karyawan 3", "9.250.000"],
+      ["Karyawan 4", "9.500.000"],
+      ["Karyawan 5", "10.000.000"],
     ]);
-    expect(payrollNumericIds.hits.map((h) => h.kind)).toEqual(["name", "nik", "card", "phone"]);
+    expect(payrollNumericIds.hits.map((h) => h.kind)).toEqual(["name", "nik", "nik", "card", "phone"]);
   });
 });

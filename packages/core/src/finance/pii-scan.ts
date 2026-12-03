@@ -30,7 +30,7 @@ import {
 import { isDerivedLabel } from "./import-table/derived";
 import { findHeaderIndex, splitBlocks } from "./import-table/layout";
 import { cellValue } from "./import-table/numbers";
-import { categoryForSection, roleOf } from "./line-item-normalise";
+import { roleOf } from "./line-item-normalise";
 import type { LineItem } from "./types";
 
 /** Longest redacted excerpt reported back. A preview is evidence of a hit, not a copy of it. */
@@ -171,60 +171,27 @@ function rowLabelText(row: ReadonlyArray<string>, column: number): string {
 const FINANCE_LINE_CATEGORY_RE =
   /\b(?:utilities|utility|utilitas|listrik|electricity|water|internet|insurance|asuransi|marketing|pemasaran|promosi|iklan|advertising|software|saas|subscription|subscriptions|mrr|arr|turnover|receipts?|materials?|overhead|direct\s+costs?|operating|transport|transportasi|logistics|distribusi|distribution|travel|perjalanan|supplies|perlengkapan|maintenance|pemeliharaan|administration|administrasi|office|legal|audit|consulting|hosting|infrastructure|cloud|servers?|shipping|freight|packaging|warehouse|warehousing|fulfillment|treasury|loans?|pinjaman|borrowings?|mortgage|obligasi|retained\s+earnings|accrued|akrual|aktiva|inventaris|penyusutan|penerimaan|beban\s+usaha|beban\s+operasional|bahan\s+baku|tenaga\s+kerja|biaya\s+produksi|harga\s+pokok)\b/i;
 
-function isFinanceLineLabel(label: string, section = ""): boolean {
+function isFinanceLineLabel(label: string): boolean {
   const trimmed = label.trim();
   if (trimmed === "" || financeHeaderNamesIdentifier(trimmed)) {
     return false;
   }
-  return (
-    financeHeaderIsAmount(trimmed) ||
-    roleOf(trimmed) !== null ||
-    FINANCE_LINE_CATEGORY_RE.test(trimmed) ||
-    (section !== "" && categoryForSection(section) !== null)
-  );
-}
-
-/**
- * Enclosing financial statement section heading per row (e.g. a section divider row such as
- * `["Operating Expenses", "", ""]` or `["BEBAN USAHA", "", ""]`), reset at each new table block.
- */
-function sectionByRow(
-  rows: ReadonlyArray<ReadonlyArray<string>>,
-  rules: ReadonlyArray<ColumnRules | null>,
-): string[] {
-  const sections: string[] = [];
-  let current = "";
-  for (let i = 0; i < rows.length; i += 1) {
-    if (rules[i] === null) {
-      current = "";
-      sections.push("");
-      continue;
-    }
-    const row = rows[i] ?? [];
-    const nonEmpty = row.map((cell) => cell.trim()).filter((cell) => cell !== "");
-    if (nonEmpty.length === 1 && !parsesAsAmount(nonEmpty[0] ?? "") && categoryForSection(nonEmpty[0] ?? "") !== null) {
-      current = nonEmpty[0] ?? "";
-    }
-    sections.push(current);
-  }
-  return sections;
+  return financeHeaderIsAmount(trimmed) || roleOf(trimmed) !== null || FINANCE_LINE_CATEGORY_RE.test(trimmed);
 }
 
 /**
  * Which cells sit in a positively recognized financial amount context: a non-identifier amount
  * column (e.g. `Actual`, `Budget`, `Revenue`, `2024`, `salary_idr`) whose row label ALSO
  * positively names a financial line item or expense category (e.g. `Sales`, `COGS`, `Utilities`,
- * `Beban Telepon`, or a row inside a financial statement section such as `Operating Expenses`)
- * rather than an arbitrary party/contact label (`Vendor A`, `Balance inquiry phone`).
+ * `Beban Telepon`) rather than an arbitrary party/contact label (`Vendor A`, `Balance inquiry phone`).
  *
  * Shared between {@link scanRow} and `restoreFinanceAmounts` (`packages/host/src/finance-privacy.ts`)
  * so ambiguous plus-and-space grouped amounts (`+23 960 123 456`) survive under financial rows while
- * stray international phones (`+62 812 345 678` on a vendor/contact row) stay masked before
- * `narrowLines` strips formatting into bare digits.
+ * stray international phones (`+62 812 345 678` on a vendor/contact row, even under a financial
+ * section heading) stay masked before `narrowLines` strips formatting into bare digits.
  */
 export function financeAmountCells(rows: ReadonlyArray<ReadonlyArray<string>>): boolean[][] {
   const rules = rulesByRow(rows);
-  const sections = sectionByRow(rows, rules);
   return rows.map((row, index) =>
     row.map((_cell, column) => {
       const header = rules[index]?.header[column] ?? "";
@@ -233,7 +200,7 @@ export function financeAmountCells(rows: ReadonlyArray<ReadonlyArray<string>>): 
         rules[index] !== null &&
         financeHeaderIsAmount(header) &&
         !financeHeaderNamesIdentifier(header) &&
-        isFinanceLineLabel(rowLabel, sections[index] ?? "")
+        isFinanceLineLabel(rowLabel)
       );
     }),
   );
@@ -260,19 +227,28 @@ export function isSignedSpaceGroupedAmount(value: string): boolean {
 
 type RowContext = {
   readonly rules: ColumnRules | null;
-  readonly section: string;
   readonly pseudonym: (name: string) => string;
 };
 
 function scanRow(row: ReadonlyArray<string>, rowIndex: number, context: RowContext, hits: FinancePiiHit[]): string[] {
-  const { rules, section, pseudonym } = context;
+  const { rules, pseudonym } = context;
   return row.map((cell, column) => {
     const where = { row: rowIndex, column, header: rules?.header[column] ?? "" };
     const kind = rules?.kinds[column] ?? null;
     if (kind) {
-      if ((kind === "name" || kind === "email") && parsesAsAmount(cell) && amountShapedPii(cell)) {
-        // Numeric identifiers (NIK, card, or phone) inside a name/email column fall through to the
-        // identifier maskers below rather than being preserved as amounts or turned into pseudonyms.
+      if (kind === "name" && parsesAsAmount(cell) && amountShapedPii(cell)) {
+        // Numeric identifiers (NIK, card, phone) in an employee-name column get stable, distinct,
+        // parser-safe pseudonyms so payroll registers retain every pay column and pasted tables
+        // avoid `[...]` section-tag collisions, while reporting the true detected identifier kind.
+        const detected = wholeCellNik(cell) && scanPii(cell).length === 0 ? (["nik"] as const) : freeTextKinds(cell);
+        const redacted = pseudonym(cell);
+        for (const found of detected.length > 0 ? detected : (["name"] as const)) {
+          hits.push({ kind: found, cell: where, preview: previewOf(redacted) });
+        }
+        return redacted;
+      }
+      if (kind === "email" && parsesAsAmount(cell) && amountShapedPii(cell)) {
+        // Numeric identifiers inside an email column fall through to the identifier maskers below.
       } else {
         const redacted = redactColumnCell(cell, kind, pseudonym);
         if (redacted !== cell) {
@@ -284,8 +260,8 @@ function scanRow(row: ReadonlyArray<string>, rowIndex: number, context: RowConte
     // The column was not named as an identifier, so a cell that reads as a number is a figure and
     // nothing below may rewrite it — except amount-shaped identifiers (NIKs, cards, phones). When
     // the column header positively names an amount (e.g. `Actual`, `Budget`, `Revenue`, `2024`) and
-    // the row label identifies a financial line item or statement category (and neither names an
-    // identifier), plus-and-space grouped amounts (`+23 960 123 456`) resolve as figures while
+    // the row label itself identifies a financial line item or expense category (and neither names
+    // an identifier), plus-and-space grouped amounts (`+23 960 123 456`) resolve as figures while
     // cards, NIKs, non-financial vendor phones, and 4-digit phone shapes stay masked.
     const headerText = rules?.header[column] ?? "";
     const rowLabel = rowLabelText(row, column);
@@ -294,7 +270,7 @@ function scanRow(row: ReadonlyArray<string>, rowIndex: number, context: RowConte
       rules !== null &&
       financeHeaderIsAmount(headerText) &&
       !financeHeaderNamesIdentifier(headerText) &&
-      isFinanceLineLabel(rowLabel, section);
+      isFinanceLineLabel(rowLabel);
     if (
       parsesAsAmount(cell) &&
       (!amountShapedPii(cell) || (isAmountContext && isSignedSpaceGroupedAmount(cell)))
@@ -319,12 +295,9 @@ function scanRow(row: ReadonlyArray<string>, rowIndex: number, context: RowConte
 /** One allocator for the whole sheet, so a person who reappears in a later block keeps their number. */
 function scanRows(rows: ReadonlyArray<ReadonlyArray<string>>): FinancePiiScan<string[][]> {
   const rules = rulesByRow(rows);
-  const sections = sectionByRow(rows, rules);
   const pseudonym = pseudonymAllocator();
   const hits: FinancePiiHit[] = [];
-  const redacted = rows.map((row, index) =>
-    scanRow(row, index, { rules: rules[index] ?? null, section: sections[index] ?? "", pseudonym }, hits),
-  );
+  const redacted = rows.map((row, index) => scanRow(row, index, { rules: rules[index] ?? null, pseudonym }, hits));
   return { hits, redacted };
 }
 

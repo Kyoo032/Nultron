@@ -444,11 +444,12 @@ describe("restoreFinanceAmounts PII safety", () => {
       name: "Contacts",
       rows: [
         ["Item", "Actual"],
+        ["Operating Expenses", ""],
         ["Vendor A", "+62 812 345 678"],
       ],
     };
     const guardedVendor = guardFinanceInput({ sheet: vendorPhoneSheet });
-    expect(guardedVendor.sheet.rows[1]).toEqual(["Vendor A", "[phone]"]);
+    expect(guardedVendor.sheet.rows[2]).toEqual(["Vendor A", "[phone]"]);
     expect(guardedVendor.figuresText).not.toContain("62812345678");
 
     const utilitiesSheet: FinanceSheet = {
@@ -466,15 +467,44 @@ describe("restoreFinanceAmounts PII safety", () => {
     expect(guardedUtilities.figuresText).toContain("21345678901");
     expect(guardedUtilities.figuresText).not.toContain("[phone]");
 
+    // Distinct numeric NIKs in a Payroll Employee name column receive distinct parser-safe
+    // pseudonyms so register imports retain Gross Pay, Tax Withheld, and Net Pay and pasted wide
+    // tables remain directly parseable without leaking any raw NIK.
     const payrollNikSheet: FinanceSheet = {
       name: "Payroll IDs",
       rows: [
-        ["Payroll Employee", "Actual"],
-        ["3273010101900001", "8500000"],
+        ["Payroll Employee", "Gross Pay", "Tax Withheld", "Net Pay"],
+        ["Budi Santoso", "10000000", "1000000", "9000000"],
+        ["3273010101900001", "12000000", "1200000", "10800000"],
+        ["3273014107950123", "15000000", "1500000", "13500000"],
       ],
     };
     const guardedPayrollNik = guardFinanceInput({ sheet: payrollNikSheet });
-    expect(guardedPayrollNik.sheet.rows[1]?.[0]).toBe("[nik]");
+    expect(guardedPayrollNik.sheet.rows.slice(1).map((r) => r[0])).toEqual([
+      "Karyawan 1",
+      "Karyawan 2",
+      "Karyawan 3",
+    ]);
+    expect(guardedPayrollNik.pii.kinds).toEqual(expect.arrayContaining(["name", "nik"]));
+    expect(guardedPayrollNik.figuresText).toContain("Gross Pay=10000000");
+    expect(guardedPayrollNik.figuresText).toContain("Tax Withheld=1200000");
+    expect(guardedPayrollNik.figuresText).toContain("Net Pay=13500000");
     expect(guardedPayrollNik.figuresText).not.toContain("3273010101900001");
+    expect(guardedPayrollNik.figuresText).not.toContain("3273014107950123");
+
+    const pastedWidePayroll = [
+      "Payroll Employee | 2024 | 2023",
+      "3273010101900001 | 12000000 | 11000000",
+      "3273014107950123 | 15000000 | 14000000",
+    ].join("\n");
+    const guardedPasted = guardFinanceInput({ figuresText: pastedWidePayroll });
+    expect(guardedPasted.figuresText).toBe(
+      [
+        "Payroll Employee | 2024 | 2023",
+        "Karyawan 1 | 12000000 | 11000000",
+        "Karyawan 2 | 15000000 | 14000000",
+      ].join("\n"),
+    );
+    expect(guardedPasted.pii.kinds).toEqual(["nik"]);
   });
 });
