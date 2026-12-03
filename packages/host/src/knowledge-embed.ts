@@ -17,6 +17,7 @@ import { ftsSourceFilter } from "./knowledge-text";
 import { andVisibleSource, andVisibleSourceId } from "./knowledge-visibility";
 import { openVectorBody, sealVectorBody } from "./knowledge-vector-seal";
 import { admitInternalGenerativeCall } from "./spend-guard";
+import { recordTokenUsage } from "./usage-record";
 import { log } from "./log";
 
 const EMBED_BATCH = 16;
@@ -90,6 +91,51 @@ function isStubEmbedding(scope?: SettingsScope): boolean {
   );
 }
 
+function isTenantContext(scope: SettingsScope | undefined): scope is TenantContext {
+  return (
+    typeof scope === "object" &&
+    scope !== null &&
+    typeof (scope as Partial<TenantContext>).tenantId === "string" &&
+    typeof (scope as Partial<TenantContext>).organizationId === "string" &&
+    typeof (scope as Partial<TenantContext>).workspaceId === "string"
+  );
+}
+
+/**
+ * Record one completed live `/embeddings` batch in the tenant usage ledger so cumulative daily /
+ * monthly spend caps and plan allowances account for knowledge indexing and retrieval calls.
+ */
+function recordEmbeddingBatchUsage(scope: SettingsScope | undefined, model: string, body: unknown): void {
+  if (!isTenantContext(scope)) {
+    return;
+  }
+  const rawUsage =
+    body && typeof body === "object" && "usage" in body && body.usage && typeof body.usage === "object"
+      ? (body.usage as { prompt_tokens?: unknown; total_tokens?: unknown })
+      : null;
+  const rawTokens =
+    typeof rawUsage?.prompt_tokens === "number" && Number.isFinite(rawUsage.prompt_tokens) && rawUsage.prompt_tokens > 0
+      ? Math.floor(rawUsage.prompt_tokens)
+      : typeof rawUsage?.total_tokens === "number" && Number.isFinite(rawUsage.total_tokens) && rawUsage.total_tokens > 0
+        ? Math.floor(rawUsage.total_tokens)
+        : null;
+  const responseModel =
+    body && typeof body === "object" && "model" in body && typeof (body as { model?: unknown }).model === "string"
+      ? (body as { model: string }).model.trim() || model
+      : model;
+  try {
+    recordTokenUsage(
+      scope,
+      rawTokens !== null
+        ? { model: responseModel, inputTokens: rawTokens, outputTokens: 0 }
+        : { model: responseModel, inputTokens: 0, outputTokens: 0, unknown: true },
+      { mode: "knowledge" },
+    );
+  } catch {
+    // Ledger failures must never break a completed embedding batch.
+  }
+}
+
 async function liveEmbedBatch(texts: string[], model: string, scope?: SettingsScope): Promise<number[][]> {
   const settings = loadSettings(scope);
   const key = resolveProviderKeys(settings).openai;
@@ -115,10 +161,12 @@ async function liveEmbedBatch(texts: string[], model: string, scope?: SettingsSc
   if (!res.ok) {
     throw new Error(`embeddings ${res.status}`);
   }
-  const parsed = parseEmbeddingResponse(await res.json());
+  const body = (await res.json()) as unknown;
+  const parsed = parseEmbeddingResponse(body);
   if (parsed.length !== maskedTexts.length) {
     throw new Error("embeddings response length mismatch");
   }
+  recordEmbeddingBatchUsage(scope, model, body);
   return parsed;
 }
 

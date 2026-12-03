@@ -826,6 +826,8 @@ describe("spend-guard (SEC-05)", () => {
     });
 
     it("does not double-reserve spend on handlePostDocuments or handlePostKnowledgeMap when daily headroom is between one and two fallback reserves", async () => {
+      const { resolvedGatewayBaseUrl } = await import("@agentforge/core");
+      const { loadPricingCatalog } = await import("./account-usage");
       const { handlePostDocuments } = await import("./handlers/jobs");
       const { handlePostKnowledgeMap } = await import("./handlers/knowledge");
       const { indexKnowledgeSource } = await import("./knowledge");
@@ -835,14 +837,35 @@ describe("spend-guard (SEC-05)", () => {
       const originalFetch = globalThis.fetch;
       process.env.AGENTFORGE_RUNTIME = "ai";
       saveSettings({ openaiApiKey: "sk-test-spend-doc-0001" }, liveTenant);
-      globalThis.fetch = (async (_input, init) => {
+      globalThis.fetch = (async (input, init) => {
+        if (String(input).endsWith("/api/pricing")) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  model_name: "text-embedding-3-small",
+                  quota_type: 0,
+                  model_ratio: 0.01,
+                  completion_ratio: 1,
+                  model_price: 0,
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
         const parsed = JSON.parse(String(init?.body ?? "{}")) as { input?: string[] };
         const inputs = Array.isArray(parsed.input) ? parsed.input : [];
         return new Response(
-          JSON.stringify({ data: inputs.map((_, index) => ({ index, embedding: [0.1, 0.2, 0.3] })) }),
+          JSON.stringify({
+            model: "text-embedding-3-small",
+            data: inputs.map((_, index) => ({ index, embedding: [0.1, 0.2, 0.3] })),
+            usage: { prompt_tokens: 10, total_tokens: 10 },
+          }),
           { status: 200, headers: { "content-type": "application/json" } },
         );
       }) as typeof fetch;
+      await loadPricingCatalog(resolvedGatewayBaseUrl());
 
       try {
         // $0.08 daily cap sits strictly between one ($0.05) and two ($0.10) fallback reserves.
@@ -890,6 +913,7 @@ describe("spend-guard (SEC-05)", () => {
           type: "Paste",
           text: "Quarterly vendor renewal timeline and risk register.",
         });
+        db.prepare("DELETE FROM tenant_usage").run();
         resetSpendGuardState();
 
         let mapInFlightDuringModel = -1;

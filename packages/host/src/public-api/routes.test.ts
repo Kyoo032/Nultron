@@ -143,4 +143,77 @@ describe("public route table (F5a)", () => {
       resetSpendGuardState();
     }
   });
+
+  it("records completed live embeddings in tenant_usage so cumulative spend caps block subsequent public knowledge requests", async () => {
+    const { SPEND_QUOTA_EXCEEDED_CODE, resetSpendGuardState } = await import("../spend-guard");
+    const { resetEmbedCircuit } = await import("../knowledge-embed");
+    const { saveSettings } = await import("../settings-store");
+    const tenant = await getTenant({});
+    const savedPublic = process.env.AGENTFORGE_PUBLIC_API;
+    const savedCap = process.env.AGENTFORGE_DAILY_SPEND_CAP_USD;
+    const savedRuntime = process.env.AGENTFORGE_RUNTIME;
+    const originalFetch = globalThis.fetch;
+    process.env.AGENTFORGE_PUBLIC_API = "on";
+    process.env.AGENTFORGE_RUNTIME = "ai";
+    // $0.08 allows one unpriced embedding call ($0.05 conservative reserve) and must block the second.
+    process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = "0.08";
+    saveSettings({ openaiApiKey: "sk-test-public-embed-ledger-0001" }, tenant);
+    resetEmbedCircuit();
+    resetSpendGuardState();
+    sql.prepare("DELETE FROM tenant_usage WHERE tenant_id = ?").run(tenant.tenantId);
+
+    globalThis.fetch = (async (_input, init) => {
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as { input?: string[] };
+      const inputs = Array.isArray(parsed.input) ? parsed.input : [];
+      return new Response(
+        JSON.stringify({
+          data: inputs.map((_, index) => ({ index, embedding: [0.1, 0.2, 0.3] })),
+          usage: { prompt_tokens: 12, total_tokens: 12 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const { key } = createApiKey({
+        workspaceId: tenant.workspaceId,
+        tenantId: tenant.tenantId,
+        name: "cumulative-embed-spend",
+        allowedAgents: ["*"],
+        createdBy: tenant.userId,
+      });
+      const first = await dispatchPublicApi({
+        ...request("/api/public/v1/knowledge/ingest", "POST", { authorization: `Bearer ${key}` }),
+        body: { name: "Ledger note", text: "Quarterly cashflow overview" },
+      });
+      expect(first.status).toBe(201);
+
+      const recorded = sql
+        .prepare("SELECT mode, unit, input_tokens FROM tenant_usage WHERE tenant_id = ? AND mode = 'knowledge'")
+        .all(tenant.tenantId) as Array<{ mode: string; unit: string; input_tokens: number }>;
+      expect(recorded.length).toBeGreaterThanOrEqual(1);
+      expect(recorded[0]).toMatchObject({ mode: "knowledge", unit: "tokens", input_tokens: 12 });
+
+      // The recorded embedding spend now pushes the next search over the $0.08 daily cap.
+      const second = await dispatchPublicApi({
+        ...request("/api/public/v1/knowledge/search", "GET", { authorization: `Bearer ${key}` }),
+        query: { query: "cashflow" },
+      });
+      expect(second.status).toBe(429);
+      if (second.type === "json") {
+        expect(second.body).toMatchObject({ error: { code: SPEND_QUOTA_EXCEEDED_CODE, period: "day" } });
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+      resetEmbedCircuit();
+      sql.prepare("DELETE FROM tenant_usage WHERE tenant_id = ?").run(tenant.tenantId);
+      if (savedPublic === undefined) delete process.env.AGENTFORGE_PUBLIC_API;
+      else process.env.AGENTFORGE_PUBLIC_API = savedPublic;
+      if (savedCap === undefined) delete process.env.AGENTFORGE_DAILY_SPEND_CAP_USD;
+      else process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = savedCap;
+      if (savedRuntime === undefined) delete process.env.AGENTFORGE_RUNTIME;
+      else process.env.AGENTFORGE_RUNTIME = savedRuntime;
+      resetSpendGuardState();
+    }
+  });
 });
