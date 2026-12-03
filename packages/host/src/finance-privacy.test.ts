@@ -1093,5 +1093,32 @@ describe("restoreFinanceAmounts PII safety", () => {
     const parsedMobilePayroll = readFiguresText(guardedMobilePayroll.figuresText);
     const mobileReading = readRegister(lineItemsFromRows(parsedMobilePayroll.rows).items);
     expect(mobileReading?.columns.find((col) => col.label === "Mobile Allowance")?.total).toBe(450000);
+
+    // 15. `Employee Account Number` columns redact bare account digits before narrowLines can
+    //     emit them as labels, and tables with a short numeric column heading (`Item | 2024 |
+    //     2025 | 1`) preserve signed space-grouped financial amounts under their period columns.
+    const employeeAccountSheet: FinanceSheet = {
+      name: "Payouts",
+      rows: [
+        ["Employee Account Number", "Amount"],
+        ["1234567890", "9000000"],
+      ],
+    };
+    const guardedEmployeeAccount = guardFinanceInput({ sheet: employeeAccountSheet });
+    expect(guardedEmployeeAccount.pii.kinds).toContain("account");
+    expect(guardedEmployeeAccount.figuresText).not.toContain("1234567890");
+    expect(guardedEmployeeAccount.figuresText).toContain("[account]: 9000000");
+
+    const numberedColumnSheet: FinanceSheet = {
+      name: "Summary",
+      rows: [
+        ["Item", "2024", "2025", "1"],
+        ["Revenue", "+23 960 123 456", "5000000", "2"],
+      ],
+    };
+    const guardedNumbered = guardFinanceInput({ sheet: numberedColumnSheet });
+    expect(guardedNumbered.pii).toEqual(EMPTY_FINANCE_PII);
+    expect(guardedNumbered.figuresText).toContain("23960123456");
+    expect(guardedNumbered.figuresText).not.toContain("[phone]");
   });
 });

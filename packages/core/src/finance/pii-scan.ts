@@ -138,12 +138,14 @@ type RowRuleInfo = {
   readonly isHeader: boolean;
 };
 
+const SHORT_NUMERIC_HEADER_RE = /^\d{1,4}$/;
+
 /**
  * True when `row` is genuinely a column-header row above `body` rather than a headerless
  * key-value data row (`["BCA", "1234567890"]`, `["Employee Name", "Budi Santoso"]`). Genuine
- * header rows never hold numeric/account-shaped cells, and a two-column all-text row whose second
- * cell scans as cued PII under its first cell (and is not itself a recognized column heading) is
- * a key-value data row rather than a header.
+ * header rows never hold account/ID-length digit runs; multi-column tables with at least one
+ * recognized period/amount/identifier column heading may still carry short numeric column labels
+ * (such as `Item | 2024 | 2025 | 1` or `Item | Actual | 1`).
  */
 function looksLikeHeaderRow(
   row: ReadonlyArray<string>,
@@ -158,17 +160,33 @@ function looksLikeHeaderRow(
   }
   if (
     row.some(
-      (cell) =>
-        cellKind(cell) === "number" ||
-        (!isPeriodLabel(cell) && !isPeriodHeader(cell) && isBankAccountDigits(cell)),
+      (cell) => !isPeriodLabel(cell) && !isPeriodHeader(cell) && isBankAccountDigits(cell),
     )
   ) {
     return false;
   }
+  const hasNamedColumnHeader = row.some(
+    (cell) =>
+      financeHeaderIsAmount(cell) ||
+      classifyFinanceHeader(cell) !== null ||
+      isPeriodHeader(cell) ||
+      isPeriodLabel(cell),
+  );
   if (filled.length >= 3) {
-    return true;
+    const numericCells = filled.filter((cell) => cellKind(cell) === "number");
+    if (numericCells.length === 0) {
+      return true;
+    }
+    return (
+      hasNamedColumnHeader &&
+      filled.length - numericCells.length >= 2 &&
+      numericCells.every((cell) => SHORT_NUMERIC_HEADER_RE.test(cell.trim()))
+    );
   }
   const [labelCell = "", valueCell = ""] = filled;
+  if (cellKind(valueCell) === "number") {
+    return false;
+  }
   if (
     financeHeaderIsAmount(valueCell) ||
     classifyFinanceHeader(valueCell) !== null ||

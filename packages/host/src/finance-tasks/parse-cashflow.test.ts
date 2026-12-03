@@ -272,9 +272,27 @@ describe("a bank export", () => {
     expect(parsedWide.currency).toBe("IDR");
     expect(rowAt(parsedWide.items, "Operating cash in", "Jan")?.amount).toBeCloseTo(1.234, 6);
     expect(rowAt(parsedWide.items, "Operating cash in", "Feb")?.amount).toBeCloseTo(1_000.5, 6);
+
+    // Padded three-decimal IDR output (`IDR 1.2340`) must NOT vote as point-decimal evidence for
+    // subsequent unmarked pasted thousands (`12.500` stays 12,500 rather than shrinking to 12.5).
+    const fractionalPlusIntegerIdr: FinanceSheet = {
+      name: "Arus Kas",
+      rows: [
+        ["Item", "Period", "Amount IDR"],
+        ["Cash in", "Jan", "1,234"],
+        ["Rent", "Jan", "-12,00"],
+      ],
+    };
+    const guardedFractional = guardFinanceInput({ sheet: fractionalPlusIntegerIdr });
+    const withPastedThousands = `${guardedFractional.figuresText}\nCash in (Feb): 12.500`;
+    const parsedMixedPaste = (await parse(withPastedThousands)) as { currency: string; items: CashflowItem[] };
+    expect(parsedMixedPaste.currency).toBe("IDR");
+    expect(rowAt(parsedMixedPaste.items, "Operating cash in", "Jan")?.amount).toBeCloseTo(1.234, 6);
+    expect(rowAt(parsedMixedPaste.items, "Operating cash out", "Jan")?.amount).toBe(12);
+    expect(rowAt(parsedMixedPaste.items, "Operating cash in", "Feb")?.amount).toBe(12_500);
   });
 
-  it("keeps SGD sheet currency when the amount column uses an unqualified dollar sign", async () => {
+  it("keeps SGD sheet currency on Amount ($) while preserving USD on standalone Amount ($) sheets", async () => {
     const sgdDollarHeader: FinanceSheet = {
       name: "SGD",
       rows: [
@@ -288,6 +306,34 @@ describe("a bank export", () => {
     expect(parsed.currency).toBe("SGD");
     expect(rowAt(parsed.items, "Operating cash in", "Jan")?.amount).toBe(1_200);
     expect(rowAt(parsed.items, "Operating cash out", "Jan")?.amount).toBe(300);
+
+    // Standalone USD sheet with Indonesian row labels and an `Amount ($)` header must report USD,
+    // not fall back to IDR from Indonesian labels.
+    const indonesianUsdDollarHeader: FinanceSheet = {
+      name: "Summary",
+      rows: [
+        ["Item", "Period", "Amount ($)"],
+        ["Kas masuk", "Jan", "1200"],
+        ["Sewa", "Jan", "-300"],
+      ],
+    };
+    const guardedUsd = guardFinanceInput({ sheet: indonesianUsdDollarHeader });
+    const parsedUsd = (await parse(guardedUsd.figuresText)) as { currency: string; items: CashflowItem[] };
+    expect(parsedUsd.currency).toBe("USD");
+    expect(rowAt(parsedUsd.items, "Total kas masuk", "Jan")?.amount).toBe(1_200);
+    expect(rowAt(parsedUsd.items, "Total kas keluar", "Jan")?.amount).toBe(300);
+
+    // Explicit `Sheet: SGD` still beats bare `$` in pasted figures text, while bare `$` in amount
+    // cells still beats a free-text `Note: Pending EUR conversion`.
+    const pastedSgdWithDollar = (await parse("Sheet: SGD\nCash in (Jan): $ 1200\nRent (Jan): $ -300")) as {
+      currency: string;
+      items: CashflowItem[];
+    };
+    expect(pastedSgdWithDollar.currency).toBe("SGD");
+    const pastedUsdWithEuroNote = (await parse(
+      "Sheet: Summary\nCash in (Jan): $ 1200\nRent (Jan): $ -300\nNote: Pending EUR conversion",
+    )) as { currency: string; items: CashflowItem[] };
+    expect(pastedUsdWithEuroNote.currency).toBe("USD");
   });
 });
 

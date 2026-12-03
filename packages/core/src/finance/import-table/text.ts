@@ -47,9 +47,11 @@ const NUMERIC_COLUMN_SHARE = 0.6;
 /** Currencies every downstream Finance reader (`figures-text`, `ratios`, `cashflow`) recognizes. */
 const HEADER_CURRENCY_CODES = new Set(["IDR", "USD", "EUR", "GBP", "SGD"]);
 const HEADER_CURRENCY_WORD_RE = /\b([A-Za-z]{2,3})\b\.?/g;
-// Only unambiguous currency symbols (`€`, `£`); never synthesize `USD` from a bare `$` because
-// SGD/AUD/CAD/HKD workbooks also write `Amount ($)` and identify their dollar currency in the sheet title.
-const HEADER_CURRENCY_SYMBOL_RE = /(?:^|[\s([{|/_-])(€|£)(?=$|[\s)\]}|/_-])/g;
+// Unambiguous currency symbols (`€`, `£`) map directly to ISO codes; bare `$` stays `"$"` as a
+// lower-priority dollar cue so `Sheet: SGD` / `Sheet: AUD` workbooks with `Amount ($)` never emit
+// a misleading `$` while standalone USD sheets with Indonesian labels (`Kas masuk`) keep `USD`.
+const HEADER_CURRENCY_SYMBOL_RE = /(?:^|[\s([{|/_-])(€|£|\$)(?=$|[\s)\]}|/_-])/g;
+const NON_USD_DOLLAR_CODE_RE = /\b(?:SGD|AUD|CAD|HKD|NZD|MXN|TWD|BND)\b/i;
 const HAS_CURRENCY_PREFIX_RE = /^(?:[A-Za-z]{3}\s|Rp\s|[$€£¥])/i;
 /** `1.234` / `-1.234` — three-decimal normalized value that `cellValue("IDR 1.234")` would treat as thousands. */
 const AMBIGUOUS_THREE_DECIMAL_RE = /^-?[1-9]\d{0,2}\.\d{3}$/;
@@ -71,10 +73,18 @@ function headerCurrencyOf(header: string): string {
       found.push("EUR");
     } else if (sym === "£") {
       found.push("GBP");
+    } else if (sym === "$") {
+      found.push("$");
     }
   }
-  const unique = [...new Set(found)];
-  return unique.length === 1 ? (unique[0] as string) : "";
+  const explicit = [...new Set(found.filter((token) => token !== "$"))];
+  if (explicit.length === 1) {
+    return explicit[0] as string;
+  }
+  if (explicit.length > 1) {
+    return "";
+  }
+  return found.includes("$") ? "$" : "";
 }
 
 type ReadAmount = (cell: string) => string | null;
@@ -165,6 +175,7 @@ function narrowLines(
   block: SheetBlock,
   style: NumberStyle,
   amount: ReadAmount,
+  options: { readonly allowBareDollarHeader?: boolean } = {},
 ): { lines: string[]; dropped: string[]; columns: string[] } {
   const { label, value, period } = narrowColumns(block.header, block.body, amount);
   if (value < 0) {
@@ -185,8 +196,10 @@ function narrowLines(
   const valueHeader = (block.header[value] ?? "").trim();
   const hasValidatedAmountHeader =
     valueHeader !== "" && financeHeaderIsAmount(valueHeader) && !financeHeaderNamesIdentifier(valueHeader);
-  const headerCurrency =
+  const rawHeaderCurrency =
     valueHeader !== "" && !financeHeaderNamesIdentifier(valueHeader) ? headerCurrencyOf(valueHeader) : "";
+  const headerCurrency =
+    rawHeaderCurrency === "$" && options.allowBareDollarHeader === false ? "" : rawHeaderCurrency;
   const emitted = block.body.flatMap((row, index) => {
     const context = contexts[index] ?? { section: "", kind: "row" as const, label: "" };
     if (context.kind === "note") {
@@ -269,6 +282,7 @@ function blockLines(
   block: SheetBlock,
   style: NumberStyle,
   amount: ReadAmount,
+  options: { readonly allowBareDollarHeader?: boolean } = {},
 ): { lines: string[]; warnings: FinanceImportWarning[] } {
   const ledger = ledgerLines(block, style);
   if (ledger) {
@@ -281,7 +295,7 @@ function blockLines(
     const wide = wideLines(block, style, amount);
     return { lines: wide.lines, warnings: droppedRowsWarning(wide.dropped) };
   }
-  const narrow = narrowLines(block, style, amount);
+  const narrow = narrowLines(block, style, amount, options);
   return {
     lines: narrow.lines,
     warnings: [...droppedRowsWarning(narrow.dropped), ...droppedColumnsWarning(narrow.columns)],
@@ -319,7 +333,9 @@ export function financeFiguresFromSheet(sheet: FinanceSheet): FinanceFiguresText
   const header = rows[headerAt] ?? [];
   const facts = [...(sheet.facts ?? []), ...sheetFacts(rows.slice(0, headerAt), amount)];
   const blocks = splitBlocks(header, rows.slice(headerAt + 1));
-  const oneBlock = (block: SheetBlock) => blockLines(block, style, amount);
+  const sheetContext = [sheet.name, ...facts.map((fact) => `${fact.label}: ${fact.value}`)].join("\n");
+  const allowBareDollarHeader = !NON_USD_DOLLAR_CODE_RE.test(sheetContext);
+  const oneBlock = (block: SheetBlock) => blockLines(block, style, amount, { allowBareDollarHeader });
   // A register sheet is read whole: a second block about the same people belongs to the first one's
   // rows. Every other sheet is read a block at a time, exactly as it was.
   const read = registerSheetLines(blocks, rows, style, amount, oneBlock) ?? blocks.map(oneBlock);

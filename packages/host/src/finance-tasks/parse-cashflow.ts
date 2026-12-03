@@ -61,12 +61,18 @@ const INDONESIAN = /kas masuk|kas keluar|saldo|pemasukan|pengeluaran|penjualan|p
 const TOTAL_IN_LABEL = /^(total (kas )?masuk|operating cash in|cash in|total pemasukan)$/i;
 const TOTAL_OUT_LABEL = /^(total (kas )?keluar|operating cash out|cash out|total pengeluaran)$/i;
 
-const CURRENCY_MARK: ReadonlyArray<readonly [RegExp, string]> = Object.freeze([
-  [/\bIDR\b|Rp\s?\d/i, "IDR"],
-  [/\bUSD\b|\$\s?\d/, "USD"],
-  [/\bEUR\b|€\s?\d/, "EUR"],
-  [/\bGBP\b|£\s?\d/, "GBP"],
+const SHEET_LINE = /^sheet\s*:/i;
+const EXPLICIT_CURRENCY_MARK: ReadonlyArray<readonly [RegExp, string]> = Object.freeze([
+  [/\bIDR\b|Rp\s?-?\d/i, "IDR"],
+  [/\bUSD\b/i, "USD"],
+  [/\bEUR\b|€\s?-?\d/i, "EUR"],
+  [/\bGBP\b|£\s?-?\d/i, "GBP"],
   [/\bSGD\b/i, "SGD"],
+]);
+const DOLLAR_SIGN_MARK = /\$\s?-?\d/;
+const CURRENCY_MARK: ReadonlyArray<readonly [RegExp, string]> = Object.freeze([
+  ...EXPLICIT_CURRENCY_MARK,
+  [DOLLAR_SIGN_MARK, "USD"],
 ]);
 
 type Cell = { readonly period: string; readonly amount: number };
@@ -267,15 +273,24 @@ function declaredCurrencyOf(line: string): string | null {
 }
 
 function currencyOf(text: string, language: "id" | "en"): string {
-  // Prefer explicit currency marks carried by valid parsed amount cells over standalone currency
-  // declarations (`Currency: EUR`), sheet/header/note metadata, or non-numeric placeholders
-  // (`Pending EUR conversion`). Fall back to full prose only when no structured rows existed
-  // (e.g. "Jan in €20,000, out €26,000").
+  // Priority order:
+  // 1. Explicit unambiguous currency marks on valid parsed amount cells (`IDR`/`Rp`, `USD`,
+  //    `EUR`/`€`, `GBP`/`£`, `SGD`).
+  // 2. Standalone currency declarations (`Currency: EUR (€)`).
+  // 3. Explicit unambiguous currency codes on structural `Sheet:` titles or wide table headers
+  //    (so `Sheet: SGD` with `Amount ($)` resolves to `SGD` rather than `USD`).
+  // 4. Unqualified `$` on valid parsed amount cells or structural titles/headers (`Amount ($)`
+  //    on a USD sheet with Indonesian row labels resolves to `USD` rather than `IDR`, and still
+  //    beats free-text `Note:` lines such as `Note: Pending EUR conversion`).
+  // 5. Currency cues in `Note:` / `Ledger:` metadata lines.
+  // 6. Full-prose fallback when no structured rows existed ("Jan in €20,000, out €26,000").
+  // 7. Document language default (`id` -> `IDR`, `en` -> `USD`).
   const style = numberStyle(text);
   const parsedAmountCells = amountFieldTexts(text).filter((cell) => readAmount(cell, style) !== null);
-  const fromAmounts = CURRENCY_MARK.find(([pattern]) => pattern.test(parsedAmountCells.join("\n")))?.[1];
-  if (fromAmounts) {
-    return fromAmounts;
+  const amountText = parsedAmountCells.join("\n");
+  const fromExplicitAmounts = EXPLICIT_CURRENCY_MARK.find(([pattern]) => pattern.test(amountText))?.[1];
+  if (fromExplicitAmounts) {
+    return fromExplicitAmounts;
   }
   const lines = text
     .split(/\r?\n/)
@@ -286,10 +301,19 @@ function currencyOf(text: string, language: "id" | "en"): string {
     return fromDeclared;
   }
   const headerAt = wideHeaderAt(lines);
-  const metadataLines = lines.filter((line, index) => SKIP_LINE.test(line) || index === headerAt);
-  const fromMetadata = CURRENCY_MARK.find(([pattern]) => pattern.test(metadataLines.join("\n")))?.[1];
-  if (fromMetadata) {
-    return fromMetadata;
+  const structuralLines = lines.filter((line, index) => SHEET_LINE.test(line) || index === headerAt);
+  const structuralText = structuralLines.join("\n");
+  const fromStructural = EXPLICIT_CURRENCY_MARK.find(([pattern]) => pattern.test(structuralText))?.[1];
+  if (fromStructural) {
+    return fromStructural;
+  }
+  if (DOLLAR_SIGN_MARK.test(amountText) || DOLLAR_SIGN_MARK.test(structuralText)) {
+    return "USD";
+  }
+  const noteLines = lines.filter((line) => SKIP_LINE.test(line) && !SHEET_LINE.test(line));
+  const fromNotes = CURRENCY_MARK.find(([pattern]) => pattern.test(noteLines.join("\n")))?.[1];
+  if (fromNotes) {
+    return fromNotes;
   }
   if (parsedAmountCells.length === 0) {
     const fromProse = CURRENCY_MARK.find(([pattern]) => pattern.test(text))?.[1];

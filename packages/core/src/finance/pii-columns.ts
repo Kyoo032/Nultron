@@ -276,10 +276,16 @@ export function classifyFinanceHeader(header: string): FinanceColumnKind | null 
   if (PHONE_HEADER_RE.test(text) && !isPhoneExpenseHeader(text)) {
     return "phone";
   }
+  // Account identifiers (`Employee Account Number`, `Rekening Karyawan`, `Payee Account No.`)
+  // take precedence over person nouns so numeric bank accounts are masked as `[account]` rather
+  // than preserved by `"name"` column rules.
+  if (ACCOUNT_HEADER_RE.test(text) && !isAccountBalanceHeader(raw)) {
+    return "account";
+  }
   if (PERSON_NOUN_RE.test(text) || (EXPLICIT_NAME_WORD_RE.test(text) && !NAME_HEADER_VETO_RE.test(text))) {
     return "name";
   }
-  return ACCOUNT_HEADER_RE.test(text) && !isAccountBalanceHeader(raw) ? "account" : null;
+  return null;
 }
 
 /**

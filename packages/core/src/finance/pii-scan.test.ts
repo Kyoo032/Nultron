@@ -1132,6 +1132,48 @@ describe("amount-looking PII regressions", () => {
       ["Karyawan 1", "Manager"],
     ]);
 
+    // Employee account-number columns must classify as `"account"` (never `"name"`) so bare
+    // account digits are masked as `[account]` instead of preserved.
+    for (const header of ["Employee Account Number", "Rekening Karyawan", "Staff Bank Account", "Payee Account No."]) {
+      expect(classifyFinanceHeader(header)).toBe("account");
+    }
+    expect(
+      scanFinanceTablePii({
+        rows: [
+          ["Employee Account Number", "Net Pay"],
+          ["1234567890", "9000000"],
+        ],
+      }).redacted,
+    ).toEqual([
+      ["Employee Account Number", "Net Pay"],
+      ["[account]", "9000000"],
+    ]);
+
+    // Genuine tables with a short numeric heading (`1`) beside period/amount columns keep their
+    // column rules so signed space-grouped amounts on financial rows are not masked as phones.
+    expect(
+      scanFinanceTablePii({
+        rows: [
+          ["Item", "2024", "2025", "1"],
+          ["Revenue", "+23 960 123 456", "5000000", "2"],
+        ],
+      }).redacted,
+    ).toEqual([
+      ["Item", "2024", "2025", "1"],
+      ["Revenue", "+23 960 123 456", "5000000", "2"],
+    ]);
+    expect(
+      scanFinanceTablePii({
+        rows: [
+          ["Item", "Actual", "1"],
+          ["Revenue", "+23 960 123 456", "2"],
+        ],
+      }).redacted,
+    ).toEqual([
+      ["Item", "Actual", "1"],
+      ["Revenue", "+23 960 123 456", "2"],
+    ]);
+
     const payrollTakeHome = scanFinanceTablePii({
       rows: [
         ["Employee", "Gross Pay", "Bank", "Take Home", "Custom Net"],
