@@ -20,7 +20,7 @@ const DEFAULTED = 0.6;
 const FROM_CONTEXT = 0.9;
 
 const INFLOW_LABEL =
-  /\b(?:penjualan|pendapatan|omzet|bunga|interest|hibah|grant|refund|pengembalian|invoice|receipts?|penerimaan|pemasukan|cash[\s-]+in(?:flows?)?|kas[\s-]+masuk|inflows?)\b|\bincomes?\b(?!\s+tax(?:es|ation)?\b)|\brevenues?\b(?!\s+tax(?:es)?\b)|\bsales\b(?!\s+tax(?:es)?\b)|\bsubscription\b(?!\s+fee\b)/i;
+  /\b(?:penjualan|pendapatan|omzet|bunga|hibah|grants?|refunds?|pengembalian|invoices?|receipts?|penerimaan|pemasukan|cash[\s-]+in(?:flows?)?|kas[\s-]+masuk|inflows?)\b|\binterest\b(?!\s+(?:expense|paid|cost|charge|payment)s?\b)|\bincomes?\b(?!\s+tax(?:es|ation)?\b)|\brevenues?\b(?!\s+(?:tax(?:es)?|shar(?:e|ing))\b)|\bsales\b(?!\s+tax(?:es)?\b)|\bsubscriptions?\b(?!\s+fees?\b)/i;
 
 /** Already-aggregated cash-out summary lines ("Kas keluar", "Cash out", "Operating cash out"). */
 const SUMMARY_OUTFLOW_LABEL =

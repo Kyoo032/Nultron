@@ -77,5 +77,12 @@ describe("a bank export with no sections", () => {
       kind: "outflow",
       behaviour: "oneOff",
     });
+    expect(classifyCashflowLabel("Sales commissions", { section: "CASH OUT / Revenue Sharing", amount: -200 })).toMatchObject({
+      kind: "outflow",
+      behaviour: "variable",
+    });
+    expect(classifyCashflowLabel("Grants received")).toMatchObject({ kind: "inflow" });
+    expect(classifyCashflowLabel("Client invoices collected")).toMatchObject({ kind: "inflow" });
+    expect(classifyCashflowLabel("Subscription fees")).toMatchObject({ kind: "outflow" });
   });
 });

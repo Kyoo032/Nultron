@@ -1197,10 +1197,13 @@ describe("restoreFinanceAmounts PII safety", () => {
     expect(ratioWithTitleAndStrongerHeader.currency).toBe("EUR");
 
     // Heading modifiers (`Consolidated`) and conventional accounting scale notations (`'000`,
-    // `in thousands of EUR`) on statement titles retain EUR even above a conflicting USD note.
+    // `in 000s`, `in thousands of EUR`) on statement titles retain EUR even above a conflicting
+    // USD note, while introductory prose (`See the separate balance sheet prepared in USD`) is ignored.
     for (const title of [
       "Consolidated Balance Sheet (EUR)",
       "Balance Sheet (EUR '000)",
+      "Balance Sheet (EUR in 000s)",
+      "Balance Sheet - EUR in 000s",
       "Balance Sheet (in thousands of EUR)",
     ]) {
       const parsedTitle = readRatioRows(
@@ -1209,5 +1212,11 @@ describe("restoreFinanceAmounts PII safety", () => {
       expect(parsedTitle.currency).toBe("EUR");
       expect(parsedTitle.rows.every((row) => row.currency === "EUR")).toBe(true);
     }
+
+    const ratioWithPreparedProseAboveTitle = readRatioRows(
+      "See the separate balance sheet prepared in USD\nBalance Sheet (EUR)\nCurrent Assets (Jan): 300",
+    );
+    expect(ratioWithPreparedProseAboveTitle.currency).toBe("EUR");
+    expect(ratioWithPreparedProseAboveTitle.rows.every((row) => row.currency === "EUR")).toBe(true);
   });
 });

@@ -66,6 +66,7 @@ const TOTAL_IN_LABEL = /^(total (kas )?masuk|operating cash in|cash in|total pem
 const TOTAL_OUT_LABEL = /^(total (kas )?keluar|operating cash out|cash out|total pengeluaran)$/i;
 
 const SHEET_LINE = /^sheet\s*:/i;
+const LEDGER_LINE = /^ledger\s*:/i;
 const EXPLICIT_CURRENCY_MARK: ReadonlyArray<readonly [RegExp, string]> = Object.freeze([
   [/\bIDR\b|Rp\s?-?\d/i, "IDR"],
   [/\bUSD\b/i, "USD"],
@@ -420,13 +421,15 @@ export const parseCashflowInput: FinanceTaskParser = async (_tenant: TenantConte
   const language: "id" | "en" = INDONESIAN.test(typed) ? "id" : "en";
   // Each category keeps its own figure per period, so the studio can move it between variable, fixed
   // and one-off later and have every derived number fold again from the same place.
-  // Distinguish a signed ledger (at least one negative operating amount) from an unsigned workbook
-  // before using cell amounts as directional hints: unsigned rows rely on section and label rules,
-  // while signed categories with any negative period preserve their outflow cost behaviour even if
-  // an earlier period held zero or a positive refund.
-  const signedBook = categoryRows.some(
-    (row) => !isFinancingCategory(row.label) && row.cells.some((cell) => cell.amount < 0),
-  );
+  // Distinguish a signed ledger (explicit `Ledger:` marker from a transaction list or any negative
+  // operating amount) from an unsigned workbook before using cell amounts as directional hints:
+  // unsigned rows rely on section and label rules, while signed ledgers honor transaction signs
+  // (including credits-only bank exports) and preserve outflow cost behaviour whenever a category
+  // has a negative period even if an earlier period held zero or a positive refund.
+  const hasLedgerMarker = typed.split(/\r?\n/).some((line) => LEDGER_LINE.test(line.trim()));
+  const signedBook =
+    hasLedgerMarker ||
+    categoryRows.some((row) => !isFinancingCategory(row.label) && row.cells.some((cell) => cell.amount < 0));
   const categories: CashflowCategory[] = categoryRows.map((row) => {
     const amountHint = signedBook
       ? (row.cells.find((cell) => cell.amount < 0)?.amount ??
@@ -438,7 +441,7 @@ export const parseCashflowInput: FinanceTaskParser = async (_tenant: TenantConte
       amounts: row.cells.map((cell) => ({ period: cell.period, amount: cell.amount })),
     };
   });
-  const folds = foldCategories(categories, isSignedBook(categories));
+  const folds = foldCategories(categories, signedBook || isSignedBook(categories));
   const order = foldPeriodOrder(categories);
   const currency = currencyOf(typed, language);
   const redactedItems = redactItems(

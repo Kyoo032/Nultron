@@ -22,10 +22,15 @@ export type RowContext = {
   readonly label: string;
 };
 
-const INFLOW_SECTION_RE =
-  /\b(?:kas[\s-]+masuk|pemasukan|penerimaan|cash[\s-]+in(?:flows?)?|inflows?|receipts?|payments?\s+(?:received|from\s+(?:customers?|clients?))|pendapatan)\b|\bincomes?\b(?!\s+(?:tax(?:es|ation)?|statement)\b)|\brevenues?\b(?!\s+tax(?:es)?\b)/i;
-const OUTFLOW_SECTION_RE =
-  /\b(?:kas[\s-]+keluar|pengeluaran|cash[\s-]+out(?:flows?)?|outflows?|disbursements?|expenses?|beban|biaya)\b|\bpayments?\b(?!\s+(?:received|from\s+(?:customers?|clients?)))/i;
+/** Explicit cash-movement direction words (outrank generic accounting nouns on child headings). */
+const EXPLICIT_INFLOW_SECTION_RE =
+  /\b(?:kas[\s-]+masuk|pemasukan|penerimaan|cash[\s-]+in(?:flows?)?|inflows?|receipts?|payments?\s+(?:received|from\s+(?:customers?|clients?)))\b/i;
+const EXPLICIT_OUTFLOW_SECTION_RE =
+  /\b(?:kas[\s-]+keluar|pengeluaran|cash[\s-]+out(?:flows?)?|outflows?|disbursements?)\b|\bpayments?\b(?!\s+(?:received|from\s+(?:customers?|clients?)))/i;
+/** Generic accounting direction words used when no heading in the path names an explicit cash direction. */
+const GENERIC_INFLOW_SECTION_RE =
+  /\bpendapatan\b|\bincomes?\b(?!\s+(?:tax(?:es|ation)?|statement)\b)|\brevenues?\b(?!\s+(?:tax(?:es)?|shar(?:e|ing))\b)/i;
+const GENERIC_OUTFLOW_SECTION_RE = /\b(?:expenses?|beban|biaya)\b/i;
 /** Shorthand headings that name both sides without repeating the prefix ("Cash In and Out", "Kas Masuk dan Keluar"). */
 const DUAL_DIRECTION_SECTION_RE =
   /\b(?:cash[\s-]+in(?:flows?)?\s*(?:and|&|\/|-|vs\.?|versus|less|or)\s*(?:cash[\s-]+)?out(?:flows?)?|cash[\s-]+out(?:flows?)?\s*(?:and|&|\/|-|vs\.?|versus|less|or)\s*(?:cash[\s-]+)?in(?:flows?)?|kas[\s-]+masuk\s*(?:dan|&|\/|-|vs\.?|atau)\s*(?:kas[\s-]+)?keluar|kas[\s-]+keluar\s*(?:dan|&|\/|-|vs\.?|atau)\s*(?:kas[\s-]+)?masuk|arus\s+kas\s+masuk\s*(?:dan|&|\/|-|vs\.?|atau)\s*(?:arus\s+kas\s+|kas[\s-]+)?keluar|payments?\s+received\s*(?:and|&|\/|or)\s*(?:paid|made|disbursed|sent))\b/i;
@@ -35,21 +40,20 @@ const CASHFLOW_DIRECTION_HEADING_RE =
   /^(?:(?:operating|investing|financing)\s+)?(?:cash[\s-]*(?:in|out|inflows?|outflows?|receipts?|disbursements?|payments?)|kas[\s-]*(?:masuk|keluar)|arus\s+kas[\s-]*(?:masuk|keluar)|pemasukan|penerimaan|pengeluaran|receipts?|disbursements?|payments?|expenses?|beban|biaya|inflows?|outflows?)(?=$|[\s\-:(])/i;
 
 type SegmentDirection = "inflow" | "outflow" | "both" | null;
+type SegmentDirections = { readonly explicit: SegmentDirection; readonly generic: SegmentDirection };
 
-function segmentDirection(text: string): SegmentDirection {
+function segmentDirections(text: string): SegmentDirections {
   const hasDual = DUAL_DIRECTION_SECTION_RE.test(text);
-  const hasIn = INFLOW_SECTION_RE.test(text);
-  const hasOut = OUTFLOW_SECTION_RE.test(text);
-  if (hasDual || (hasIn && hasOut)) {
-    return "both";
+  const hasExplicitIn = EXPLICIT_INFLOW_SECTION_RE.test(text);
+  const hasExplicitOut = EXPLICIT_OUTFLOW_SECTION_RE.test(text);
+  const hasGenericIn = GENERIC_INFLOW_SECTION_RE.test(text);
+  const hasGenericOut = GENERIC_OUTFLOW_SECTION_RE.test(text);
+  if (hasDual || ((hasExplicitIn || hasGenericIn) && (hasExplicitOut || hasGenericOut))) {
+    return { explicit: "both", generic: "both" };
   }
-  if (hasOut) {
-    return "outflow";
-  }
-  if (hasIn) {
-    return "inflow";
-  }
-  return null;
+  const explicit: SegmentDirection = hasExplicitOut ? "outflow" : hasExplicitIn ? "inflow" : null;
+  const generic: SegmentDirection = hasGenericOut ? "outflow" : hasGenericIn ? "inflow" : null;
+  return { explicit, generic };
 }
 
 /** Collapse literal spaced slashes inside a single heading so `" / "` always marks a true parent/child boundary. */
@@ -58,34 +62,46 @@ function headingSegment(label: string): string {
 }
 
 /**
- * Unambiguous cash-flow direction named by a section heading (or nested `PARENT / Child` path),
- * walking from the most specific heading to its parent and returning `null` for neutral or
- * dual-direction headings (`Receipts and Disbursements`, `Cash In / Cash Out`, `Kas Masuk dan
- * Keluar`) so callers defer to the row's amount sign or label.
+ * Unambiguous cash-flow direction named by a section heading (or nested `PARENT / Child` path).
+ * Explicit cash-direction headings (`CASH OUT`, `Cash In`) take priority over generic accounting
+ * subheadings (`Revenue Sharing`, `Income Tax`), while an explicit child (`Cash Out`) can still
+ * refine a neutral or dual-direction parent (`CASH IN/CASH OUT / Cash Out`). Returns `null` for
+ * neutral or dual-direction headings (`Receipts and Disbursements`, `Cash In / Cash Out`) so
+ * callers defer to the row's amount sign or label.
  */
 export function cashflowSectionDirection(section: string): "inflow" | "outflow" | null {
   const trimmed = section.trim();
   if (trimmed === "") {
     return null;
   }
-  if (!trimmed.includes(" / ")) {
-    const dir = segmentDirection(trimmed);
-    return dir === "inflow" || dir === "outflow" ? dir : null;
-  }
-  const parts = trimmed
-    .split(" / ")
-    .map((part) => part.trim())
-    .filter((part) => part !== "");
+  const parts = trimmed.includes(" / ")
+    ? trimmed
+        .split(" / ")
+        .map((part) => part.trim())
+        .filter((part) => part !== "")
+    : [trimmed];
   if (
     parts.length === 2 &&
-    segmentDirection(parts[0] ?? "") !== "both" &&
-    segmentDirection(parts[1] ?? "") !== "both" &&
+    segmentDirections(parts[0] ?? "").explicit !== "both" &&
+    segmentDirections(parts[1] ?? "").explicit !== "both" &&
     DUAL_DIRECTION_SECTION_RE.test(trimmed)
   ) {
     return null;
   }
-  for (let index = parts.length - 1; index >= 0; index -= 1) {
-    const dir = segmentDirection(parts[index] ?? "");
+  const analysed = parts.map(segmentDirections);
+  // Pass 1: explicit cash-movement direction from innermost heading outward.
+  for (let index = analysed.length - 1; index >= 0; index -= 1) {
+    const dir = analysed[index]?.explicit ?? null;
+    if (dir === "inflow" || dir === "outflow") {
+      return dir;
+    }
+    if (dir === "both") {
+      return null;
+    }
+  }
+  // Pass 2: generic accounting direction words only when no heading gave an explicit direction.
+  for (let index = analysed.length - 1; index >= 0; index -= 1) {
+    const dir = analysed[index]?.generic ?? null;
     if (dir === "inflow" || dir === "outflow") {
       return dir;
     }
@@ -97,8 +113,36 @@ export function cashflowSectionDirection(section: string): "inflow" | "outflow" 
 }
 
 function isUnambiguousCashflowDirectionHeading(label: string): boolean {
-  const dir = segmentDirection(label);
+  const { explicit, generic } = segmentDirections(label);
+  const dir = explicit ?? generic;
   return CASHFLOW_DIRECTION_HEADING_RE.test(label) && (dir === "inflow" || dir === "outflow");
+}
+
+function nextHeadingPath(path: ReadonlyArray<string>, label: string): string[] {
+  const segment = headingSegment(label);
+  if (headingDepth(segment) === 1) {
+    return [segment];
+  }
+  const root = path[0];
+  if (root === undefined) {
+    return [segment];
+  }
+  if (headingDepth(root) === 1) {
+    return pushHeading(path, segment);
+  }
+  // Beneath a mixed-case parent (`Cash In`), a neutral subheading (`Card Settlements`) nests to
+  // preserve its parent direction, while a new explicit/directional heading (`Cash Out`, `Expenses`)
+  // or a sibling generic heading under a non-explicit parent (`Expenses` -> `Revenue`) replaces it.
+  const rootDir = segmentDirections(root);
+  const segDir = segmentDirections(segment);
+  if (
+    segDir.explicit !== null ||
+    CASHFLOW_DIRECTION_HEADING_RE.test(segment) ||
+    (rootDir.explicit === null && segDir.generic !== null && segDir.generic !== rootDir.generic)
+  ) {
+    return [segment];
+  }
+  return pushHeading(path, segment);
 }
 
 /**
@@ -121,7 +165,7 @@ export function rowContexts(body: ReadonlyArray<ReadonlyArray<string>>, labelAt:
     } else if (isSectionHeading(row)) {
       const opens = useAll || headingDepth(label) === 1 || isUnambiguousCashflowDirectionHeading(label);
       if (opens) {
-        path = pushHeading(path, headingSegment(label));
+        path = nextHeadingPath(path, label);
       }
       all.push({ section: path.join(" / "), kind: "heading", label });
     } else {

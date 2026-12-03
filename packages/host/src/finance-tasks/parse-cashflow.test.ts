@@ -628,6 +628,99 @@ describe("a bank export", () => {
     expect(marOut?.breakdown?.oneOff).toBe(1_200);
     expect(marOut?.breakdown?.fixed).toBe(0);
 
+    // Credits-only bank export (`Ledger:` transaction list with all positive amounts) honors the
+    // ledger signs so Consulting and Card Settlement deposits count as operating cash in.
+    const creditsOnlyBankExport: FinanceSheet = {
+      name: "Bank Export",
+      rows: [
+        ["Date", "Category", "Amount"],
+        ["2024-01-03", "Consulting", "2500"],
+        ["2024-01-05", "Card Settlement", "1000"],
+        ["2024-01-09", "Consulting", "1500"],
+        ["2024-01-12", "Card Settlement", "1200"],
+        ["2024-01-18", "Consulting", "1500"],
+        ["2024-01-24", "Card Settlement", "800"],
+        ["2024-02-03", "Consulting", "2200"],
+        ["2024-02-05", "Card Settlement", "1100"],
+        ["2024-02-09", "Consulting", "1700"],
+        ["2024-02-12", "Card Settlement", "1300"],
+        ["2024-02-18", "Consulting", "1600"],
+        ["2024-02-24", "Card Settlement", "800"],
+      ],
+    };
+    const guardedCredits = guardFinanceInput({ sheet: creditsOnlyBankExport });
+    expect(guardedCredits.figuresText).toContain("Ledger:");
+    const parsedCredits = (await parse(guardedCredits.figuresText)) as {
+      items: CashflowItem[];
+      warnings: string[];
+    };
+    expect(rowAt(parsedCredits.items, "Operating cash in", "2024-01")?.amount).toBe(8_500);
+    expect(rowAt(parsedCredits.items, "Operating cash out", "2024-01")?.amount).toBe(0);
+    expect(rowAt(parsedCredits.items, "Operating cash in", "2024-02")?.amount).toBe(8_700);
+    expect(rowAt(parsedCredits.items, "Operating cash out", "2024-02")?.amount).toBe(0);
+    expect(parsedCredits.warnings).toEqual([]);
+
+    // Mixed-case `Cash In` preserves its direction across a neutral subheading (`Card Settlements`),
+    // while a subsequent explicit `Cash Out` heading replaces it.
+    const mixedCaseNestedCashflow: FinanceSheet = {
+      name: "Cash Flow",
+      rows: [
+        ["Item", "Jan", "Feb"],
+        ["Cash In"],
+        ["Card Settlements"],
+        ["Shopify", "300", "400"],
+        ["Cash Out"],
+        ["Rent", "100", "100"],
+      ],
+    };
+    const guardedMixedNested = guardFinanceInput({ sheet: mixedCaseNestedCashflow });
+    const parsedMixedNested = (await parse(guardedMixedNested.figuresText)) as {
+      items: CashflowItem[];
+    };
+    expect(rowAt(parsedMixedNested.items, "Operating cash in", "Jan")?.amount).toBe(300);
+    expect(rowAt(parsedMixedNested.items, "Operating cash out", "Jan")?.amount).toBe(100);
+    expect(rowAt(parsedMixedNested.items, "Operating cash in", "Feb")?.amount).toBe(400);
+    expect(rowAt(parsedMixedNested.items, "Operating cash out", "Feb")?.amount).toBe(100);
+
+    // Explicit `CASH OUT` parent keeps generic child (`Revenue Sharing`) on the outflow side so
+    // negative sales commissions preserve their `variable` cost behaviour.
+    const revenueSharingUnderCashOut: FinanceSheet = {
+      name: "Cash Flow",
+      rows: [
+        ["Item", "Jan", "Feb"],
+        ["CASH OUT"],
+        ["Revenue Sharing"],
+        ["Sales commissions", "-200", "-300"],
+      ],
+    };
+    const guardedRevShare = guardFinanceInput({ sheet: revenueSharingUnderCashOut });
+    const parsedRevShare = (await parse(guardedRevShare.figuresText)) as {
+      items: CashflowItem[];
+    };
+    const janRevShareOut = rowAt(parsedRevShare.items, "Operating cash out", "Jan");
+    expect(janRevShareOut?.amount).toBe(200);
+    expect(janRevShareOut?.breakdown?.variable).toBe(200);
+    expect(janRevShareOut?.breakdown?.fixed).toBe(0);
+
+    // Unsectioned unsigned workbooks recognize plural inflow labels (`Grants received`,
+    // `Client invoices collected`).
+    const pluralInflowsSheet: FinanceSheet = {
+      name: "Cash Flow",
+      rows: [
+        ["Item", "Jan", "Feb"],
+        ["Grants received", "500", "700"],
+        ["Client invoices collected", "1000", "1200"],
+      ],
+    };
+    const guardedPluralInflows = guardFinanceInput({ sheet: pluralInflowsSheet });
+    const parsedPluralInflows = (await parse(guardedPluralInflows.figuresText)) as {
+      items: CashflowItem[];
+    };
+    expect(rowAt(parsedPluralInflows.items, "Operating cash in", "Jan")?.amount).toBe(1_500);
+    expect(rowAt(parsedPluralInflows.items, "Operating cash out", "Jan")?.amount).toBe(0);
+    expect(rowAt(parsedPluralInflows.items, "Operating cash in", "Feb")?.amount).toBe(1_900);
+    expect(rowAt(parsedPluralInflows.items, "Operating cash out", "Feb")?.amount).toBe(0);
+
     // Continuity note about current reporting currency (`unchanged from last year`) supplies EUR
     // for bare amounts, while past-only comparative wording (`were reported in EUR last year`)
     // stays excluded so English bare amounts keep the USD default.
