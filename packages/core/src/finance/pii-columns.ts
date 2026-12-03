@@ -35,7 +35,8 @@ const FINANCE_LINE_AMOUNT_RE =
 const EMAIL_HEADER_RE = /\b(?:e-?mail|surel)\b/i;
 const PHONE_HEADER_RE = /\b(?:telp|telepon|telephone|phone|hp|handphone|wa|whatsapp|mobile|seluler)\b|no\.?\s*hp/i;
 const EXPLICIT_PHONE_NUMBER_RE =
-  /\b(?:no\.?|nomor|number|#)\s*(?:hp|telp|telepon|telephone|phone|wa|whatsapp)\b|\b(?:phone|telephone|hp|telp|telepon)\s*(?:no\.?|nomor|number|#)\b/i;
+  /\b(?:no\.?|nomor|number|#)\s*(?:hp|telp|telepon|telephone|phone|wa|whatsapp|mobile|seluler)\b|\b(?:phone|telephone|hp|telp|telepon|mobile|seluler)\s*(?:no\.?|nomor|number|#)\b/i;
+const PERSON_NOUN_RE = /\b(?:karyawan|employee|pegawai|penerima|payee|staff)\b/i;
 const NAME_HEADER_RE = /\b(?:nama|name|karyawan|employee|pegawai|penerima|payee|staff)\b/i;
 const EXPLICIT_NAME_WORD_RE = /\b(?:nama|name)\b/i;
 
@@ -66,7 +67,8 @@ const SUFFIX_EXPLICIT_ACCOUNT_NUMBER_RE = new RegExp(
 const SHORT_ACCOUNT_MARKER_RE = /\bacct\b|\ba\/c\b/i;
 const CARD_HEADER_RE = /\b(?:credit|debit|payment|atm|bank)?\s*card\b|\bkartu\b/i;
 const TAX_ID_HEADER_RE = /\btax\s*(?:id|no\.?|number|code)\b/i;
-const EXPENSE_MODIFIER_RE = /\b(?:beban|biaya|expense|cost)\b/i;
+const PHONE_EXPENSE_MODIFIER_RE =
+  /\b(?:beban|biaya|expense|expenses|cost|costs|allowance|allowances|tunjangan|reimbursement|reimbursements|stipend|stipends|subsidy|subsidi|benefit|benefits|bill|bills|tagihan|fee|fees|budget|anggaran|claim|claims|klaim)\b/i;
 const BALANCE_MODIFIER_RE = /\b(?:saldo|balance)\b/i;
 /**
  * Ledger headings that mention `rekening` or `account` as a financial statement or accounting
@@ -77,7 +79,7 @@ const BALANCE_MODIFIER_RE = /\b(?:saldo|balance)\b/i;
 const LEDGER_ACCOUNT_LABEL_RE = /\b(?:rekening\s+koran|accounts?\s+(?:payable|receivable))\b/i;
 
 function isPhoneExpenseHeader(text: string): boolean {
-  return PHONE_HEADER_RE.test(text) && EXPENSE_MODIFIER_RE.test(text) && !EXPLICIT_PHONE_NUMBER_RE.test(text);
+  return PHONE_HEADER_RE.test(text) && PHONE_EXPENSE_MODIFIER_RE.test(text) && !EXPLICIT_PHONE_NUMBER_RE.test(text);
 }
 
 export function isAccountBalanceHeader(header: string): boolean {
@@ -234,11 +236,18 @@ export function financeHeaderIsAmount(header: string): boolean {
     return false;
   }
   if (NAME_HEADER_RE.test(text)) {
-    // Only direct compensation/measure words ("Gaji Karyawan", "Bonus Staff") override a person-noun
-    // header; domain words like "Payroll Employee" or "Sales Employee" stay employee-name columns.
-    return COMPENSATION_AMOUNT_RE.test(text);
+    // Only direct compensation/measure words ("Gaji Karyawan", "Bonus Staff") or phone expense
+    // headings ("Tunjangan Telepon Karyawan") override a person-noun header; domain words like
+    // "Payroll Employee" or "Sales Employee" stay employee-name columns.
+    return COMPENSATION_AMOUNT_RE.test(text) || isPhoneExpenseHeader(text);
   }
-  return COMPENSATION_AMOUNT_RE.test(text) || FINANCE_LINE_AMOUNT_RE.test(text) || isPeriodLabel(raw) || isPeriodHeader(raw);
+  return (
+    isPhoneExpenseHeader(text) ||
+    COMPENSATION_AMOUNT_RE.test(text) ||
+    FINANCE_LINE_AMOUNT_RE.test(text) ||
+    isPeriodLabel(raw) ||
+    isPeriodHeader(raw)
+  );
 }
 
 /**
@@ -264,10 +273,10 @@ export function classifyFinanceHeader(header: string): FinanceColumnKind | null 
   if (EMAIL_HEADER_RE.test(text)) {
     return "email";
   }
-  if (PHONE_HEADER_RE.test(text)) {
+  if (PHONE_HEADER_RE.test(text) && !isPhoneExpenseHeader(text)) {
     return "phone";
   }
-  if (NAME_HEADER_RE.test(text) && !NAME_HEADER_VETO_RE.test(text)) {
+  if (PERSON_NOUN_RE.test(text) || (EXPLICIT_NAME_WORD_RE.test(text) && !NAME_HEADER_VETO_RE.test(text))) {
     return "name";
   }
   return ACCOUNT_HEADER_RE.test(text) && !isAccountBalanceHeader(raw) ? "account" : null;

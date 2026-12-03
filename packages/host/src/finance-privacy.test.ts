@@ -1071,5 +1071,27 @@ describe("restoreFinanceAmounts PII safety", () => {
     };
     const guardedAllAmounts = guardFinanceInput({ sheet: allAmountsSheet });
     expect(guardedAllAmounts.figuresText).not.toContain("ALL 200000");
+
+    // 14. Payroll imports with `Department Employee Name`, `Mobile Allowance`, and
+    //     `Mobile Phone Number` pseudonymize employee names, preserve mobile allowances in
+    //     register output, and mask explicit phone numbers.
+    const mobileAllowancePayroll: FinanceSheet = {
+      name: "Payroll Allowances",
+      rows: [
+        ["Department Employee Name", "Mobile Allowance", "Mobile Phone Number", "Net Pay"],
+        ["Budi Santoso", "100000", "081234567890", "9000000"],
+        ["Siti Aminah", "200000", "081298765432", "12000000"],
+        ["Andi Kurniawan", "150000", "081355556666", "10500000"],
+      ],
+    };
+    const guardedMobilePayroll = guardFinanceInput({ sheet: mobileAllowancePayroll });
+    expect(guardedMobilePayroll.figuresText).not.toContain("Budi Santoso");
+    expect(guardedMobilePayroll.figuresText).not.toContain("Siti Aminah");
+    expect(guardedMobilePayroll.figuresText).not.toContain("081234567890");
+    expect(guardedMobilePayroll.figuresText).toContain("Mobile Allowance=100000");
+    expect(guardedMobilePayroll.figuresText).toContain("Mobile Allowance=200000");
+    const parsedMobilePayroll = readFiguresText(guardedMobilePayroll.figuresText);
+    const mobileReading = readRegister(lineItemsFromRows(parsedMobilePayroll.rows).items);
+    expect(mobileReading?.columns.find((col) => col.label === "Mobile Allowance")?.total).toBe(450000);
   });
 });

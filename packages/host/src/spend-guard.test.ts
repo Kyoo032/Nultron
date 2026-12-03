@@ -1060,6 +1060,95 @@ describe("spend-guard (SEC-05)", () => {
         expect(embedFetches - embedFetchesBeforeMap).toBe(0);
         expect(mapInFlightDuringModel).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
         expect(inFlightSpendMicros(liveTenant)).toBe(0);
+
+        // One-batch remaining budget after reserving a Chat reply ($0.05 under $0.11 cap):
+        // question embedding runs BEFORE live migration so local stub-fnv-32 vectors stay intact
+        // and searchable in both BuiltinKnowledgeBackend.retrieve and searchVectors, and an empty
+        // workspace makes zero paid /embeddings requests.
+        const {
+          STUB_EMBED_MODEL,
+          countVectorsForModel,
+          embedQuery,
+          searchVectors,
+        } = await import("./knowledge-embed");
+        const { SqliteBuiltinBackend } = await import("./knowledge/backends/builtin");
+        const { sealVectorBody } = await import("./knowledge-vector-seal");
+        const { getKnowledgeModels } = await import("./knowledge");
+
+        hostSql.prepare("DELETE FROM knowledge_vectors WHERE workspace_id = ?").run(liveTenant.workspaceId);
+        hostSql.prepare("DELETE FROM knowledge_chunks WHERE workspace_id = ?").run(liveTenant.workspaceId);
+        hostSql.prepare("DELETE FROM knowledge_sources WHERE workspace_id = ?").run(liveTenant.workspaceId);
+        db.prepare("DELETE FROM tenant_usage").run();
+        clearPricingCache();
+        resetSpendGuardState();
+        process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = "0.11";
+        const models = getKnowledgeModels(liveTenant);
+        const backend = new SqliteBuiltinBackend();
+
+        const fetchesBeforeEmpty = embedFetches;
+        const emptyResult = await searchVectors(liveTenant, "aurora compliance checklist", models);
+        expect(emptyResult.hits).toEqual([]);
+        expect(embedFetches - fetchesBeforeEmpty).toBe(0);
+
+        const stubSourceId = `src-stub-budget-${crypto.randomUUID()}`;
+        const passage = "Aurora compliance checklist requires quarterly archive verification.";
+        const now = Date.now();
+        hostSql
+          .prepare(
+            `INSERT INTO knowledge_sources (id, workspace_id, name, type, status, chunks, error, created_at)
+             VALUES (?, ?, ?, 'Paste', 'Indexed', 1, NULL, ?)`,
+          )
+          .run(stubSourceId, liveTenant.workspaceId, "Aurora Policy", now);
+        hostSql
+          .prepare("INSERT INTO knowledge_chunks (source_id, workspace_id, body) VALUES (?, ?, ?)")
+          .run(stubSourceId, liveTenant.workspaceId, passage);
+        hostSql
+          .prepare(
+            `INSERT INTO knowledge_vectors (id, workspace_id, source_id, chunk_index, body, embedding, model, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            crypto.randomUUID(),
+            liveTenant.workspaceId,
+            stubSourceId,
+            0,
+            sealVectorBody(passage),
+            JSON.stringify((await embedQuery(passage, STUB_EMBED_MODEL)).vector),
+            STUB_EMBED_MODEL,
+            now,
+          );
+
+        const replyGuard = enforceGenerativeRouteGuard(
+          { method: "POST", path: "/api/v1/threads/t/runs", body: {}, headers: {} },
+          liveTenant,
+        );
+        expect(replyGuard.ok).toBe(true);
+        if (replyGuard.ok) {
+          try {
+            await withGenerativeGuardScope(
+              liveTenant,
+              replyGuard.bucket,
+              async () => {
+                const retrieved = await backend.retrieve(liveTenant, "aurora compliance checklist", {
+                  limit: 3,
+                });
+                expect(retrieved.vectorModel).toBe(STUB_EMBED_MODEL);
+                expect(retrieved.chunks.some((chunk) => chunk.sourceId === stubSourceId)).toBe(true);
+                expect(countVectorsForModel(liveTenant, STUB_EMBED_MODEL)).toBe(1);
+
+                // Reset recorded usage so `searchVectors` also exercises the exact one-batch headroom.
+                db.prepare("DELETE FROM tenant_usage").run();
+                const direct = await searchVectors(liveTenant, "aurora compliance checklist", models, 3);
+                expect(direct.model).toBe(STUB_EMBED_MODEL);
+                expect(direct.hits.some((hit) => hit.sourceId === stubSourceId)).toBe(true);
+                expect(countVectorsForModel(liveTenant, STUB_EMBED_MODEL)).toBe(1);
+              },
+              { reservedMicros: 0 },
+            );
+          } finally {
+            replyGuard.release();
+          }
+        }
       } finally {
         clearPricingCache();
         globalThis.fetch = originalFetch;

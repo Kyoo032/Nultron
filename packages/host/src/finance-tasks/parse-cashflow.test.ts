@@ -235,6 +235,60 @@ describe("a bank export", () => {
     expect(parsedRowLabel.currency).toBe("USD");
     expect(rowAt(parsedRowLabel.items, "Operating cash in", "Jan")?.amount).toBe(12_000);
   });
+
+  it("preserves three-decimal IDR fractions and raw point-grouped rupiah without inflation", async () => {
+    const fractionalIdr: FinanceSheet = {
+      name: "Arus Kas",
+      rows: [
+        ["Item", "Period", "Amount IDR"],
+        ["Cash in", "Jan", "1,234"],
+        ["Rent", "Jan", "-12,50"],
+      ],
+    };
+    const guarded = guardFinanceInput({ sheet: fractionalIdr });
+    const parsed = (await parse(guarded.figuresText)) as { currency: string; items: CashflowItem[] };
+    expect(parsed.currency).toBe("IDR");
+    expect(rowAt(parsed.items, "Operating cash in", "Jan")?.amount).toBeCloseTo(1.234, 6);
+    expect(rowAt(parsed.items, "Operating cash out", "Jan")?.amount).toBeCloseTo(12.5, 6);
+
+    const rawPointRupiah = (await parse("Cash in (Jan): Rp 1.250\nRent (Jan): Rp -500")) as {
+      currency: string;
+      items: CashflowItem[];
+    };
+    expect(rawPointRupiah.currency).toBe("IDR");
+    expect(rowAt(rawPointRupiah.items, "Operating cash in", "Jan")?.amount).toBe(1_250);
+    expect(rowAt(rawPointRupiah.items, "Operating cash out", "Jan")?.amount).toBe(500);
+
+    const prefixedCommaDecimalIdr: FinanceSheet = {
+      name: "Arus Kas",
+      rows: [
+        ["Item", "Jan", "Feb"],
+        ["Cash in", "IDR 1,234", "IDR 1.000,50"],
+        ["Rent", "IDR -12,50", "IDR -20,00"],
+      ],
+    };
+    const guardedWide = guardFinanceInput({ sheet: prefixedCommaDecimalIdr });
+    const parsedWide = (await parse(guardedWide.figuresText)) as { currency: string; items: CashflowItem[] };
+    expect(parsedWide.currency).toBe("IDR");
+    expect(rowAt(parsedWide.items, "Operating cash in", "Jan")?.amount).toBeCloseTo(1.234, 6);
+    expect(rowAt(parsedWide.items, "Operating cash in", "Feb")?.amount).toBeCloseTo(1_000.5, 6);
+  });
+
+  it("keeps SGD sheet currency when the amount column uses an unqualified dollar sign", async () => {
+    const sgdDollarHeader: FinanceSheet = {
+      name: "SGD",
+      rows: [
+        ["Item", "Period", "Amount ($)"],
+        ["Cash in", "Jan", "1200"],
+        ["Rent", "Jan", "-300"],
+      ],
+    };
+    const guarded = guardFinanceInput({ sheet: sgdDollarHeader });
+    const parsed = (await parse(guarded.figuresText)) as { currency: string; items: CashflowItem[] };
+    expect(parsed.currency).toBe("SGD");
+    expect(rowAt(parsed.items, "Operating cash in", "Jan")?.amount).toBe(1_200);
+    expect(rowAt(parsed.items, "Operating cash out", "Jan")?.amount).toBe(300);
+  });
 });
 
 describe("what it refuses", () => {

@@ -47,8 +47,12 @@ const NUMERIC_COLUMN_SHARE = 0.6;
 /** Currencies every downstream Finance reader (`figures-text`, `ratios`, `cashflow`) recognizes. */
 const HEADER_CURRENCY_CODES = new Set(["IDR", "USD", "EUR", "GBP", "SGD"]);
 const HEADER_CURRENCY_WORD_RE = /\b([A-Za-z]{2,3})\b\.?/g;
-const HEADER_CURRENCY_SYMBOL_RE = /(?:^|[\s([{|/_-])(€|£|\$)(?=$|[\s)\]}|/_-])/g;
+// Only unambiguous currency symbols (`€`, `£`); never synthesize `USD` from a bare `$` because
+// SGD/AUD/CAD/HKD workbooks also write `Amount ($)` and identify their dollar currency in the sheet title.
+const HEADER_CURRENCY_SYMBOL_RE = /(?:^|[\s([{|/_-])(€|£)(?=$|[\s)\]}|/_-])/g;
 const HAS_CURRENCY_PREFIX_RE = /^(?:[A-Za-z]{3}\s|Rp\s|[$€£¥])/i;
+/** `1.234` / `-1.234` — three-decimal normalized value that `cellValue("IDR 1.234")` would treat as thousands. */
+const AMBIGUOUS_THREE_DECIMAL_RE = /^-?[1-9]\d{0,2}\.\d{3}$/;
 
 function headerCurrencyOf(header: string): string {
   const normalized = header.replace(/_/g, " ");
@@ -67,8 +71,6 @@ function headerCurrencyOf(header: string): string {
       found.push("EUR");
     } else if (sym === "£") {
       found.push("GBP");
-    } else if (sym === "$") {
-      found.push("USD");
     }
   }
   const unique = [...new Set(found)];
@@ -197,10 +199,12 @@ function narrowLines(
     }
     const name = (label >= 0 ? row[label] : "") || fallbackLabel;
     const when = period >= 0 ? (row[period] ?? "") : "";
+    const safeFigure =
+      headerCurrency === "IDR" && AMBIGUOUS_THREE_DECIMAL_RE.test(figure) ? `${figure}0` : figure;
     const withHeaderCurrency =
-      headerCurrency !== "" && !HAS_CURRENCY_PREFIX_RE.test(figure) && !figure.endsWith("%")
-        ? `${headerCurrency} ${figure}`
-        : figure;
+      headerCurrency !== "" && !HAS_CURRENCY_PREFIX_RE.test(safeFigure) && !safeFigure.endsWith("%")
+        ? `${headerCurrency} ${safeFigure}`
+        : safeFigure;
     // When a narrow row under a validated amount column (`Item | Amount`, `Amount [IDR]`,
     // `Amount | IDR`) or formatted monetary cell (`1.250.000.000`) carries a bank-cue or ambiguous
     // cash-in-bank label (`BCA_Payroll`, `Rekening Bank`) whose normalised value is 9–20 bare
