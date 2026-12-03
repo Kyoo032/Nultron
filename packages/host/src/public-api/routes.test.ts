@@ -165,6 +165,7 @@ describe("public route table (F5a)", () => {
 
     let pricingAvailable = true;
     let pricingFetches = 0;
+    let embedPromptTokens = 12;
     globalThis.fetch = (async (input, init) => {
       if (String(input).endsWith("/api/pricing")) {
         pricingFetches += 1;
@@ -192,7 +193,7 @@ describe("public route table (F5a)", () => {
         JSON.stringify({
           model: "text-embedding-3-small",
           data: inputs.map((_, index) => ({ index, embedding: [0.1, 0.2, 0.3] })),
-          usage: { prompt_tokens: 12, total_tokens: 12 },
+          usage: { prompt_tokens: embedPromptTokens, total_tokens: embedPromptTokens },
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       );
@@ -235,18 +236,22 @@ describe("public route table (F5a)", () => {
         unpriced_reason: null,
       });
 
-      // Subsequent search succeeds under $0.08 because the cached priced embedding cost well under $0.03.
+      // Subsequent 60-token search (1.2 microdollars) rounds to nearest microdollar (1, not 2) and stays under $0.08.
+      embedPromptTokens = 60;
       const pricedSearch = await dispatchPublicApi({
         ...request("/api/public/v1/knowledge/search", "GET", { authorization: `Bearer ${key}` }),
         query: { query: "cashflow" },
       });
       expect(pricedSearch.status).toBe(200);
-      // Pricing catalog stayed cached across batches/requests, and the search accrued another >=1 microdollar.
+      // Pricing catalog stayed cached across batches/requests, and 1.2 microdollars rounded to 1.
       expect(pricingFetches).toBe(1);
       const afterSearchRows = sql
-        .prepare("SELECT cost_usd_micros FROM tenant_usage WHERE tenant_id = ? AND mode = 'knowledge'")
-        .all(tenant.tenantId) as Array<{ cost_usd_micros: number | null }>;
-      expect(afterSearchRows).toEqual([{ cost_usd_micros: 1 }, { cost_usd_micros: 1 }]);
+        .prepare("SELECT input_tokens, cost_usd_micros FROM tenant_usage WHERE tenant_id = ? AND mode = 'knowledge'")
+        .all(tenant.tenantId) as Array<{ input_tokens: number; cost_usd_micros: number | null }>;
+      expect(afterSearchRows).toEqual([
+        { input_tokens: 12, cost_usd_micros: 1 },
+        { input_tokens: 60, cost_usd_micros: 1 },
+      ]);
 
       // Tiered-billing (unpriced) catalog entries stay unpriced rather than being treated as free or 1 micro.
       sql.prepare("DELETE FROM tenant_usage WHERE tenant_id = ?").run(tenant.tenantId);

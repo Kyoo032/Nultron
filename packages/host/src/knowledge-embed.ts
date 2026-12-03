@@ -154,7 +154,7 @@ async function recordEmbeddingBatchUsage(
         } else if (estimate.usd > 0) {
           // Conservative 1-microdollar floor so positive sub-microdollar embedding batches still
           // accumulate toward cumulative caps instead of rounding down to zero.
-          costUsdMicros = Math.max(1, Math.ceil(estimate.usd * 1_000_000));
+          costUsdMicros = Math.max(1, Math.round(estimate.usd * 1_000_000));
         } else {
           costUsdMicros = 0;
         }
