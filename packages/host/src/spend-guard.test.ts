@@ -824,5 +824,111 @@ describe("spend-guard (SEC-05)", () => {
       }
       expect(inFlightSpendMicros(liveTenant)).toBe(0);
     });
+
+    it("does not double-reserve spend on handlePostDocuments or handlePostKnowledgeMap when daily headroom is between one and two fallback reserves", async () => {
+      const { handlePostDocuments } = await import("./handlers/jobs");
+      const { handlePostKnowledgeMap } = await import("./handlers/knowledge");
+      const { indexKnowledgeSource } = await import("./knowledge");
+      const { saveSettings } = await import("./settings-store");
+
+      const prevRuntime = process.env.AGENTFORGE_RUNTIME;
+      const originalFetch = globalThis.fetch;
+      process.env.AGENTFORGE_RUNTIME = "ai";
+      saveSettings({ openaiApiKey: "sk-test-spend-doc-0001" }, liveTenant);
+      globalThis.fetch = (async (_input, init) => {
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as { input?: string[] };
+        const inputs = Array.isArray(parsed.input) ? parsed.input : [];
+        return new Response(
+          JSON.stringify({ data: inputs.map((_, index) => ({ index, embedding: [0.1, 0.2, 0.3] })) }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as typeof fetch;
+
+      try {
+        // $0.08 daily cap sits strictly between one ($0.05) and two ($0.10) fallback reserves.
+        process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = "0.08";
+        delete process.env.AGENTFORGE_MONTHLY_SPEND_CAP_USD;
+        resetSpendGuardState();
+
+        let docInFlightDuringModel = -1;
+        runtimeHook.current = () => ({
+          async execute(input) {
+            docInFlightDuringModel = inFlightSpendMicros(liveTenant);
+            await input.onEvent({
+              type: "assistant.delta",
+              text: JSON.stringify({
+                title: "Vendor Renewal Policy",
+                sections: [
+                  {
+                    heading: "Owners review vendor terms quarterly",
+                    body: "Every recurring vendor contract is reviewed thirty days before renewal.\n\nThe desk owner confirms pricing and termination terms before signing.",
+                  },
+                ],
+              }),
+            });
+            await input.onEvent({ type: "run.completed", runId: input.runId });
+          },
+        });
+
+        const docRes = await handlePostDocuments({
+          method: "POST",
+          path: "/api/v1/documents",
+          query: {},
+          params: {},
+          headers: {},
+          body: { prompt: "Draft a short vendor policy memo" },
+        });
+        expect(docRes.type).toBe("json");
+        expect(docRes.status).toBe(200);
+        expect(docInFlightDuringModel).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
+        expect(inFlightSpendMicros(liveTenant)).toBe(0);
+
+        const sourceId = `src-map-cap-${crypto.randomUUID()}`;
+        await indexKnowledgeSource(liveTenant, {
+          id: sourceId,
+          name: "Vendor memo",
+          type: "Paste",
+          text: "Quarterly vendor renewal timeline and risk register.",
+        });
+        resetSpendGuardState();
+
+        let mapInFlightDuringModel = -1;
+        runtimeHook.current = () => ({
+          async execute(input) {
+            mapInFlightDuringModel = inFlightSpendMicros(liveTenant);
+            await input.onEvent({
+              type: "assistant.delta",
+              text: JSON.stringify({
+                overview: "Vendor renewal timeline and risk register.",
+                topics: [{ name: "Vendor Renewals", summary: "Renewal cadence.", sourceIds: [sourceId] }],
+                gaps: [],
+              }),
+            });
+            await input.onEvent({ type: "run.completed", runId: input.runId });
+          },
+        });
+
+        const mapRes = await handlePostKnowledgeMap({
+          method: "POST",
+          path: "/api/v1/knowledge/map",
+          query: {},
+          params: {},
+          headers: {},
+          body: {},
+        });
+        expect(mapRes.type).toBe("json");
+        expect(mapRes.status).toBe(200);
+        expect(mapInFlightDuringModel).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
+        expect(inFlightSpendMicros(liveTenant)).toBe(0);
+      } finally {
+        globalThis.fetch = originalFetch;
+        runtimeHook.current = null;
+        if (prevRuntime === undefined) {
+          delete process.env.AGENTFORGE_RUNTIME;
+        } else {
+          process.env.AGENTFORGE_RUNTIME = prevRuntime;
+        }
+      }
+    });
   });
 });

@@ -292,6 +292,8 @@ function scanTableList(
 
 /** SQL's special function forms in which FROM is an argument separator, not a table clause. */
 const SPECIAL_FROM_FUNCTIONS = new Set(["extract", "trim", "substring", "overlay"]);
+/** MySQL synonyms for `SUBSTRING(str FROM pos [FOR len])`. */
+const MYSQL_SPECIAL_FROM_FUNCTIONS = new Set(["substr", "mid"]);
 
 /** Reserved SQL clause starters that close an active FROM clause at the same paren depth. */
 const RESERVED_FROM_END = new Set(["where", "group", "having", "order", "limit", "union", "select", "into", "for", "fetch"]);
@@ -351,7 +353,11 @@ export function tableReferences(tokens: SqlToken[], dialect: SqlDialect): string
       const previous = tokens[i - 1];
       const functionName =
         previous && (previous.kind === "word" || previous.kind === "quoted") ? previous.text.toLowerCase() : null;
-      specialFromParens.push(functionName !== null && SPECIAL_FROM_FUNCTIONS.has(functionName));
+      const isSpecialFrom =
+        functionName !== null &&
+        (SPECIAL_FROM_FUNCTIONS.has(functionName) ||
+          (dialect === "mysql" && MYSQL_SPECIAL_FROM_FUNCTIONS.has(functionName)));
+      specialFromParens.push(isSpecialFrom);
       inFromDepth.push(false);
       continue;
     }

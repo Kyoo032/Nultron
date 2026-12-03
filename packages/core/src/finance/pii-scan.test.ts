@@ -546,4 +546,26 @@ describe("amount-looking PII regressions", () => {
       ["bracketed nik", "([nik])"],
     ]);
   });
+
+  it("preserves signed space-grouped amounts under pasted finance labels while masking phones under non-amount labels", () => {
+    const pasted = [
+      "Revenue: +1 234 567 890",
+      "Pendapatan 2024: +23 960 000 000",
+      "Revenue (budi@contoh.co.id): +1 234 567 890",
+      "Contact: +62 812 345 678",
+      "Notes: +1 212 555 019",
+      "Customer Phone: +1 234 567 890",
+    ].join("\n");
+    const scan = scanFinanceTablePii({ figuresText: pasted });
+    expect(scan.redacted).toBe(
+      [
+        "Revenue: +1 234 567 890",
+        "Pendapatan 2024: +23 960 000 000",
+        "Revenue ([email]): +1 234 567 890",
+        "Contact: [phone]",
+        "Notes: [phone]",
+        "Customer Phone: [phone]",
+      ].join("\n"),
+    );
+  });
 });

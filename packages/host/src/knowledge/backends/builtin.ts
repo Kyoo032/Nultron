@@ -6,6 +6,7 @@ import {
   deleteVectorsForSource,
   embedQuery,
   embedTextsWithModel,
+  reembedStaleVisibleSources,
   resolveVectorModel,
 } from "../../knowledge-embed";
 import { getKnowledgeModels } from "../../knowledge";
@@ -543,11 +544,22 @@ export class SqliteBuiltinBackend implements KnowledgeBackend {
     if (!trimmed) {
       return { chunks: [], model: null };
     }
-    const preferred = preferredModel === undefined ? resolveVectorModel(tenant, models.embeddingModel) : preferredModel;
+    let preferred = preferredModel === undefined ? resolveVectorModel(tenant, models.embeddingModel) : preferredModel;
+    let checkedStale = false;
+    if (!preferred) {
+      checkedStale = true;
+      const migrated = await reembedStaleVisibleSources(tenant, models.embeddingModel);
+      if (migrated > 0) {
+        preferred = resolveVectorModel(tenant, models.embeddingModel);
+      }
+    }
     if (!preferred) {
       return { chunks: [], model: null };
     }
     const { vector: queryVec, model } = await embedQuery(trimmed, preferred, tenant);
+    if (!checkedStale && model === preferred && model === models.embeddingModel) {
+      await reembedStaleVisibleSources(tenant, model);
+    }
     if (model !== preferred && countVectorsForModel(tenant, model) === 0) {
       return { chunks: [], model: null };
     }

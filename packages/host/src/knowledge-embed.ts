@@ -12,6 +12,7 @@ import {
 } from "@agentforge/core";
 import { sql } from "@agentforge/db";
 import { loadSettings, type SettingsScope } from "./settings-store";
+import { ftsSourceFilter } from "./knowledge-text";
 import { andVisibleSource, andVisibleSourceId } from "./knowledge-visibility";
 import { openVectorBody, sealVectorBody } from "./knowledge-vector-seal";
 import { log } from "./log";
@@ -325,6 +326,121 @@ export async function reembedWorkspaceChunks(tenant: TenantContext, model: strin
   }
 }
 
+const MAX_LAZY_REEMBED_SOURCES = 32;
+
+/**
+ * Lazily migrate visible sources whose vectors are still stored under an older embedding model to
+ * `targetModel`.
+ *
+ * When colleague A changes the workspace embedding model on a hosted desk, `reembedWorkspaceChunks`
+ * intentionally leaves colleague B's private Chat cards untouched so A never reads or wipes B's
+ * vectors. On B's next retrieval, this migrates only B's visible stale sources to `targetModel`
+ * (preserving existing vectors on failure or degraded fallback) so private Chat cards are never
+ * stranded on the old model.
+ */
+export async function reembedStaleVisibleSources(tenant: TenantContext, targetModel: string): Promise<number> {
+  const ws = workspaceId(tenant);
+  const generation = workspaceReembedGeneration.get(ws);
+  const visible = andVisibleSource(tenant);
+  const stale = sql
+    .prepare(
+      `SELECT DISTINCT knowledge_sources.id AS source_id, knowledge_sources.created_at AS source_created_at
+       FROM knowledge_sources
+       JOIN knowledge_vectors
+         ON knowledge_vectors.source_id = knowledge_sources.id
+        AND knowledge_vectors.workspace_id = knowledge_sources.workspace_id
+       WHERE knowledge_sources.workspace_id = ?
+         AND knowledge_vectors.model != ?${visible.sql}
+         AND NOT EXISTS (
+           SELECT 1 FROM knowledge_vectors existing
+           WHERE existing.workspace_id = knowledge_sources.workspace_id
+             AND existing.source_id = knowledge_sources.id
+             AND existing.model = ?
+         )
+       LIMIT ${MAX_LAZY_REEMBED_SOURCES}`,
+    )
+    .all(ws, targetModel, ...visible.params, targetModel) as Array<{
+    source_id: string;
+    source_created_at: number;
+  }>;
+  if (stale.length === 0) {
+    return 0;
+  }
+  const chunkQuery = sql.prepare(
+    `SELECT body FROM knowledge_chunks
+     WHERE knowledge_chunks MATCH ? AND workspace_id = ? AND source_id = ?
+     ORDER BY rowid`,
+  );
+  const insert = sql.prepare(
+    `INSERT INTO knowledge_vectors (id, workspace_id, source_id, chunk_index, body, embedding, model, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  let migrated = 0;
+  for (const row of stale) {
+    if (workspaceReembedGeneration.get(ws) !== generation) {
+      break;
+    }
+    const chunks = (
+      chunkQuery.all(ftsSourceFilter(row.source_id), ws, row.source_id) as Array<{ body: string }>
+    ).map((chunk) => chunk.body);
+    if (chunks.length === 0) {
+      continue;
+    }
+    try {
+      const embedded = await embedTextsWithModel(chunks, targetModel, tenant);
+      // Preserve existing vectors when live embedding degrades or returns a different model.
+      if (embedded.degraded || embedded.model !== targetModel) {
+        break;
+      }
+      const createdAt = Date.now();
+      let wrote = false;
+      const tx = sql.transaction(() => {
+        if (workspaceReembedGeneration.get(ws) !== generation) {
+          return;
+        }
+        const current = sql
+          .prepare("SELECT created_at FROM knowledge_sources WHERE workspace_id = ? AND id = ?")
+          .get(ws, row.source_id) as { created_at: number } | undefined;
+        if (!current || current.created_at !== row.source_created_at) {
+          return;
+        }
+        sql
+          .prepare("DELETE FROM knowledge_vectors WHERE workspace_id = ? AND source_id = ?")
+          .run(ws, row.source_id);
+        for (let i = 0; i < chunks.length; i += 1) {
+          const embedding = embedded.vectors[i];
+          const chunk = chunks[i];
+          if (!embedding || chunk === undefined) {
+            continue;
+          }
+          insert.run(
+            crypto.randomUUID(),
+            ws,
+            row.source_id,
+            i,
+            sealVectorBody(chunk),
+            JSON.stringify(embedding),
+            embedded.model,
+            createdAt,
+          );
+        }
+        wrote = true;
+      });
+      tx.immediate();
+      if (wrote) {
+        migrated += 1;
+      }
+    } catch (error) {
+      log.warn("knowledge_lazy_reembed_failed", {
+        sourceId: row.source_id,
+        detail: error instanceof Error ? error.message.slice(0, 120) : "error",
+      });
+      break;
+    }
+  }
+  return migrated;
+}
+
 export function countVectorsForModel(tenant: TenantContext, model: string): number {
   const row = sql
     .prepare("SELECT count(*) AS n FROM knowledge_vectors WHERE workspace_id = ? AND model = ?")
@@ -417,11 +533,22 @@ export async function searchVectors(
   if (!trimmed) {
     return { hits: [], model: null };
   }
-  const preferred = preferredModel === undefined ? resolveVectorModel(tenant, models.embeddingModel) : preferredModel;
+  let preferred = preferredModel === undefined ? resolveVectorModel(tenant, models.embeddingModel) : preferredModel;
+  let checkedStale = false;
+  if (!preferred) {
+    checkedStale = true;
+    const migrated = await reembedStaleVisibleSources(tenant, models.embeddingModel);
+    if (migrated > 0) {
+      preferred = resolveVectorModel(tenant, models.embeddingModel);
+    }
+  }
   if (!preferred) {
     return { hits: [], model: null };
   }
   const { vector: queryVec, model } = await embedQuery(trimmed, preferred, tenant);
+  if (!checkedStale && model === preferred && model === models.embeddingModel) {
+    await reembedStaleVisibleSources(tenant, model);
+  }
   // The embedder fell back (or was already down) while this workspace holds rows of another model:
   // there is nothing here this vector can be compared against, so the answer is "no vector hits".
   if (model !== preferred && countVectorsForModel(tenant, model) === 0) {

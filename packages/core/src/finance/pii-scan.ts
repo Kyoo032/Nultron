@@ -234,7 +234,11 @@ function fitsDigitRange(value: string, kind: FinanceColumnKind): boolean {
 function scannablePart(line: string): string | null {
   const at = line.indexOf(":");
   if (at > 0 && parsesAsAmount(line.slice(at + 1))) {
-    return amountShapedPii(line.slice(at + 1)) ? line : line.slice(0, at);
+    const label = line.slice(0, at);
+    if (financeHeaderIsAmount(label)) {
+      return label;
+    }
+    return amountShapedPii(line.slice(at + 1)) ? line : label;
   }
   return parsesAsAmount(line) && !amountShapedPii(line) ? null : line;
 }

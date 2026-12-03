@@ -449,4 +449,135 @@ describe("knowledge-embed", () => {
     }
   });
 
+  it("lazily migrates an owner's stale private Chat vectors after a colleague switches the workspace embedding model without breaking privacy", async () => {
+    const dbm = await import("@agentforge/db");
+    await import("./tenant-state-db");
+    const { agentService } = await import("./tenant");
+    const { SqliteBuiltinBackend } = await import("./knowledge/backends/builtin");
+    const builtinBackend = new SqliteBuiltinBackend();
+    const label = crypto.randomUUID().slice(0, 8);
+    const alice = await dbm.ensurePortalOwner(dbm.db, {
+      tenantId: `tenant-lazy-${label}`,
+      orgId: `org-lazy-${label}`,
+      userId: `usr-lazy-${label}-alice`,
+      role: "member",
+    });
+    const bob = await dbm.ensurePortalOwner(dbm.db, {
+      tenantId: `tenant-lazy-${label}`,
+      orgId: `org-lazy-${label}`,
+      userId: `usr-lazy-${label}-bob`,
+      role: "member",
+    });
+    const chat = await agentService.ensureDefaultChat(alice);
+    const bobThreadId = `thread-lazy-${label}`;
+    sql
+      .prepare(
+        `INSERT INTO threads (id, organization_id, workspace_id, agent_id, user_id, title, created_at)
+         VALUES (?, ?, ?, ?, ?, 'Bob private chat', ?)`,
+      )
+      .run(bobThreadId, bob.organizationId, bob.workspaceId, chat.agent.id, bob.userId, Date.now());
+
+    vi.stubEnv("AGENTFORGE_SERVER", "1");
+    vi.stubEnv("AGENTFORGE_RUNTIME", "ai");
+    vi.stubEnv("AGENTFORGE_SECRETS_KEY", "3f8a1c05d97e26b4084fa3c1e5d7290b6c48af13e02d95b7ca6318fd4e7092a5");
+    saveSettings({ openaiApiKey: "sk-test-lazy-reembed-0001" }, alice);
+    resetEmbedCircuit();
+
+    const MODEL_A = "text-embedding-3-small";
+    const MODEL_B = "text-embedding-3-large";
+    putKnowledgeModels(alice, {
+      embeddingModel: MODEL_A,
+      brainModel: "gpt-5.6-luna",
+      verifierModel: "deepseek-v4-flash",
+    });
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (_input, init) => {
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as { model?: string; input?: string[] };
+      const inputs = Array.isArray(parsed.input) ? parsed.input : [];
+      // Distinct geometries per model; semantic hit for Bob's card uses a vector orthogonal to shared text.
+      const data = inputs.map((text, index) => {
+        const isBobSemantic = text.includes("emerald nebula") || text.includes("green starcloud");
+        const vec =
+          parsed.model === MODEL_B
+            ? isBobSemantic
+              ? [0, 1, 0]
+              : [1, 0, 0]
+            : isBobSemantic
+              ? [0, 0, 1]
+              : [1, 0, 0];
+        return { index, embedding: vec };
+      });
+      return new Response(JSON.stringify({ data }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const sharedId = `src-lazy-shared-${label}`;
+    const bobCardId = `src-lazy-bob-${label}`;
+    try {
+      const createdAt = Date.now();
+      const insertSource = sql.prepare(
+        `INSERT INTO knowledge_sources (id, workspace_id, name, type, status, chunks, error, created_at, origin_kind, origin_id)
+         VALUES (?, ?, ?, 'Paste', 'Indexed', 1, NULL, ?, ?, ?)`,
+      );
+      insertSource.run(sharedId, alice.workspaceId, "Shared handbook", createdAt, null, null);
+      insertSource.run(bobCardId, alice.workspaceId, "Bob private note", createdAt, "thread", bobThreadId);
+      const insertChunk = sql.prepare("INSERT INTO knowledge_chunks (source_id, workspace_id, body) VALUES (?, ?, ?)");
+      insertChunk.run(sharedId, alice.workspaceId, "quarterly budget guidance");
+      insertChunk.run(bobCardId, alice.workspaceId, "secret emerald nebula dossier");
+
+      await indexSourceVectors(alice, sharedId, ["quarterly budget guidance"], MODEL_A);
+      await indexSourceVectors(bob, bobCardId, ["secret emerald nebula dossier"], MODEL_A);
+
+      // Alice switches workspace model A -> B and re-embeds. Shared moves to B; Bob's private card stays on A.
+      putKnowledgeModels(alice, {
+        embeddingModel: MODEL_B,
+        brainModel: "gpt-5.6-luna",
+        verifierModel: "deepseek-v4-flash",
+      });
+      await reembedWorkspaceChunks(alice, MODEL_B);
+
+      const bobModelBefore = sql
+        .prepare("SELECT model FROM knowledge_vectors WHERE workspace_id = ? AND source_id = ?")
+        .get(alice.workspaceId, bobCardId) as { model: string } | undefined;
+      expect(bobModelBefore?.model).toBe(MODEL_A);
+
+      // Alice searching under B must neither see nor migrate Bob's private card.
+      const aliceHit = await builtinBackend.retrieve(alice, "green starcloud", { limit: 4 });
+      expect(aliceHit.chunks.some((chunk) => chunk.sourceId === bobCardId)).toBe(false);
+      const bobModelAfterAlice = sql
+        .prepare("SELECT model FROM knowledge_vectors WHERE workspace_id = ? AND source_id = ?")
+        .get(alice.workspaceId, bobCardId) as { model: string } | undefined;
+      expect(bobModelAfterAlice?.model).toBe(MODEL_A);
+
+      // Bob's semantic query (no lexical overlap with "emerald nebula") lazily migrates Bob's card to B and recalls it.
+      const bobHit = await builtinBackend.retrieve(bob, "green starcloud", { limit: 4 });
+      expect(bobHit.vectorModel).toBe(MODEL_B);
+      expect(bobHit.chunks.some((chunk) => chunk.sourceId === bobCardId)).toBe(true);
+      const bobModelAfterBob = sql
+        .prepare("SELECT model FROM knowledge_vectors WHERE workspace_id = ? AND source_id = ?")
+        .get(alice.workspaceId, bobCardId) as { model: string } | undefined;
+      expect(bobModelAfterBob?.model).toBe(MODEL_B);
+
+      // Even if NO shared source vectors exist under B (only Bob's private card under A), Bob's query still recovers it.
+      sql.prepare("DELETE FROM knowledge_vectors WHERE workspace_id = ? AND source_id = ?").run(alice.workspaceId, sharedId);
+      sql
+        .prepare("UPDATE knowledge_vectors SET model = ?, embedding = '[0,0,1]' WHERE workspace_id = ? AND source_id = ?")
+        .run(MODEL_A, alice.workspaceId, bobCardId);
+      const bobSoloHit = await builtinBackend.retrieve(bob, "green starcloud", { limit: 4 });
+      expect(bobSoloHit.vectorModel).toBe(MODEL_B);
+      expect(bobSoloHit.chunks.some((chunk) => chunk.sourceId === bobCardId)).toBe(true);
+    } finally {
+      globalThis.fetch = originalFetch;
+      resetEmbedCircuit();
+      sql.prepare("DELETE FROM knowledge_vectors WHERE workspace_id = ?").run(alice.workspaceId);
+      sql.prepare("DELETE FROM knowledge_chunks WHERE workspace_id = ?").run(alice.workspaceId);
+      sql.prepare("DELETE FROM knowledge_sources WHERE workspace_id = ?").run(alice.workspaceId);
+      sql.prepare("DELETE FROM knowledge_settings WHERE workspace_id = ?").run(alice.workspaceId);
+      sql.prepare("DELETE FROM threads WHERE id = ?").run(bobThreadId);
+    }
+  });
+
 });

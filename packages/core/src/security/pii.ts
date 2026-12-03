@@ -271,11 +271,15 @@ function looksLikePlusSpacedPhone(raw: string): boolean {
   return groups.length >= 3 && /^\d{1,3}$/.test(groups[0] ?? "") && groups.slice(1).every((part) => /^\d{3,4}$/.test(part));
 }
 
-const PRECEDING_CURRENCY_RE = /(?:^|[\s(:])(?:rp\.?|idr|usd|eur|sgd|myr|gbp|aud|jpy|cny|rmb|[$€£¥])\s*$/i;
+// Only match horizontal whitespace on the SAME line (`[ \t]*$`, never `\s*$` across newlines) so
+// a currency label on the preceding line (`Currency: USD\n+1-212-555-0199`) never suppresses PII.
+const PRECEDING_CURRENCY_RE = /(?:^|[ \t(:])(?:rp\.?|idr|usd|eur|sgd|myr|gbp|aud|jpy|cny|rmb|[$€£¥])[ \t]*$/i;
+const PLUS_SPACE_THOUSANDS_RE = /^\+\d{1,3}(?: \d{3})+$/;
 
 function precededByCurrency(text: string, index: number): boolean {
-  const window = text.slice(Math.max(0, index - 16), index);
-  return PRECEDING_CURRENCY_RE.test(window);
+  const lineStart = text.lastIndexOf("\n", Math.max(0, index - 1)) + 1;
+  const windowStart = Math.max(lineStart, index - 16);
+  return PRECEDING_CURRENCY_RE.test(text.slice(windowStart, index));
 }
 
 /** A separated Luhn-valid PAN is a card even when its digit groups are uniform enough to resemble money. */
@@ -400,7 +404,7 @@ export function scanPii(text: string): PiiFinding[] {
     if (digits.length < 10 || digits.length > 15 || !hasPhoneFormatting(raw) || looksLikeAmount(raw)) {
       continue;
     }
-    if (raw.trimStart().startsWith("+") && precededByCurrency(text, match.index)) {
+    if (PLUS_SPACE_THOUSANDS_RE.test(raw.trim()) && precededByCurrency(text, match.index)) {
       continue;
     }
     if (slicedFromNumber(text, match.index, raw)) {

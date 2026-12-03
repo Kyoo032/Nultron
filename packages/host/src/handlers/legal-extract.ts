@@ -91,8 +91,11 @@ export function handlePostLegalExtractStream(request: HostRequest): Promise<Host
       const stream = streamJob(
         async (emit, abortSignal) => {
           try {
-            return await withGenerativeGuardScope(tenant, "text", () =>
-              generateLegalExtract(tenant, matter.id, body, request.body, emit, abortSignal),
+            return await withGenerativeGuardScope(
+              tenant,
+              "text",
+              () => generateLegalExtract(tenant, matter.id, body, request.body, emit, abortSignal),
+              { reservedMicros: guard.reservedMicros },
             );
           } finally {
             spendRelease();
@@ -128,8 +131,11 @@ export function handlePostLegalAskStream(request: HostRequest): Promise<HostResu
       const stream = streamJob(
         async (emit, abortSignal) => {
           try {
-            return await withGenerativeGuardScope(tenant, "text", () =>
-              generateLegalAsk(tenant, matter.id, body, request.body, emit, abortSignal),
+            return await withGenerativeGuardScope(
+              tenant,
+              "text",
+              () => generateLegalAsk(tenant, matter.id, body, request.body, emit, abortSignal),
+              { reservedMicros: guard.reservedMicros },
             );
           } finally {
             spendRelease();

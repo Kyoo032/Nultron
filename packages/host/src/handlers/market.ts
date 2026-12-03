@@ -38,7 +38,9 @@ export async function handlePostMarket(request: HostRequest): Promise<HostResult
     releaseSpend = guard.release;
     return jsonOk(
       await withRunSlot(tenant, () =>
-        withGenerativeGuardScope(tenant, "text", () => generateMarketBriefing(tenant, request.body ?? null)),
+        withGenerativeGuardScope(tenant, "text", () => generateMarketBriefing(tenant, request.body ?? null), {
+          reservedMicros: guard.reservedMicros,
+        }),
       ),
       200,
       undefined,
@@ -67,8 +69,11 @@ export async function handlePostMarketStream(request: HostRequest): Promise<Host
     const stream = streamJob(
       async (emit, abortSignal) => {
         try {
-          return await withGenerativeGuardScope(tenant, "text", () =>
-            generateMarketBriefing(tenant, request.body ?? null, emit, abortSignal),
+          return await withGenerativeGuardScope(
+            tenant,
+            "text",
+            () => generateMarketBriefing(tenant, request.body ?? null, emit, abortSignal),
+            { reservedMicros: guard.reservedMicros },
           );
         } finally {
           spendRelease();

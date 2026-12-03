@@ -165,6 +165,21 @@ describe("seeded SQL table-reference properties", () => {
     for (const sqlText of statements) {
       expect(referenceNames(sqlText, "postgres"), sqlText).toEqual(["orders"]);
     }
+    for (const mysqlSpecial of [
+      "SELECT SUBSTR(name FROM 2) FROM orders",
+      "SELECT MID(name FROM 2) FROM orders",
+    ]) {
+      expect(referenceNames(mysqlSpecial, "mysql"), mysqlSpecial).toEqual(["orders"]);
+    }
+    for (const mysqlWithFor of [
+      "SELECT SUBSTR(name FROM 2 FOR 3) FROM orders",
+      "SELECT MID(name FROM 2 FOR 3) FROM orders",
+    ]) {
+      const refs = tableReferences(tokenizeSql(mysqlWithFor, "mysql"), "mysql").map((parts) => parts.join("."));
+      expect(refs, mysqlWithFor).toEqual(["orders"]);
+    }
+    expect(referenceNames("SELECT SUBSTR((SELECT name FROM secret) FROM 2) FROM orders", "mysql")).toContain("secret");
+    expect(referenceNames("SELECT MID((SELECT name FROM secret) FROM 2) FROM orders", "mysql")).toContain("secret");
   });
 
   it("catches comma-joined tables placed after JOIN ON or USING clauses (SR-268 review)", () => {

@@ -182,7 +182,11 @@ export async function handlePostKnowledgeBackendReindex(request: HostRequest): P
       return guard.response;
     }
     releaseSpend = guard.release;
-    return jsonOk(await withGenerativeGuardScope(tenant, "text", () => reindexWorkspace(tenant)));
+    return jsonOk(
+      await withGenerativeGuardScope(tenant, "text", () => reindexWorkspace(tenant), {
+        reservedMicros: guard.reservedMicros,
+      }),
+    );
   } catch (error) {
     return spendGuardErrorResult(error) ?? jsonError(error);
   } finally {
@@ -207,8 +211,11 @@ export async function handlePostKnowledgeSourceReindex(request: HostRequest): Pr
       return guard.response;
     }
     releaseSpend = guard.release;
-    const outcome = await withGenerativeGuardScope(tenant, "text", () =>
-      reindexSource(tenant, request.params.sourceId),
+    const outcome = await withGenerativeGuardScope(
+      tenant,
+      "text",
+      () => reindexSource(tenant, request.params.sourceId),
+      { reservedMicros: guard.reservedMicros },
     );
     if (outcome.status === "missing") {
       throw new ApiError("not_found", "Source not found", 404);
@@ -234,7 +241,9 @@ export async function handlePostKnowledgeReindex(request: HostRequest): Promise<
     }
     releaseSpend = guard.release;
     return jsonOk(
-      await withGenerativeGuardScope(tenant, "text", () => withRunSlot(tenant, () => reindexWorkspace(tenant))),
+      await withGenerativeGuardScope(tenant, "text", () => withRunSlot(tenant, () => reindexWorkspace(tenant)), {
+        reservedMicros: guard.reservedMicros,
+      }),
     );
   } catch (error) {
     return spendGuardErrorResult(error) ?? jsonError(error);
@@ -289,14 +298,18 @@ export async function handlePostKnowledgeVerify(request: HostRequest): Promise<H
       return guard.response;
     }
     releaseSpend = guard.release;
-    return await withGenerativeGuardScope(tenant, "text", () =>
-      withRunSlot(tenant, async () => {
-        const recent = throttledSelfCheck(getKnowledgeVerify(tenant), Date.now());
-        if (recent) {
-          return jsonOk({ ...recent, throttled: true });
-        }
-        return jsonOk({ ...(await runKnowledgeSelfCheck(tenant)), throttled: false });
-      }),
+    return await withGenerativeGuardScope(
+      tenant,
+      "text",
+      () =>
+        withRunSlot(tenant, async () => {
+          const recent = throttledSelfCheck(getKnowledgeVerify(tenant), Date.now());
+          if (recent) {
+            return jsonOk({ ...recent, throttled: true });
+          }
+          return jsonOk({ ...(await runKnowledgeSelfCheck(tenant)), throttled: false });
+        }),
+      { reservedMicros: guard.reservedMicros },
     );
   } catch (error) {
     return spendGuardErrorResult(error) ?? jsonError(error);
@@ -342,14 +355,18 @@ export async function handlePostKnowledgeMap(request: HostRequest): Promise<Host
       verifierModel?: unknown;
     };
     return jsonOk(
-      await withGenerativeGuardScope(tenant, "text", () =>
-        withRunSlot(tenant, () =>
-          mapKnowledge(tenant, {
-            embeddingModel: typeof body.embeddingModel === "string" ? body.embeddingModel : undefined,
-            brainModel: typeof body.brainModel === "string" ? body.brainModel : undefined,
-            verifierModel: typeof body.verifierModel === "string" ? body.verifierModel : undefined,
-          }),
-        ),
+      await withGenerativeGuardScope(
+        tenant,
+        "text",
+        () =>
+          withRunSlot(tenant, () =>
+            mapKnowledge(tenant, {
+              embeddingModel: typeof body.embeddingModel === "string" ? body.embeddingModel : undefined,
+              brainModel: typeof body.brainModel === "string" ? body.brainModel : undefined,
+              verifierModel: typeof body.verifierModel === "string" ? body.verifierModel : undefined,
+            }),
+          ),
+        { reservedMicros: guard.reservedMicros },
       ),
     );
   } catch (error) {
@@ -484,13 +501,21 @@ export async function handlePostKnowledgeSource(request: HostRequest): Promise<H
     releaseSpend = guard.release;
     const file = request.files?.find((item) => item.field === "file") ?? request.files?.[0];
     if (file) {
-      return jsonOk(await withGenerativeGuardScope(tenant, "text", () => addFileSource(tenant, file)), 201);
+      return jsonOk(
+        await withGenerativeGuardScope(tenant, "text", () => addFileSource(tenant, file), {
+          reservedMicros: guard.reservedMicros,
+        }),
+        201,
+      );
     }
     const body = (request.body ?? {}) as { name?: unknown; text?: unknown; type?: unknown; artifactId?: unknown };
     if (typeof body.artifactId === "string" && body.artifactId.trim()) {
       const artifactId = body.artifactId.trim();
-      return await withGenerativeGuardScope(tenant, "text", () =>
-        sendArtifactToKnowledge(tenant, artifactId, pastedSourceType(body.type)),
+      return await withGenerativeGuardScope(
+        tenant,
+        "text",
+        () => sendArtifactToKnowledge(tenant, artifactId, pastedSourceType(body.type)),
+        { reservedMicros: guard.reservedMicros },
       );
     }
     if (typeof body.text === "string") {
@@ -499,13 +524,17 @@ export async function handlePostKnowledgeSource(request: HostRequest): Promise<H
       }
       const text = body.text;
       return jsonOk(
-        await withGenerativeGuardScope(tenant, "text", () =>
-          addPastedSource(
-            tenant,
-            typeof body.name === "string" ? body.name : "Pasted notes",
-            text,
-            pastedSourceType(body.type),
-          ),
+        await withGenerativeGuardScope(
+          tenant,
+          "text",
+          () =>
+            addPastedSource(
+              tenant,
+              typeof body.name === "string" ? body.name : "Pasted notes",
+              text,
+              pastedSourceType(body.type),
+            ),
+          { reservedMicros: guard.reservedMicros },
         ),
         201,
       );
@@ -543,7 +572,12 @@ export async function handlePostKnowledgeSourceUrl(request: HostRequest): Promis
     if (typeof url !== "string") {
       throw new ApiError("invalid_request", "url is required", 400);
     }
-    return jsonOk(await withGenerativeGuardScope(tenant, "text", () => addUrlSource(tenant, url)), 201);
+    return jsonOk(
+      await withGenerativeGuardScope(tenant, "text", () => addUrlSource(tenant, url), {
+        reservedMicros: guard.reservedMicros,
+      }),
+      201,
+    );
   } catch (error) {
     return spendGuardErrorResult(error) ?? jsonError(error);
   } finally {

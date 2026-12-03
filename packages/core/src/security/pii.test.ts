@@ -480,6 +480,12 @@ describe("PII amount-boundary regressions", () => {
     expect(maskPii("Balance +1,250,000")).toBe("Balance +1,250,000");
     expect(maskPii("Revenue: Rp +23 960 000 000")).toBe("Revenue: Rp +23 960 000 000");
     expect(maskPii("Variance +1 250 000 000")).toBe("Variance +1 250 000 000");
+    expect(maskPii("Amount: USD +1 250 000 000")).toBe("Amount: USD +1 250 000 000");
+    // Currency tokens on a preceding line or before hyphenated phones must never suppress masking.
+    expect(maskPii("Currency: USD\n+1-212-555-0199")).toBe("Currency: USD\n[phone]");
+    expect(maskPii("Currency: USD\n+62 812 345 678")).toBe("Currency: USD\n[phone]");
+    expect(maskPii("Total USD +1-212-555-0199")).toBe("Total USD [phone]");
+    expect(maskPii("Total Rp +62 812-345-6789")).toBe("Total Rp [phone]");
   });
 
   it("masks PII inside standalone link query strings, fragments, and textual data payloads while leaving binary base64 intact", () => {
