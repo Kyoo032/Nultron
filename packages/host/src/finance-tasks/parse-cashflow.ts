@@ -49,7 +49,11 @@ const NARROW_LINE = /^(.*?)\s*\(([^()]*)\)\s*:\s*(.+)$/;
 const PLAIN_LINE = /^([^:]+):\s*(.+)$/;
 const ISO_DAY = /^(\d{4}-\d{1,2})-\d{1,2}$/;
 const SKIP_LINE = /^(sheet|ledger|note)\s*:/i;
-const CURRENCY_DECLARATION = /^(?:currency|mata\s+uang|unit|denomination)\s*:\s*(IDR|Rp\.?|USD|\$|EUR|€|GBP|£|SGD)\s*$/i;
+const CURRENCY_TOKEN_PART = "(?:IDR|Rp\\.?|USD|\\$|EUR|€|GBP|£|SGD)";
+const CURRENCY_DECLARATION = new RegExp(
+  `^(?:currency|mata\\s+uang|unit|denomination)\\s*:\\s*(${CURRENCY_TOKEN_PART})(?:\\s*\\(\\s*(${CURRENCY_TOKEN_PART})\\s*\\))?\\s*$`,
+  "i",
+);
 const OPENING_LABEL = /saldo\s*awal|kas\s*awal|opening\s*(cash|balance)|beginning\s*(cash|balance)/i;
 /** Indonesian markers in the source decide which language the confirmed rows are named in. */
 const INDONESIAN = /kas masuk|kas keluar|saldo|pemasukan|pengeluaran|penjualan|pendapatan|biaya|beban|bulan|jumlah/i;
@@ -232,14 +236,8 @@ function subtotalWarnings(rows: readonly SourceRow[], folds: ReadonlyMap<string,
     );
 }
 
-function declaredCurrencyOf(line: string): string | null {
-  if (line.includes("|")) {
-    return null;
-  }
-  const token = CURRENCY_DECLARATION.exec(line)?.[1]?.toUpperCase().replace(/\.$/, "");
-  if (!token) {
-    return null;
-  }
+function normalizeCurrencyToken(raw: string): string {
+  const token = raw.trim().toUpperCase().replace(/\.$/, "");
   if (token === "RP") {
     return "IDR";
   }
@@ -253,6 +251,19 @@ function declaredCurrencyOf(line: string): string | null {
     return "GBP";
   }
   return token;
+}
+
+function declaredCurrencyOf(line: string): string | null {
+  if (line.includes("|")) {
+    return null;
+  }
+  const match = CURRENCY_DECLARATION.exec(line);
+  if (!match?.[1]) {
+    return null;
+  }
+  const primary = normalizeCurrencyToken(match[1]);
+  const secondary = match[2] ? normalizeCurrencyToken(match[2]) : null;
+  return secondary !== null && secondary !== primary ? null : primary;
 }
 
 function currencyOf(text: string, language: "id" | "en"): string {

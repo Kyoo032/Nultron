@@ -215,6 +215,16 @@ describe("a bank export", () => {
     expect(parsedDeclaredEuro.currency).toBe("EUR");
     expect(rowAt(parsedDeclaredEuro.items, "Operating cash in", "Jan")?.amount).toBe(12_000);
 
+    const annotatedEuro = [
+      "Currency: EUR (€)",
+      "Label | Jan | Feb",
+      "Cash in | 12000 | 13000",
+      "Rent | -2500 | -2700",
+    ].join("\n");
+    const parsedAnnotatedEuro = (await parse(annotatedEuro)) as { currency: string; items: CashflowItem[] };
+    expect(parsedAnnotatedEuro.currency).toBe("EUR");
+    expect(rowAt(parsedAnnotatedEuro.items, "Operating cash in", "Jan")?.amount).toBe(12_000);
+
     const rowLabelNotDeclaration = [
       "Sheet: USD",
       "Label | Jan | Feb",
