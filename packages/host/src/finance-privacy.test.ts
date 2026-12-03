@@ -1219,5 +1219,11 @@ describe("restoreFinanceAmounts PII safety", () => {
     );
     expect(ratioWithPreparedProseAboveTitle.currency).toBe("EUR");
     expect(ratioWithPreparedProseAboveTitle.rows.every((row) => row.currency === "EUR")).toBe(true);
+
+    const ratioWithScaledPreparedProseAboveTitle = readRatioRows(
+      "Separate balance sheet prepared in thousands of USD\nConsolidated Balance Sheet (EUR)\nCurrent Assets (Jan): 300",
+    );
+    expect(ratioWithScaledPreparedProseAboveTitle.currency).toBe("EUR");
+    expect(ratioWithScaledPreparedProseAboveTitle.rows.every((row) => row.currency === "EUR")).toBe(true);
   });
 });

@@ -723,12 +723,20 @@ describe("a bank export", () => {
     expect(rowAt(parsedPluralInflows.items, "Operating cash out", "Feb")?.amount).toBe(0);
 
     const invoiceAndFeeDirections = (await parse(
-      "Supplier invoices paid (Jan): 100\nSubscription fees received (Jan): 50\nSubscription fees (Feb): 40",
+      "Sales invoices paid (Jan): 500\nSupplier invoices paid (Jan): 100\nSubscription fees received (Jan): 50\nSubscription fees (Feb): 40",
     )) as { items: CashflowItem[] };
-    expect(rowAt(invoiceAndFeeDirections.items, "Operating cash in", "Jan")?.amount).toBe(50);
+    expect(rowAt(invoiceAndFeeDirections.items, "Operating cash in", "Jan")?.amount).toBe(550);
     expect(rowAt(invoiceAndFeeDirections.items, "Operating cash out", "Jan")?.amount).toBe(100);
     expect(rowAt(invoiceAndFeeDirections.items, "Operating cash in", "Feb")?.amount).toBe(0);
     expect(rowAt(invoiceAndFeeDirections.items, "Operating cash out", "Feb")?.amount).toBe(40);
+
+    // Partial refund netting against an unsigned expense (`Rent: 100` + `Rent: -20` -> net `80`)
+    // must keep the sheet unsigned so the net rent stays cash out rather than flipping to cash in.
+    const partialRefundOnUnsigned = (await parse("Sales (Jan): 1000\nRent (Jan): 100\nRent (Jan): -20")) as {
+      items: CashflowItem[];
+    };
+    expect(rowAt(partialRefundOnUnsigned.items, "Operating cash in", "Jan")?.amount).toBe(1_000);
+    expect(rowAt(partialRefundOnUnsigned.items, "Operating cash out", "Jan")?.amount).toBe(80);
 
     // Under a combined `CASH IN AND OUT` parent, generic `Income` and `Expenses` subsections narrow
     // the direction on unsigned sheets.

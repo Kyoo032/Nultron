@@ -83,6 +83,7 @@ describe("a bank export with no sections", () => {
     });
     expect(classifyCashflowLabel("Grants received")).toMatchObject({ kind: "inflow" });
     expect(classifyCashflowLabel("Client invoices collected")).toMatchObject({ kind: "inflow" });
+    expect(classifyCashflowLabel("Sales invoices paid")).toMatchObject({ kind: "inflow" });
     expect(classifyCashflowLabel("Subscription fees received")).toMatchObject({ kind: "inflow" });
     expect(classifyCashflowLabel("Subscription fees")).toMatchObject({ kind: "outflow" });
     expect(classifyCashflowLabel("Supplier invoices paid")).toMatchObject({ kind: "outflow" });

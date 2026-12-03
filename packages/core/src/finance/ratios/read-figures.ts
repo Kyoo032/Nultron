@@ -203,19 +203,17 @@ const TITLE_DASH_CURRENCY_RE = new RegExp(
   `\\s[-–—]\\s*${TITLE_LEADING_SCALE_PART}${TITLE_CURRENCY_PHRASE}\\s*:?\\s*$`,
   "i",
 );
-const TITLE_IN_CURRENCY_RE = new RegExp(
-  `\\s+(?:in|dalam)\\s+(?:${TITLE_SCALE_ANY_PART}\\s+(?:of\\s+)?)?${TITLE_CURRENCY_PHRASE}\\s*:?\\s*$`,
-  "i",
-);
+const TITLE_IN_SUFFIX_BODY = `(?:${TITLE_SCALE_ANY_PART}\\s+(?:of\\s+)?)?${TITLE_CURRENCY_PHRASE}`;
+const TITLE_IN_CURRENCY_RE = new RegExp(`\\s+(?:in|dalam)\\s+${TITLE_IN_SUFFIX_BODY}\\s*:?\\s*$`, "i");
 const STATEMENT_HEADING_NOUN_RE =
   /\b(?:balance\s+sheet|income\s+statement|profit\s*(?:and|&)\s*loss|p\s*&\s*l|cash\s*flow|trial\s+balance|statement\s+of|financial\s+(?:statements?|position|summary|ratios|highlights|report|results|overview|performance)|financials|management\s+accounts|monthly\s+accounts|(?:annual|quarterly)\s+report|key\s+ratios|neraca(?:\s+saldo)?|laba\s+rugi|laporan\s+(?:keuangan|laba\s+rugi|posisi\s+keuangan|arus\s+kas)|arus\s+kas|(?:ringkasan|ikhtisar|rasio)\s+keuangan)\b/i;
 const TITLE_NOTE_PREFIX_RE =
   /^(?:note|notes|footnote|catatan|keterangan|disclaimer|remark|see|refer(?:\s+to)?|attached|below|please)\b/i;
 const TITLE_PROSE_CLAUSE_RE =
   /\b(?:was|were|is|are|been|being|has|have|had|will|would|should|could|must|translated|converted|excluded|included|please|adalah|merupakan|dikonversi|diterjemahkan)\b/i;
-/** Reject bare prose clauses like `Separate balance sheet prepared in USD` (without a parenthesized unit). */
+/** Reject bare prose clauses like `Separate balance sheet prepared in (thousands of) USD`. */
 const TITLE_PREPARED_IN_CURRENCY_RE = new RegExp(
-  `\\b(?:prepared|reported|stated|expressed|denominated|shown)\\s+in\\s+(?:${TITLE_CURRENCY_CODE}|${TITLE_CURRENCY_SYMBOL})`,
+  `\\b(?:prepared|reported|stated|expressed|denominated|shown)\\s+(?:in|dalam)\\s+${TITLE_IN_SUFFIX_BODY}`,
   "i",
 );
 const TITLE_MAX_CHARS = 100;

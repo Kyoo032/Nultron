@@ -414,11 +414,11 @@ function sourceRows(text: string): SourceRow[] {
     const isLedgerBlock = block.some((line) => LEDGER_LINE.test(line));
     const headerAt = wideHeaderAt(block);
     const above = headerAt >= 0 ? block.slice(0, headerAt) : block;
-    const rawRows = [
+    const mergedBlockRows = mergeRows([
       ...(headerAt >= 0 ? wideRows(block, headerAt, style, isLedgerBlock) : []),
       ...narrowRows(above, style, isLedgerBlock),
-    ];
-    const hasNegativeOperating = rawRows.some(
+    ]);
+    const hasNegativeOperating = mergedBlockRows.some(
       (row) =>
         !row.derived &&
         !OPENING_LABEL.test(row.label) &&
@@ -426,7 +426,7 @@ function sourceRows(text: string): SourceRow[] {
         row.cells.some((cell) => cell.amount < 0),
     );
     const signedSource = isLedgerBlock || hasNegativeOperating;
-    collected.push(...rawRows.map((row) => ({ ...row, signedSource })));
+    collected.push(...mergedBlockRows.map((row) => ({ ...row, signedSource })));
   }
   return mergeRows(collected);
 }

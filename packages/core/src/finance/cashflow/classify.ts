@@ -19,9 +19,10 @@ const DEFAULTED = 0.6;
 /** The side came from the sheet's own section heading or from the sign, not from the words. */
 const FROM_CONTEXT = 0.9;
 
-const CUSTOMER_RECEIPT_LABEL = /\b(?:customer|client)\s+(?:invoices?|payments?)\b/i;
+const CUSTOMER_RECEIPT_LABEL =
+  /\b(?:(?:customer|client|sales|receivable)\s+invoices?|(?:customer|client)\s+payments?)\b/i;
 const EXPLICIT_OUTFLOW_LABEL =
-  /\b(?:(?:supplier|vendor|contractor|utility|tax)\s+(?:invoices?|bills?|payments?)|(?:invoices?|bills?|fees?|expenses?|taxes?|rent|salaries|wages|payroll|refunds?)\s+(?:paid|settled|disbursed|issued)|payments?\s+(?:to\s+(?:suppliers?|vendors?)|made))\b/i;
+  /\b(?:(?:supplier|vendor|contractor|utility|tax)\s+(?:invoices?|bills?|payments?)|(?:invoices?|bills?|fees?|expenses?|tax(?:es)?|rent|salaries|wages|payroll|refunds?)\s+(?:paid|settled|disbursed|issued)|payments?\s+(?:to\s+(?:suppliers?|vendors?)|made))\b/i;
 const EXPLICIT_INFLOW_LABEL =
   /\b(?:(?:fees?|invoices?|payments?|grants?|refunds?|subscriptions?|retainers?|royalties|commissions?)\s+(?:received|collected)|(?:received|collected)\s+from\s+(?:customers?|clients?))\b/i;
 
