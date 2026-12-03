@@ -16,7 +16,8 @@ concurrency:
 jobs:
   checks:
     name: checks
-    runs-on: ubuntu-24.04
+    # Same-repo PRs run on the Dell self-hosted runner; fork PRs stay on GitHub-hosted.
+    runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","linux","dell-g15"]') || 'ubuntu-24.04' }}
     timeout-minutes: 45
     steps:
       - name: Check promotion source
@@ -29,6 +30,8 @@ jobs:
             echo 'Only the repository dev branch can be promoted to main.' >&2
             exit 1
           fi
+      - name: Keep global git config per job (self-hosted runners persist HOME)
+        run: echo "GIT_CONFIG_GLOBAL=$RUNNER_TEMP/gitconfig" >> "$GITHUB_ENV"
       - name: Match the repository formatter's checkout line endings
         run: git config --global core.autocrlf true
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2

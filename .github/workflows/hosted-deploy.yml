@@ -19,7 +19,7 @@ jobs:
     if: >-
       (github.ref == 'refs/heads/dev' && vars.NULTRON_PREVIEW_ENABLED == 'true') ||
       (github.ref == 'refs/heads/main' && vars.NULTRON_PRODUCTION_ENABLED == 'true')
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, dell-g15]
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -44,7 +44,7 @@ jobs:
   rollout:
     name: ${{ github.ref == 'refs/heads/dev' && 'Preview rollout' || 'Production rollout' }}
     needs: authorize
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, dell-g15]
     timeout-minutes: 30
     environment: ${{ github.ref == 'refs/heads/dev' && 'preview' || 'production' }}
     steps:
