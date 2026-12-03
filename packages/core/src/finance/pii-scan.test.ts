@@ -764,5 +764,24 @@ describe("amount-looking PII regressions", () => {
       ["Karyawan 5", "10.000.000"],
     ]);
     expect(payrollNumericIds.hits.map((h) => h.kind)).toEqual(["name", "nik", "nik", "card", "phone"]);
+
+    // 5. Register-formatted lines (`Karyawan 1: 9000000 {Gross Pay=10000000; ...}`) survive a second
+    //    figures-text redaction pass while PII inside either the label or the braces is still masked.
+    const registerText = [
+      "Karyawan 1: 9000000 {Gross Pay=10000000; Tax Withheld=1000000; Net Pay=9000000; +Reimbursement=500000}",
+      "Karyawan 2 (budi@contoh.co.id): 10800000 {Gross Pay=12000000; Net Pay=10800000}",
+      "Karyawan 3: 9000000 {Phone=+62 812 345 678}",
+      "Karyawan 4: 9000000 {Gross Pay=3273010101900001}",
+      "Karyawan 5: Budi Santoso",
+    ].join("\n");
+    expect(scanFinanceTablePii({ figuresText: registerText }).redacted).toBe(
+      [
+        "Karyawan 1: 9000000 {Gross Pay=10000000; Tax Withheld=1000000; Net Pay=9000000; +Reimbursement=500000}",
+        "Karyawan 2 ([email]): 10800000 {Gross Pay=12000000; Net Pay=10800000}",
+        "Karyawan 3: [name]",
+        "Karyawan 4: [name]",
+        "Karyawan 5: [name]",
+      ].join("\n"),
+    );
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { FinanceSheet, LineItem } from "@agentforge/core/finance";
+import { readFiguresText, type FinanceSheet, type LineItem } from "@agentforge/core/finance";
 import {
   EMPTY_FINANCE_PII,
   FINANCE_PII_SAMPLE_MAX,
@@ -491,6 +491,22 @@ describe("restoreFinanceAmounts PII safety", () => {
     expect(guardedPayrollNik.figuresText).toContain("Net Pay=13500000");
     expect(guardedPayrollNik.figuresText).not.toContain("3273010101900001");
     expect(guardedPayrollNik.figuresText).not.toContain("3273014107950123");
+
+    // Passing the imported register figuresText through the second figuresText privacy guard
+    // (as runFinanceAuto / /finance/parse does) must preserve every employee row and pay column
+    // so deterministic parsing still reads all three rows with Gross Pay, Tax Withheld, and Net Pay.
+    const reGuardedPayroll = guardFinanceInput({ figuresText: guardedPayrollNik.figuresText });
+    expect(reGuardedPayroll.figuresText).toBe(guardedPayrollNik.figuresText);
+    expect(reGuardedPayroll.pii).toEqual(EMPTY_FINANCE_PII);
+    const parsedPayroll = readFiguresText(reGuardedPayroll.figuresText);
+    expect(parsedPayroll.rows).toHaveLength(3);
+    expect(parsedPayroll.rows.map((r) => r.label)).toEqual(["Karyawan 1", "Karyawan 2", "Karyawan 3"]);
+    expect(parsedPayroll.rows.map((r) => r.amount)).toEqual([9000000, 10800000, 13500000]);
+    expect(parsedPayroll.rows[0]?.columns).toEqual([
+      { label: "Gross Pay", amount: 10000000 },
+      { label: "Tax Withheld", amount: 1000000 },
+      { label: "Net Pay", amount: 9000000 },
+    ]);
 
     const pastedWidePayroll = [
       "Payroll Employee | 2024 | 2023",

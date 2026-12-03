@@ -308,9 +308,48 @@ function scanRows(rows: ReadonlyArray<ReadonlyArray<string>>): FinancePiiScan<st
 /** Below this a stray `|` in prose is not a table, and the per-line rules are the safer reading. */
 const PIPE_TABLE_MIN_LINES = 2;
 
+function isValidatedRegisterValue(value: string): boolean {
+  const trimmed = value.trim();
+  const open = trimmed.indexOf("{");
+  if (open <= 0 || !trimmed.endsWith("}")) {
+    return false;
+  }
+  const lead = trimmed.slice(0, open).trim();
+  const inner = trimmed.slice(open + 1, -1).trim();
+  if (inner === "" || inner.includes("{") || inner.includes("}")) {
+    return false;
+  }
+  if (!parsesAsAmount(lead) || amountShapedPii(lead)) {
+    return false;
+  }
+  const entries = inner.split(";");
+  for (const rawEntry of entries) {
+    const entry = rawEntry.trim();
+    const eq = entry.indexOf("=");
+    if (eq <= 0) {
+      return false;
+    }
+    const rawKey = entry.slice(0, eq).trim();
+    const key = rawKey.startsWith("+") ? rawKey.slice(1).trim() : rawKey;
+    const val = entry.slice(eq + 1).trim();
+    if (
+      key === "" ||
+      classifyFinanceHeader(key) !== null ||
+      financeHeaderNamesIdentifier(key) ||
+      scanPii(key).length > 0 ||
+      !parsesAsAmount(val) ||
+      amountShapedPii(val)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * `Nama karyawan: Budi` — the words before the colon are the only header a pasted line ever has.
- * The value has to fit the kind as well: "Karyawan 1 (Jan): 12000000" is a payroll amount, and a
+ * The value has to fit the kind as well: "Karyawan 1 (Jan): 12000000" (or a validated register
+ * line `Karyawan 1: 9000000 {Gross Pay=10000000; Net Pay=9000000}`) is a payroll amount, and a
  * label that happens to say "karyawan" must not cost it its digits.
  */
 function redactLabelledLine(line: string): { text: string; kind: FinanceColumnKind } | null {
@@ -323,7 +362,11 @@ function redactLabelledLine(line: string): { text: string; kind: FinanceColumnKi
   if (!kind || value === "") {
     return null;
   }
-  if (kind === "name" || kind === "email" ? parsesAsAmount(value) : !fitsDigitRange(value, kind)) {
+  if (
+    kind === "name" || kind === "email"
+      ? parsesAsAmount(value) || isValidatedRegisterValue(value)
+      : !fitsDigitRange(value, kind)
+  ) {
     return null;
   }
   return { text: `${line.slice(0, at + 1)} ${PII_MASK[kind]}`, kind };
@@ -341,6 +384,9 @@ function fitsDigitRange(value: string, kind: FinanceColumnKind): boolean {
  */
 function scannablePart(line: string): string | null {
   const at = line.indexOf(":");
+  if (at > 0 && isValidatedRegisterValue(line.slice(at + 1))) {
+    return line.slice(0, at);
+  }
   if (at > 0 && parsesAsAmount(line.slice(at + 1))) {
     const label = line.slice(0, at);
     const value = line.slice(at + 1);
