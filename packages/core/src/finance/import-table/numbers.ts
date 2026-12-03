@@ -112,17 +112,23 @@ const LEADING_ZERO_DECIMAL = /^0([.,])\d+$/;
 
 type Evidence = { point: PointStyle | null; comma: PointStyle | null };
 
-function evidenceOf(body: string): Evidence {
+function evidenceOf(rawBody: string): Evidence {
+  const body = rawBody.replace(/\s/g, "").replace(/^[-+]/, "");
+  if (!NUMERIC_BODY.test(body)) {
+    return { point: null, comma: null };
+  }
+  if (body.includes(".") && body.includes(",")) {
+    // One of each: whichever comes last is the decimal mark, so the other groups thousands.
+    // Checked before `MULTI_POINT`/`MULTI_COMMA` so `1,250,000.50` keeps BOTH its comma-thousands
+    // and point-decimal votes and `1.250.000,50` keeps both its point-thousands and comma-decimal votes.
+    const decimalIsPoint = body.lastIndexOf(".") > body.lastIndexOf(",");
+    return decimalIsPoint ? { point: "decimal", comma: "thousands" } : { point: "thousands", comma: "decimal" };
+  }
   if (MULTI_POINT.test(body)) {
     return { point: "thousands", comma: null };
   }
   if (MULTI_COMMA.test(body)) {
     return { point: null, comma: "thousands" };
-  }
-  if (body.includes(".") && body.includes(",")) {
-    // One of each: whichever comes last is the decimal mark, so the other groups thousands.
-    const decimalIsPoint = body.lastIndexOf(".") > body.lastIndexOf(",");
-    return decimalIsPoint ? { point: "decimal", comma: "thousands" } : { point: "thousands", comma: "decimal" };
   }
   const zero = LEADING_ZERO_DECIMAL.exec(body);
   if (zero) {
@@ -145,12 +151,16 @@ function firstVote(votes: ReadonlyArray<PointStyle | null>): PointStyle | null {
  * still thousands — money is written `120.50`, not `120.000` — and a comma group is thousands too.
  */
 export function sheetNumberStyle(rows: ReadonlyArray<ReadonlyArray<string>>): NumberStyle {
-  const bodies = rows.flatMap((row) => row.map(magnitudeText)).filter((body) => body !== "");
+  const bodies = rows
+    .flatMap((row) => row.map(magnitudeText))
+    .map((body) => body.replace(/\s/g, "").replace(/^[-+]/, ""))
+    .filter((body) => body !== "" && NUMERIC_BODY.test(body));
   const evidence = bodies.map(evidenceOf);
   const commaVotes = evidence.map((item) => item.comma);
-  // Explicit comma-decimal evidence (`12,50`, `0,25`) overrides multi-comma grouping (`1,250,000,000`)
-  // when a pasted decimal-comma block follows an imported bank balance: `parseGrouped` still reads
-  // `1,250,000,000` via `commas > 1`, while single-comma rows (`5,250`) stay decimal.
+  // Explicit comma-decimal evidence (`12,50`, `0,25`) overrides multi-comma integer grouping
+  // (`1,250,000,000`) when a pasted decimal-comma block follows an imported bank balance, unless
+  // an explicit mixed-separator figure (`1,250,000.50`, `1,250.50`) already proved comma-thousands
+  // + point-decimal.
   const comma =
     (commaVotes.includes("decimal") && !evidence.some((item) => item.point === "decimal" && item.comma === "thousands")
       ? "decimal"

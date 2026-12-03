@@ -83,9 +83,44 @@ export type CashflowParseResult = {
   readonly pii: FinancePiiSummary;
 };
 
-/** Decide point and comma separator roles independently, matching `figures-text.ts`. */
+/** Extract only the amount-column / value fields the cash-flow reader consumes, excluding titles and notes. */
+function amountFieldTexts(text: string): string[] {
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "" && !SKIP_LINE.test(line));
+  const headerAt = wideHeaderAt(lines);
+  const wide =
+    headerAt >= 0
+      ? (() => {
+          const header = (lines[headerAt] ?? "").split("|").map((cell) => cell.trim());
+          const indices = header.flatMap((cell, index) => (index > 0 && isPeriodLabel(cell) ? [index] : []));
+          return lines.slice(headerAt + 1).flatMap((line) => {
+            if (!line.includes("|")) {
+              return [];
+            }
+            const cells = line.split("|").map((cell) => cell.trim());
+            return indices.map((index) => cells[index] ?? "");
+          });
+        })()
+      : [];
+  const above = headerAt >= 0 ? lines.slice(0, headerAt) : lines;
+  const narrow = above.flatMap((line) => {
+    if (line.includes("|")) {
+      return [];
+    }
+    const withPeriod = NARROW_LINE.exec(line);
+    const plain = withPeriod ? null : PLAIN_LINE.exec(line);
+    const raw = withPeriod?.[3] ?? plain?.[2];
+    return raw ? [raw.trim()] : [];
+  });
+  return [...wide, ...narrow].filter((cell) => cell !== "");
+}
+
+/** Decide point and comma separator roles from parsed amount fields alone, never notes or prose. */
 function numberStyle(text: string): NumberStyle {
-  return sheetNumberStyle(text.split(/\r?\n/).map((line) => line.split(/[|:=]/).map((cell) => cell.trim())));
+  const fields = amountFieldTexts(text);
+  return sheetNumberStyle(fields.length > 0 ? [fields] : []);
 }
 
 function readAmount(raw: string, style: NumberStyle): number | null {
@@ -197,6 +232,13 @@ function subtotalWarnings(rows: readonly SourceRow[], folds: ReadonlyMap<string,
 }
 
 function currencyOf(text: string, language: "id" | "en"): string {
+  // Prefer explicit currency marks carried by amount cells over mentions in sheet titles or notes
+  // (e.g. `Sheet: GBP converted to SGD` with `SGD 12000` amount rows).
+  const amountText = amountFieldTexts(text).join("\n");
+  const fromAmounts = CURRENCY_MARK.find(([pattern]) => pattern.test(amountText))?.[1];
+  if (fromAmounts) {
+    return fromAmounts;
+  }
   return CURRENCY_MARK.find(([pattern]) => pattern.test(text))?.[1] ?? (language === "id" ? "IDR" : "USD");
 }
 

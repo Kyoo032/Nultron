@@ -155,6 +155,33 @@ describe("a bank export", () => {
     const parsed = (await parse(guarded.figuresText)) as { currency: string; items: CashflowItem[] };
     expect(parsed.currency).toBe("EUR");
   });
+
+  it("reads signed dot-grouped amounts and ignores note punctuation when inferring separator style", async () => {
+    const signedOnly = (await parse("Cash in (Jan): 12500\nRent (Jan): -5.000")) as { items: CashflowItem[] };
+    expect(rowAt(signedOnly.items, "Operating cash in", "Jan")?.amount).toBe(12_500);
+    expect(rowAt(signedOnly.items, "Operating cash out", "Jan")?.amount).toBe(5_000);
+
+    const withNote = (await parse(
+      "Note: Figures exclude rent, tax, etc.\nCash in (Jan): 12.500\nRent (Jan): -5.000",
+    )) as { items: CashflowItem[] };
+    expect(rowAt(withNote.items, "Operating cash in", "Jan")?.amount).toBe(12_500);
+    expect(rowAt(withNote.items, "Operating cash out", "Jan")?.amount).toBe(5_000);
+  });
+
+  it("prefers explicit amount-cell currencies over currency names mentioned in the sheet title", async () => {
+    const uploaded: FinanceSheet = {
+      name: "GBP converted to SGD",
+      rows: [
+        ["Item", "Period", "Amount SGD"],
+        ["Cash in", "Jan", "12000"],
+        ["Rent", "Jan", "-3000"],
+      ],
+    };
+    const guarded = guardFinanceInput({ sheet: uploaded });
+    const parsed = (await parse(guarded.figuresText)) as { currency: string; items: CashflowItem[] };
+    expect(parsed.currency).toBe("SGD");
+    expect(rowAt(parsed.items, "Operating cash in", "Jan")?.amount).toBe(12_000);
+  });
 });
 
 describe("what it refuses", () => {

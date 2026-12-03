@@ -121,7 +121,7 @@ const NIK_BARE_RE = /(?<![\d.,-])\d{16}(?![\d.,-])/g;
  * is nearly always written — can never pass at all: its serial field would be a round thousand.)
  */
 const MONEY_CUE_RE =
-  /(?:rp|idr|usd|eur|gbp|sgd|myr|aud|jpy|total|subtotal|jumlah|saldo|nilai|amount|balance|omzet|omset|kas|sum|[$€£¥])\s*[:=]?\s*$/i;
+  /(?:\b(?:rp|idr|usd|eur|gbp|sgd|myr|aud|jpy|total|subtotal|jumlah|saldo|nilai|amount|balance|omzet|omset|kas|sum)\b|[$€£¥])\s*[:=]?\s*$/i;
 
 /** How far back the money veto looks. One short cue plus its punctuation, never a whole sentence. */
 const MONEY_CUE_LOOKBACK = 24;
