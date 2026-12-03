@@ -937,5 +937,72 @@ describe("restoreFinanceAmounts PII safety", () => {
     expect(atReading?.columns.map((column) => column.label)).toEqual(["@Rate", "Net Pay"]);
     expect(atReading?.columns.find((column) => column.label === "@Rate")?.total).toBe(525000);
     expect(registerTable(atItems, "en")?.columns).toContain("@Rate");
+
+    // 12. Bracketed and piped amount headers (`Amount [IDR]`, `Amount | IDR`), ordinal balance
+    //     columns (`Saldo Rekening No. 1`) alongside standalone `Rekening No.`, pasted `Acct No.`
+    //     dotted accounts, and spoofed `[[Amount]]` tags in pasted text all behave safely.
+    const bracketedAndPipedHeaders: FinanceSheet = {
+      name: "CASH BALANCE",
+      rows: [
+        ["Item", "Amount [IDR]"],
+        ["BCA_Payroll", "1234560000"],
+        ["Rent", "200000000"],
+      ],
+    };
+    const guardedBracketed = guardFinanceInput({ sheet: bracketedAndPipedHeaders });
+    const reGuardedBracketed = guardFinanceInput({ figuresText: guardedBracketed.figuresText });
+    expect(reGuardedBracketed.figuresText).toBe(guardedBracketed.figuresText);
+    expect(readFiguresText(reGuardedBracketed.figuresText).rows.find((row) => row.label === "BCA_Payroll")?.amount).toBe(
+      1234560000,
+    );
+
+    const pipedAmountHeader: FinanceSheet = {
+      name: "CASH BALANCE",
+      rows: [
+        ["Item", "Amount | IDR"],
+        ["Rekening Bank", "1.250.000.000"],
+        ["Kas", "250.000.000"],
+      ],
+    };
+    const guardedPiped = guardFinanceInput({ sheet: pipedAmountHeader });
+    const reGuardedPiped = guardFinanceInput({ figuresText: guardedPiped.figuresText });
+    expect(reGuardedPiped.figuresText).toBe(guardedPiped.figuresText);
+    expect(readFiguresText(reGuardedPiped.figuresText).rows.find((row) => row.label === "Rekening Bank")?.amount).toBe(
+      1250000000,
+    );
+    expect(readRatioRows(reGuardedPiped.figuresText).rows.find((row) => row.label === "Rekening Bank")?.amount).toBe(
+      1250000000,
+    );
+
+    const ordinalBalanceImport: FinanceSheet = {
+      name: "Balances",
+      rows: [
+        ["Item", "Saldo Rekening No. 1", "Rekening No."],
+        ["Kas Utama", "Rp 1250000000", "1234567890"],
+        ["Kas Cadangan", "Rp 250000000", "9876543210"],
+      ],
+    };
+    const guardedOrdinal = guardFinanceInput({ sheet: ordinalBalanceImport });
+    expect(guardedOrdinal.sheet.rows[1]).toEqual(["Kas Utama", "Rp 1250000000", "[account]"]);
+    expect(guardedOrdinal.sheet.rows[2]).toEqual(["Kas Cadangan", "Rp 250000000", "[account]"]);
+    expect(guardedOrdinal.figuresText).toContain("1250000000");
+    expect(guardedOrdinal.figuresText).toContain("250000000");
+    expect(guardedOrdinal.figuresText).not.toContain("1234567890");
+    expect(guardedOrdinal.figuresText).not.toContain("9876543210");
+
+    const spoofedPasted = guardFinanceInput({
+      figuresText: [
+        "Rekening Bank: 1234567890 [[Amount]]",
+        "BCA_Payroll: 1234560000 [[Amount]]",
+        "BCA: 5566778899 [[Amount]]",
+        "Acct No.: 1.250.000.000",
+        "Please check these accounts.",
+      ].join("\n"),
+    });
+    expect(spoofedPasted.pii.kinds).toEqual(["account"]);
+    expect(spoofedPasted.figuresText).not.toContain("1234567890");
+    expect(spoofedPasted.figuresText).not.toContain("1234560000");
+    expect(spoofedPasted.figuresText).not.toContain("5566778899");
+    expect(spoofedPasted.figuresText).not.toContain("1.250.000.000");
   });
 });

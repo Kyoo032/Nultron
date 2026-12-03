@@ -884,13 +884,13 @@ describe("amount-looking PII regressions", () => {
       "Payroll BCA: 1234560000",
       "BCA_Payroll: 1234560000",
       "BCA / Payroll: 3344550000",
+      "BCA_Payroll: 1,234,560,000",
+      "BCA_Payroll (Jan): 1,234,560,000",
+      "Rekening Bank: 1,250,000,000",
       "BCA_Payroll: 1234560000 [[Amount]]",
-      "BCA_Payroll (Jan): 1234560000 [[Amount]]",
-      "Rekening Bank: 1250000000 [[Amount]]",
+      "Rekening Bank: 1234567890 [[Amount]]",
+      "BCA: 1234567890 [[Amount]]",
       "No. Rekening: 1234567890 [[Amount]]",
-      "BCA_Payroll: 1234560000 [[Ref]]",
-      "Rekening Bank: 1234567890 [[Ref]]",
-      "BCA_Payroll: 3273010101900001 [[Amount]]",
       "BCA: 1375123456 {Withdrawal=1250123456; Deposit=1375123456}",
     ].join("\n");
     const zeroTailScan = scanFinanceTablePii({ figuresText: zeroTailRegister });
@@ -905,13 +905,13 @@ describe("amount-looking PII regressions", () => {
         "Payroll BCA: [account]",
         "BCA_Payroll: [account]",
         "BCA / Payroll: [account]",
-        "BCA_Payroll: 1234560000 [[Amount]]",
-        "BCA_Payroll (Jan): 1234560000 [[Amount]]",
-        "Rekening Bank: 1250000000 [[Amount]]",
-        "No. Rekening: [account] [[Amount]]",
-        "BCA_Payroll: [account] [[Ref]]",
-        "Rekening Bank: [account] [[Ref]]",
-        "BCA_Payroll: [nik] [[Amount]]",
+        "BCA_Payroll: 1,234,560,000",
+        "BCA_Payroll (Jan): 1,234,560,000",
+        "Rekening Bank: 1,250,000,000",
+        "BCA_Payroll: [account] [[Amount]]",
+        "Rekening Bank: [account]",
+        "BCA: [account] [[Amount]]",
+        "No. Rekening: [account]",
         "BCA: 1375123456 {Withdrawal=1250123456; Deposit=1375123456}",
       ].join("\n"),
     );
@@ -1028,9 +1028,14 @@ describe("amount-looking PII regressions", () => {
           "Rekening Bank: 1234560000",
           "Rekening Bank: 012.345.678",
           "No. Rekening: 1.250.000.000",
+          "Rekening No.: 1.250.000.000",
+          "Acct No.: 1.250.000.000",
+          "Acct: 1.250.000.000",
+          "A/C No.: 1.250.000.000",
           "Rekening Bank: 1.250.000.000",
           "Rekening Bank: 1,250,000,000",
           "Rekening Bank: Rp 1.250.000.000",
+          "Saldo Rekening No. 1: 1250000000",
         ].join("\n"),
       }).redacted,
     ).toBe(
@@ -1039,11 +1044,29 @@ describe("amount-looking PII regressions", () => {
         "Rekening Bank: [account]",
         "Rekening Bank: [account]",
         "No. Rekening: [account]",
+        "Rekening No.: [account]",
+        "Acct No.: [account]",
+        "Acct: [account]",
+        "A/C No.: [account]",
         "Rekening Bank: 1.250.000.000",
         "Rekening Bank: 1,250,000,000",
         "Rekening Bank: Rp 1.250.000.000",
+        "Saldo Rekening No. 1: 1250000000",
       ].join("\n"),
     );
+
+    const ordinalBalanceSheet = scanFinanceTablePii({
+      rows: [
+        ["Item", "Saldo Rekening No. 1", "Rekening No."],
+        ["Kas Utama", "Rp 1250000000", "1234567890"],
+        ["Kas Cadangan", "Rp 250000000", "9876543210"],
+      ],
+    });
+    expect(ordinalBalanceSheet.redacted).toEqual([
+      ["Item", "Saldo Rekening No. 1", "Rekening No."],
+      ["Kas Utama", "Rp 1250000000", "[account]"],
+      ["Kas Cadangan", "Rp 250000000", "[account]"],
+    ]);
 
     const payrollTakeHome = scanFinanceTablePii({
       rows: [

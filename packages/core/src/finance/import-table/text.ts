@@ -11,12 +11,12 @@
  * total of the rows above it is tagged `[subtotal]` so the parse step can leave it out of the items.
  */
 import {
+  allowsGroupedAccountBalance,
   classifyFinanceHeader,
   financeHeaderIsAmount,
   financeHeaderNamesIdentifier,
   isBankAccountCueHeader,
   isBankAccountDigits,
-  isExplicitAccountNumberHeader,
   isFormattedMoneyValue,
 } from "../pii-columns";
 import {
@@ -152,11 +152,7 @@ function narrowLines(
   const fallbackLabel = block.header[value] || "Amount";
   const valueHeader = (block.header[value] ?? "").trim();
   const hasValidatedAmountHeader =
-    valueHeader !== "" &&
-    !/[[\]{}=;]/.test(valueHeader) &&
-    financeHeaderIsAmount(valueHeader) &&
-    !financeHeaderNamesIdentifier(valueHeader);
-  const amountTag = hasValidatedAmountHeader ? valueHeader : "Amount";
+    valueHeader !== "" && financeHeaderIsAmount(valueHeader) && !financeHeaderNamesIdentifier(valueHeader);
   const emitted = block.body.flatMap((row, index) => {
     const context = contexts[index] ?? { section: "", kind: "row" as const, label: "" };
     if (context.kind === "note") {
@@ -169,20 +165,21 @@ function narrowLines(
     }
     const name = (label >= 0 ? row[label] : "") || fallbackLabel;
     const when = period >= 0 ? (row[period] ?? "") : "";
-    const baseLine = `${tagged(flags[index] ?? false, context.section, name)}${when ? ` (${when})` : ""}: ${figure}`;
-    // When a narrow row under a validated amount column (`Item | Amount`) or formatted monetary
-    // cell (`1.250.000.000`) happens to carry a bank-cue or ambiguous cash-in-bank label
-    // (`BCA_Payroll`, `Rekening Bank`) whose normalised value looks like bare account digits, emit
-    // a dedicated `[[Header]]` privacy tag outside `{...}` register syntax so the second-pass
-    // figures-text guard preserves the amount, register columns like `@Rate` stay unambiguous, and
-    // unstructured pasted lines (`BCA_Payroll: 1234560000`, `Rekening Bank: 1234567890`) continue
-    // masking account numbers.
-    const needsAmountTag =
+    // When a narrow row under a validated amount column (`Item | Amount`, `Amount [IDR]`,
+    // `Amount | IDR`) or formatted monetary cell (`1.250.000.000`) carries a bank-cue or ambiguous
+    // cash-in-bank label (`BCA_Payroll`, `Rekening Bank`) whose normalised value is 9–20 bare
+    // digits, format the integer with comma thousands grouping (`1,234,560,000`). Every downstream
+    // Finance reader parses comma-grouped integers natively without synthetic tags, while
+    // unstructured pasted bare digits (`BCA_Payroll: 1234560000`, `Rekening Bank: 1234567890`)
+    // continue masking to `[account]`.
+    const preserveAsGroupedAmount =
       (hasValidatedAmountHeader || isFormattedMoneyValue(rawCell)) &&
+      /^[1-9]\d{8,19}$/.test(figure) &&
       isBankAccountDigits(figure) &&
       (isBankAccountCueHeader(name, { allowPayrollWord: true }) ||
-        (classifyFinanceHeader(name) === "account" && !isExplicitAccountNumberHeader(name)));
-    const line = needsAmountTag ? `${baseLine} [[${amountTag}]]` : baseLine;
+        (classifyFinanceHeader(name) === "account" && allowsGroupedAccountBalance(name)));
+    const formattedFigure = preserveAsGroupedAmount ? figure.replace(/\B(?=(\d{3})+(?!\d))/g, ",") : figure;
+    const line = `${tagged(flags[index] ?? false, context.section, name)}${when ? ` (${when})` : ""}: ${formattedFigure}`;
     return [
       {
         line,

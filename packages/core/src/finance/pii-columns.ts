@@ -55,13 +55,15 @@ const NAME_HEADER_VETO_RE =
 const BANK_OR_NAME_PART =
   "(?:bank|bca|bri|bni|mandiri|bsi|permata|danamon|btn|panin|maybank|mega|uob|hsbc|citibank|jago|seabank|jenius|blu|cimb(?:\\s+niaga)?|ocbc(?:\\s+nisp)?)";
 const ACCOUNT_HEADER_RE = new RegExp(
-  `\\bno\\b\\.?\\s*rek|\\bnomor\\s*rek|\\b(?:rekening|norek|acct)\\b|\\ba\\/c\\b|\\baccount\\s*(?:(?:no|number)\\b\\.?|#)|\\b${BANK_OR_NAME_PART}\\s*(?:(?:account|acct|a\\/c|no|number)\\b\\.?|#)`,
+  `\\bno\\b\\.?\\s*(?:rek(?:ening)?|acct|account)\\b|\\bnomor\\s*rek|\\b(?:rekening|norek|acct)\\b|\\ba\\/c\\b|\\baccount\\s*(?:(?:no|number)\\b\\.?|#)|\\b${BANK_OR_NAME_PART}\\s*(?:(?:account|acct|a\\/c|no|number)\\b\\.?|#)`,
   "i",
 );
-const EXPLICIT_ACCOUNT_NUMBER_RE = new RegExp(
-  `\\bno\\b\\.?\\s*rek|\\bnomor\\s*rek|\\bnorek\\b|\\b(?:account|rekening)\\s*(?:(?:no|number)\\b\\.?|#)|\\b${BANK_OR_NAME_PART}\\s*(?:(?:no|number)\\b\\.?|#)`,
-  "i",
+const PREFIX_EXPLICIT_ACCOUNT_NUMBER_RE = /\bno\b\.?\s*(?:rek(?:ening)?|acct|account)\b|\bnomor\s*rek|\bnorek\b/i;
+const SUFFIX_EXPLICIT_ACCOUNT_NUMBER_RE = new RegExp(
+  `\\b(?:account|acct|a\\/c|rekening|${BANK_OR_NAME_PART})\\s*(?:no\\.|no\\b|number\\b|#)(?:\\s*(\\d+)\\b)?`,
+  "gi",
 );
+const SHORT_ACCOUNT_MARKER_RE = /\bacct\b|\ba\/c\b/i;
 const CARD_HEADER_RE = /\b(?:credit|debit|payment|atm|bank)?\s*card\b|\bkartu\b/i;
 const TAX_ID_HEADER_RE = /\btax\s*(?:id|no\.?|number|code)\b/i;
 const EXPENSE_MODIFIER_RE = /\b(?:beban|biaya|expense|cost)\b/i;
@@ -83,18 +85,40 @@ export function isAccountBalanceHeader(header: string): boolean {
   return (
     ACCOUNT_HEADER_RE.test(text) &&
     (BALANCE_MODIFIER_RE.test(text) || LEDGER_ACCOUNT_LABEL_RE.test(text)) &&
-    !EXPLICIT_ACCOUNT_NUMBER_RE.test(text)
+    !isExplicitAccountNumberHeader(text)
   );
 }
 
 /**
  * True when a header explicitly asks for an account *number* (`No. Rekening`, `Nomor Rekening`,
- * `Norek`, `Account No.`, `Account Number`, `Rekening No.`, `BCA No.`), as opposed to an ambiguous
- * bank-account label such as `Rekening Bank` that can title either a cash-in-bank balance or an
- * account number depending on value formatting and column context.
+ * `Norek`, `Account No.`, `Acct No.`, `A/C No.`, `Rekening No.`, `BCA No.`), while allowing
+ * ordinal balance headings such as `Saldo Rekening No. 1` or `Account No. 1 Balance` to remain
+ * balance headers rather than identifier columns.
  */
 export function isExplicitAccountNumberHeader(header: string): boolean {
-  return EXPLICIT_ACCOUNT_NUMBER_RE.test(header.trim().replace(/_/g, " "));
+  const text = header.trim().replace(/_/g, " ");
+  if (PREFIX_EXPLICIT_ACCOUNT_NUMBER_RE.test(text)) {
+    return true;
+  }
+  const hasBalanceWord = BALANCE_MODIFIER_RE.test(text);
+  for (const match of text.matchAll(SUFFIX_EXPLICIT_ACCOUNT_NUMBER_RE)) {
+    const ordinal = match[1];
+    if (!hasBalanceWord || !ordinal || ordinal.length > 3) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * True when an account-classified label (such as `Rekening Bank` or `Bank Account`) is ambiguous
+ * enough to hold a thousands-grouped cash-in-bank balance (`1.250.000.000`, `1,250,000,000`),
+ * rejecting explicit account-number headings (`No. Rekening`, `Account No.`, `Rekening No.`) and
+ * shorthand account-number markers (`Acct`, `Acct No.`, `A/C`, `BCA A/C`).
+ */
+export function allowsGroupedAccountBalance(header: string): boolean {
+  const text = header.trim().replace(/_/g, " ");
+  return !isExplicitAccountNumberHeader(text) && !SHORT_ACCOUNT_MARKER_RE.test(text);
 }
 
 const CURRENCY_OR_PAREN_MONEY_RE = /^(?:\s*(?:rp|idr|usd|eur|sgd|myr|gbp|aud|jpy|[$€£¥])|\s*\()/i;

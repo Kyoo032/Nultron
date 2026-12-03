@@ -45,8 +45,6 @@ const DERIVED_TAG = /^\[subtotal\]\s*/i;
 const SECTION_TAG = /^\[([^\]]+)\]\s*/;
 const NARROW_LINE = /^(.*?)\s*\(([^()]*)\)\s*:\s*(.+)$/;
 const PLAIN_LINE = /^([^:]+):\s*(.+)$/;
-/** Privacy-only amount-column tag written by `narrowLines` (`[[Amount]]`). */
-const PRIVACY_TAIL = /\s*\[\[[^[\]]+\]\]\s*$/;
 const ISO_DAY = /^(\d{4}-\d{1,2})-\d{1,2}$/;
 const SKIP_LINE = /^(sheet|ledger|note)\s*:/i;
 const OPENING_LABEL = /saldo\s*awal|kas\s*awal|opening\s*(cash|balance)|beginning\s*(cash|balance)/i;
@@ -137,9 +135,8 @@ function narrowRows(lines: readonly string[], style: "thousands" | "decimal"): S
     if (SKIP_LINE.test(line) || line.includes("|")) {
       return [];
     }
-    const clean = line.replace(PRIVACY_TAIL, "");
-    const withPeriod = NARROW_LINE.exec(clean);
-    const plain = withPeriod ? null : PLAIN_LINE.exec(clean);
+    const withPeriod = NARROW_LINE.exec(line);
+    const plain = withPeriod ? null : PLAIN_LINE.exec(line);
     const raw = withPeriod?.[1] ?? plain?.[1] ?? "";
     const period = monthOfPeriod(withPeriod?.[2] ?? "");
     const amount = readAmount(withPeriod?.[3] ?? plain?.[2] ?? "", style);
