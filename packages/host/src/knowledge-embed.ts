@@ -12,10 +12,11 @@ import {
 } from "@agentforge/core";
 import { sql } from "@agentforge/db";
 import { loadSettings, type SettingsScope } from "./settings-store";
+import { loadPricingCatalog } from "./account-usage";
 import { requireGatewayAllowedFor } from "./gateway-gate";
 import { ftsSourceFilter } from "./knowledge-text";
 import { andVisibleSource, andVisibleSourceId } from "./knowledge-visibility";
-import { openVectorBody, sealVectorBody } from "./knowledge-vector-seal";
+import { isSealedVectorBody, openVectorBody, sealVectorBody } from "./knowledge-vector-seal";
 import { admitInternalGenerativeCall } from "./spend-guard";
 import { recordTokenUsage } from "./usage-record";
 import { log } from "./log";
@@ -104,8 +105,18 @@ function isTenantContext(scope: SettingsScope | undefined): scope is TenantConte
 /**
  * Record one completed live `/embeddings` batch in the tenant usage ledger so cumulative daily /
  * monthly spend caps and plan allowances account for knowledge indexing and retrieval calls.
+ *
+ * When the gateway reports token counts, refreshes the pricing catalog on a cold/expired cache via
+ * `loadPricingCatalog(base)` (coalesced and cached per gateway) so cheap embeddings are priced
+ * accurately instead of falling back to the $0.05 unpriced reserve. Catalog outages or omitted
+ * token counts still land as unpriced so cumulative caps fail closed.
  */
-function recordEmbeddingBatchUsage(scope: SettingsScope | undefined, model: string, body: unknown): void {
+async function recordEmbeddingBatchUsage(
+  scope: SettingsScope | undefined,
+  model: string,
+  baseUrl: string,
+  body: unknown,
+): Promise<void> {
   if (!isTenantContext(scope)) {
     return;
   }
@@ -124,12 +135,13 @@ function recordEmbeddingBatchUsage(scope: SettingsScope | undefined, model: stri
       ? (body as { model: string }).model.trim() || model
       : model;
   try {
+    const catalog = rawTokens !== null ? await loadPricingCatalog(baseUrl) : null;
     recordTokenUsage(
       scope,
       rawTokens !== null
         ? { model: responseModel, inputTokens: rawTokens, outputTokens: 0 }
         : { model: responseModel, inputTokens: 0, outputTokens: 0, unknown: true },
-      { mode: "knowledge" },
+      { mode: "knowledge", catalog },
     );
   } catch {
     // Ledger failures must never break a completed embedding batch.
@@ -166,7 +178,7 @@ async function liveEmbedBatch(texts: string[], model: string, scope?: SettingsSc
   if (parsed.length !== maskedTexts.length) {
     throw new Error("embeddings response length mismatch");
   }
-  recordEmbeddingBatchUsage(scope, model, body);
+  await recordEmbeddingBatchUsage(scope, model, base, body);
   return parsed;
 }
 
@@ -342,6 +354,47 @@ export async function indexSourceVectors(
   return { degraded };
 }
 
+/**
+ * True when `sourceId` already has a complete, sealed vector set matching `chunks` and `model` —
+ * so rebuilding a Knowledge Map never wastes gateway embedding calls or spend budget on
+ * already-current sources.
+ */
+function sourceVectorsUpToDate(
+  workspace: string,
+  sourceId: string,
+  chunks: readonly string[],
+  model: string,
+): boolean {
+  const existing = sql
+    .prepare(
+      `SELECT model, chunk_index, body
+       FROM knowledge_vectors
+       WHERE workspace_id = ? AND source_id = ?
+       ORDER BY chunk_index`,
+    )
+    .all(workspace, sourceId) as Array<{
+    model: string;
+    chunk_index: number;
+    body: string;
+  }>;
+  if (existing.length !== chunks.length) {
+    return false;
+  }
+  for (let i = 0; i < chunks.length; i += 1) {
+    const row = existing[i];
+    if (
+      !row ||
+      row.model !== model ||
+      row.chunk_index !== i ||
+      !isSealedVectorBody(row.body) ||
+      openVectorBody(row.body) !== chunks[i]
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export async function reembedWorkspaceChunks(tenant: TenantContext, model: string): Promise<void> {
   const ws = workspaceId(tenant);
   const generation = (workspaceReembedGeneration.get(ws) ?? 0) + 1;
@@ -367,10 +420,15 @@ export async function reembedWorkspaceChunks(tenant: TenantContext, model: strin
   }
   // There is deliberately no workspace-wide vector wipe here. `indexSourceVectors` replaces exactly
   // one visible source's rows inside its created_at-checked transaction; on a hosted desk a colleague's
-  // private Chat vectors are outside that set and stay untouched.
+  // private Chat vectors are outside that set and stay untouched. Sources that already hold a
+  // complete, sealed vector set for `model` and this source revision are skipped to avoid redundant
+  // gateway embedding calls.
   for (const [sourceId, entry] of bySource) {
     if (workspaceReembedGeneration.get(ws) !== generation) {
       break;
+    }
+    if (sourceVectorsUpToDate(ws, sourceId, entry.chunks, model)) {
+      continue;
     }
     await indexSourceVectors(tenant, sourceId, entry.chunks, model, entry.sourceCreatedAt, generation);
   }

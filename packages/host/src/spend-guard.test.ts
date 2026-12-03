@@ -826,8 +826,7 @@ describe("spend-guard (SEC-05)", () => {
     });
 
     it("does not double-reserve spend on handlePostDocuments or handlePostKnowledgeMap when daily headroom is between one and two fallback reserves", async () => {
-      const { resolvedGatewayBaseUrl } = await import("@agentforge/core");
-      const { loadPricingCatalog } = await import("./account-usage");
+      const { clearPricingCache } = await import("./account-usage");
       const { handlePostDocuments } = await import("./handlers/jobs");
       const { handlePostKnowledgeMap } = await import("./handlers/knowledge");
       const { indexKnowledgeSource } = await import("./knowledge");
@@ -837,23 +836,15 @@ describe("spend-guard (SEC-05)", () => {
       const originalFetch = globalThis.fetch;
       process.env.AGENTFORGE_RUNTIME = "ai";
       saveSettings({ openaiApiKey: "sk-test-spend-doc-0001" }, liveTenant);
+      clearPricingCache();
+
+      let embedFetches = 0;
       globalThis.fetch = (async (input, init) => {
         if (String(input).endsWith("/api/pricing")) {
-          return new Response(
-            JSON.stringify({
-              data: [
-                {
-                  model_name: "text-embedding-3-small",
-                  quota_type: 0,
-                  model_ratio: 0.01,
-                  completion_ratio: 1,
-                  model_price: 0,
-                },
-              ],
-            }),
-            { status: 200, headers: { "content-type": "application/json" } },
-          );
+          // Deliberately fail pricing fetch so no cached embedding price is available.
+          return new Response("unavailable", { status: 503 });
         }
+        embedFetches += 1;
         const parsed = JSON.parse(String(init?.body ?? "{}")) as { input?: string[] };
         const inputs = Array.isArray(parsed.input) ? parsed.input : [];
         return new Response(
@@ -865,7 +856,6 @@ describe("spend-guard (SEC-05)", () => {
           { status: 200, headers: { "content-type": "application/json" } },
         );
       }) as typeof fetch;
-      await loadPricingCatalog(resolvedGatewayBaseUrl());
 
       try {
         // $0.08 daily cap sits strictly between one ($0.05) and two ($0.10) fallback reserves.
@@ -906,6 +896,13 @@ describe("spend-guard (SEC-05)", () => {
         expect(docInFlightDuringModel).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
         expect(inFlightSpendMicros(liveTenant)).toBe(0);
 
+        // Clear any stub-mode Chat cards left in liveTenant.workspaceId by earlier tests in this
+        // describe block so this assertion tests an already-indexed live source with zero stale cards.
+        const { sql: hostSql } = await import("@agentforge/db");
+        hostSql.prepare("DELETE FROM knowledge_vectors WHERE workspace_id = ?").run(liveTenant.workspaceId);
+        hostSql.prepare("DELETE FROM knowledge_chunks WHERE workspace_id = ?").run(liveTenant.workspaceId);
+        hostSql.prepare("DELETE FROM knowledge_sources WHERE workspace_id = ?").run(liveTenant.workspaceId);
+
         const sourceId = `src-map-cap-${crypto.randomUUID()}`;
         await indexKnowledgeSource(liveTenant, {
           id: sourceId,
@@ -914,7 +911,9 @@ describe("spend-guard (SEC-05)", () => {
           text: "Quarterly vendor renewal timeline and risk register.",
         });
         db.prepare("DELETE FROM tenant_usage").run();
+        clearPricingCache();
         resetSpendGuardState();
+        const embedFetchesBeforeMap = embedFetches;
 
         let mapInFlightDuringModel = -1;
         runtimeHook.current = () => ({
@@ -942,9 +941,12 @@ describe("spend-guard (SEC-05)", () => {
         });
         expect(mapRes.type).toBe("json");
         expect(mapRes.status).toBe(200);
+        // Already-indexed source must NOT be redundantly re-embedded during Knowledge Map build.
+        expect(embedFetches - embedFetchesBeforeMap).toBe(0);
         expect(mapInFlightDuringModel).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
         expect(inFlightSpendMicros(liveTenant)).toBe(0);
       } finally {
+        clearPricingCache();
         globalThis.fetch = originalFetch;
         runtimeHook.current = null;
         if (prevRuntime === undefined) {
