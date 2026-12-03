@@ -1,6 +1,6 @@
 {
   "title": "Pemakaian",
-  "intro": "Biaya yang sudah keluar untuk meja kerja ini dan kunci ini pada rentang yang dipilih.",
+  "intro": "Berapa persen kuota kunci ini yang terpakai, dan token yang dipakai meja kerja ini pada rentang yang dipilih.",
   "rangeAria": "Rentang pemakaian",
   "range": {
     "day": "Hari",
@@ -9,55 +9,45 @@
   },
   "thisKey": {
     "label": "Kunci ini",
-    "needsKey": "Tempelkan kunci gateway untuk melihat pengeluaran.",
-    "unlimited": "{used} terpakai · Tanpa batas",
-    "metered": "{used} terpakai · sisa {left}",
-    "meterUnlimited": "Kunci ini sudah memakai {used}; tidak ada batasnya",
-    "meterLimited": "Kunci ini sudah memakai {used} dari {total}",
-    "forbidden": "Kunci ini tidak bisa membaca pemakaian. Buka dasbor {gatewayName} untuk melihat biaya tertagih.",
-    "unreachable": "Gateway tidak bisa dihubungi. Fitur lokal tetap berjalan; pemakaian akan diperbarui saat koneksi kembali."
+    "needsKey": "Tempelkan kunci gateway untuk melihat kuota Anda.",
+    "unlimited": "Kuota tanpa batas",
+    "metered": "{percent}% kuota terpakai",
+    "forbidden": "Kunci ini tidak bisa membaca pemakaian. Buka dasbor {gatewayName} untuk melihat kuota Anda.",
+    "unreachable": "Gateway tidak bisa dihubungi. Fitur lokal tetap berjalan; pemakaian akan diperbarui saat koneksi kembali.",
+    "unknown": "Pemakaian kuota belum tersedia",
+    "meter": "{percent}% kuota kunci ini terpakai"
   },
   "desk": {
     "label": "Meja kerja ini",
-    "summary": "{display} · {count} model",
-    "summaryOne": "{display} · {count} model",
-    "priced": "{count} proses yang sudah dihitung biayanya dalam rentang ini.",
-    "pricedOne": "{count} proses yang sudah dihitung biayanya dalam rentang ini.",
-    "fetching": "Mengambil biaya meja kerja…",
-    "estimated": "{display} (perkiraan)",
-    "unpricedOnly": "{count} proses belum ada harga katalog",
-    "unpricedOnlyOne": "{count} proses belum ada harga katalog",
-    "estimatedWithUnpriced": "{display} (perkiraan) · {count} proses belum terhitung",
-    "estimatedWithUnpricedOne": "{display} (perkiraan) · {count} proses belum terhitung"
+    "summary": "{tokens} token · {count} model",
+    "summaryOne": "{tokens} token · {count} model",
+    "fetching": "Mengambil pemakaian meja kerja…",
+    "runs": "{count} proses dalam rentang ini.",
+    "runsOne": "{count} proses dalam rentang ini.",
+    "tokens": "{tokens} token · {count} proses",
+    "tokensOne": "{tokens} token · {count} proses"
   },
   "chart": {
-    "label": "Biaya dari waktu ke waktu",
-    "aria": "Biaya per model dari waktu ke waktu",
+    "label": "Token dari waktu ke waktu",
+    "aria": "Token per model dari waktu ke waktu",
     "empty": "Tidak ada proses {productName} dalam rentang ini.",
-    "unpriced": "Proses dalam rentang ini belum dihitung biayanya.",
-    "barTitle": "{label}: {model} · ${usd}",
+    "barTitle": "{label}: {model} · {tokens} token",
     "window": {
       "day": "Satu batang per hari · {count} hari terakhir · {span}",
       "week": "Satu batang per minggu · {count} minggu terakhir · {span}",
       "month": "Satu batang per bulan · {count} bulan terakhir · {span}"
-    }
+    },
+    "noTokens": "Proses dalam rentang ini tidak melaporkan token."
   },
   "byModel": {
-    "label": "Biaya per model",
+    "label": "Token per model",
     "empty": "Tidak ada proses {productName} dalam rentang ini.",
     "row": "{runs} proses · {input} masuk · {output} keluar",
     "rowOne": "{runs} proses · {input} masuk · {output} keluar",
-    "unpriced": "{model}: ditagih setelah selesai · {runs} proses",
-    "unpricedOne": "{model}: ditagih setelah selesai · {runs} proses",
-    "unpricedKnown": "{model}: {display} · {runs} proses",
-    "unpricedKnownOne": "{model}: {display} · {runs} proses",
-    "estimated": "{model}: ~{display} (perkiraan) · {runs} proses",
-    "estimatedOne": "{model}: ~{display} (perkiraan) · {runs} proses",
-    "unpricedLabel": "Belum ada harga",
-    "estimatedLabel": "Perkiraan"
+    "total": "{tokens} token"
   },
   "loading": "Memuat…",
-  "footer": "Perkiraan untuk meja kerja dihitung dari token masuk dan keluar {productName} dan harga katalog {gatewayName}. Pengeluaran kunci ini mencakup aplikasi lain yang memakai kunci yang sama, jadi bisa berbeda dari total meja kerja.",
+  "footer": "Total meja kerja menghitung token masuk dan keluar {productName}. Kuota kunci ini juga mencakup aplikasi lain yang memakai kunci {gatewayName} yang sama, jadi bisa berbeda dari total meja kerja.",
   "errors": {
     "unavailable": "Pemakaian belum tersedia.",
     "loadStatus": "Pemakaian gagal dimuat ({status}).",

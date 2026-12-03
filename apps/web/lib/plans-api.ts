@@ -6,7 +6,7 @@ import { isPlanBlockCode, type PlanBlockCode } from "./plan-block";
  * Phase 9 lane G — the three reads the plan surfaces make, and their parsers.
  *
  * **The catalog is not one of them.** `PLAN_TIERS` is imported from `@agentforge/core/plans`, so
- * the pricing page has two tiers and two prices before any request goes out and keeps them if
+ * the pricing page has its two packages, Starter and Pro, before any request goes out and keeps them if
  * every request fails (phase 9 open decision 9). The host is asked for exactly one thing an import
  * cannot answer — which tier *this* tenant is on — and that answer is an overlay, never a
  * prerequisite.
@@ -18,10 +18,12 @@ import { isPlanBlockCode, type PlanBlockCode } from "./plan-block";
  * predates lane F's `/api/v1/billing/plans`, so that GET 404s, and the pricing page has to render
  * exactly as well as it does against a host that has it.
  *
- * **No allowance, no spend, no fraction.** `GET /api/v1/billing/plan` still carries
- * `allowanceUsdMicros`, `spentUsdMicros` and `usedFraction`, because the enforcement path needs
- * them. The owner's ruling of 2026-09-21 is that nobody is metered against a budget, so none of
- * them is parsed here — a number that never enters the renderer cannot be rendered by accident.
+ * **Quota as a percentage, never as money.** Every licence bundles a token quota that resets
+ * monthly, and unused quota is forfeited (Rizky, 2026-11-23 and 2026-11-24; DFIND-231). The
+ * customer sees how much of it is used only as a percentage (Rizky, 2026-11-26; DFIND-230), so the
+ * one quota number parsed here is `quotaUsedPercent`. `GET /api/v1/billing/plan` also carries the
+ * USD micros the enforcement path works in; none of them is parsed, so no dollar figure can reach
+ * the renderer by accident.
  */
 
 /** A `Record` view of a payload, unwrapping the `{ body: … }` the desktop IPC transport nests. */
@@ -49,7 +51,7 @@ export type AccountPlanStatus = (typeof PLAN_STATUSES)[number];
 const PLAN_WARNINGS = ["allowance_low", "unpriced_usage"] as const;
 export type AccountPlanWarning = (typeof PLAN_WARNINGS)[number];
 
-/** What the plan panel renders. Seats and standing; deliberately no money and no usage. */
+/** What the plan panel renders. Seats, standing and quota used as a percentage; never money. */
 export type AccountPlan = {
   /** False on a desk and on webdev: the host answers `{ enforced: false }` off server mode. */
   readonly enforced: boolean;
@@ -63,7 +65,14 @@ export type AccountPlan = {
   readonly periodEnd: number | null;
   readonly block: PlanBlockCode | null;
   readonly warnings: readonly AccountPlanWarning[];
+  /** Whole per cent of this period's bundled token quota used, 0–100, or `null` before a quota is set. */
+  readonly quotaUsedPercent: number | null;
 };
+
+/** A whole percentage in 0–100, or `null` for anything that is not a finite number. */
+function percent(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? Math.min(100, Math.max(0, Math.round(value))) : null;
+}
 
 /** `GET /api/v1/billing/plans` → the tier this tenant is on, or `null` when it is on none. */
 export function currentTierFrom(payload: unknown): string | null {
@@ -91,6 +100,7 @@ export function parseAccountPlan(payload: unknown): AccountPlan | null {
     periodEnd: typeof body.periodEnd === "number" && Number.isFinite(body.periodEnd) ? body.periodEnd : null,
     block: isPlanBlockCode(body.block) ? body.block : null,
     warnings,
+    quotaUsedPercent: percent(body.quotaUsedPercent),
   };
 }
 

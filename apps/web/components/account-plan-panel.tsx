@@ -9,21 +9,18 @@ import { fetchAccountPlan, formatPeriodEnd, type AccountPlan } from "@/lib/plans
 /**
  * Phase 9 lane G — what this account is on, on the Settings page.
  *
- * **Seats and standing, and nothing that looks like a budget.** The Phase 5 plan and
- * `docs/internal/maps/tenant-entitlement.md` both describe a usage panel with an allowance bar that
- * turns amber at 80 per cent, and `GET /api/v1/billing/plan` still carries `allowanceUsdMicros`,
- * `spentUsdMicros` and `usedFraction` because the enforcement path needs them. The owner's ruling
- * of 2026-09-21 removed the customer-facing half of that: nobody is metered against a budget, both
- * tiers leave the allowance null, and so this panel shows the plan's name, its standing, its seats
- * and the end of the period. `plans-api.ts` does not even parse the other three fields, so there is
- * no number here to render by accident.
+ * **Seats, standing and quota — never money.** Every licence bundles a token quota that resets
+ * monthly, and unused quota is forfeited (Rizky, 2026-11-23 and 2026-11-24; DFIND-231). The panel
+ * shows how much of this period's quota is used as a percentage only (Rizky, 2026-11-26;
+ * DFIND-230), next to the reset date. `GET /api/v1/billing/plan` also carries the USD micros the
+ * enforcement path works in; `plans-api.ts` does not parse them, so there is no dollar figure here
+ * to render by accident.
  *
- * **The tier's name is derived, never stored.** The host persists a kind and a seat cap and matches
- * them back against the catalog (`matchTier`), and it reads them off the STORED row — so
- * `tierId: null` means this account is on no tier the catalog sells: no plan row at all, or a
- * hand-set cap nobody is charged for. Either way the honest card is "no plan yet, see plans".
+ * **The tier's name is derived, never stored.** The host persists a kind and matches it back
+ * against the catalog (`matchTier`), and it reads it off the STORED row — so `tierId: null` means
+ * this account is on no tier the catalog sells. The honest card is then "no plan yet, see plans".
  * Until 2026-09-21 the host labelled the fail-open default instead, and this panel told every
- * tenant who had never bought anything that they were on Personal, Active.
+ * tenant who had never bought anything that they were on a plan.
  *
  * **On a machine where nothing is billed it renders nothing**, as `SettingsStorageCard` does.
  * `capabilities.plans` is false on the Personal desktop app and on webdev, so there is no plan to
@@ -104,6 +101,22 @@ export function AccountPlanView({ plan, loaded }: AccountPlanViewProps) {
             <p className="text-[13px] text-[var(--text-2)]" data-testid="account-plan-seats">
               {t("plans.account.seats", { used: plan.seatsInUse, cap: plan.seatCap })}
             </p>
+          ) : null}
+
+          {plan.quotaUsedPercent !== null ? (
+            <div data-testid="account-plan-quota">
+              <p className="text-[13px] text-[var(--text-2)]">
+                {t("plans.account.quotaUsed", { percent: plan.quotaUsedPercent })}
+              </p>
+              <div
+                className="mt-1.5 h-2 overflow-hidden rounded-full bg-[var(--line)]"
+                role="img"
+                aria-label={t("plans.account.quotaUsed", { percent: plan.quotaUsedPercent })}
+              >
+                <div className="h-full rounded-full bg-accent" style={{ width: `${plan.quotaUsedPercent}%` }} />
+              </div>
+              <p className="mt-1 text-xs text-[var(--text-3)]">{t("plans.account.quotaReset")}</p>
+            </div>
           ) : null}
 
           {periodEnd ? (

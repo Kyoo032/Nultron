@@ -95,7 +95,12 @@ export type TenantPlanRecord = {
   readonly tenantId: string;
   readonly kind: PlanKind;
   readonly status: PlanStatus;
-  /** `null` means no allowance is enforced for this tenant — spend is recorded and never refused. */
+  /**
+   * The licence's bundled token quota for one period, in USD micros of gateway cost (the unit the
+   * ledger meters in; the customer only ever sees it as a percentage). Every licence carries one
+   * (Rizky, 2026-11-23); it is forfeited, not carried over, at the monthly reset (`rolledPlan`).
+   * `null` means the portal has not written this tenant's quota yet, so none is enforced for now.
+   */
   readonly allowanceUsdMicros: number | null;
   /** Gateway cost accrued **this period**, maintained on every ledger write. Never a float. */
   readonly spentUsdMicros: number;
@@ -272,7 +277,7 @@ export function quotedPriceUsdMicros(gatewayCostUsdMicros: number, marginMultipl
 }
 
 /**
- * The plan a tenant has before anybody has sold it anything: active, uncapped, unmetered.
+ * The plan a tenant has before anybody has sold it anything: active, with no quota written yet.
  *
  * "No plan row" must behave exactly as the product behaved before Phase 5 existed — that is lane
  * B's own done-when, and it is what keeps the desktop and webdev untouched. A default that blocked

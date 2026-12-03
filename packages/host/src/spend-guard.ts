@@ -399,7 +399,6 @@ function buildSpendQuotaRefusal(
   tenant: TenantContext,
   period: SpendQuotaPeriod,
   retryAfterSeconds: number,
-  capMicros: number,
 ): Extract<SpendAdmissionResult, { allowed: false }> {
   reportAuditEvent({
     tenantId: tenant.tenantId,
@@ -410,9 +409,10 @@ function buildSpendQuotaRefusal(
     outcome: "denied",
     rule: period === "day" ? "daily_spend_quota" : "monthly_spend_quota",
   });
-  const capDisplay = formatUsd(capMicros / MICROS_PER_USD);
+  // DFIND-230: the customer is never quoted a dollar cap. The cap stays in the operator's
+  // environment; the refusal says which window is full and when it reopens.
   const label = period === "day" ? "daily" : "monthly";
-  const message = `This desk has reached its ${label} spend limit (${capDisplay}). Wait for the next UTC ${period} or ask an admin to raise the limit.`;
+  const message = `This desk has reached its ${label} usage limit. Wait for the next UTC ${period} or ask an admin to raise the limit.`;
   const headers = { "Retry-After": String(retryAfterSeconds) };
   const error = new SpendGuardError(SPEND_QUOTA_EXCEEDED_CODE, message, 429, {
     headers,
@@ -452,14 +452,14 @@ export function admitGenerativeSpend(
     const day = utcDayWindow(nowMs);
     const dayTotals = readTotals(tenant, { from: day.start, to: day.end });
     if (effectiveSpendMicros(dayTotals) + inFlight + reserveMicros > caps.day) {
-      return buildSpendQuotaRefusal(tenant, "day", day.retryAfterSeconds, caps.day);
+      return buildSpendQuotaRefusal(tenant, "day", day.retryAfterSeconds);
     }
   }
   if (caps.month !== null) {
     const month = utcMonthWindow(nowMs);
     const monthTotals = readTotals(tenant, { from: month.start, to: month.end });
     if (effectiveSpendMicros(monthTotals) + inFlight + reserveMicros > caps.month) {
-      return buildSpendQuotaRefusal(tenant, "month", month.retryAfterSeconds, caps.month);
+      return buildSpendQuotaRefusal(tenant, "month", month.retryAfterSeconds);
     }
   }
 
@@ -493,14 +493,14 @@ function assertSpendQuotaNotExceeded(tenant: TenantContext, options: AdmitSpendO
     const day = utcDayWindow(nowMs);
     const dayTotals = readTotals(tenant, { from: day.start, to: day.end });
     if (effectiveSpendMicros(dayTotals) >= caps.day) {
-      throw buildSpendQuotaRefusal(tenant, "day", day.retryAfterSeconds, caps.day).error;
+      throw buildSpendQuotaRefusal(tenant, "day", day.retryAfterSeconds).error;
     }
   }
   if (caps.month !== null) {
     const month = utcMonthWindow(nowMs);
     const monthTotals = readTotals(tenant, { from: month.start, to: month.end });
     if (effectiveSpendMicros(monthTotals) >= caps.month) {
-      throw buildSpendQuotaRefusal(tenant, "month", month.retryAfterSeconds, caps.month).error;
+      throw buildSpendQuotaRefusal(tenant, "month", month.retryAfterSeconds).error;
     }
   }
 }
@@ -615,7 +615,8 @@ export async function checkSpendSpike(
   });
 
   try {
-    const detail = `Desk spend in the last 24 hours (${formatUsd(last24hUsd)}) exceeded ${multiplier}x the trailing 7-day daily median (${formatUsd(median7dUsd)}).`;
+    // DFIND-230: the owner notice names the ratio, never a dollar figure; the amounts stay in the log above.
+    const detail = `Desk usage in the last 24 hours exceeded ${multiplier}x the trailing 7-day daily median.`;
     if (options.sendNotice) {
       await options.sendNotice({ workspaceId: tenant.workspaceId, kind: "spend_spike", detail });
     } else {

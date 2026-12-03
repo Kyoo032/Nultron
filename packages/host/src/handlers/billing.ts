@@ -26,7 +26,7 @@ import {
   parseBillingEvent,
   resolveEntitlement,
 } from "@agentforge/core";
-import { PLAN_CATALOG_CURRENCY, PLAN_TIERS, matchTier } from "@agentforge/core/plans";
+import { PLAN_TIERS, matchTier } from "@agentforge/core/plans";
 import { jsonError, jsonOk } from "../errors";
 import { getTenant } from "../tenant";
 import {
@@ -149,17 +149,28 @@ export async function handlePostBillingWebhook(request: HostRequest): Promise<Ho
  * The catalog tier this tenant was actually sold, or `null`.
  *
  * Two things answer `null` here and both are right: a tenant with no `tenant_plan` row at all, and
- * a tenant whose stored kind and seat cap match no tier (a hand-set cap, or a row from an older cut
- * of the catalog). Neither is a purchase this repository can name, and the surfaces say "no plan"
+ * a tenant whose stored kind matches no tier. Neither is a purchase this repository can name, and the surfaces say "no plan"
  * rather than inventing one.
  *
  * ENFORCEMENT IS NOT AFFECTED. `currentPlanRecord` — default-filled, period-rolled, fail-open — is
  * still what `resolveEntitlement` and every gateway call read. This function is the LABEL, and only
  * the label.
  */
+/** Whole per cent of the period's bundled token quota used, 0–100, or `null` when no quota is set. */
+export function quotaUsedPercent(entitlement: {
+  allowanceUsdMicros: number | null;
+  usedFraction: number;
+}): number | null {
+  if (entitlement.allowanceUsdMicros === null || entitlement.allowanceUsdMicros <= 0) {
+    return null;
+  }
+  const fraction = Number.isFinite(entitlement.usedFraction) ? entitlement.usedFraction : 0;
+  return Math.min(100, Math.max(0, Math.round(fraction * 100)));
+}
+
 function storedTierId(tenantId: string): string | null {
   const stored = findPlanRecord(tenantId);
-  return stored ? matchTier({ kind: stored.kind, seatCap: stored.seatCap }) : null;
+  return stored ? matchTier({ kind: stored.kind }) : null;
 }
 
 /**
@@ -196,13 +207,16 @@ export async function handleGetBillingPlan(request: HostRequest): Promise<HostJs
       seatsInUse: entitlement.seatsInUse,
       block: entitlement.block,
       warnings: entitlement.warnings,
+      // DFIND-230/231: the bundled token quota, as the customer may see it — a whole percentage of
+      // this period's quota, never a dollar figure. `null` until the portal sets a quota.
+      quotaUsedPercent: quotaUsedPercent(entitlement),
       // Phase 9: which catalog tier this tenant's STORED plan was cut from, or `null`.
       //
       // Read off the stored row and nothing else. `currentPlanRecord` above fills in
-      // `defaultPlanRecord` for a tenant that has no row — personal, `seatCap: null`, `active`,
-      // which is precisely the Personal tier — so labelling from it told every tenant nobody had
-      // ever sold anything to that they were on a paying Personal plan, and made the pricing page
-      // replace the Personal CTA with "This is your plan". The default exists so enforcement fails
+      // `defaultPlanRecord` for a tenant that has no row — personal, `active`, which is the kind
+      // Starter provisions — so labelling from it would tell every tenant nobody had ever sold
+      // anything to that they were on a paying plan, and make the pricing page replace a CTA with
+      // "This is your plan". The default exists so enforcement fails
       // OPEN; it is not a purchase, and it must never be named like one.
       tierId: storedTierId(tenant.tenantId),
     }) as HostJsonResult;
@@ -223,16 +237,17 @@ export async function handleGetBillingPlan(request: HostRequest): Promise<HostJs
  * like every other `/api` read, and deliberately **not** behind `requireGatewayAllowed()`: a tenant
  * that is blocked is precisely the one that needs to see what it could buy.
  *
- * No token field of any kind: nobody is metered against a token budget (owner, 2026-09-21).
+ * No price and no currency: no list price is confirmed (Rizky, 2026-11-26; DFIND-229). Each tier
+ * declares a bundled token quota that resets monthly with no carry-over; its size lives on the
+ * tenant's plan row, not in the catalog (DFIND-231).
  */
 export async function handleGetBillingPlans(request: HostRequest): Promise<HostJsonResult> {
   try {
     if (!isServerMode()) {
-      return jsonOk({ currency: PLAN_CATALOG_CURRENCY, tiers: PLAN_TIERS, current: null }) as HostJsonResult;
+      return jsonOk({ tiers: PLAN_TIERS, current: null }) as HostJsonResult;
     }
     const tenant = await getTenant(request);
     return jsonOk({
-      currency: PLAN_CATALOG_CURRENCY,
       tiers: PLAN_TIERS,
       // The stored row or nothing — see `storedTierId`. A tenant with no plan is on no tier, and
       // the price list marks none of its cards as theirs.

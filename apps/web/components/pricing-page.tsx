@@ -2,10 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { PLAN_TIERS, formatPlanPrice, type PlanTier } from "@agentforge/core/plans";
+import { PLAN_TIERS, type PlanTier } from "@agentforge/core/plans";
 import { PlanBlockedScreen } from "./plan-blocked-screen";
 import { useHostCapabilities } from "@/lib/host-capabilities";
-import { getLocale, t } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
 import { isPlanBlockCode, type PlanBlockCode } from "@/lib/plan-block";
 import { fetchCheckoutOffer, fetchCurrentTier, type CheckoutOffer } from "@/lib/plans-api";
 import { useSession, type SessionStatus } from "@/lib/session";
@@ -14,21 +14,20 @@ import { useSession, type SessionStatus } from "@/lib/session";
  * Phase 9 lane G — the price list, at `/pricing`.
  *
  * **It renders from an import, in every mode.** `PLAN_TIERS` comes from `@agentforge/core/plans`
- * (phase 9 open decision 9), so the two tiers, their prices, their seat lines and their features
- * are on screen before a request goes out — and stay there when every request fails. That case is
+ * (phase 9 open decision 9), so the two packages, Starter and Pro, and their features are on screen
+ * before a request goes out — and stay there when every request fails. That case is
  * the normal one right now: the host on `:3000` predates lane F's `GET /api/v1/billing/plans`, and
  * a signed-out visitor on the hosted server is refused it. Neither may take the page down. The one
  * thing the host is asked is which tier *this* tenant is on, and that is an overlay: absent, the
  * page is a price list with nothing marked, which is exactly right for a visitor.
  *
- * **Every number on it is a placeholder** (catalog header; owner open decisions 7 and 8), so the
- * page carries a strip that says so while `tier.placeholder` is true. Nothing here may be quoted
- * to a customer until the owner replaces the figures and clears that flag.
+ * **There is no price on it** (DFIND-229). No list price is confirmed, and the catalog carries
+ * none, so every card says "Contact us" where a price would go. Adding a price means adding one to
+ * the catalog, with Rizky's figure — not formatting a placeholder here.
  *
- * **There is no self-serve purchase on this page.** Personal does
- * not start a seat subscription. Enterprise stays a contact with DPS even when the deployment has
- * a billing top-up URL — that URL is for the blocked screen's payment update, not for buying
- * Enterprise here. A call to action is either a plain statement when the tenant is already on that
+ * **There is no self-serve purchase on this page.** Both packages are a conversation with us, even
+ * when the deployment has a billing top-up URL — that URL is for the blocked screen's payment
+ * update, not for buying a licence here. A call to action is either a plain statement when the tenant is already on that
  * tier, or a control that asks. A greyed-out "Buy" that does nothing would be worse than either.
  */
 
@@ -41,25 +40,15 @@ function previewCode(search: URLSearchParams, local: boolean): PlanBlockCode | n
   return isPlanBlockCode(value) ? value : null;
 }
 
-/** A null cap is not a seat count. Personal is a single-owner desk, so it has no seats line. */
-function seatsLine(tier: PlanTier): string | null {
-  return tier.seatCap === null ? null : t("plans.seats.capped", { count: tier.seatCap });
-}
-
 /**
- * Neither published offer checks out from this page.
- * Personal does not start a seat subscription. Enterprise stays contact-DPS even when `checkout`
- * carries a top-up URL. Any other kind would still use that URL; these two never do.
+ * Neither package checks out from this page: both stay "Contact us" even when `checkout` carries a
+ * top-up URL. Any other kind would still use that URL; these two never do.
  */
 function checkoutHrefForTier(tier: PlanTier, checkout: CheckoutOffer | undefined): string | null {
   if (tier.kind === "personal" || tier.kind === "enterprise") {
     return null;
   }
   return checkout?.available === true && checkout.checkoutUrl ? checkout.checkoutUrl : null;
-}
-
-function askLabel(tier: PlanTier): string {
-  return tier.kind === "enterprise" ? t("plans.cta.contact") : t("plans.cta.personalDesk");
 }
 
 const CARD_BASE = "flex flex-col gap-4 rounded-xl border bg-[var(--surface)] p-5 text-[var(--text)] transition-shadow";
@@ -77,7 +66,6 @@ function TierCard({
 }) {
   const highlighted = tier.highlighted === true;
   const checkoutHref = checkoutHrefForTier(tier, checkout);
-  const seats = seatsLine(tier);
 
   return (
     <section
@@ -96,18 +84,9 @@ function TierCard({
 
       <p className="text-[13px] leading-relaxed text-[var(--text-2)]">{t(tier.descriptionKey)}</p>
 
-      <p className="flex flex-wrap items-baseline gap-1.5" data-testid={`pricing-price-${tier.id}`}>
-        <span className="text-2xl font-medium tabular-nums tracking-[var(--track)]">
-          {formatPlanPrice(tier, getLocale())}
-        </span>
-        <span className="text-[13px] text-[var(--text-3)]">{t("plans.period.month")}</span>
+      <p className="text-2xl font-medium tracking-[var(--track)]" data-testid={`pricing-price-${tier.id}`}>
+        {t("plans.price.contact")}
       </p>
-
-      {seats ? (
-        <p className="text-[13px] text-[var(--text-2)]" data-testid={`pricing-seats-${tier.id}`}>
-          {seats}
-        </p>
-      ) : null}
 
       <div className="border-t border-[var(--line)] pt-4">
         <p className="panel-label">{t("plans.featuresLabel")}</p>
@@ -134,7 +113,7 @@ function TierCard({
             href={checkoutHref}
             rel="noreferrer noopener"
           >
-            {askLabel(tier)}
+            {t("plans.cta.contact")}
           </a>
         ) : (
           <button
@@ -143,7 +122,7 @@ function TierCard({
             data-testid={`pricing-cta-${tier.id}`}
             onClick={onAsk}
           >
-            {askLabel(tier)}
+            {t("plans.cta.contact")}
           </button>
         )}
       </div>
@@ -167,7 +146,6 @@ export type PricingViewProps = {
  */
 export function PricingView({ currentTierId, checkout }: PricingViewProps) {
   const [asked, setAsked] = useState(false);
-  const placeholder = PLAN_TIERS.some((tier) => tier.placeholder);
 
   return (
     <main
@@ -179,16 +157,6 @@ export function PricingView({ currentTierId, checkout }: PricingViewProps) {
       <p className="mt-2 max-w-[var(--content-narrow)] text-[13px] leading-relaxed text-[var(--text-2)]">
         {t("plans.intro")}
       </p>
-
-      {placeholder ? (
-        <p
-          className="mt-5 rounded-lg border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 text-xs text-[var(--text-2)]"
-          data-testid="pricing-placeholder"
-          role="note"
-        >
-          {t("plans.placeholderNotice")}
-        </p>
-      ) : null}
 
       {/* One column on a phone, two from the medium breakpoint: the cards stack rather than shrink. */}
       <div className="mt-6 grid gap-4 md:grid-cols-2">

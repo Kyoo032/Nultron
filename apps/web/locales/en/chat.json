@@ -151,8 +151,9 @@
     "connectKey": "Usage · connect a key",
     "planSeats": "{plan} · {used} of {cap} seats",
     "planName": "Plan: {plan}",
+    "planQuota": "{plan} · {percent}% of quota used",
     "unlimited": "Usage · Unlimited",
-    "remaining": "Usage · {left}",
+    "percentUsed": "Quota · {percent}% used",
     "error": "Usage unavailable"
   },
   "enhance": {

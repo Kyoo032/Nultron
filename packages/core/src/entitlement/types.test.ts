@@ -254,3 +254,38 @@ describe("a tenant with no plan row", () => {
     expect(defaultPlanRecord("tenant-new", MARCH)).toMatchObject(calendarMonthPeriod(MARCH));
   });
 });
+
+/**
+ * DFIND-231: every licence bundles a token quota that resets monthly, and unused quota is forfeited
+ * (Rizky, 2026-11-23 and 2026-11-24). The quota's size is his call; these cases pin the rule with an
+ * arbitrary allowance, which is why the number below means nothing outside this file.
+ */
+describe("the bundled monthly token quota", () => {
+  const QUOTA = 10_000_000;
+  const APRIL = Date.UTC(2026, 3, 2);
+
+  it("does not carry unused quota past the monthly reset", () => {
+    // March used 30%; 70% went unused.
+    const march = plan({ allowanceUsdMicros: QUOTA, spentUsdMicros: 3_000_000 });
+    const april = resolveEntitlement(march, 0, APRIL);
+    expect(april.allowanceUsdMicros).toBe(QUOTA);
+    expect(april.spentUsdMicros).toBe(0);
+    // A full quota again, and not one micro more: the unused 70% of March is gone.
+    expect(april.remainingUsdMicros).toBe(QUOTA);
+    expect(april.periodStart).toBe(Date.UTC(2026, 3, 1));
+  });
+
+  it("does not carry an overrun forward either: an exhausted month reopens in full", () => {
+    const march = plan({ allowanceUsdMicros: QUOTA, spentUsdMicros: QUOTA * 2 });
+    expect(resolveEntitlement(march, 0, MARCH).block).toBe("plan_allowance_exhausted");
+    const april = resolveEntitlement(march, 0, APRIL);
+    expect(april.block).toBeNull();
+    expect(april.remainingUsdMicros).toBe(QUOTA);
+  });
+
+  it("refuses spend once a quota is set and used up — a quota is metered, not advisory", () => {
+    const used = resolveEntitlement(plan({ allowanceUsdMicros: QUOTA, spentUsdMicros: QUOTA }), 0, MARCH);
+    expect(used.block).toBe("plan_allowance_exhausted");
+    expect(used.usedFraction).toBe(1);
+  });
+});

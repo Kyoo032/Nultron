@@ -7,6 +7,7 @@ import {
   KeyQuotaMeter,
   thisKeyLine,
   tokenLabel,
+  totalTokens,
   type RangeUsage,
   type UsageRange,
 } from "./usage-panel";
@@ -21,14 +22,7 @@ function rangeLabel(id: UsageRange): string {
 }
 
 function emptyDesk(): RangeUsage["desk"] {
-  return {
-    usd: 0,
-    display: "$0.00",
-    unknownCount: 0,
-    pricedCount: 0,
-    modelCount: 0,
-    byModel: [],
-  };
+  return { runCount: 0, modelCount: 0, inputTokens: 0, outputTokens: 0, byModel: [] };
 }
 
 function parseUsage(payload: unknown, range: UsageRange): RangeUsage | null {
@@ -129,8 +123,7 @@ export function UsagePage() {
   const ready = usage != null;
   const desk = usage?.desk ?? emptyDesk();
   const byModel = desk.byModel ?? [];
-  const priced = byModel.filter((row) => row.usd > 0);
-  const maxPriced = Math.max(...priced.map((row) => row.usd), 0.0001);
+  const maxTokens = Math.max(...byModel.map((row) => totalTokens(row)), 1);
 
   return (
     <main className="mx-auto w-full max-w-[var(--content-wide)] px-6 py-8 text-[var(--text)]" data-testid="usage-page">
@@ -179,13 +172,13 @@ export function UsagePage() {
             {loading && !ready
               ? t("usage.loading")
               : t(desk.modelCount === 1 ? "usage.desk.summaryOne" : "usage.desk.summary", {
-                  display: desk.display,
+                  tokens: tokenLabel(totalTokens(desk)),
                   count: desk.modelCount,
                 })}
           </p>
           <p className="mt-2 text-[13px] text-[var(--text-2)]">
             {ready
-              ? t(desk.pricedCount === 1 ? "usage.desk.pricedOne" : "usage.desk.priced", { count: desk.pricedCount })
+              ? t(desk.runCount === 1 ? "usage.desk.runsOne" : "usage.desk.runs", { count: desk.runCount })
               : t("usage.desk.fetching")}
           </p>
         </section>
@@ -215,19 +208,19 @@ export function UsagePage() {
           </p>
         ) : (
           <ul className="mt-4 space-y-4">
-            {priced.map((row, index) => (
+            {byModel.map((row, index) => (
               <li key={row.model} data-testid={`usage-model-row-${row.model}`}>
                 <div className="flex items-baseline justify-between gap-2 text-sm text-[var(--text)]">
                   <span className="min-w-0 truncate font-medium" title={row.model}>
                     {row.model}
                   </span>
-                  <span className="shrink-0 tabular-nums">{row.display}</span>
+                  <span className="shrink-0 tabular-nums">{t("usage.byModel.total", { tokens: tokenLabel(totalTokens(row)) })}</span>
                 </div>
                 <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-[var(--line)]">
                   <div
                     className="h-full rounded-full"
                     style={{
-                      width: `${Math.max(3, (row.usd / maxPriced) * 100)}%`,
+                      width: `${Math.max(3, (totalTokens(row) / maxTokens) * 100)}%`,
                       backgroundColor: BAR_COLORS[index % BAR_COLORS.length],
                     }}
                   />
@@ -241,26 +234,6 @@ export function UsagePage() {
                 </p>
               </li>
             ))}
-            {byModel
-              .filter((row) => row.usd <= 0)
-              .map((row) => (
-                <li
-                  key={row.model}
-                  className="text-xs text-[var(--text-2)]"
-                  data-testid={`usage-model-row-${row.model}`}
-                >
-                  {row.unknown
-                    ? t(row.runCount === 1 ? "usage.byModel.unpricedOne" : "usage.byModel.unpriced", {
-                        model: row.model,
-                        runs: row.runCount,
-                      })
-                    : t(row.runCount === 1 ? "usage.byModel.unpricedKnownOne" : "usage.byModel.unpricedKnown", {
-                        model: row.model,
-                        display: row.display,
-                        runs: row.runCount,
-                      })}
-                </li>
-              ))}
           </ul>
         )}
       </section>

@@ -1,6 +1,6 @@
 {
   "title": "Usage",
-  "intro": "What this desk and this key have spent over the selected range.",
+  "intro": "How much of this key's quota is used, and the tokens this desk used over the selected range.",
   "rangeAria": "Usage range",
   "range": {
     "day": "Day",
@@ -9,55 +9,45 @@
   },
   "thisKey": {
     "label": "This key",
-    "needsKey": "Paste a gateway key to see spend.",
-    "unlimited": "{used} used · Unlimited",
-    "metered": "{used} used · {left} left",
-    "meterUnlimited": "This key used {used}, unlimited remaining",
-    "meterLimited": "This key used {used} of {total}",
-    "forbidden": "This key could not read usage. Open the {gatewayName} dashboard for billed spend.",
-    "unreachable": "Gateway unreachable. Local features keep working; usage updates when the connection is back."
+    "needsKey": "Paste a gateway key to see your quota.",
+    "unlimited": "Unlimited quota",
+    "metered": "{percent}% of quota used",
+    "forbidden": "This key could not read usage. Open the {gatewayName} dashboard for your quota.",
+    "unreachable": "Gateway unreachable. Local features keep working; usage updates when the connection is back.",
+    "unknown": "Quota usage is not available yet",
+    "meter": "{percent}% of this key's quota used"
   },
   "desk": {
     "label": "This desk",
-    "summary": "{display} · {count} models",
-    "summaryOne": "{display} · {count} model",
-    "priced": "{count} priced runs in this range.",
-    "pricedOne": "{count} priced run in this range.",
-    "fetching": "Fetching desk spend…",
-    "estimated": "{display} (estimated)",
-    "unpricedOnly": "{count} runs not priced yet",
-    "unpricedOnlyOne": "{count} run not priced yet",
-    "estimatedWithUnpriced": "{display} (estimated) · {count} unpriced runs",
-    "estimatedWithUnpricedOne": "{display} (estimated) · {count} unpriced run"
+    "summary": "{tokens} tokens · {count} models",
+    "summaryOne": "{tokens} tokens · {count} model",
+    "fetching": "Fetching desk usage…",
+    "runs": "{count} runs in this range.",
+    "runsOne": "{count} run in this range.",
+    "tokens": "{tokens} tokens · {count} runs",
+    "tokensOne": "{tokens} tokens · {count} run"
   },
   "chart": {
-    "label": "Spend over time",
-    "aria": "Spend by model over time",
+    "label": "Tokens over time",
+    "aria": "Tokens by model over time",
     "empty": "No {productName} runs in this range.",
-    "unpriced": "Runs in this range are not priced yet.",
-    "barTitle": "{label}: {model} · ${usd}",
+    "barTitle": "{label}: {model} · {tokens} tokens",
     "window": {
       "day": "One bar per day · last {count} days · {span}",
       "week": "One bar per week · last {count} weeks · {span}",
       "month": "One bar per month · last {count} months · {span}"
-    }
+    },
+    "noTokens": "Runs in this range reported no tokens."
   },
   "byModel": {
-    "label": "Spend by model",
+    "label": "Tokens by model",
     "empty": "No {productName} runs in this range.",
     "row": "{runs} runs · {input} in · {output} out",
     "rowOne": "{runs} run · {input} in · {output} out",
-    "unpriced": "{model}: billed after they finish · {runs} runs",
-    "unpricedOne": "{model}: billed after they finish · {runs} run",
-    "unpricedKnown": "{model}: {display} · {runs} runs",
-    "unpricedKnownOne": "{model}: {display} · {runs} run",
-    "estimated": "{model}: ~{display} (estimated) · {runs} runs",
-    "estimatedOne": "{model}: ~{display} (estimated) · {runs} run",
-    "unpricedLabel": "Unpriced",
-    "estimatedLabel": "Estimated"
+    "total": "{tokens} tokens"
   },
   "loading": "Loading…",
-  "footer": "Desk estimate uses {productName} input and output tokens and {gatewayName} catalog prices. This-key wallet spend includes other apps on the same key and will not match the desk total.",
+  "footer": "Desk totals count {productName} input and output tokens. This key's quota also covers other apps on the same {gatewayName} key, so it will not match the desk total.",
   "errors": {
     "unavailable": "Usage is not available yet.",
     "loadStatus": "Could not load usage ({status}).",

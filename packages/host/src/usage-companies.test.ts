@@ -191,7 +191,7 @@ describe("two companies under one partner: each sees only its own usage", () => 
       `${JSON.stringify({ entries: [{ model: "legacy-model", inputTokens: 5, outputTokens: 5, at: new Date().toISOString() }] })}\n`,
     );
 
-    expect((await loadLocalAccountUsage({}, a.tenant)).desk.unknownCount).toBe(0);
+    expect((await loadLocalAccountUsage({}, a.tenant)).desk.runCount).toBe(0);
     expect(modelsOf(await get<DeskUsage>(a, "/api/v1/usage"))).toEqual([]);
   });
 });
@@ -245,7 +245,7 @@ describe("Personal: server mode off, the readers are exactly what they were", ()
       `${JSON.stringify({ entries: [{ model: "legacy-a", inputTokens: 5, outputTokens: 5 }, { model: "legacy-b", inputTokens: 1, outputTokens: 1 }] })}\n`,
     );
     try {
-      expect((await loadLocalAccountUsage({}, desk("no-such-org"))).desk.unknownCount).toBe(2);
+      expect((await loadLocalAccountUsage({}, desk("no-such-org"))).desk.runCount).toBe(2);
     } finally {
       rmSync(join(dataDir, "desk-usage.json"), { force: true });
     }
