@@ -1,6 +1,7 @@
 import { sql } from "@agentforge/db";
 import type { KnowledgeModels, TenantContext } from "@agentforge/core";
 import {
+  STAGING_MODEL_PREFIX,
   STUB_EMBED_MODEL,
   countVectorsForModel,
   deleteVectorsForSource,
@@ -85,7 +86,8 @@ function sourceNames(tenant: TenantContext, sourceIds: string[]): Map<string, st
 export const CHUNK_INDEX_QUERIES = {
   vectors: (count: number) =>
     `SELECT source_id, chunk_index, body FROM knowledge_vectors
-     WHERE workspace_id = ? AND source_id IN (${new Array(count).fill("?").join(", ")})`,
+     WHERE workspace_id = ? AND source_id IN (${new Array(count).fill("?").join(", ")})
+       AND model NOT LIKE '${STAGING_MODEL_PREFIX}%'`,
   ftsBySource: `SELECT rowid AS rid FROM knowledge_chunks
      WHERE knowledge_chunks MATCH ? AND workspace_id = ? ORDER BY rowid`,
 } as const;
@@ -546,7 +548,7 @@ export class SqliteBuiltinBackend implements KnowledgeBackend {
     }
     let preferred = preferredModel === undefined ? resolveVectorModel(tenant, models.embeddingModel) : preferredModel;
     let checkedStale = false;
-    if (!preferred) {
+    if (!preferred || (preferred === STUB_EMBED_MODEL && models.embeddingModel !== STUB_EMBED_MODEL)) {
       checkedStale = true;
       const migrated = await reembedStaleVisibleSources(tenant, models.embeddingModel);
       if (migrated > 0) {

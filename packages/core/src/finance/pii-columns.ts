@@ -17,34 +17,188 @@ const NIK_HEADER_RE = /\b(?:nik|ktp)\b|no\.?\s*ktp|nomor\s*induk\s*kependudukan/
 const NPWP_HEADER_RE = /\bnpwp\b|nomor\s*pokok\s*wajib\s*pajak/i;
 
 /**
- * An amount header outranks every rule below it: a column of money is never an identifying column,
- * whatever else its words say. "Gaji Karyawan" is a payroll amount, not a person.
+ * Direct money/measure words that can legitimately modify a person noun ("Gaji Karyawan",
+ * "Tunjangan Pegawai", "Bonus Staff") so those columns stay figures rather than person names.
  */
-const AMOUNT_HEADER_RE =
-  /\b(?:jumlah|amount|total|gaji|salary|nominal|saldo|balance|harga|price|biaya|cost|nilai|value|debit|kredit|credit|pendapatan|revenue|beban|expense|bonus|tunjangan|allowance|potongan|deduction|netto|bruto|gross|upah|wage|qty|kuantitas|unit|jam|hour|persen|percent|rate)\b/i;
+const COMPENSATION_AMOUNT_RE =
+  /\b(?:jumlah|amount|total|subtotal|sub-total|gaji|salary|nominal|saldo|balance|harga|price|biaya|cost|nilai|value|debit|kredit|credit|pendapatan|revenue|beban|expense|bonus|tunjangan|allowance|potongan|deduction|netto|bruto|gross|upah|wage|qty|kuantitas|unit|jam|hour|persen|percent|rate)\b/i;
+
+/**
+ * Budget/actual scenario columns (matching `./import-table/periods.ts`) and common financial
+ * statement line-item terms. These recognize amount columns and financial labels (`Actual`,
+ * `Budget`, `COGS`, `Sales`, `EBITDA`) without overriding person-identifying columns such as
+ * `Payroll Employee` or `Sales Employee`.
+ */
+const FINANCE_LINE_AMOUNT_RE =
+  /\b(?:payroll|cogs|hpp|figure|figures|angka|sales|penjualan|omzet|omset|opex|capex|discount|diskon|net|actual|actuals|aktual|realisasi|realisation|budget|anggaran|plan|rencana|forecast|proyeksi|projected|target|estimate|estimasi|ytd|mtd|qtd|variance|varians|selisih|rkap|prior|previous|current|change|delta|diff|difference|profit|laba|loss|rugi|income|penghasilan|margin|ebitda|ebit|cash|kas|cashflow|arus\s+kas|asset|assets|aset|liability|liabilities|liabilitas|kewajiban|equity|ekuitas|modal|debt|utang|hutang|loan|loans|pinjaman|mortgage|cicilan|angsuran|overdraft|facility|escrow|deposito|giro|take[\s-]+home|thp|tax|pajak|fee|fees|commission|komisi|interest|bunga|dividends?|rent|sewa|inflow|outflow|spend|spending|depreciation|depresiasi|amortization|amortisasi|inventory|persediaan|receivable|piutang|payable|allocation|alokasi|investment|investasi|withdrawal|withdrawals|deposit|deposits|penarikan|setoran|mutasi|payout|payouts|disbursement|disbursements|payment|payments|pembayaran|collection|collections|receipt|receipts|penerimaan|pengeluaran|opening|closing|beginning|ending|refund|refunds|settlement|settlements|reversal|reversals|reimbursement|reimbursements|adjustment|adjustments|chargeback|chargebacks)\b/i;
 
 const EMAIL_HEADER_RE = /\b(?:e-?mail|surel)\b/i;
 const PHONE_HEADER_RE = /\b(?:telp|telepon|telephone|phone|hp|handphone|wa|whatsapp|mobile|seluler)\b|no\.?\s*hp/i;
+const EXPLICIT_PHONE_NUMBER_RE =
+  /\b(?:no\.?|nomor|number|#)\s*(?:hp|telp|telepon|telephone|phone|wa|whatsapp)\b|\b(?:phone|telephone|hp|telp|telepon)\s*(?:no\.?|nomor|number|#)\b/i;
 const NAME_HEADER_RE = /\b(?:nama|name|karyawan|employee|pegawai|penerima|payee|staff)\b/i;
+const EXPLICIT_NAME_WORD_RE = /\b(?:nama|name)\b/i;
 
-/** "Nama Akun", "Account Name", "Nama Barang" title a ledger line, not a person. */
+/**
+ * "Nama Akun", "Account Name", "Nama Barang", "Expense Name", "Revenue Name" title a ledger line,
+ * not a person. Deliberately excludes `sales` / `penjualan` so person-name columns such as
+ * `Sales Name` still pseudonymize people.
+ */
 const NAME_HEADER_VETO_RE =
-  /\b(?:akun|account|perkiraan|barang|item|produk|product|jasa|service|proyek|project|bank|pos|kategori|category|sheet|kolom|column|file|berkas|dokumen|document|periode|period|mata\s*uang|currency)\b/i;
+  /\b(?:akun|account|perkiraan|barang|item|produk|product|jasa|service|proyek|project|bank|pos|kategori|category|sheet|kolom|column|file|berkas|dokumen|document|periode|period|mata\s*uang|currency|beban|biaya|expense|cost|pendapatan|revenue|aset|asset|liabilitas|liability|ekuitas|equity|modal|anggaran|budget|laba|profit|rugi|loss|komponen|component|line|gl|ledger|coa|departemen|department|divisi|division|cost\s*center)\b/i;
 
 /**
  * An account NUMBER, never a bank's name. "Bank" on its own titles the column that says where the
  * money went ("Bank Nusantara Sejahtera") — masking that as `[account]` hid a fact that identifies
  * nobody and cost the reader the payout route, so the word only counts with a number word beside it.
  */
-const ACCOUNT_HEADER_RE =
-  /no\.?\s*rek|nomor\s*rek|\b(?:rekening|norek|acct)\b|a\/c|account\s*(?:no\.?|number|#)|\bbank\s*(?:account|acct|a\/c|no\.?|number|#)/i;
+const BANK_OR_NAME_PART =
+  "(?:bank|bca|bri|bni|mandiri|bsi|permata|danamon|btn|panin|maybank|mega|uob|hsbc|citibank|jago|seabank|jenius|blu|cimb(?:\\s+niaga)?|ocbc(?:\\s+nisp)?)";
+const ACCOUNT_HEADER_RE = new RegExp(
+  `\\bno\\b\\.?\\s*(?:rek(?:ening)?|acct|account)\\b|\\bnomor\\s*rek|\\b(?:rekening|norek|acct)\\b|\\ba\\/c\\b|\\baccount\\s*(?:(?:no|number)\\b\\.?|#)|\\b${BANK_OR_NAME_PART}\\s*(?:(?:account|acct|a\\/c|no|number)\\b\\.?|#)`,
+  "i",
+);
+const PREFIX_EXPLICIT_ACCOUNT_NUMBER_RE = /\bno\b\.?\s*(?:rek(?:ening)?|acct|account)\b|\bnomor\s*rek|\bnorek\b/i;
+const SUFFIX_EXPLICIT_ACCOUNT_NUMBER_RE = new RegExp(
+  `\\b(?:account|acct|a\\/c|rekening|${BANK_OR_NAME_PART})\\s*(?:no\\.|no\\b|number\\b|#)(?:\\s*(\\d+)\\b)?`,
+  "gi",
+);
+const SHORT_ACCOUNT_MARKER_RE = /\bacct\b|\ba\/c\b/i;
 const CARD_HEADER_RE = /\b(?:credit|debit|payment|atm|bank)?\s*card\b|\bkartu\b/i;
+const TAX_ID_HEADER_RE = /\btax\s*(?:id|no\.?|number|code)\b/i;
+const EXPENSE_MODIFIER_RE = /\b(?:beban|biaya|expense|cost)\b/i;
+const BALANCE_MODIFIER_RE = /\b(?:saldo|balance)\b/i;
+/**
+ * Ledger headings that mention `rekening` or `account` as a financial statement or accounting
+ * category rather than an account number (`Rekening Koran` = bank statement, `Accounts
+ * Payable/Receivable`). Deliberately excludes `Rekening Bank`, which in pasted Indonesian text
+ * commonly introduces a real bank account number (`Rekening Bank: 1234567890`).
+ */
+const LEDGER_ACCOUNT_LABEL_RE = /\b(?:rekening\s+koran|accounts?\s+(?:payable|receivable))\b/i;
+
+function isPhoneExpenseHeader(text: string): boolean {
+  return PHONE_HEADER_RE.test(text) && EXPENSE_MODIFIER_RE.test(text) && !EXPLICIT_PHONE_NUMBER_RE.test(text);
+}
+
+export function isAccountBalanceHeader(header: string): boolean {
+  const text = header.trim().replace(/_/g, " ");
+  return (
+    ACCOUNT_HEADER_RE.test(text) &&
+    (BALANCE_MODIFIER_RE.test(text) || LEDGER_ACCOUNT_LABEL_RE.test(text)) &&
+    !isExplicitAccountNumberHeader(text)
+  );
+}
+
+/**
+ * True when a header explicitly asks for an account *number* (`No. Rekening`, `Nomor Rekening`,
+ * `Norek`, `Account No.`, `Acct No.`, `A/C No.`, `Rekening No.`, `BCA No.`), while allowing
+ * ordinal balance headings such as `Saldo Rekening No. 1` or `Account No. 1 Balance` to remain
+ * balance headers rather than identifier columns.
+ */
+export function isExplicitAccountNumberHeader(header: string): boolean {
+  const text = header.trim().replace(/_/g, " ");
+  if (PREFIX_EXPLICIT_ACCOUNT_NUMBER_RE.test(text)) {
+    return true;
+  }
+  const hasBalanceWord = BALANCE_MODIFIER_RE.test(text);
+  for (const match of text.matchAll(SUFFIX_EXPLICIT_ACCOUNT_NUMBER_RE)) {
+    const ordinal = match[1];
+    if (!hasBalanceWord || !ordinal || ordinal.length > 3) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * True when an account-classified label (such as `Rekening Bank` or `Bank Account`) is ambiguous
+ * enough to hold a thousands-grouped cash-in-bank balance (`1.250.000.000`, `1,250,000,000`),
+ * rejecting explicit account-number headings (`No. Rekening`, `Account No.`, `Rekening No.`) and
+ * shorthand account-number markers (`Acct`, `Acct No.`, `A/C`, `BCA A/C`).
+ */
+export function allowsGroupedAccountBalance(header: string): boolean {
+  const text = header.trim().replace(/_/g, " ");
+  return !isExplicitAccountNumberHeader(text) && !SHORT_ACCOUNT_MARKER_RE.test(text);
+}
+
+const CURRENCY_OR_PAREN_MONEY_RE = /^(?:\s*(?:rp|idr|usd|eur|sgd|myr|gbp|aud|jpy|[$€£¥])|\s*\()/i;
+const GROUPED_MONEY_CELL_RE =
+  /^\s*[+-]?(?:[1-9]\d{0,2}(?:\.\d{3}){2,}(?:,\d+)?|[1-9]\d{0,2}(?:,\d{3}){2,}(?:\.\d+)?)\s*$/;
+
+/**
+ * True for values formatted unmistakably as currency or accounting negatives (`Rp 1.250.000.000`,
+ * `$1,250,000`, `(23.960.000.000)`), never bare account digits.
+ */
+export function isCurrencyFormattedValue(value: string): boolean {
+  return CURRENCY_OR_PAREN_MONEY_RE.test(value);
+}
+
+/**
+ * True for currency/accounting formatted amounts OR thousands-grouped monetary balances with no
+ * leading zero (`1.250.000.000`, `1,250,000,000`, `125.512.345`). Rejects bare digits, leading-zero
+ * codes (`012.345.678`), hyphen/space-separated account numbers, and 4-digit trailing groups.
+ */
+export function isFormattedMoneyValue(value: string): boolean {
+  return CURRENCY_OR_PAREN_MONEY_RE.test(value) || GROUPED_MONEY_CELL_RE.test(value);
+}
+
+const SPECIFIC_BANK_NAME_PART =
+  "(?:bca|bri|bni|mandiri|bsi|permata|danamon|btn|panin|maybank|mega|uob|hsbc|citibank|jago|seabank|jenius|blu|cimb(?:\\s+niaga)?|ocbc(?:\\s+nisp)?)";
+const BANK_CUE_MODIFIER_PART =
+  "(?:bank|transfer|tujuan|destination|utama|primary|main|secondary|va|virtual\\s+account|iban|account|acct|a\\/c|rek(?:ening)?|no\\.?|nomor|number|#)";
+const BANK_ACCOUNT_HEADER_RE = new RegExp(
+  `^(?:${BANK_CUE_MODIFIER_PART}\\s+)*${SPECIFIC_BANK_NAME_PART}(?:\\s+${BANK_CUE_MODIFIER_PART})*$`,
+  "i",
+);
+const PAYROLL_BANK_ACCOUNT_HEADER_RE = new RegExp(
+  `^(?:(?:${BANK_CUE_MODIFIER_PART}|payroll)\\s+)*${SPECIFIC_BANK_NAME_PART}(?:\\s+(?:${BANK_CUE_MODIFIER_PART}|payroll))*$`,
+  "i",
+);
+
+/**
+ * Positive allowlist for bank-account cue headers (`BCA`, `Bank BCA`, `Mandiri`, `Transfer BCA`,
+ * `BCA Utama`, and `Payroll BCA` / `BCA / Payroll` / `BCA_Payroll` when `allowPayrollWord` is
+ * enabled). Any header carrying another word (`BCA Loan`, `BCA Payment`, `BCA November Balance`,
+ * `PT Baja Karya Mandiri`) returns `false`.
+ */
+export function isBankAccountCueHeader(header: string, options: { readonly allowPayrollWord?: boolean } = {}): boolean {
+  const normalized = header
+    .trim()
+    .replace(/_/g, " ")
+    .replace(/\ba\/c\b/gi, "account")
+    .replace(/[()[\]/:,;–—\-•·]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (normalized === "" || isAccountBalanceHeader(header)) {
+    return false;
+  }
+  return options.allowPayrollWord
+    ? PAYROLL_BANK_ACCOUNT_HEADER_RE.test(normalized)
+    : BANK_ACCOUNT_HEADER_RE.test(normalized);
+}
+
+/**
+ * True for an unformatted account-number digit run (9–20 digits, plain or hyphen/space-grouped
+ * without currency symbols, decimal/thousand dots or commas, signs, or accounting brackets).
+ */
+export function isBankAccountDigits(value: string): boolean {
+  const trimmed = value.trim();
+  if (!/^\d(?:[ -]?\d){8,19}$/.test(trimmed)) {
+    return false;
+  }
+  if (/^\d{1,3}(?: \d{3})+$/.test(trimmed) || /^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return false;
+  }
+  const digits = trimmed.replace(/\D/g, "");
+  return digits.length >= 9 && digits.length <= 20;
+}
 
 /**
  * True when a label explicitly names a personal/financial identifier kind (phone, email, NIK,
- * NPWP, bank account number, or card), even if it also contains an amount word such as "Balance
- * inquiry phone" or "Total Card". Used to prevent mixed labels from suppressing PII masking on
- * amount-shaped identifiers.
+ * NPWP, tax ID, bank account number, or card), even if it also contains an amount word such as
+ * "Balance inquiry phone" or "Total Card". Distinguishes genuine expense/balance labels such as
+ * "Beban Telepon" and "Saldo Rekening" from phone/account-number columns using one shared rule
+ * with {@link financeHeaderIsAmount}.
  */
 export function financeHeaderNamesIdentifier(header: string): boolean {
   const text = header.trim().replace(/_/g, " ");
@@ -54,9 +208,10 @@ export function financeHeaderNamesIdentifier(header: string): boolean {
   return (
     NIK_HEADER_RE.test(text) ||
     NPWP_HEADER_RE.test(text) ||
+    TAX_ID_HEADER_RE.test(text) ||
     EMAIL_HEADER_RE.test(text) ||
-    PHONE_HEADER_RE.test(text) ||
-    ACCOUNT_HEADER_RE.test(text) ||
+    (PHONE_HEADER_RE.test(text) && !isPhoneExpenseHeader(text)) ||
+    (ACCOUNT_HEADER_RE.test(text) && !isAccountBalanceHeader(text)) ||
     CARD_HEADER_RE.test(text)
   );
 }
@@ -75,15 +230,15 @@ export function financeHeaderIsAmount(header: string): boolean {
   // Replace `_` with spaces so machine-style headers (`salary_idr`, `debit_card`, `net_amount`)
   // match `\b` word boundaries cleanly while keeping `e-mail`, `a/c`, and period shapes intact.
   const text = raw.replace(/_/g, " ");
-  if (
-    text === "" ||
-    NIK_HEADER_RE.test(text) ||
-    NPWP_HEADER_RE.test(text) ||
-    /\b(?:credit|debit)\s+card\b|\bkartu\s+(?:kredit|debit)\b/i.test(text)
-  ) {
+  if (text === "" || financeHeaderNamesIdentifier(raw) || EXPLICIT_NAME_WORD_RE.test(text)) {
     return false;
   }
-  return AMOUNT_HEADER_RE.test(text) || isPeriodLabel(raw) || isPeriodHeader(raw);
+  if (NAME_HEADER_RE.test(text)) {
+    // Only direct compensation/measure words ("Gaji Karyawan", "Bonus Staff") override a person-noun
+    // header; domain words like "Payroll Employee" or "Sales Employee" stay employee-name columns.
+    return COMPENSATION_AMOUNT_RE.test(text);
+  }
+  return COMPENSATION_AMOUNT_RE.test(text) || FINANCE_LINE_AMOUNT_RE.test(text) || isPeriodLabel(raw) || isPeriodHeader(raw);
 }
 
 /**
@@ -115,7 +270,7 @@ export function classifyFinanceHeader(header: string): FinanceColumnKind | null 
   if (NAME_HEADER_RE.test(text) && !NAME_HEADER_VETO_RE.test(text)) {
     return "name";
   }
-  return ACCOUNT_HEADER_RE.test(text) ? "account" : null;
+  return ACCOUNT_HEADER_RE.test(text) && !isAccountBalanceHeader(raw) ? "account" : null;
 }
 
 /**

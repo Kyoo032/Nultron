@@ -124,7 +124,10 @@ Previous full runs:
 | `packages/host/src/workers/video-generate-tool.ts` | `chatVideoGenerateTool` wrapper (`keepRunAlive` around `videoGenerateTool`, gated under `"video_generate"`) |
 | `packages/core/src/tools/platform/register.ts` | registers `imageGenerateTool` and `videoGenerateTool` |
 
-**Sync commit: `677e4fbc`** (`fix/audit-e2e-hardening-2026-12-01`, 2026-12-01). The check was confirmed to describe the files above at that commit. To see whether covered files moved since: `pnpm formal:sync-check` (or `git log --oneline 677e4fbc..HEAD -- <files above>`). After you confirm the tests still describe the code, write the new commit here.
+**Sync commit: `1b5d98d7`** (`fix/pr316-review-fixes`, 2026-12-03). The check was confirmed to describe the files above at that commit. To see whether covered files moved since: `pnpm formal:sync-check` (or `git log --oneline 1b5d98d7..HEAD -- <files above>`). After you confirm the tests still describe the code, write the new commit here.
+
+Since the previous sync (`677e4fbc`):
+- `1b5d98d7` moved `startModalityRun` spend/RPM admission ahead of `knowledgeInjection` in `packages/host/src/runs.ts` and passed `protectSpendDuringKnowledge: true` in `packages/host/src/voice/ask.ts` and `packages/host/src/channels/email/run.ts`, leaving all `.execute({ bindings, mediaPermission })` call sites, `mediaPermission` gates, and paid media tool-stripping invariants unchanged (`pnpm verify:paid-gate`: `gate: 59`, `reach: 18`).
 
 Since the previous sync (`bce117d7`):
 - F1 added read-only `query_data_source` to Chat (`packages/core/src/harness/modes/chat.ts`) and `VOICE_READ_TOOLS` (`packages/host/src/voice/ask-tools.ts`); no paid media tool was added outside Chat.

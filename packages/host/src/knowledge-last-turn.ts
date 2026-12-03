@@ -2,6 +2,7 @@ import { sql } from "@agentforge/db";
 import type { TenantContext } from "@agentforge/core";
 import type { KnowledgeBackendId, RetrievedChunk, RetrieveResult } from "./knowledge/backend";
 import { knowledgeInjection, sourcesPart, type KnowledgeInjection } from "./knowledge";
+import { STAGING_MODEL_PREFIX } from "./knowledge-embed";
 import { openVectorBody } from "./knowledge-vector-seal";
 import { andVisibleSource } from "./knowledge-visibility";
 import { openThreadTitle } from "./thread-title-seal";
@@ -57,7 +58,8 @@ function chunkBodies(workspaceId: string, sourceIds: string[]): Map<string, stri
   const rows = sql
     .prepare(
       `SELECT source_id, chunk_index, body FROM knowledge_vectors
-       WHERE workspace_id = ? AND source_id IN (${sourceIds.map(() => "?").join(", ")})`,
+       WHERE workspace_id = ? AND source_id IN (${sourceIds.map(() => "?").join(", ")})
+         AND model NOT LIKE '${STAGING_MODEL_PREFIX}%'`,
     )
     .all(workspaceId, ...sourceIds) as Array<{ source_id: string; chunk_index: number; body: string }>;
   for (const row of rows) {

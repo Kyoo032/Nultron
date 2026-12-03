@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TenantContext } from "@agentforge/core";
-import type { CashflowItem } from "@agentforge/core/finance";
+import type { CashflowItem, FinanceSheet } from "@agentforge/core/finance";
+import { guardFinanceInput } from "../finance-privacy";
 import { parseCashflowInput } from "./parse-cashflow";
 
 const TENANT = { organizationId: "o", workspaceId: "w", userId: "u", role: "owner" } as unknown as TenantContext;
@@ -124,6 +125,115 @@ describe("a bank export", () => {
     expect(rowAt(parsed.items, "Operating cash in", "2024-01")?.amount).toBe(44_000);
     expect(rowAt(parsed.items, "Operating cash out", "2024-01")?.amount).toBe(26_700);
     expect(rowAt(parsed.items, "Operating cash out", "2024-02")?.amount).toBe(12_500);
+  });
+
+  it("does not rescale pasted dot-thousands figures when combined with an uploaded bank balance", async () => {
+    const uploaded: FinanceSheet = {
+      name: "Cash balance",
+      rows: [
+        ["Item", "Amount"],
+        ["Rekening Bank", "1250000000"],
+      ],
+    };
+    const guarded = guardFinanceInput({ sheet: uploaded });
+    const combined = `${guarded.figuresText}\nCash in (Jan): 12.500\nRent (Jan): -5.000`;
+    const parsed = (await parse(combined)) as { items: CashflowItem[] };
+    expect(rowAt(parsed.items, "Operating cash in", "Jan")?.amount).toBe(12_500);
+    expect(rowAt(parsed.items, "Operating cash out", "Jan")?.amount).toBe(5_000);
+  });
+
+  it("preserves header-only EUR currency from an imported English bank balance sheet", async () => {
+    const uploaded: FinanceSheet = {
+      name: "Cash balance",
+      rows: [
+        ["Item", "Amount EUR"],
+        ["Rekening Bank", "1250000000"],
+        ["Rent", "200000000"],
+      ],
+    };
+    const guarded = guardFinanceInput({ sheet: uploaded });
+    const parsed = (await parse(guarded.figuresText)) as { currency: string; items: CashflowItem[] };
+    expect(parsed.currency).toBe("EUR");
+  });
+
+  it("reads signed dot-grouped amounts and ignores note punctuation when inferring separator style", async () => {
+    const signedOnly = (await parse("Cash in (Jan): 12500\nRent (Jan): -5.000")) as { items: CashflowItem[] };
+    expect(rowAt(signedOnly.items, "Operating cash in", "Jan")?.amount).toBe(12_500);
+    expect(rowAt(signedOnly.items, "Operating cash out", "Jan")?.amount).toBe(5_000);
+
+    const withNote = (await parse(
+      "Note: Figures exclude rent, tax, etc.\nCash in (Jan): 12.500\nRent (Jan): -5.000",
+    )) as { items: CashflowItem[] };
+    expect(rowAt(withNote.items, "Operating cash in", "Jan")?.amount).toBe(12_500);
+    expect(rowAt(withNote.items, "Operating cash out", "Jan")?.amount).toBe(5_000);
+  });
+
+  it("prefers explicit amount-cell currencies over currency names mentioned in the sheet title", async () => {
+    const uploaded: FinanceSheet = {
+      name: "GBP converted to SGD",
+      rows: [
+        ["Item", "Period", "Amount SGD"],
+        ["Cash in", "Jan", "12000"],
+        ["Rent", "Jan", "-3000"],
+      ],
+    };
+    const guarded = guardFinanceInput({ sheet: uploaded });
+    const parsed = (await parse(guarded.figuresText)) as { currency: string; items: CashflowItem[] };
+    expect(parsed.currency).toBe("SGD");
+    expect(rowAt(parsed.items, "Operating cash in", "Jan")?.amount).toBe(12_000);
+  });
+
+  it("ignores nonnumeric foreign-currency placeholders when choosing the reporting currency", async () => {
+    const withUsdTitle = [
+      "Sheet: USD",
+      "Label | Jan | Feb",
+      "Cash in | 12000 | Pending EUR conversion",
+      "Rent | -2500 | -2700",
+    ].join("\n");
+    const parsedUsd = (await parse(withUsdTitle)) as { currency: string; items: CashflowItem[] };
+    expect(parsedUsd.currency).toBe("USD");
+    expect(rowAt(parsedUsd.items, "Operating cash in", "Jan")?.amount).toBe(12_000);
+    expect(rowAt(parsedUsd.items, "Operating cash out", "Jan")?.amount).toBe(2_500);
+
+    const withSgdTitle = [
+      "Sheet: SGD",
+      "Label | Jan | Feb",
+      "Cash in | 12000 | Pending EUR conversion",
+      "Rent | -2500 | -2700",
+    ].join("\n");
+    const parsedSgd = (await parse(withSgdTitle)) as { currency: string; items: CashflowItem[] };
+    expect(parsedSgd.currency).toBe("SGD");
+
+    const declaredEuro = [
+      "Currency: EUR",
+      "Opening cash: 90000",
+      "Label | Jan | Feb",
+      "Cash in | 12000 | 13000",
+      "Rent | -2500 | -2700",
+    ].join("\n");
+    const parsedDeclaredEuro = (await parse(declaredEuro)) as { currency: string; items: CashflowItem[] };
+    expect(parsedDeclaredEuro.currency).toBe("EUR");
+    expect(rowAt(parsedDeclaredEuro.items, "Operating cash in", "Jan")?.amount).toBe(12_000);
+
+    const annotatedEuro = [
+      "Currency: EUR (€)",
+      "Label | Jan | Feb",
+      "Cash in | 12000 | 13000",
+      "Rent | -2500 | -2700",
+    ].join("\n");
+    const parsedAnnotatedEuro = (await parse(annotatedEuro)) as { currency: string; items: CashflowItem[] };
+    expect(parsedAnnotatedEuro.currency).toBe("EUR");
+    expect(rowAt(parsedAnnotatedEuro.items, "Operating cash in", "Jan")?.amount).toBe(12_000);
+
+    const rowLabelNotDeclaration = [
+      "Sheet: USD",
+      "Label | Jan | Feb",
+      "Cash in | 12000 | 13000",
+      "Currency: EUR conversion fees | -2500 | -2700",
+    ].join("\n");
+    const parsedRowLabel = (await parse(rowLabelNotDeclaration)) as { currency: string; items: CashflowItem[] };
+    expect(parsedRowLabel.currency).toBe("USD");
+    expect(rowAt(parsedRowLabel.items, "Operating cash in", "Jan")?.amount).toBe(12_000);
   });
 });
 

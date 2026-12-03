@@ -30,11 +30,13 @@ import {
   cashflowLedgerFromSentence,
   isPeriodLabel,
   isSignedBook,
+  sheetNumberStyle,
   type CashflowCategory,
   type CashflowFold,
   type CashflowItem,
   type CashflowOpening,
   type LineItem,
+  type NumberStyle,
 } from "@agentforge/core/finance";
 import { guardFinanceInput, mergeFinancePii, type FinancePiiSummary } from "../finance-privacy";
 import { FIGURES_TEXT_MAX } from "../finance-generate";
@@ -47,6 +49,11 @@ const NARROW_LINE = /^(.*?)\s*\(([^()]*)\)\s*:\s*(.+)$/;
 const PLAIN_LINE = /^([^:]+):\s*(.+)$/;
 const ISO_DAY = /^(\d{4}-\d{1,2})-\d{1,2}$/;
 const SKIP_LINE = /^(sheet|ledger|note)\s*:/i;
+const CURRENCY_TOKEN_PART = "(?:IDR|Rp\\.?|USD|\\$|EUR|€|GBP|£|SGD)";
+const CURRENCY_DECLARATION = new RegExp(
+  `^(?:currency|mata\\s+uang|unit|denomination)\\s*:\\s*(${CURRENCY_TOKEN_PART})(?:\\s*\\(\\s*(${CURRENCY_TOKEN_PART})\\s*\\))?\\s*$`,
+  "i",
+);
 const OPENING_LABEL = /saldo\s*awal|kas\s*awal|opening\s*(cash|balance)|beginning\s*(cash|balance)/i;
 /** Indonesian markers in the source decide which language the confirmed rows are named in. */
 const INDONESIAN = /kas masuk|kas keluar|saldo|pemasukan|pengeluaran|penjualan|pendapatan|biaya|beban|bulan|jumlah/i;
@@ -58,6 +65,7 @@ const CURRENCY_MARK: ReadonlyArray<readonly [RegExp, string]> = Object.freeze([
   [/\bIDR\b|Rp\s?\d/i, "IDR"],
   [/\bUSD\b|\$\s?\d/, "USD"],
   [/\bEUR\b|€\s?\d/, "EUR"],
+  [/\bGBP\b|£\s?\d/, "GBP"],
   [/\bSGD\b/i, "SGD"],
 ]);
 
@@ -80,14 +88,47 @@ export type CashflowParseResult = {
   readonly pii: FinancePiiSummary;
 };
 
-/** "1.250.000" is a million and a quarter in an Indonesian book and 1.25 in an English one. */
-function numberStyle(text: string): "thousands" | "decimal" {
-  const dots = (text.match(/\d\.\d{3}(?!\d)/g) ?? []).length;
-  const commas = (text.match(/\d,\d{3}(?!\d)/g) ?? []).length;
-  return dots > commas ? "thousands" : "decimal";
+/** Extract only the amount-column / value fields the cash-flow reader consumes, excluding titles and notes. */
+function amountFieldTexts(text: string): string[] {
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "" && !SKIP_LINE.test(line));
+  const headerAt = wideHeaderAt(lines);
+  const wide =
+    headerAt >= 0
+      ? (() => {
+          const header = (lines[headerAt] ?? "").split("|").map((cell) => cell.trim());
+          const indices = header.flatMap((cell, index) => (index > 0 && isPeriodLabel(cell) ? [index] : []));
+          return lines.slice(headerAt + 1).flatMap((line) => {
+            if (!line.includes("|")) {
+              return [];
+            }
+            const cells = line.split("|").map((cell) => cell.trim());
+            return indices.map((index) => cells[index] ?? "");
+          });
+        })()
+      : [];
+  const above = headerAt >= 0 ? lines.slice(0, headerAt) : lines;
+  const narrow = above.flatMap((line) => {
+    if (line.includes("|")) {
+      return [];
+    }
+    const withPeriod = NARROW_LINE.exec(line);
+    const plain = withPeriod ? null : PLAIN_LINE.exec(line);
+    const raw = withPeriod?.[3] ?? plain?.[2];
+    return raw ? [raw.trim()] : [];
+  });
+  return [...wide, ...narrow].filter((cell) => cell !== "");
 }
 
-function readAmount(raw: string, style: "thousands" | "decimal"): number | null {
+/** Decide point and comma separator roles from parsed amount fields alone, never notes or prose. */
+function numberStyle(text: string): NumberStyle {
+  const fields = amountFieldTexts(text);
+  return sheetNumberStyle(fields.length > 0 ? [fields] : []);
+}
+
+function readAmount(raw: string, style: NumberStyle): number | null {
   const value = cellValue(raw.trim(), style);
   return value === null || !Number.isFinite(value) ? null : value;
 }
@@ -112,7 +153,7 @@ function wideHeaderAt(lines: readonly string[]): number {
   });
 }
 
-function wideRows(lines: readonly string[], headerAt: number, style: "thousands" | "decimal"): SourceRow[] {
+function wideRows(lines: readonly string[], headerAt: number, style: NumberStyle): SourceRow[] {
   const header = (lines[headerAt] ?? "").split("|").map((cell) => cell.trim());
   const columns = header.flatMap((cell, index) => (index > 0 && isPeriodLabel(cell) ? [{ index, period: cell }] : []));
   return lines.slice(headerAt + 1).flatMap((line) => {
@@ -130,7 +171,7 @@ function wideRows(lines: readonly string[], headerAt: number, style: "thousands"
 }
 
 /** `Label (period): amount`, and `Label: amount` for a line that carries no period of its own. */
-function narrowRows(lines: readonly string[], style: "thousands" | "decimal"): SourceRow[] {
+function narrowRows(lines: readonly string[], style: NumberStyle): SourceRow[] {
   return lines.flatMap((line) => {
     if (SKIP_LINE.test(line) || line.includes("|")) {
       return [];
@@ -195,8 +236,68 @@ function subtotalWarnings(rows: readonly SourceRow[], folds: ReadonlyMap<string,
     );
 }
 
+function normalizeCurrencyToken(raw: string): string {
+  const token = raw.trim().toUpperCase().replace(/\.$/, "");
+  if (token === "RP") {
+    return "IDR";
+  }
+  if (token === "$") {
+    return "USD";
+  }
+  if (token === "€") {
+    return "EUR";
+  }
+  if (token === "£") {
+    return "GBP";
+  }
+  return token;
+}
+
+function declaredCurrencyOf(line: string): string | null {
+  if (line.includes("|")) {
+    return null;
+  }
+  const match = CURRENCY_DECLARATION.exec(line);
+  if (!match?.[1]) {
+    return null;
+  }
+  const primary = normalizeCurrencyToken(match[1]);
+  const secondary = match[2] ? normalizeCurrencyToken(match[2]) : null;
+  return secondary !== null && secondary !== primary ? null : primary;
+}
+
 function currencyOf(text: string, language: "id" | "en"): string {
-  return CURRENCY_MARK.find(([pattern]) => pattern.test(text))?.[1] ?? (language === "id" ? "IDR" : "USD");
+  // Prefer explicit currency marks carried by valid parsed amount cells over standalone currency
+  // declarations (`Currency: EUR`), sheet/header/note metadata, or non-numeric placeholders
+  // (`Pending EUR conversion`). Fall back to full prose only when no structured rows existed
+  // (e.g. "Jan in €20,000, out €26,000").
+  const style = numberStyle(text);
+  const parsedAmountCells = amountFieldTexts(text).filter((cell) => readAmount(cell, style) !== null);
+  const fromAmounts = CURRENCY_MARK.find(([pattern]) => pattern.test(parsedAmountCells.join("\n")))?.[1];
+  if (fromAmounts) {
+    return fromAmounts;
+  }
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  const fromDeclared = lines.map(declaredCurrencyOf).find((code) => code !== null);
+  if (fromDeclared) {
+    return fromDeclared;
+  }
+  const headerAt = wideHeaderAt(lines);
+  const metadataLines = lines.filter((line, index) => SKIP_LINE.test(line) || index === headerAt);
+  const fromMetadata = CURRENCY_MARK.find(([pattern]) => pattern.test(metadataLines.join("\n")))?.[1];
+  if (fromMetadata) {
+    return fromMetadata;
+  }
+  if (parsedAmountCells.length === 0) {
+    const fromProse = CURRENCY_MARK.find(([pattern]) => pattern.test(text))?.[1];
+    if (fromProse) {
+      return fromProse;
+    }
+  }
+  return language === "id" ? "IDR" : "USD";
 }
 
 function openingCashOf(rows: readonly SourceRow[]): CashflowOpening | null {

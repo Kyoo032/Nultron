@@ -201,6 +201,13 @@ export async function prepareChatRun(options: {
   modality: InputModality;
   body: unknown;
   locale?: AppLocale;
+  /** Runs once the turn is validated and right before optional Knowledge retrieval. */
+  beforeKnowledge?: () => void;
+  /**
+   * When true, runs Knowledge retrieval inside a zero-outer-credit guard scope so optional lazy
+   * vector rebuilds share the run's RPM admission without consuming the run's reserved spend.
+   */
+  protectSpendDuringKnowledge?: boolean;
 }) {
   ensureToolsRegistered();
   const parsed = parsers[options.modality](options.body as { content?: unknown; stream?: unknown });
@@ -245,6 +252,14 @@ export async function prepareChatRun(options: {
   // the default, or one the picker marked `modelPinned`; an agent the owner built is pinned to its model.
   // A tier chooses its model on the host side (tester code), so it is never moved to a stand-in either.
   const modelExplicit = tierRun != null || !hostPicksModel || readModelPinned(options.body) || model !== fallback;
+  // Validate modality and model compatibility before admitting the run or querying Knowledge so
+  // invalid requests return 400 without consuming RPM or spend budget.
+  assertAgentSupportsModality(
+    agentPolicy ? [...DEFAULT_CHAT_MODALITIES] : published.version.inputModalities,
+    options.modality,
+  );
+  assertChatModelAcceptsModality(model, options.modality);
+  options.beforeKnowledge?.();
   // A mode agent is a full chat (owner, 2026-10-09), so it gets what Chat gets: its own earlier
   // conversations and the desk's Knowledge Base. The egress guard bounds both the same way for both.
   const pastHint = await formatPastSessionsHint(options.tenant, thread.agentId, thread.id);
@@ -252,7 +267,14 @@ export async function prepareChatRun(options: {
     .map((part) => (part.type === "text" && typeof part.text === "string" ? part.text : ""))
     .join("\n");
   // The thread's own work card is skipped so Chat never retrieves its last reply back into itself.
-  const knowledge = await knowledgeInjection(options.tenant, userText, { excludeThreadId: thread.id });
+  const knowledge = options.protectSpendDuringKnowledge
+    ? await withGenerativeGuardScope(
+        options.tenant,
+        "text",
+        () => knowledgeInjection(options.tenant, userText, { excludeThreadId: thread.id }),
+        { reservedMicros: 0 },
+      )
+    : await knowledgeInjection(options.tenant, userText, { excludeThreadId: thread.id });
   // Phase 4: the language of the person who sent the message, not the language the process booted
   // in. On a desk they are the same value, because `saveUserLocale` writes both; on a hosted server
   // two people on one desk each get their own, and `withRunContext` below carries it through every
@@ -303,14 +325,6 @@ export async function prepareChatRun(options: {
       locale,
     ),
   };
-  // A mode agent takes what Chat takes (text, pictures, video), whatever its row was created with.
-  assertAgentSupportsModality(
-    agentPolicy ? [...DEFAULT_CHAT_MODALITIES] : published.version.inputModalities,
-    options.modality,
-  );
-  // An image goes to any model not known to be text-only; a model we have no line for is tried, and
-  // refused by the gateway in words if it cannot (`chat-image-history.ts`, `image-input.ts`).
-  assertChatModelAcceptsModality(version.model, options.modality);
 
   return {
     settings,
@@ -380,6 +394,10 @@ export async function* startModalityRun(options: {
   body: unknown;
   abortSignal?: AbortSignal;
 }): AsyncIterable<string> {
+  let releaseSpend: () => void = () => undefined;
+  let spendOwnedByWork = false;
+  let earlyCleanup: (() => void) | null = null;
+  try {
   const {
     settings,
     userParts,
@@ -403,13 +421,16 @@ export async function* startModalityRun(options: {
     mediaPermission,
     version,
     bindings: runBindings,
-  } = await prepareChatRun(options);
-
-  // SEC-05: enforce generative RPM + daily/monthly spend quota before opening the stream or writing rows.
-  const releaseSpend = admitInternalGenerativeCall(options.tenant, { bucket: "text" });
-  let spendOwnedByWork = false;
-  let earlyCleanup: (() => void) | null = null;
-  try {
+  } = await prepareChatRun({
+    ...options,
+    beforeKnowledge: () => {
+      // SEC-05: enforce generative RPM + daily/monthly spend quota after request validation and
+      // BEFORE Knowledge retrieval so optional lazy vector rebuilds cannot consume the reply's
+      // final RPM token or spend reservation.
+      releaseSpend = admitInternalGenerativeCall(options.tenant, { bucket: "text" });
+    },
+    protectSpendDuringKnowledge: true,
+  });
   const queue = new StringQueue();
   let queueClosed = false;
   const closeQueue = () => {

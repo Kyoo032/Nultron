@@ -154,14 +154,14 @@ A write that rejects after the claim is not modeled. The catch path calls `persi
 
 Coverage: `packages/host/src/runs.ts` (`startModalityRun`), `packages/host/src/threads.ts` (`finishRun`), `packages/host/src/usage-record.ts` (`recordChatRunUsage`), `packages/db/src/client.ts` (driver import), and `packages/core/src/runtime/ai-sdk-runtime.ts` (stream completion and usage drain).
 
-Sync commit: `d9d41df3` (`fix/security-audit-and-perf`, 2026-12-03). At this commit the model was confirmed to describe the covered code. Since the previous sync (`677e4fbc`), `packages/db/src/client.ts` added four SQLite performance pragmas (`synchronous = NORMAL`, `cache_size = -65536`, `mmap_size = 268435456`, `temp_store = MEMORY`) without changing the `drizzle-orm/better-sqlite3` driver or transaction semantics, and `packages/host/src/threads.ts` updated `listPastSessionsForAgent` (SQL `LIMIT`, keyset pagination, `includePreview`) without touching `finishRun`, `startModalityRun`, `recordChatRunUsage`, `ai-sdk-runtime.ts`, or any of the sixteen switches. Default (44 distinct states), `--hazard` (`PASS: nothing breaks`), and all eight `--break` runs (`GuardOnCompleted`, `MeterOnce`, `StallGuard`, `SettleFinishes`, and under `--hazard` `ClaimOnPersist`, `CancelYieldsToClaim`, `StreamBound`, `QuietOnceSaved`) each ran under OpenJDK 17.0.21.1 (`eclipse-temurin:17-jre`) + pinned TLC 1.7.4 (`sha256: 936a2620...050e88`) and matched the table above.
+Sync commit: `1b5d98d7` (`fix/pr316-review-fixes`, 2026-12-03). At this commit the model was confirmed to describe the covered code. Since the previous sync (`d9d41df3`), `packages/host/src/runs.ts` moved synchronous modality validation and `admitInternalGenerativeCall` ahead of `knowledgeInjection` (wrapping Knowledge retrieval in a zero-outer-credit guard scope so lazy vector rebuilds cannot starve the reply) without changing any of the sixteen settlement switches, `finishRun`, `recordChatRunUsage`, `ai-sdk-runtime.ts`, or `client.ts`. Both default (44 distinct states) and `--hazard` (`PASS: nothing breaks`) ran under OpenJDK 17 (`eclipse-temurin:17-jre`) + pinned TLC 1.7.4 (`sha256: 936a2620...050e88`).
 
 To check whether the verification needs another look:
 
 ```bash
 pnpm formal:sync-check
 # or manually:
-git log --oneline d9d41df3..HEAD -- packages/host/src/runs.ts packages/host/src/threads.ts packages/host/src/usage-record.ts packages/db/src/client.ts packages/core/src/runtime/ai-sdk-runtime.ts
+git log --oneline 1b5d98d7..HEAD -- packages/host/src/runs.ts packages/host/src/threads.ts packages/host/src/usage-record.ts packages/db/src/client.ts packages/core/src/runtime/ai-sdk-runtime.ts
 ```
 
 `ai-sdk-runtime.ts` is included in `Coverage` so line references for `run.completed` (`:665`) and model stream outcomes stay current.

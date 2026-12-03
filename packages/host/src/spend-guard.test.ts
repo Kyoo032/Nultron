@@ -673,6 +673,121 @@ describe("spend-guard (SEC-05)", () => {
       expect(inFlightSpendMicros(liveTenant)).toBe(0);
     });
 
+    it("admits Chat reply before Knowledge retrieval so local-vector rebuilds cannot consume the last RPM token or spend budget", async () => {
+      const { sql } = await import("@agentforge/db");
+      const { stubEmbed } = await import("@agentforge/core");
+      const { saveSettings } = await import("./settings-store");
+      const { runGatewayCheck } = await import("./gateway-gate");
+      const { putKnowledgeModels } = await import("./knowledge");
+      const { STUB_EMBED_MODEL, resetEmbedCircuit } = await import("./knowledge-embed");
+      const { sealVectorBody } = await import("./knowledge-vector-seal");
+
+      const previousRuntime = process.env.AGENTFORGE_RUNTIME;
+      const previousFetch = globalThis.fetch;
+      const stubSourceId = `src-chat-cap-${crypto.randomUUID()}`;
+      process.env.AGENTFORGE_RUNTIME = "ai";
+      process.env.AGENTFORGE_GENERATIVE_RATE_LIMIT = "on";
+      process.env.AGENTFORGE_GEN_TEXT_RPM = "60";
+      process.env.AGENTFORGE_GEN_TEXT_BURST = "1";
+      process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = "0.06";
+      saveSettings({ openaiApiKey: "sk-test-chat-admit-0001" }, liveTenant);
+      resetEmbedCircuit();
+      resetSpendGuardState();
+      putKnowledgeModels(liveTenant, {
+        embeddingModel: "text-embedding-3-large",
+        brainModel: "gpt-5.6-luna",
+        verifierModel: "deepseek-v4-flash",
+      });
+
+      let embeddingCalls = 0;
+      globalThis.fetch = (async (input, init) => {
+        if (String(input).includes("/models")) {
+          return new Response(JSON.stringify({ data: [] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        embeddingCalls += 1;
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as { input?: string[] };
+        const inputs = Array.isArray(parsed.input) ? parsed.input : [];
+        return new Response(
+          JSON.stringify({ data: inputs.map((_, index) => ({ index, embedding: [0, 1, 0] })) }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as typeof fetch;
+
+      try {
+        const gate = await runGatewayCheck({ openaiApiKey: "sk-test-chat-admit-0001" }, { tenant: liveTenant });
+        expect(gate.allowed).toBe(true);
+
+        const createdAt = Date.now();
+        sql
+          .prepare(
+            `INSERT INTO knowledge_sources (id, workspace_id, name, type, status, chunks, error, created_at)
+             VALUES (?, ?, 'Local stub note', 'Paste', 'Indexed', 1, NULL, ?)`,
+          )
+          .run(stubSourceId, liveTenant.workspaceId, createdAt);
+        sql
+          .prepare("INSERT INTO knowledge_chunks (source_id, workspace_id, body) VALUES (?, ?, ?)")
+          .run(stubSourceId, liveTenant.workspaceId, "quarterly budget outlook handbook");
+        sql
+          .prepare(
+            `INSERT INTO knowledge_vectors (id, workspace_id, source_id, chunk_index, body, embedding, model, created_at)
+             VALUES (?, ?, ?, 0, ?, ?, ?, ?)`,
+          )
+          .run(
+            crypto.randomUUID(),
+            liveTenant.workspaceId,
+            stubSourceId,
+            sealVectorBody("quarterly budget outlook handbook"),
+            JSON.stringify(stubEmbed("quarterly budget outlook handbook")),
+            STUB_EMBED_MODEL,
+            createdAt,
+          );
+
+        let embeddingCallsBeforeReply = -1;
+        runtimeHook.current = () => ({
+          async execute(input) {
+            embeddingCallsBeforeReply = embeddingCalls;
+            await input.onEvent({ type: "assistant.delta", text: "Answered without 429." });
+            await input.onEvent({ type: "run.completed", runId: input.runId });
+          },
+        });
+
+        const frames: string[] = [];
+        for await (const frame of startModalityRun({
+          tenant: liveTenant,
+          threadId,
+          modality: "text",
+          body: { content: "What is the quarterly budget outlook?" },
+        })) {
+          frames.push(frame);
+        }
+
+        expect(frames.some((f) => f.includes("Answered without 429."))).toBe(true);
+        // With only $0.06 cap and $0.05 reserved for the Chat reply, optional retrieval rebuild fell back cleanly (0 calls).
+        expect(embeddingCallsBeforeReply).toBe(0);
+        const stillStub = sql
+          .prepare("SELECT model FROM knowledge_vectors WHERE workspace_id = ? AND source_id = ?")
+          .get(liveTenant.workspaceId, stubSourceId) as { model: string } | undefined;
+        expect(stillStub?.model).toBe(STUB_EMBED_MODEL);
+        expect(inFlightSpendMicros(liveTenant)).toBe(0);
+      } finally {
+        saveSettings({ openaiApiKey: "" }, liveTenant);
+        globalThis.fetch = previousFetch;
+        if (previousRuntime === undefined) {
+          delete process.env.AGENTFORGE_RUNTIME;
+        } else {
+          process.env.AGENTFORGE_RUNTIME = previousRuntime;
+        }
+        resetEmbedCircuit();
+        sql.prepare("DELETE FROM knowledge_vectors WHERE workspace_id = ? AND source_id = ?").run(liveTenant.workspaceId, stubSourceId);
+        sql.prepare("DELETE FROM knowledge_chunks WHERE workspace_id = ? AND source_id = ?").run(liveTenant.workspaceId, stubSourceId);
+        sql.prepare("DELETE FROM knowledge_sources WHERE workspace_id = ? AND id = ?").run(liveTenant.workspaceId, stubSourceId);
+        sql.prepare("DELETE FROM tenant_usage WHERE tenant_id = ?").run(liveTenant.tenantId);
+      }
+    });
+
     it("nested internal calls take incremental reservations and cannot pass the daily cap", () => {
       const env = { AGENTFORGE_DAILY_SPEND_CAP_USD: "1.00", AGENTFORGE_MONTHLY_SPEND_CAP_USD: "10.00" };
       const nowMs = Date.UTC(2026, 10, 30, 12, 0, 0);

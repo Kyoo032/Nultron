@@ -18,18 +18,26 @@
  *  - **Nothing is mutated.** Rows, items and text come back as new values.
  *  - **A preview is redacted.** A hit reports where something was found, never what it said.
  */
-import { PII_MASK, maskPii, scanPii, type PiiKind } from "../security/pii";
+import { PII_MASK, maskPii, scanPii, type PiiFinding, type PiiKind } from "../security/pii";
 import { isNikDigits } from "../security/pii-id";
 import {
+  allowsGroupedAccountBalance,
   classifyFinanceHeader,
   financeHeaderIsAmount,
   financeHeaderNamesIdentifier,
+  isAccountBalanceHeader,
+  isBankAccountCueHeader,
+  isBankAccountDigits,
+  isCurrencyFormattedValue,
+  isFormattedMoneyValue,
   pseudonymAllocator,
   type FinanceColumnKind,
 } from "./pii-columns";
 import { isDerivedLabel } from "./import-table/derived";
 import { findHeaderIndex, splitBlocks } from "./import-table/layout";
 import { cellValue } from "./import-table/numbers";
+import { isPeriodHeader, isPeriodLabel } from "./import-table/periods";
+import { roleOf } from "./line-item-normalise";
 import type { LineItem } from "./types";
 
 /** Longest redacted excerpt reported back. A preview is evidence of a hit, not a copy of it. */
@@ -53,11 +61,13 @@ export type FinancePiiInput =
   | { lineItems: ReadonlyArray<LineItem> };
 
 /** Digits a value must have before a labelled line will accept it as that kind of identifier. */
-const DIGIT_RANGE: Record<FinanceColumnKind, { min: number; max: number }> = {
+const DIGIT_RANGE: Record<FinanceColumnKind | "card" | "id", { min: number; max: number }> = {
   nik: { min: 16, max: 16 },
   npwp: { min: 15, max: 16 },
   account: { min: 8, max: 20 },
   phone: { min: 9, max: 15 },
+  card: { min: 13, max: 19 },
+  id: { min: 8, max: 20 },
   name: { min: 0, max: Number.POSITIVE_INFINITY },
   email: { min: 0, max: Number.POSITIVE_INFINITY },
 };
@@ -104,7 +114,7 @@ function freeTextKinds(value: string): PiiKind[] {
  * employee, and the one word that said the row was a sum is gone.
  */
 function redactColumnCell(value: string, kind: FinanceColumnKind, pseudonym: (name: string) => string): string {
-  if (value.trim() === "" || ((kind === "name" || kind === "email") && parsesAsAmount(value))) {
+  if (value.trim() === "" || ((kind === "name" || kind === "email") && parsesAsAmount(value) && !amountShapedPii(value))) {
     return value;
   }
   if (kind === "name" && isDerivedLabel(value)) {
@@ -139,8 +149,185 @@ function rulesByRow(rows: ReadonlyArray<ReadonlyArray<string>>): Array<ColumnRul
   return [...rows.slice(0, headerAt + 1).map(() => null), ...below];
 }
 
+const TRAILING_PAREN_RE = /\s*\(([^()]+)\)\s*$/;
+const PAREN_MONEY_VETO_RE =
+  /\b(?:saldo|balance|kas|cash|dividends?|revenue|pendapatan|profit|laba|loss|rugi|total|subtotal|jumlah|amount|nilai|value|fee|biaya|beban|expense|cost|interest|bunga)\b/i;
+
+const PAYROLL_BANK_QUALIFIER_RE = /\b(?:payroll|transfer|tujuan|destination)\b/i;
+const GENERIC_ACCOUNT_SLOT_HEADER_RE =
+  /^(?:no\.?|nomor|number|num|#|id|kode|code|ref(?:erence)?|destination|tujuan|target|beneficiary|recipient|route|routing|payout\s+destination|bank\s+destination|bank\s+details?|details?|info)$/i;
+
+function isProtectedAccountMoney(label: string, value: string): boolean {
+  return isCurrencyFormattedValue(value) || (allowsGroupedAccountBalance(label) && isFormattedMoneyValue(value));
+}
+
+function rowHasPersonColumn(rule: ColumnRules | null): boolean {
+  return (
+    rule?.kinds.some((k) => k === "name" || k === "nik" || k === "npwp" || k === "email" || k === "phone") === true
+  );
+}
+
+function adjacentBankColumn(rule: ColumnRules | null, column: number, prevCell: string): boolean {
+  if (!rule || column <= 0 || prevCell.trim() === "") {
+    return false;
+  }
+  const prevHeader = (rule.header[column - 1] ?? "").trim().replace(/_/g, " ");
+  return /\bbank\b/i.test(prevHeader) && !financeHeaderIsAmount(prevHeader);
+}
+
+function isGenericAccountSlotHeader(header: string): boolean {
+  return GENERIC_ACCOUNT_SLOT_HEADER_RE.test(header.trim().replace(/_/g, " "));
+}
+
 /**
- * Which cells sit under a header that positively named an identifying column.
+ * True when a table column has positive evidence of being an account-number slot (headerless row,
+ * blank or non-period numeric header, or explicit account/routing slot heading such as `Number`,
+ * `No.`, `Destination`, `Tujuan`, `Beneficiary`, `Route`, `Details`). Arbitrary named columns
+ * beside a bank name (such as `Take Home`, `Withdrawal`, `Deposit`) stay protected as figures.
+ */
+function allowsRowBankCue(rule: ColumnRules | null, headerText: string): boolean {
+  if (rule === null) {
+    return true;
+  }
+  const trimmed = headerText.trim();
+  if (financeHeaderIsAmount(trimmed)) {
+    return false;
+  }
+  if (trimmed === "" || isGenericAccountSlotHeader(trimmed)) {
+    return true;
+  }
+  return parsesAsAmount(trimmed) && !isPeriodHeader(trimmed) && !isPeriodLabel(trimmed);
+}
+
+/**
+ * Shared row-slot identifier classification used by both {@link scanRow} and
+ * {@link financeIdentifierCells} under generic headings (`Number`, `Details`). Requires a positive
+ * row-level identifier header (never `Rekening Koran`) and rejects currency- or separator-formatted
+ * monetary cells (`Rp 125.512.345`).
+ */
+function rowSlotIdentifierKind(
+  rule: ColumnRules | null,
+  header: string,
+  rowLabel: string,
+  cell: string,
+): FinanceColumnKind | null {
+  if (!allowsRowBankCue(rule, header)) {
+    return null;
+  }
+  const rowKind = classifyFinanceHeader(rowLabel);
+  if (rowKind === null || rowKind === "name" || rowKind === "email") {
+    return null;
+  }
+  if (rowKind === "account" && !isBankAccountDigits(cell)) {
+    return null;
+  }
+  if (rowKind !== "account" && isCurrencyFormattedValue(cell)) {
+    return null;
+  }
+  return fitsDigitRange(cell, rowKind) ? rowKind : null;
+}
+
+function cueVariants(cue: string): string[] {
+  const trimmed = cue.trim();
+  if (trimmed === "" || isAccountBalanceHeader(trimmed) || financeHeaderIsAmount(trimmed)) {
+    return [];
+  }
+  const normalized = trimmed.replace(/_/g, " ");
+  const match = TRAILING_PAREN_RE.exec(normalized);
+  const parenContent = match?.[1] ?? "";
+  if (
+    match &&
+    (classifyFinanceHeader(parenContent) === "account" ||
+      (!PAREN_MONEY_VETO_RE.test(parenContent) && !financeHeaderIsAmount(parenContent)))
+  ) {
+    const base = normalized.slice(0, match.index).trim();
+    if (base !== "" && !isAccountBalanceHeader(base) && !financeHeaderIsAmount(base)) {
+      return [normalized, base];
+    }
+  }
+  return [normalized];
+}
+
+/**
+ * Shared-scanner findings inside `value` once it is paired with its preceding `cue` (for example a
+ * bank name such as `BCA: 1234567890`, `BCA (Payroll): 1234567890`, or `BCA=1234567890`, or an
+ * explicit account/transfer label). Findings confined to `cue` itself (such as an email inside a
+ * row label) are ignored, and genuine account-balance headers (`Saldo Rekening`) do not turn
+ * balance figures into account numbers.
+ */
+function cuedValueFindings(cue: string, value: string): PiiFinding[] {
+  const trimmedVal = value.trim();
+  if (trimmedVal === "") {
+    return [];
+  }
+  for (const variant of cueVariants(cue)) {
+    const prefix = `${variant}: `;
+    const findings = scanPii(`${prefix}${trimmedVal}`).filter(
+      (finding) => finding.index + finding.match.length > prefix.length,
+    );
+    if (findings.length > 0) {
+      return findings;
+    }
+  }
+  return [];
+}
+
+function maskCuedValue(
+  cue: string,
+  value: string,
+  options: { readonly ignoreSignedSpacePhone?: boolean } = {},
+): { masked: string; kinds: PiiKind[] } {
+  const leadingLen = value.length - value.trimStart().length;
+  const trimmedVal = value.slice(leadingLen);
+  if (trimmedVal.trim() === "") {
+    return { masked: value, kinds: [] };
+  }
+  for (const variant of cueVariants(cue)) {
+    const prefix = `${variant}: `;
+    const findings = scanPii(`${prefix}${trimmedVal}`).filter(
+      (finding) =>
+        finding.index + finding.match.length > prefix.length &&
+        !(options.ignoreSignedSpacePhone && finding.kind === "phone" && isSignedSpaceGroupedAmount(trimmedVal)),
+    );
+    if (findings.length === 0) {
+      continue;
+    }
+    let out = "";
+    let cursor = 0;
+    const kinds: PiiKind[] = [];
+    for (const finding of findings) {
+      const start = Math.max(0, finding.index - prefix.length) + leadingLen;
+      const end = Math.min(value.length, finding.index + finding.match.length - prefix.length + leadingLen);
+      if (start < cursor || end <= start) {
+        continue;
+      }
+      out += value.slice(cursor, start) + PII_MASK[finding.kind];
+      cursor = end;
+      if (!kinds.includes(finding.kind)) {
+        kinds.push(finding.kind);
+      }
+    }
+    out += value.slice(cursor);
+    return { masked: out, kinds };
+  }
+  return { masked: value, kinds: [] };
+}
+
+function identifierHeaderMaskKind(header: string): PiiKind | null {
+  const classified = classifyFinanceHeader(header);
+  if (classified !== null) {
+    return classified;
+  }
+  if (!financeHeaderNamesIdentifier(header)) {
+    return null;
+  }
+  return /\bcard\b|\bkartu\b/i.test(header.replace(/_/g, " ")) ? "card" : "id";
+}
+
+/**
+ * Which cells sit under a header that positively named an identifying column, or carry a value
+ * recognized as PII once paired with its column header or row label (such as a bank name like
+ * `BCA` next to an account number).
  *
  * The privacy guard's safety net reads this (`packages/host/src/finance-privacy.ts`): a `true` is
  * permission to rewrite the cell and nothing more, and every `false` cell that held a figure before
@@ -148,7 +335,123 @@ function rulesByRow(rows: ReadonlyArray<ReadonlyArray<string>>): Array<ColumnRul
  */
 export function financeIdentifierCells(rows: ReadonlyArray<ReadonlyArray<string>>): boolean[][] {
   const rules = rulesByRow(rows);
-  return rows.map((row, index) => row.map((_cell, column) => (rules[index]?.kinds[column] ?? null) !== null));
+  return rows.map((row, index) =>
+    row.map((cell, column) => {
+      const rule = rules[index];
+      if (rule && ((rule.kinds[column] ?? null) !== null || financeHeaderNamesIdentifier(rule.header[column] ?? ""))) {
+        return true;
+      }
+      const header = rule?.header[column] ?? "";
+      const rowLabel = rowLabelText(row, column);
+      const prevCell = column > 0 ? (row[column - 1] ?? "") : "";
+      const isAmountContext =
+        rule !== null &&
+        (rule.kinds[column] ?? null) === null &&
+        financeHeaderIsAmount(header) &&
+        !financeHeaderNamesIdentifier(header) &&
+        isFinanceLineLabel(rowLabel);
+      const ignoreSignedSpacePhone = isAmountContext && isSignedSpaceGroupedAmount(cell);
+      const allowPayrollWord = rowHasPersonColumn(rule);
+      if (
+        rule &&
+        (maskCuedValue(header, cell, { ignoreSignedSpacePhone }).kinds.length > 0 ||
+          (isBankAccountCueHeader(header, { allowPayrollWord }) &&
+            isBankAccountDigits(cell) &&
+            !isFinanceLineLabel(rowLabel)))
+      ) {
+        return true;
+      }
+      if (rowSlotIdentifierKind(rule, header, rowLabel, cell) !== null) {
+        return true;
+      }
+      if (
+        allowsRowBankCue(rule, header) &&
+        (maskCuedValue(rowLabel, cell, { ignoreSignedSpacePhone }).kinds.length > 0 ||
+          (prevCell !== rowLabel && maskCuedValue(prevCell, cell, { ignoreSignedSpacePhone }).kinds.length > 0) ||
+          (!isFinanceLineLabel(rowLabel) &&
+            isBankAccountDigits(cell) &&
+            (isBankAccountCueHeader(rowLabel) ||
+              (prevCell !== rowLabel && isBankAccountCueHeader(prevCell)) ||
+              (adjacentBankColumn(rule, column, prevCell) && isGenericAccountSlotHeader(header)))))
+      ) {
+        return true;
+      }
+      return false;
+    }),
+  );
+}
+
+function rowLabelText(row: ReadonlyArray<string>, column: number): string {
+  for (let i = 0; i < column; i += 1) {
+    const cell = (row[i] ?? "").trim();
+    if (cell !== "" && !/^\d+$/.test(cell)) {
+      return cell;
+    }
+  }
+  return "";
+}
+
+/**
+ * Word-bounded English & Indonesian financial statement line-item categories that appear in P&L,
+ * balance-sheet, and cash-flow imports without carrying a literal money noun ("Utilities",
+ * "Insurance", "Marketing", "Listrik", "Penyusutan", etc.). Uses strict word boundaries so party
+ * names like "Vendor A", "Barry Co", or "Carrier Corp" never match.
+ */
+const FINANCE_LINE_CATEGORY_RE =
+  /\b(?:utilities|utility|utilitas|listrik|electricity|water|internet|insurance|asuransi|marketing|pemasaran|promosi|iklan|advertising|software|saas|subscription|subscriptions|mrr|arr|turnover|receipts?|materials?|overhead|direct\s+costs?|operating|transport|transportasi|logistics|distribusi|distribution|travel|perjalanan|supplies|perlengkapan|maintenance|pemeliharaan|administration|administrasi|office|legal|audit|consulting|hosting|infrastructure|cloud|servers?|shipping|freight|packaging|warehouse|warehousing|fulfillment|treasury|loans?|pinjaman|borrowings?|mortgage|obligasi|retained\s+earnings|accrued|akrual|aktiva|inventaris|penyusutan|penerimaan|beban\s+usaha|beban\s+operasional|bahan\s+baku|tenaga\s+kerja|biaya\s+produksi|harga\s+pokok)\b/i;
+
+function isFinanceLineLabel(label: string): boolean {
+  const trimmed = label.trim();
+  if (trimmed === "" || financeHeaderNamesIdentifier(trimmed)) {
+    return false;
+  }
+  return financeHeaderIsAmount(trimmed) || roleOf(trimmed) !== null || FINANCE_LINE_CATEGORY_RE.test(trimmed);
+}
+
+/**
+ * Which cells sit in a positively recognized financial amount context: a non-identifier amount
+ * column (e.g. `Actual`, `Budget`, `Revenue`, `2024`, `salary_idr`) whose row label ALSO
+ * positively names a financial line item or expense category (e.g. `Sales`, `COGS`, `Utilities`,
+ * `Beban Telepon`) rather than an arbitrary party/contact label (`Vendor A`, `Balance inquiry phone`).
+ *
+ * Shared between {@link scanRow} and `restoreFinanceAmounts` (`packages/host/src/finance-privacy.ts`)
+ * so ambiguous plus-and-space grouped amounts (`+23 960 123 456`) survive under financial rows while
+ * stray international phones (`+62 812 345 678` on a vendor/contact row, even under a financial
+ * section heading) stay masked before `narrowLines` strips formatting into bare digits.
+ */
+export function financeAmountCells(rows: ReadonlyArray<ReadonlyArray<string>>): boolean[][] {
+  const rules = rulesByRow(rows);
+  return rows.map((row, index) =>
+    row.map((_cell, column) => {
+      const header = rules[index]?.header[column] ?? "";
+      const rowLabel = rowLabelText(row, column);
+      return (
+        rules[index] !== null &&
+        financeHeaderIsAmount(header) &&
+        !financeHeaderNamesIdentifier(header) &&
+        isFinanceLineLabel(rowLabel)
+      );
+    }),
+  );
+}
+
+const HORIZ_WS = "[ \\t\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff]";
+const SIGNED_SPACE_AMOUNT_RE = new RegExp(
+  `^\\s*\\(?${HORIZ_WS}*(?:(?:[A-Za-z]{3}\\.?|rp|\\$|€|£|¥)${HORIZ_WS}*)?\\+\\d{1,3}(?:${HORIZ_WS}\\d{3})+(?:[.,]\\d{1,2})?(?:${HORIZ_WS}*(?:%|idr|usd|eur|gbp|sgd|jpy|aud))?${HORIZ_WS}*\\)?\\s*$`,
+  "i",
+);
+
+/**
+ * True for a plus-signed, 3-digit-space-grouped figure (e.g. `+23 960 123 456`,
+ * `+1\u00a0234\u00a0567\u00a0890`, `Rp +23 960 000 000`) that matches both Finance's number
+ * parser and the generic phone detector. Rejects cards, NIKs, local `08xx` numbers, and 4-digit
+ * phone groups such as `+1 212 555 0199`.
+ */
+export function isSignedSpaceGroupedAmount(value: string): boolean {
+  const trimmed = value.trim();
+  const balancedParens =
+    (trimmed.startsWith("(") && trimmed.endsWith(")")) || (!trimmed.startsWith("(") && !trimmed.endsWith(")"));
+  return balancedParens && SIGNED_SPACE_AMOUNT_RE.test(trimmed);
 }
 
 type RowContext = {
@@ -162,17 +465,105 @@ function scanRow(row: ReadonlyArray<string>, rowIndex: number, context: RowConte
     const where = { row: rowIndex, column, header: rules?.header[column] ?? "" };
     const kind = rules?.kinds[column] ?? null;
     if (kind) {
-      const redacted = redactColumnCell(cell, kind, pseudonym);
-      if (redacted !== cell) {
-        hits.push({ kind, cell: where, preview: previewOf(redacted) });
+      if (kind === "name" && parsesAsAmount(cell) && amountShapedPii(cell)) {
+        // Numeric identifiers (NIK, card, phone) in an employee-name column get stable, distinct,
+        // parser-safe pseudonyms so payroll registers retain every pay column and pasted tables
+        // avoid `[...]` section-tag collisions, while reporting the true detected identifier kind.
+        const detected = wholeCellNik(cell) && scanPii(cell).length === 0 ? (["nik"] as const) : freeTextKinds(cell);
+        const redacted = pseudonym(cell);
+        for (const found of detected.length > 0 ? detected : (["name"] as const)) {
+          hits.push({ kind: found, cell: where, preview: previewOf(redacted) });
+        }
+        return redacted;
       }
-      return redacted;
+      if (kind === "email" && parsesAsAmount(cell) && amountShapedPii(cell)) {
+        // Numeric identifiers inside an email column fall through to the identifier maskers below.
+      } else {
+        const redacted = redactColumnCell(cell, kind, pseudonym);
+        if (redacted !== cell) {
+          hits.push({ kind, cell: where, preview: previewOf(redacted) });
+        }
+        return redacted;
+      }
     }
     // The column was not named as an identifier, so a cell that reads as a number is a figure and
-    // nothing below may rewrite it — except a bare 16-digit NIK in a non-amount / headerless column
-    // (SR-187), which cannot be a round rupiah total.
-    const isAmountColumn = rules !== null && financeHeaderIsAmount(rules.header[column] ?? "");
-    if (parsesAsAmount(cell) && (isAmountColumn || !amountShapedPii(cell))) {
+    // nothing below may rewrite it — except amount-shaped identifiers (NIKs, cards, phones). When
+    // the column header positively names an amount (e.g. `Actual`, `Budget`, `Revenue`, `2024`) and
+    // the row label itself identifies a financial line item or expense category (and neither names
+    // an identifier), plus-and-space grouped amounts (`+23 960 123 456`) resolve as figures while
+    // cards, NIKs, non-financial vendor phones, and 4-digit phone shapes stay masked.
+    const headerText = rules?.header[column] ?? "";
+    const rowLabel = rowLabelText(row, column);
+    const isAmountContext =
+      kind === null &&
+      rules !== null &&
+      financeHeaderIsAmount(headerText) &&
+      !financeHeaderNamesIdentifier(headerText) &&
+      isFinanceLineLabel(rowLabel);
+    const allowSignedAmount = isAmountContext && isSignedSpaceGroupedAmount(cell);
+
+    // Mask values recognized as PII when paired with their column header (e.g. `BCA`, `Mandiri`,
+    // `Account`), including bank-cued account numbers ending in `0000` on non-financial rows, or
+    // with a row label / adjacent cell when the column has no semantic heading (`Number`, headerless).
+    const headerCued =
+      kind === null && rules !== null
+        ? maskCuedValue(headerText, cell, { ignoreSignedSpacePhone: allowSignedAmount })
+        : { masked: cell, kinds: [] };
+    if (headerCued.kinds.length > 0) {
+      for (const found of headerCued.kinds) {
+        hits.push({ kind: found, cell: where, preview: previewOf(headerCued.masked) });
+      }
+      return headerCued.masked;
+    }
+    if (
+      kind === null &&
+      rules !== null &&
+      isBankAccountCueHeader(headerText, { allowPayrollWord: rowHasPersonColumn(rules) }) &&
+      isBankAccountDigits(cell) &&
+      !isFinanceLineLabel(rowLabel)
+    ) {
+      hits.push({ kind: "account", cell: where, preview: PII_MASK.account });
+      return PII_MASK.account;
+    }
+    const prevCell = column > 0 ? (row[column - 1] ?? "") : "";
+    const rowCueAllowed = kind === null && allowsRowBankCue(rules, headerText);
+    const rowSlotKind = kind === null ? rowSlotIdentifierKind(rules, headerText, rowLabel, cell) : null;
+    if (rowSlotKind !== null) {
+      hits.push({ kind: rowSlotKind, cell: where, preview: PII_MASK[rowSlotKind] });
+      return PII_MASK[rowSlotKind];
+    }
+    const rowCued = rowCueAllowed
+      ? maskCuedValue(rowLabel, cell, { ignoreSignedSpacePhone: allowSignedAmount })
+      : { masked: cell, kinds: [] };
+    if (rowCued.kinds.length > 0) {
+      for (const found of rowCued.kinds) {
+        hits.push({ kind: found, cell: where, preview: previewOf(rowCued.masked) });
+      }
+      return rowCued.masked;
+    }
+    const prevCued =
+      rowCueAllowed && prevCell !== rowLabel
+        ? maskCuedValue(prevCell, cell, { ignoreSignedSpacePhone: allowSignedAmount })
+        : { masked: cell, kinds: [] };
+    if (prevCued.kinds.length > 0) {
+      for (const found of prevCued.kinds) {
+        hits.push({ kind: found, cell: where, preview: previewOf(prevCued.masked) });
+      }
+      return prevCued.masked;
+    }
+    if (
+      rowCueAllowed &&
+      !isFinanceLineLabel(rowLabel) &&
+      isBankAccountDigits(cell) &&
+      (isBankAccountCueHeader(rowLabel) ||
+        (prevCell !== rowLabel && isBankAccountCueHeader(prevCell)) ||
+        (adjacentBankColumn(rules, column, prevCell) && isGenericAccountSlotHeader(headerText)))
+    ) {
+      hits.push({ kind: "account", cell: where, preview: PII_MASK.account });
+      return PII_MASK.account;
+    }
+
+    if (parsesAsAmount(cell) && (!amountShapedPii(cell) || allowSignedAmount)) {
       return cell;
     }
     if (wholeCellNik(cell) && scanPii(cell).length === 0) {
@@ -206,6 +597,250 @@ function scanRows(rows: ReadonlyArray<ReadonlyArray<string>>): FinancePiiScan<st
 /** Below this a stray `|` in prose is not a table, and the per-line rules are the safer reading. */
 const PIPE_TABLE_MIN_LINES = 2;
 
+function scanRegisterEntry(rawEntry: string, rowLabel: string): { text: string; kinds: PiiKind[] } {
+  if (rawEntry.trim() === "") {
+    return { text: rawEntry, kinds: [] };
+  }
+  const eq = rawEntry.indexOf("=");
+  if (eq <= 0) {
+    const masked = maskPii(rawEntry);
+    return masked === rawEntry ? { text: rawEntry, kinds: [] } : { text: masked, kinds: freeTextKinds(rawEntry) };
+  }
+  const rawLeft = rawEntry.slice(0, eq);
+  const rawRight = rawEntry.slice(eq + 1);
+  const leftTrim = rawLeft.trim();
+  const key = leftTrim.startsWith("+") ? leftTrim.slice(1).trim() : leftTrim;
+  const val = rawRight.trim();
+  if (key === "") {
+    const masked = maskPii(rawEntry);
+    return masked === rawEntry ? { text: rawEntry, kinds: [] } : { text: masked, kinds: freeTextKinds(rawEntry) };
+  }
+
+  const kinds: PiiKind[] = [];
+  const pushKind = (kind: PiiKind) => {
+    if (!kinds.includes(kind)) {
+      kinds.push(kind);
+    }
+  };
+
+  // Mask any free-text PII embedded in the column key itself.
+  const maskedLeft = maskPii(rawLeft);
+  if (maskedLeft !== rawLeft) {
+    for (const found of freeTextKinds(rawLeft)) {
+      pushKind(found);
+    }
+  }
+
+  const leadingWs = rawRight.slice(0, rawRight.length - rawRight.trimStart().length);
+  const trailingWs = rawRight.slice(rawRight.trimEnd().length);
+
+  // Mask entries whose column header explicitly names an identifier (`Phone`, `No. Rekening`,
+  // `NIK`, `Credit Card`, `Tax ID`, `Nama`, `Email`). For card/tax-id headers that are not in
+  // `FinanceColumnKind`, require identifier digit length or detected PII so short expense figures
+  // under a payment-method column (e.g. `Credit Card=500000`) are not clobbered.
+  const headerKind = identifierHeaderMaskKind(key);
+  if (headerKind !== null && val !== "") {
+    if (headerKind === "card" || headerKind === "id") {
+      if (fitsDigitRange(val, headerKind) || amountShapedPii(val)) {
+        pushKind(headerKind);
+        return { text: `${maskedLeft}=${leadingWs}${PII_MASK[headerKind]}${trailingWs}`, kinds };
+      }
+    } else if ((headerKind === "name" || headerKind === "email") && parsesAsAmount(val) && amountShapedPii(val)) {
+      const detected = wholeCellNik(val) && scanPii(val).length === 0 ? (["nik"] as const) : freeTextKinds(val);
+      const maskKind = detected[0] ?? headerKind;
+      for (const found of detected.length > 0 ? detected : [headerKind]) {
+        pushKind(found);
+      }
+      return { text: `${maskedLeft}=${leadingWs}${PII_MASK[maskKind]}${trailingWs}`, kinds };
+    } else {
+      pushKind(headerKind);
+      return { text: `${maskedLeft}=${leadingWs}${PII_MASK[headerKind]}${trailingWs}`, kinds };
+    }
+  }
+
+  const allowSignedAmount =
+    isFinanceLineLabel(rowLabel) &&
+    financeHeaderIsAmount(key) &&
+    !financeHeaderNamesIdentifier(key) &&
+    isSignedSpaceGroupedAmount(val);
+
+  if (wholeCellNik(val) && scanPii(val).length === 0) {
+    pushKind("nik");
+    return { text: `${maskedLeft}=${leadingWs}${PII_MASK.nik}${trailingWs}`, kinds };
+  }
+
+  // Pair the register column header with its value so bank-cued account numbers (`BCA=1234567890`,
+  // `BCA=1234560000`, `Payroll BCA=1234560000`) and account labels (`Account=1234567890`) are masked
+  // before Finance parses them as money or hands the line to prose parsing, while bank movement
+  // headers (`BCA Payment`, `BRI Payout`) keep their payment figures intact.
+  const allowPayrollBankCue =
+    classifyFinanceHeader(rowLabel) === "name" || /\b(?:payroll|gaji)\b/i.test(rowLabel.replace(/_/g, " "));
+  if (isBankAccountCueHeader(key, { allowPayrollWord: allowPayrollBankCue }) && isBankAccountDigits(val)) {
+    pushKind("account");
+    return { text: `${maskedLeft}=${leadingWs}${PII_MASK.account}${trailingWs}`, kinds };
+  }
+  const cued = maskCuedValue(key, rawRight, { ignoreSignedSpacePhone: allowSignedAmount });
+  if (cued.kinds.length > 0) {
+    for (const found of cued.kinds) {
+      pushKind(found);
+    }
+    return { text: `${maskedLeft}=${cued.masked}`, kinds };
+  }
+
+  if (parsesAsAmount(val) && (!amountShapedPii(val) || allowSignedAmount)) {
+    return { text: `${maskedLeft}=${rawRight}`, kinds };
+  }
+
+  const maskedRight = maskPii(rawRight);
+  if (maskedRight !== rawRight) {
+    for (const found of freeTextKinds(rawRight)) {
+      pushKind(found);
+    }
+  }
+  return { text: `${maskedLeft}=${maskedRight}`, kinds };
+}
+
+/**
+ * Redacts a register-formatted line (`Label: LeadAmount {Col1=Val1; Col2=Val2}`) per slot so
+ * genuine payroll/register figures survive a second redaction pass while PII in the label, the
+ * lead figure (including bank-cued account numbers like `BCA: 1234567890`), or any brace column
+ * (`{BCA=1234567890}`, `{Phone=...}`, `{No. Rekening=...}`) is masked with its cue intact.
+ */
+function scanRegisterLine(line: string, index: number, hits: FinancePiiHit[]): string | null {
+  const open = line.indexOf("{");
+  const close = line.lastIndexOf("}");
+  if (open <= 0 || close <= open || line.slice(close + 1).trim() !== "") {
+    return null;
+  }
+  const at = line.lastIndexOf(":", open - 1);
+  if (at <= 0) {
+    return null;
+  }
+  const label = line.slice(0, at);
+  const leadSlice = line.slice(at + 1, open);
+  const lead = leadSlice.trim();
+  const inner = line.slice(open + 1, close);
+  if (inner.trim() === "" || inner.includes("{") || inner.includes("}")) {
+    return null;
+  }
+  const leadIsAmount = parsesAsAmount(lead);
+  const labelKind = identifierHeaderMaskKind(label);
+  if (!leadIsAmount && (labelKind === "name" || labelKind === "email")) {
+    return null;
+  }
+  const rawEntries = inner.split(";");
+  const hasPair = rawEntries.some((entry) => {
+    const trimmed = entry.trim();
+    const eq = trimmed.indexOf("=");
+    return eq > 0 && trimmed.slice(0, eq).replace(/^\+/, "").trim() !== "" && trimmed.slice(eq + 1).trim() !== "";
+  });
+  if (!hasPair) {
+    return null;
+  }
+
+  const lineKinds: PiiKind[] = [];
+  const pushKind = (kind: PiiKind) => {
+    if (!lineKinds.includes(kind)) {
+      lineKinds.push(kind);
+    }
+  };
+
+  const maskedLabel = maskPii(label);
+  if (maskedLabel !== label) {
+    for (const found of freeTextKinds(label)) {
+      pushKind(found);
+    }
+  }
+
+  const scannedEntries = rawEntries.map((entry) => scanRegisterEntry(entry, label));
+  const maskedEntries = scannedEntries.map((scanned) => {
+    for (const found of scanned.kinds) {
+      pushKind(found);
+    }
+    return scanned.text;
+  });
+
+  // When a multi-column bank register (e.g. `Bank | Withdrawal | Deposit | Reversal`, or any custom
+  // numeric columns with >= 2 clean amount columns) is serialized into register form
+  // (`BCA: 1122300000 {Withdrawal=1250000000; Deposit=1375000000; Reversal=1122300000}`), the lead
+  // figure repeats one of the clean, non-identifier numeric brace columns verbatim.
+  const cleanNumericEntries = rawEntries.flatMap((rawEntry, entryIndex) => {
+    const scanned = scannedEntries[entryIndex];
+    if (!scanned || scanned.kinds.length > 0) {
+      return [];
+    }
+    const eq = rawEntry.indexOf("=");
+    if (eq <= 0) {
+      return [];
+    }
+    const key = rawEntry.slice(0, eq).trim().replace(/^\+/, "").trim();
+    const val = rawEntry.slice(eq + 1).trim();
+    if (
+      key === "" ||
+      identifierHeaderMaskKind(key) !== null ||
+      isBankAccountCueHeader(key) ||
+      !parsesAsAmount(val) ||
+      amountShapedPii(val)
+    ) {
+      return [];
+    }
+    return [{ key, val }];
+  });
+  const leadMatchesAmountColumn =
+    leadIsAmount &&
+    cleanNumericEntries.some(
+      (entry) => entry.val === lead && (financeHeaderIsAmount(entry.key) || cleanNumericEntries.length >= 2),
+    );
+
+  let maskedLeadSlice = leadSlice;
+  const leadingWs = leadSlice.slice(0, leadSlice.length - leadSlice.trimStart().length);
+  const trailingWs = leadSlice.slice(leadSlice.trimEnd().length);
+  const allowSignedLead = isFinanceLineLabel(label) && isSignedSpaceGroupedAmount(lead);
+
+  if (
+    labelKind !== null &&
+    labelKind !== "name" &&
+    labelKind !== "email" &&
+    !(labelKind === "account" && isProtectedAccountMoney(label, lead)) &&
+    fitsDigitRange(lead, labelKind)
+  ) {
+    maskedLeadSlice = `${leadingWs}${PII_MASK[labelKind]}${trailingWs}`;
+    pushKind(labelKind);
+  } else if (wholeCellNik(lead) && scanPii(lead).length === 0) {
+    maskedLeadSlice = `${leadingWs}${PII_MASK.nik}${trailingWs}`;
+    pushKind("nik");
+  } else if (
+    !leadMatchesAmountColumn &&
+    isBankAccountCueHeader(label, { allowPayrollWord: true }) &&
+    isBankAccountDigits(lead)
+  ) {
+    maskedLeadSlice = `${leadingWs}${PII_MASK.account}${trailingWs}`;
+    pushKind("account");
+  } else if (!leadMatchesAmountColumn) {
+    const cuedLead = maskCuedValue(label, leadSlice, { ignoreSignedSpacePhone: allowSignedLead });
+    if (cuedLead.kinds.length > 0) {
+      maskedLeadSlice = cuedLead.masked;
+      for (const found of cuedLead.kinds) {
+        pushKind(found);
+      }
+    } else if (!leadIsAmount || (amountShapedPii(lead) && !allowSignedLead)) {
+      const maskedLead = maskPii(leadSlice);
+      if (maskedLead !== leadSlice) {
+        maskedLeadSlice = maskedLead;
+        for (const found of freeTextKinds(leadSlice)) {
+          pushKind(found);
+        }
+      }
+    }
+  }
+
+  const redacted = `${maskedLabel}:${maskedLeadSlice}{${maskedEntries.join(";")}}${line.slice(close + 1)}`;
+  for (const found of lineKinds) {
+    hits.push({ kind: found, line: index, preview: previewOf(redacted) });
+  }
+  return redacted;
+}
+
 /**
  * `Nama karyawan: Budi` — the words before the colon are the only header a pasted line ever has.
  * The value has to fit the kind as well: "Karyawan 1 (Jan): 12000000" is a payroll amount, and a
@@ -216,9 +851,13 @@ function redactLabelledLine(line: string): { text: string; kind: FinanceColumnKi
   if (at <= 0) {
     return null;
   }
-  const kind = classifyFinanceHeader(line.slice(0, at));
+  const label = line.slice(0, at);
+  const kind = classifyFinanceHeader(label);
   const value = line.slice(at + 1).trim();
   if (!kind || value === "") {
+    return null;
+  }
+  if (kind === "account" && isProtectedAccountMoney(label, value)) {
     return null;
   }
   if (kind === "name" || kind === "email" ? parsesAsAmount(value) : !fitsDigitRange(value, kind)) {
@@ -227,12 +866,10 @@ function redactLabelledLine(line: string): { text: string; kind: FinanceColumnKi
   return { text: `${line.slice(0, at + 1)} ${PII_MASK[kind]}`, kind };
 }
 
-function fitsDigitRange(value: string, kind: FinanceColumnKind): boolean {
+function fitsDigitRange(value: string, kind: FinanceColumnKind | "card" | "id"): boolean {
   const digits = value.replace(/\D/g, "").length;
   return digits >= DIGIT_RANGE[kind].min && digits <= DIGIT_RANGE[kind].max;
 }
-
-const PLUS_SPACE_AMOUNT_RE = /^\+\d{1,3}(?:[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\ufeff]\d{3})+$/;
 
 /**
  * How much of a line the scanner may rewrite: the whole of it, only the label of `label: figure`, or
@@ -244,16 +881,18 @@ function scannablePart(line: string): string | null {
   if (at > 0 && parsesAsAmount(line.slice(at + 1))) {
     const label = line.slice(0, at);
     const value = line.slice(at + 1);
-    if (!amountShapedPii(value)) {
+    const cuedFindings = cuedValueFindings(label, value);
+    if (!amountShapedPii(value) && cuedFindings.length === 0) {
       return label;
     }
-    // Preserve signed space-grouped amounts (e.g. `Revenue: +1 234 567 890`) only when the label
-    // positively identifies an amount AND does not also name an identifier (`Balance inquiry phone`,
-    // `Total Card`, etc.); cards, local 08xx phones, and identifier-labelled values stay masked.
+    // Preserve signed space-grouped amounts (e.g. `COGS: +23 960 123 456`) only when the label
+    // positively identifies a financial amount AND does not also name an identifier (`Balance
+    // inquiry phone`, `Total Card`, etc.); cards, local 08xx phones, bank-cued accounts, and
+    // identifier-labelled values stay masked.
     if (
-      financeHeaderIsAmount(label) &&
-      !financeHeaderNamesIdentifier(label) &&
-      PLUS_SPACE_AMOUNT_RE.test(value.trim())
+      isFinanceLineLabel(label) &&
+      isSignedSpaceGroupedAmount(value) &&
+      cuedFindings.every((finding) => finding.kind === "phone")
     ) {
       return label;
     }
@@ -263,6 +902,10 @@ function scannablePart(line: string): string | null {
 }
 
 function scanPlainLine(line: string, index: number, hits: FinancePiiHit[]): string {
+  const register = scanRegisterLine(line, index, hits);
+  if (register !== null) {
+    return register;
+  }
   const labelled = redactLabelledLine(line);
   if (labelled) {
     hits.push({ kind: labelled.kind, line: index, preview: previewOf(labelled.text) });
@@ -278,6 +921,58 @@ function scanPlainLine(line: string, index: number, hits: FinancePiiHit[]): stri
     const text = `${line.slice(0, colon + 1)} ${PII_MASK.nik}`;
     hits.push({ kind: "nik", line: index, preview: previewOf(text) });
     return text;
+  }
+  if (colon > 0) {
+    const label = line.slice(0, colon);
+    const rawVal = line.slice(colon + 1);
+    if (
+      isBankAccountCueHeader(label, { allowPayrollWord: true }) &&
+      PAYROLL_BANK_QUALIFIER_RE.test(label.replace(/_/g, " "))
+    ) {
+      const leadingWs = rawVal.slice(0, rawVal.length - rawVal.trimStart().length);
+      const trimmedVal = rawVal.slice(leadingWs.length);
+      if (isBankAccountDigits(trimmedVal)) {
+        const trailingWs = rawVal.slice(rawVal.trimEnd().length);
+        const maskedLabel = maskPii(label);
+        const text = `${maskedLabel}:${leadingWs}${PII_MASK.account}${trailingWs}`;
+        const kinds = [...new Set([...(maskedLabel !== label ? freeTextKinds(label) : []), "account" as const])];
+        for (const found of kinds) {
+          hits.push({ kind: found, line: index, preview: previewOf(text) });
+        }
+        return text;
+      }
+      const leadToken = /^\d(?:[ -]?\d){8,19}(?=\s|$)/.exec(trimmedVal);
+      if (leadToken && isBankAccountDigits(leadToken[0])) {
+        const rest = trimmedVal.slice(leadToken[0].length);
+        const maskedLabel = maskPii(label);
+        const maskedRest = maskPii(rest);
+        const text = `${maskedLabel}:${leadingWs}${PII_MASK.account}${maskedRest}`;
+        const kinds = [
+          ...new Set([
+            ...(maskedLabel !== label ? freeTextKinds(label) : []),
+            "account" as const,
+            ...(maskedRest !== rest ? freeTextKinds(rest) : []),
+          ]),
+        ];
+        for (const found of kinds) {
+          hits.push({ kind: found, line: index, preview: previewOf(text) });
+        }
+        return text;
+      }
+    }
+    if (parsesAsAmount(rawVal)) {
+      const allowSigned = isFinanceLineLabel(label) && isSignedSpaceGroupedAmount(rawVal);
+      const cued = maskCuedValue(label, rawVal, { ignoreSignedSpacePhone: allowSigned });
+      if (cued.kinds.length > 0) {
+        const maskedLabel = maskPii(label);
+        const kinds = [...new Set([...(maskedLabel !== label ? freeTextKinds(label) : []), ...cued.kinds])];
+        const text = `${maskedLabel}:${cued.masked}`;
+        for (const found of kinds) {
+          hits.push({ kind: found, line: index, preview: previewOf(text) });
+        }
+        return text;
+      }
+    }
   }
   const scannable = scannablePart(line);
   if (scannable === null) {
