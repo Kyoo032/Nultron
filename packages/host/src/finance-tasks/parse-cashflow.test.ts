@@ -290,6 +290,42 @@ describe("a bank export", () => {
     expect(rowAt(parsedMixedPaste.items, "Operating cash in", "Jan")?.amount).toBeCloseTo(1.234, 6);
     expect(rowAt(parsedMixedPaste.items, "Operating cash out", "Jan")?.amount).toBe(12);
     expect(rowAt(parsedMixedPaste.items, "Operating cash in", "Feb")?.amount).toBe(12_500);
+
+    // Raw four-place rupiah decimals (`Rp 12.3450`) in a workbook remain point-decimal evidence so
+    // an accompanying unmarked three-decimal expense (`-1.234`) is not inflated 1,000x to 1,234.
+    const rawFourPlaceDecimalSheet: FinanceSheet = {
+      name: "Summary",
+      rows: [
+        ["Item", "Period", "Amount"],
+        ["Cash in", "Jan", "Rp 12.3450"],
+        ["Rent", "Jan", "-1.234"],
+      ],
+    };
+    const guardedRawFourPlace = guardFinanceInput({ sheet: rawFourPlaceDecimalSheet });
+    const parsedRawFourPlace = (await parse(guardedRawFourPlace.figuresText)) as {
+      currency: string;
+      items: CashflowItem[];
+    };
+    expect(parsedRawFourPlace.currency).toBe("IDR");
+    expect(rowAt(parsedRawFourPlace.items, "Operating cash in", "Jan")?.amount).toBeCloseTo(12.345, 6);
+    expect(rowAt(parsedRawFourPlace.items, "Operating cash out", "Jan")?.amount).toBeCloseTo(1.234, 6);
+
+    // Payout sheet with `Employee Bank Account Name` and `Employee Account Number` keeps payouts
+    // under distinct pseudonyms instead of turning the label into `[account]` and dropping the row.
+    const accountHolderPayoutSheet: FinanceSheet = {
+      name: "Payouts",
+      rows: [
+        ["Employee Bank Account Name", "Employee Account Number", "Period", "Amount"],
+        ["Budi Santoso", "1234567890", "Jan", "-900"],
+      ],
+    };
+    const guardedAccountHolder = guardFinanceInput({ sheet: accountHolderPayoutSheet });
+    expect(guardedAccountHolder.figuresText).not.toContain("Budi Santoso");
+    expect(guardedAccountHolder.figuresText).not.toContain("1234567890");
+    const parsedAccountHolder = (await parse(guardedAccountHolder.figuresText)) as {
+      items: CashflowItem[];
+    };
+    expect(rowAt(parsedAccountHolder.items, "Operating cash out", "Jan")?.amount).toBe(900);
   });
 
   it("keeps SGD sheet currency on Amount ($) while preserving USD on standalone Amount ($) sheets", async () => {
@@ -306,6 +342,30 @@ describe("a bank export", () => {
     expect(parsed.currency).toBe("SGD");
     expect(rowAt(parsed.items, "Operating cash in", "Jan")?.amount).toBe(1_200);
     expect(rowAt(parsed.items, "Operating cash out", "Jan")?.amount).toBe(300);
+
+    // Explicit SGD denomination footnote on an `Amount ($)` sheet beats unqualified `$` both on
+    // workbook import and in pasted figures text, while an incidental `Pending EUR conversion`
+    // note does not override `$`.
+    const sgdFootnoteSheet: FinanceSheet = {
+      name: "Cash Flow",
+      rows: [
+        ["Item", "Period", "Amount ($)"],
+        ["Receipt", "Jan", "1200"],
+        ["All amounts are in SGD"],
+      ],
+    };
+    const guardedSgdFootnote = guardFinanceInput({ sheet: sgdFootnoteSheet });
+    const parsedSgdFootnote = (await parse(guardedSgdFootnote.figuresText)) as {
+      currency: string;
+      items: CashflowItem[];
+    };
+    expect(parsedSgdFootnote.currency).toBe("SGD");
+    expect(rowAt(parsedSgdFootnote.items, "Operating cash in", "Jan")?.amount).toBe(1_200);
+
+    const pastedSgdFootnote = (await parse(
+      "Sheet: Cash Flow\nReceipt (Jan): $ 1200\nNote: All amounts are in SGD",
+    )) as { currency: string; items: CashflowItem[] };
+    expect(pastedSgdFootnote.currency).toBe("SGD");
 
     // Standalone USD sheet with Indonesian row labels and an `Amount ($)` header must report USD,
     // not fall back to IDR from Indonesian labels.

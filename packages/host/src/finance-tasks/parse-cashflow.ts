@@ -54,6 +54,11 @@ const CURRENCY_DECLARATION = new RegExp(
   `^(?:currency|mata\\s+uang|unit|denomination)\\s*:\\s*(${CURRENCY_TOKEN_PART})(?:\\s*\\(\\s*(${CURRENCY_TOKEN_PART})\\s*\\))?\\s*$`,
   "i",
 );
+const EXPLICIT_NOTE_CURRENCY_PART = "(?:IDR|Rp\\.?|USD|EUR|€|GBP|£|SGD)";
+const NOTE_DENOMINATION = new RegExp(
+  `(?:\\b(?:all\\s+)?(?:amounts?|figures?|values?|numbers?|balances?|totals?|entries|angka|nilai|jumlah)\\s+(?:are\\s+)?(?:expressed\\s+|denominated\\s+|reported\\s+|stated\\s+|shown\\s+)?(?:in|dalam)\\s+|\\b(?:expressed|denominated|reported|stated)\\s+in\\s+|\\b(?:currency|mata\\s+uang|unit|denomination|satuan)\\s*(?::|is|adalah|=)\\s*)(${EXPLICIT_NOTE_CURRENCY_PART})(?:\\s*\\(\\s*(?:(${CURRENCY_TOKEN_PART})|(?:in\\s+)?(?:thousands?|millions?|billions?|ribu|juta|miliar|milyar))\\s*\\))?(?=\\s*(?:$|[.,;)]|\\b(?:thousands?|millions?|billions?|ribu|juta|miliar|milyar|unless|except)\\b))`,
+  "i",
+);
 const OPENING_LABEL = /saldo\s*awal|kas\s*awal|opening\s*(cash|balance)|beginning\s*(cash|balance)/i;
 /** Indonesian markers in the source decide which language the confirmed rows are named in. */
 const INDONESIAN = /kas masuk|kas keluar|saldo|pemasukan|pengeluaran|penjualan|pendapatan|biaya|beban|bulan|jumlah/i;
@@ -269,7 +274,22 @@ function declaredCurrencyOf(line: string): string | null {
   }
   const primary = normalizeCurrencyToken(match[1]);
   const secondary = match[2] ? normalizeCurrencyToken(match[2]) : null;
-  return secondary !== null && secondary !== primary ? null : primary;
+  return secondary !== null && secondary !== primary && match[2] !== "$" ? null : primary;
+}
+
+function noteDenominationCurrencyOf(line: string): string | null {
+  if (!SKIP_LINE.test(line) || SHEET_LINE.test(line)) {
+    return null;
+  }
+  const body = line.replace(SKIP_LINE, "").trim();
+  const match = NOTE_DENOMINATION.exec(body);
+  if (!match?.[1]) {
+    return null;
+  }
+  const primary = normalizeCurrencyToken(match[1]);
+  const secondary = match[2] ? normalizeCurrencyToken(match[2]) : null;
+  // Allow `SGD ($)` / `USD ($)` parenthetical symbols without rejecting `SGD` for `$`.
+  return secondary !== null && secondary !== primary && match[2] !== "$" ? null : primary;
 }
 
 function currencyOf(text: string, language: "id" | "en"): string {
@@ -279,12 +299,15 @@ function currencyOf(text: string, language: "id" | "en"): string {
   // 2. Standalone currency declarations (`Currency: EUR (€)`).
   // 3. Explicit unambiguous currency codes on structural `Sheet:` titles or wide table headers
   //    (so `Sheet: SGD` with `Amount ($)` resolves to `SGD` rather than `USD`).
-  // 4. Unqualified `$` on valid parsed amount cells or structural titles/headers (`Amount ($)`
+  // 4. Explicit denomination statements in `Note:` lines (`Note: All amounts are in SGD`) so
+  //    explicit currency footnotes beat unqualified `$` while incidental mentions (`Note: Pending
+  //    EUR conversion`) do not.
+  // 5. Unqualified `$` on valid parsed amount cells or structural titles/headers (`Amount ($)`
   //    on a USD sheet with Indonesian row labels resolves to `USD` rather than `IDR`, and still
-  //    beats free-text `Note:` lines such as `Note: Pending EUR conversion`).
-  // 5. Currency cues in `Note:` / `Ledger:` metadata lines.
-  // 6. Full-prose fallback when no structured rows existed ("Jan in €20,000, out €26,000").
-  // 7. Document language default (`id` -> `IDR`, `en` -> `USD`).
+  //    beats incidental `Note:` lines such as `Note: Pending EUR conversion`).
+  // 6. Remaining currency cues in `Note:` / `Ledger:` metadata lines.
+  // 7. Full-prose fallback when no structured rows existed ("Jan in €20,000, out €26,000").
+  // 8. Document language default (`id` -> `IDR`, `en` -> `USD`).
   const style = numberStyle(text);
   const parsedAmountCells = amountFieldTexts(text).filter((cell) => readAmount(cell, style) !== null);
   const amountText = parsedAmountCells.join("\n");
@@ -306,6 +329,10 @@ function currencyOf(text: string, language: "id" | "en"): string {
   const fromStructural = EXPLICIT_CURRENCY_MARK.find(([pattern]) => pattern.test(structuralText))?.[1];
   if (fromStructural) {
     return fromStructural;
+  }
+  const fromNoteDenomination = lines.map(noteDenominationCurrencyOf).find((code) => code !== null);
+  if (fromNoteDenomination) {
+    return fromNoteDenomination;
   }
   if (DOLLAR_SIGN_MARK.test(amountText) || DOLLAR_SIGN_MARK.test(structuralText)) {
     return "USD";

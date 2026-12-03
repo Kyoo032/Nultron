@@ -1133,20 +1133,31 @@ describe("amount-looking PII regressions", () => {
     ]);
 
     // Employee account-number columns must classify as `"account"` (never `"name"`) so bare
-    // account digits are masked as `[account]` instead of preserved.
+    // account digits are masked as `[account]` instead of preserved, while explicit
+    // account-holder name columns (`Employee Bank Account Name`, `Payee Account Name`,
+    // `Account Holder Name`, `Nama Pemilik Rekening`) classify as `"name"` so payee payouts keep
+    // distinct pseudonyms instead of `[account]`.
     for (const header of ["Employee Account Number", "Rekening Karyawan", "Staff Bank Account", "Payee Account No."]) {
       expect(classifyFinanceHeader(header)).toBe("account");
+    }
+    for (const header of [
+      "Employee Bank Account Name",
+      "Payee Account Name",
+      "Account Holder Name",
+      "Nama Pemilik Rekening",
+    ]) {
+      expect(classifyFinanceHeader(header)).toBe("name");
     }
     expect(
       scanFinanceTablePii({
         rows: [
-          ["Employee Account Number", "Net Pay"],
-          ["1234567890", "9000000"],
+          ["Employee Bank Account Name", "Employee Account Number", "Net Pay"],
+          ["Budi Santoso", "1234567890", "9000000"],
         ],
       }).redacted,
     ).toEqual([
-      ["Employee Account Number", "Net Pay"],
-      ["[account]", "9000000"],
+      ["Employee Bank Account Name", "Employee Account Number", "Net Pay"],
+      ["Karyawan 1", "[account]", "9000000"],
     ]);
 
     // Genuine tables with a short numeric heading (`1`) beside period/amount columns keep their

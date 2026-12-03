@@ -39,6 +39,9 @@ const EXPLICIT_PHONE_NUMBER_RE =
 const PERSON_NOUN_RE = /\b(?:karyawan|employee|pegawai|penerima|payee|staff)\b/i;
 const NAME_HEADER_RE = /\b(?:nama|name|karyawan|employee|pegawai|penerima|payee|staff)\b/i;
 const EXPLICIT_NAME_WORD_RE = /\b(?:nama|name)\b/i;
+const EXPLICIT_NUMBER_WORD_RE = /\b(?:no\.?|nomor|number|#)\b/i;
+const ACCOUNT_HOLDER_NAME_RE =
+  /\b(?:account\s+holder|pemilik\s+rekening|beneficiary\s+name|nama\s+penerima|nama\s+pemilik)\b/i;
 
 /**
  * "Nama Akun", "Account Name", "Nama Barang", "Expense Name", "Revenue Name" title a ledger line,
@@ -276,9 +279,21 @@ export function classifyFinanceHeader(header: string): FinanceColumnKind | null 
   if (PHONE_HEADER_RE.test(text) && !isPhoneExpenseHeader(text)) {
     return "phone";
   }
-  // Account identifiers (`Employee Account Number`, `Rekening Karyawan`, `Payee Account No.`)
-  // take precedence over person nouns so numeric bank accounts are masked as `[account]` rather
-  // than preserved by `"name"` column rules.
+  // Explicit account-number headings (`Employee Account Number`, `No. Rekening Karyawan`,
+  // `Payee Account No.`) always classify as `"account"` so bare digits are masked to `[account]`.
+  if (isExplicitAccountNumberHeader(raw)) {
+    return "account";
+  }
+  // Account-holder name columns (`Employee Bank Account Name`, `Payee Account Name`,
+  // `Account Holder Name`, `Nama Pemilik Rekening`) carry payee names rather than account
+  // numbers; pseudonymizing them as `"name"` keeps payouts distinguishable and prevents
+  // downstream readers from stripping `[account]` as a section tag.
+  if (
+    !EXPLICIT_NUMBER_WORD_RE.test(text) &&
+    ((PERSON_NOUN_RE.test(text) && EXPLICIT_NAME_WORD_RE.test(text)) || ACCOUNT_HOLDER_NAME_RE.test(text))
+  ) {
+    return "name";
+  }
   if (ACCOUNT_HEADER_RE.test(text) && !isAccountBalanceHeader(raw)) {
     return "account";
   }

@@ -25,7 +25,7 @@ import {
   type FinanceImportWarning,
   type FinanceSheet,
 } from "./limits";
-import { findHeaderIndex, sheetFacts, splitBlocks, type SheetBlock } from "./layout";
+import { findHeaderIndex, isNoteRow, sheetFacts, splitBlocks, type SheetBlock } from "./layout";
 import { aggregateLedger, ledgerColumns } from "./long-format";
 import { type NumberStyle, normalizeAmount, sheetNumberStyle } from "./numbers";
 import { financePeriodHeaders, isPeriodHeader, isPeriodLabel } from "./periods";
@@ -52,6 +52,8 @@ const HEADER_CURRENCY_WORD_RE = /\b([A-Za-z]{2,3})\b\.?/g;
 // a misleading `$` while standalone USD sheets with Indonesian labels (`Kas masuk`) keep `USD`.
 const HEADER_CURRENCY_SYMBOL_RE = /(?:^|[\s([{|/_-])(€|£|\$)(?=$|[\s)\]}|/_-])/g;
 const NON_USD_DOLLAR_CODE_RE = /\b(?:SGD|AUD|CAD|HKD|NZD|MXN|TWD|BND)\b/i;
+const NOTE_NON_USD_DENOMINATION_RE =
+  /(?:\b(?:all\s+)?(?:amounts?|figures?|values?|numbers?|balances?|totals?|entries|angka|nilai|jumlah)\s+(?:are\s+)?(?:expressed\s+|denominated\s+|reported\s+|stated\s+|shown\s+)?(?:in|dalam)\s+|\b(?:expressed|denominated|reported|stated)\s+in\s+|\b(?:currency|mata\s+uang|unit|denomination|satuan)\s*(?::|is|adalah|=)\s*)(?:SGD|AUD|CAD|HKD|NZD|MXN|TWD|BND)(?:\s*\(\s*(?:\$|(?:in\s+)?(?:thousands?|millions?|billions?|ribu|juta|miliar|milyar))\s*\))?(?=\s*(?:$|[.,;)]|\b(?:thousands?|millions?|billions?|ribu|juta|miliar|milyar|unless|except)\b))/i;
 const HAS_CURRENCY_PREFIX_RE = /^(?:[A-Za-z]{3}\s|Rp\s|[$€£¥])/i;
 /** `1.234` / `-1.234` — three-decimal normalized value that `cellValue("IDR 1.234")` would treat as thousands. */
 const AMBIGUOUS_THREE_DECIMAL_RE = /^-?[1-9]\d{0,2}\.\d{3}$/;
@@ -213,7 +215,11 @@ function narrowLines(
     const name = (label >= 0 ? row[label] : "") || fallbackLabel;
     const when = period >= 0 ? (row[period] ?? "") : "";
     const safeFigure =
-      headerCurrency === "IDR" && AMBIGUOUS_THREE_DECIMAL_RE.test(figure) ? `${figure}0` : figure;
+      headerCurrency === "IDR" && AMBIGUOUS_THREE_DECIMAL_RE.test(figure)
+        ? style.point === "thousands"
+          ? `${figure.replace(".", ",")}0`
+          : `${figure}0`
+        : figure;
     const withHeaderCurrency =
       headerCurrency !== "" && !HAS_CURRENCY_PREFIX_RE.test(safeFigure) && !safeFigure.endsWith("%")
         ? `${headerCurrency} ${safeFigure}`
@@ -334,7 +340,14 @@ export function financeFiguresFromSheet(sheet: FinanceSheet): FinanceFiguresText
   const facts = [...(sheet.facts ?? []), ...sheetFacts(rows.slice(0, headerAt), amount)];
   const blocks = splitBlocks(header, rows.slice(headerAt + 1));
   const sheetContext = [sheet.name, ...facts.map((fact) => `${fact.label}: ${fact.value}`)].join("\n");
-  const allowBareDollarHeader = !NON_USD_DOLLAR_CODE_RE.test(sheetContext);
+  const hasNonUsdDollarNote = rows.slice(headerAt + 1).some((row) => {
+    if (!isNoteRow(row)) {
+      return false;
+    }
+    const text = row.find((cell) => cell.trim() !== "") ?? "";
+    return NOTE_NON_USD_DENOMINATION_RE.test(text);
+  });
+  const allowBareDollarHeader = !NON_USD_DOLLAR_CODE_RE.test(sheetContext) && !hasNonUsdDollarNote;
   const oneBlock = (block: SheetBlock) => blockLines(block, style, amount, { allowBareDollarHeader });
   // A register sheet is read whole: a second block about the same people belongs to the first one's
   // rows. Every other sheet is read a block at a time, exactly as it was.

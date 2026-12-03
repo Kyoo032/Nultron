@@ -25,12 +25,6 @@ const PERCENT_SUFFIX = /%\s*$/;
 const RUPIAH = /^(rp|idr)$/i;
 /** `1.234` / `-1.234` — three-decimal output that `cellValue("IDR 1.234")` would re-read as thousands. */
 const AMBIGUOUS_THREE_DECIMAL_RE = /^-?[1-9]\d{0,2}\.\d{3}$/;
-/**
- * Disambiguated three-decimal rupiah emitted by `normalizeAmount` / `narrowLines` (`IDR 1.2340`,
- * `Rp -1.2340`). Excluded from `sheetNumberStyle` voting so the trailing padding zero never turns
- * an unmarked thousands-grouped paste (`12.500`) into a decimal (`12.5`) for the rest of the input.
- */
-const PADDED_RUPIAH_DECIMAL = /^\(?(?:rp|idr)\s*-?[1-9]\d{0,2}\.\d{3}0\)?$/i;
 const NUMERIC_BODY = /^[-+]?[\d.,]*\d[\d.,]*$/;
 
 type Parts = { readonly inner: string; readonly body: string; readonly code: string; readonly mark: string };
@@ -164,9 +158,7 @@ function firstVote(votes: ReadonlyArray<PointStyle | null>): PointStyle | null {
  */
 export function sheetNumberStyle(rows: ReadonlyArray<ReadonlyArray<string>>): NumberStyle {
   const bodies = rows
-    .flat()
-    .filter((cell) => !PADDED_RUPIAH_DECIMAL.test(cell.trim()))
-    .map(magnitudeText)
+    .flatMap((row) => row.map(magnitudeText))
     .map((body) => body.replace(/\s/g, "").replace(/^[-+]/, ""))
     .filter((body) => body !== "" && NUMERIC_BODY.test(body));
   const evidence = bodies.map(evidenceOf);
@@ -219,7 +211,15 @@ export function normalizeAmount(raw: string, style: PointStyle | NumberStyle = "
   const signed = negated && value !== 0 ? -value : value;
   const prefix = parts.code ? `${parts.code.toUpperCase()} ` : parts.mark ? `${parts.mark} ` : "";
   const plain = formatPlain(signed);
-  const safePlain = rupiah && AMBIGUOUS_THREE_DECIMAL_RE.test(plain) ? `${plain}0` : plain;
+  // Preserve the sheet's decimal convention when padding a three-decimal rupiah value (`1,2340`
+  // for comma-decimal / point-thousands sheets, `1.2340` for point-decimal sheets) so downstream
+  // readers neither inflate the fraction 1,000x nor flip separator inference for pasted figures.
+  const safePlain =
+    rupiah && AMBIGUOUS_THREE_DECIMAL_RE.test(plain)
+      ? sheet.point === "thousands"
+        ? `${plain.replace(".", ",")}0`
+        : `${plain}0`
+      : plain;
   return `${prefix}${safePlain}${PERCENT_SUFFIX.test(parts.inner) ? "%" : ""}`;
 }
 
