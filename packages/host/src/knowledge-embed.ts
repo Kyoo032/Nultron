@@ -207,6 +207,13 @@ export function deleteVectorsForSource(tenant: TenantContext, sourceId: string):
     .run(workspaceId(tenant), sourceId);
 }
 
+/**
+ * Per-workspace monotonic re-embed generation. Bumped whenever `reembedWorkspaceChunks` starts so
+ * an older in-flight re-embed job for a superseded model cannot overwrite shared-source vectors
+ * written by a newer re-embed job.
+ */
+const workspaceReembedGeneration = new Map<string, number>();
+
 export async function indexSourceVectors(
   tenant: TenantContext,
   sourceId: string,
@@ -214,6 +221,8 @@ export async function indexSourceVectors(
   model: string,
   /** When given, vectors are written only if the source row still exists with this created_at. */
   expectSourceCreatedAt?: number,
+  /** When given, vectors are written only if no newer workspace re-embed has started. */
+  expectReembedGeneration?: number,
 ): Promise<{ degraded: boolean }> {
   if (chunks.length === 0) {
     return { degraded: false };
@@ -232,6 +241,13 @@ export async function indexSourceVectors(
     const createdAt = Date.now();
     const ws = workspaceId(tenant);
     const tx = sql.transaction(() => {
+      if (
+        expectReembedGeneration !== undefined &&
+        workspaceReembedGeneration.get(ws) !== expectReembedGeneration
+      ) {
+        // A newer workspace re-embed superseded this run; do not overwrite newer model vectors.
+        return;
+      }
       if (expectSourceCreatedAt !== undefined) {
         const row = sql
           .prepare("SELECT created_at FROM knowledge_sources WHERE workspace_id = ? AND id = ?")
@@ -277,6 +293,8 @@ export async function indexSourceVectors(
 
 export async function reembedWorkspaceChunks(tenant: TenantContext, model: string): Promise<void> {
   const ws = workspaceId(tenant);
+  const generation = (workspaceReembedGeneration.get(ws) ?? 0) + 1;
+  workspaceReembedGeneration.set(ws, generation);
   const visible = andVisibleSourceId(tenant, "knowledge_chunks.source_id");
   const rows = sql
     .prepare(
@@ -300,7 +318,10 @@ export async function reembedWorkspaceChunks(tenant: TenantContext, model: strin
   // one visible source's rows inside its created_at-checked transaction; on a hosted desk a colleague's
   // private Chat vectors are outside that set and stay untouched.
   for (const [sourceId, entry] of bySource) {
-    await indexSourceVectors(tenant, sourceId, entry.chunks, model, entry.sourceCreatedAt);
+    if (workspaceReembedGeneration.get(ws) !== generation) {
+      break;
+    }
+    await indexSourceVectors(tenant, sourceId, entry.chunks, model, entry.sourceCreatedAt, generation);
   }
 }
 

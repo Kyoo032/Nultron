@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { randomBytes } from "crypto";
 import { type EnvLike, isServerMode, wrappingKeyFromSecret } from "@agentforge/core";
@@ -160,17 +160,29 @@ const EMPTY = Buffer.alloc(0);
  * under a key the existing `settings.enc` was not sealed with, turning a recoverable problem into
  * an unreadable vault. The message says what to do instead.
  */
-function readOrCreateMasterKeyFile(env: EnvLike): string {
+function statIdentity(file: string, stat: { ino: number; size: number; mtimeMs: number; ctimeMs: number }): string {
+  return `${file}\u0000${stat.ino}\u0000${stat.size}\u0000${stat.mtimeMs}\u0000${stat.ctimeMs}`;
+}
+
+function readOrCreateMasterKeyFile(env: EnvLike): { secret: string; fdId: string } {
   const file = resolve(localDataDir(env), MASTER_KEY_FILE);
   mkdirSync(dirname(file), { recursive: true });
   if (!existsSync(file)) {
     writeFileSync(file, randomBytes(MIN_VAULT_KEY_BYTES).toString("hex"), { encoding: "utf8", mode: 0o600 });
   }
-  const secret = readFileSync(file, "utf8").trim();
+  const fd = openSync(file, "r");
+  let secret: string;
+  let fdId: string;
+  try {
+    fdId = statIdentity(file, fstatSync(fd));
+    secret = readFileSync(fd, "utf8").trim();
+  } finally {
+    closeSync(fd);
+  }
   if (vaultKeyEntropyBytes(secret) < MIN_VAULT_KEY_BYTES) {
     throw new Error(MASTER_KEY_FILE_UNUSABLE);
   }
-  return secret;
+  return { secret, fdId };
 }
 
 let weakDeskKeyWarned = false;
@@ -216,8 +228,7 @@ function cachedKey(slot: VaultKeySlot | undefined, id: string): Buffer | null {
 /** Stat identity of `.master-key`, or null when it is missing (the slow path then creates it). */
 function masterKeyIdentity(file: string): string | null {
   try {
-    const stat = statSync(file);
-    return `${file}\u0000${stat.ino}\u0000${stat.size}\u0000${stat.mtimeMs}\u0000${stat.ctimeMs}`;
+    return statIdentity(file, statSync(file));
   } catch {
     return null;
   }
@@ -232,12 +243,14 @@ function masterFileKey(env: EnvLike): Buffer {
       return hit;
     }
   }
-  const key = wrappingKeyFromSecret(readOrCreateMasterKeyFile(env));
-  // Stamped with the identity AFTER the read: a file this call just created has one only now, and a
-  // write that raced the read leaves a different identity, so the next call re-reads it.
+  const { secret, fdId } = readOrCreateMasterKeyFile(env);
+  const key = wrappingKeyFromSecret(secret);
+  // Cache ONLY against the identity of the exact file descriptor we read, and only if the path
+  // still points at that same inode/stat afterwards — so a concurrent restore/replace can never
+  // bind an old key to a replacement file.
   const after = masterKeyIdentity(file);
-  if (after && (before === null || before === after)) {
-    vaultKeyCache.file = { id: after, key: Buffer.from(key) };
+  if (after && after === fdId) {
+    vaultKeyCache.file = { id: fdId, key: Buffer.from(key) };
   }
   return key;
 }

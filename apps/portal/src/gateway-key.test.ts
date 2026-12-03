@@ -4,7 +4,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { openGatewayKey, sealGatewayKey, withGatewayKeySealContext } from "./gateway-key";
+import { gatewayKeyWrap, openGatewayKey, sealGatewayKey, withGatewayKeySealContext } from "./gateway-key";
 import { keyFromSeed } from "./jwt/keys";
 
 const portalKey = keyFromSeed(randomBytes(32));
@@ -80,5 +80,13 @@ describe("endpoint-key context binding", () => {
     expect((JSON.parse(sealed) as { v: number }).v).toBe(2);
     expect(openGatewayKey(sealed, portalKey, context)).toBe("sk-through-legacy-callback");
     expect(openGatewayKey(sealed, portalKey, { ...context, userId: "usr_other" })).toBeNull();
+  });
+
+  it("returns a fresh Buffer copy from gatewayKeyWrap so caller zeroization cannot corrupt the cache", () => {
+    const wrapCopy = gatewayKeyWrap(portalKey);
+    wrapCopy.fill(0);
+    const sealed = sealGatewayKey("sk-after-zeroize", portalKey, context);
+    expect(openGatewayKey(sealed, portalKey, context)).toBe("sk-after-zeroize");
+    expect(gatewayKeyWrap(portalKey).some((byte) => byte !== 0)).toBe(true);
   });
 });

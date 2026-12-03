@@ -11,6 +11,7 @@ import {
 import { requireGatewayAllowedFor } from "../gateway-gate";
 import { retrieveChunks } from "../knowledge";
 import { localeForRun } from "../run-context";
+import { withRunSlot } from "../run-limits";
 import { enforceGenerativeRouteGuard, spendGuardErrorResult } from "../spend-guard";
 import { getTenant } from "../tenant";
 import type { HostRequest, HostResult } from "../types";
@@ -47,18 +48,20 @@ export async function handlePostEducationExam(request: HostRequest): Promise<Hos
     }
     let passages: ExamPassage[] = [];
     try {
-      try {
-        const found = await retrieveChunks(tenant, topic || "lesson", 6);
-        passages = passagesFromKnowledge(
-          found.chunks.map((chunk) => ({
-            sourceId: chunk.sourceId,
-            sourceName: chunk.sourceName,
-            body: chunk.body,
-          })),
-        );
-      } catch {
-        passages = [];
-      }
+      await withRunSlot(tenant, async () => {
+        try {
+          const found = await retrieveChunks(tenant, topic || "lesson", 6);
+          passages = passagesFromKnowledge(
+            found.chunks.map((chunk) => ({
+              sourceId: chunk.sourceId,
+              sourceName: chunk.sourceName,
+              body: chunk.body,
+            })),
+          );
+        } catch {
+          passages = [];
+        }
+      });
     } finally {
       guard.release();
     }

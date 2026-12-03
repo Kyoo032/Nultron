@@ -515,16 +515,16 @@ describe("scanFinanceTablePii(lineItems)", () => {
 });
 
 describe("amount-looking PII regressions", () => {
-  it("does not classify Credit Card, Corporate Email, or Community Phone as amount columns", () => {
+  it("does not classify Credit Card, Debit Card, Corporate Email, or Community Phone as amount columns, while keeping salary_idr as an amount", () => {
     const scan = scanFinanceTablePii({
       rows: [
-        ["Credit Card", "Corporate Email", "Community Phone"],
-        ["378 282 246 310 005", "person@example.com", "+62 812 345 678"],
+        ["Credit Card", "Debit Card", "Corporate Email", "Community Phone", "salary_idr"],
+        ["378 282 246 310 005", "4532148803436464", "person@example.com", "+62 812 345 678", "Rp +23 960 000 000"],
       ],
     });
     expect(scan.redacted).toEqual([
-      ["Credit Card", "Corporate Email", "Community Phone"],
-      ["[card]", "[email]", "[phone]"],
+      ["Credit Card", "Debit Card", "Corporate Email", "Community Phone", "salary_idr"],
+      ["[card]", "[card]", "[email]", "[phone]", "Rp +23 960 000 000"],
     ]);
   });
 

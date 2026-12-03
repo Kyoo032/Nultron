@@ -100,7 +100,12 @@ export async function handlePostMarketRegen(request: HostRequest): Promise<HostR
     releaseSpend = guard.release;
     return jsonOk(
       await withRunSlot(tenant, () =>
-        withGenerativeGuardScope(tenant, "text", () => regenerateBriefingSection(tenant, request.body ?? null)),
+        withGenerativeGuardScope(
+          tenant,
+          "text",
+          () => regenerateBriefingSection(tenant, request.body ?? null),
+          { reservedMicros: guard.reservedMicros },
+        ),
       ),
       200,
       undefined,

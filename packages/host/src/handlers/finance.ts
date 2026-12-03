@@ -138,8 +138,11 @@ export async function handlePostFinanceRegen(request: HostRequest): Promise<Host
     releaseSpend = guard.release;
     return await withRunSlot(tenant, async () =>
       jsonOk(
-        await withGenerativeGuardScope(tenant, "text", () =>
-          regenerateFinanceSection(tenant, body, request.abortSignal),
+        await withGenerativeGuardScope(
+          tenant,
+          "text",
+          () => regenerateFinanceSection(tenant, body, request.abortSignal),
+          { reservedMicros: guard.reservedMicros },
         ),
         200,
         undefined,

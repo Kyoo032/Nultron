@@ -260,7 +260,7 @@ type SettingsFileV2 = {
  * own change token (a file's mtime, a row's `updated_at`), so a payload rewritten by another
  * process is picked up rather than served from here.
  */
-type PayloadCache = { stamp: string; file: SettingsFileV2 };
+type PayloadCache = { stamp: string; vaultKey: Buffer; file: SettingsFileV2 };
 const payloadCache = new Map<string, PayloadCache>();
 
 function emptySettingsFile(): SettingsFileV2 {
@@ -514,20 +514,26 @@ function clearStoredBypass(tenantId: string, file: SettingsFileV2): boolean {
 function loadSettingsFile(tenantId: string): SettingsFileV2 {
   const backend = tenantStateBackend();
   const slot = backend.describe(tenantId, SETTINGS_KEY);
-  // Stamp first: a hot read whose change token still matches the cache never pays for the payload
-  // (a file read, or a `tenant_state` row with the whole envelope). A null stamp is NOT a shortcut to
-  // "empty": the db backend's `read` adopts a legacy file in that case, so it falls through to `read`.
+  // Stamp first: a hot read whose change token and wrap key still match the cache never pays for
+  // the payload (a file read, or a `tenant_state` row with the whole envelope). A null stamp is
+  // NOT a shortcut to "empty": the db backend's `read` adopts a legacy file in that case, so it
+  // falls through to `read`. Including `vaultKey` guarantees a rotated or changed wrap key never
+  // serves a cached plaintext from the old key, while avoiding key lookup when no settings exist.
   const cached = payloadCache.get(slot);
   if (cached) {
-    const stamp = backend.stamp(tenantId, SETTINGS_KEY);
-    if (stamp !== null && stamp === cached.stamp) {
-      return cached.file;
+    const vaultKey = getLocalVaultKey();
+    if (cached.vaultKey.equals(vaultKey)) {
+      const stamp = backend.stamp(tenantId, SETTINGS_KEY);
+      if (stamp !== null && stamp === cached.stamp) {
+        return cached.file;
+      }
     }
   }
   const stored = backend.read(tenantId, SETTINGS_KEY);
 
   if (stored) {
-    if (cached && cached.stamp === stored.stamp) {
+    const vaultKey = getLocalVaultKey();
+    if (cached && cached.stamp === stored.stamp && cached.vaultKey.equals(vaultKey)) {
       return cached.file;
     }
     const payload = decodeStoredPayload(tenantId, backend, stored.value);
@@ -543,7 +549,7 @@ function loadSettingsFile(tenantId: string): SettingsFileV2 {
       if (parsed.droppedBypass && clearStoredBypass(tenantId, parsed.file)) {
         return parsed.file;
       }
-      payloadCache.set(slot, { stamp: stored.stamp, file: parsed.file });
+      payloadCache.set(slot, { stamp: stored.stamp, vaultKey: Buffer.from(vaultKey), file: parsed.file });
       return parsed.file;
     }
   }

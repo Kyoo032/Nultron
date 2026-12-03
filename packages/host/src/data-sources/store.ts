@@ -15,9 +15,14 @@ import { ApiError, decryptJson, isEnvelope, sealPayload, type TenantContext } fr
 import { z } from "zod";
 
 const SEALING_INFO = "data-source-v1";
+const DS_AAD_V2_KID = "ds-aad-v2";
+
+export function dataSourceSealingKeyFor(wrapKey: Buffer): Buffer {
+  return Buffer.from(hkdfSync("sha256", wrapKey, Buffer.alloc(0), SEALING_INFO, 32));
+}
 
 export function dataSourceSealingKey(): Buffer {
-  return Buffer.from(hkdfSync("sha256", getLocalVaultKey(), Buffer.alloc(0), SEALING_INFO, 32));
+  return dataSourceSealingKeyFor(getLocalVaultKey());
 }
 
 export const SOURCE_KINDS = ["s3", "azure_blob", "postgres", "mysql"] as const;
@@ -143,13 +148,22 @@ export function listDataSources(scope: DataSourceScope): DataSourceRow[] {
   return rows.map(decode);
 }
 
-type SealedColumn = "config_sealed" | "secret_sealed" | "table_allowlist_sealed";
+export type SealedDataSourceColumn = "config_sealed" | "secret_sealed" | "table_allowlist_sealed";
 
-function sealedColumnAad(id: string, tenantId: string, column: SealedColumn): string {
+function sealedColumnAadV1(id: string, tenantId: string, column: SealedDataSourceColumn): string {
   return `data-source:${id}:${tenantId}:${column}`;
 }
 
-function corruptSealedColumn(column: SealedColumn): ApiError {
+function sealedColumnAadV2(
+  id: string,
+  tenantId: string,
+  organizationId: string | null | undefined,
+  column: SealedDataSourceColumn,
+): string {
+  return `data-source-v2:${id}:${tenantId}:${organizationId ?? ""}:${column}`;
+}
+
+function corruptSealedColumn(column: SealedDataSourceColumn): ApiError {
   return new ApiError(
     "data_source_corrupt",
     `Stored data-source ${column} is not an authentic sealed envelope`,
@@ -158,11 +172,19 @@ function corruptSealedColumn(column: SealedColumn): ApiError {
 }
 
 /**
- * Open one sealed column strictly: plaintext JSON is never accepted. Rows written before the
- * column was bound to its AAD still open without it (AES-GCM authenticates them either way); rows
- * written now bind id + tenant + column, so moving ciphertext to another row or column fails.
+ * Open one sealed column strictly: plaintext JSON is never accepted.
+ * - Envelopes tagged `kid: "ds-aad-v2"` bind id + tenant + organization + column via GCM AAD and
+ *   NEVER fall back to an unbound decrypt, so moving ciphertext across rows, organizations, or
+ *   columns always fails.
+ * - Legacy rows predating `ds-aad-v2` (including v1 tenant-bound or pre-AAD rows) still open with
+ *   AES-GCM authentication for zero-downtime compatibility.
  */
-function openSealedColumn<T>(stored: string, key: Buffer, aad: string, column: SealedColumn): T {
+function openSealedColumn<T>(
+  stored: string,
+  key: Buffer,
+  context: { id: string; tenantId: string; organizationId: string | null | undefined },
+  column: SealedDataSourceColumn,
+): T {
   let parsed: unknown;
   try {
     parsed = JSON.parse(stored);
@@ -172,19 +194,72 @@ function openSealedColumn<T>(stored: string, key: Buffer, aad: string, column: S
   if (!isEnvelope(parsed)) {
     throw corruptSealedColumn(column);
   }
-  try {
-    return decryptJson<T>(parsed, key, { aad });
-  } catch {
+  const aadV2 = sealedColumnAadV2(context.id, context.tenantId, context.organizationId, column);
+  if (parsed.kid === DS_AAD_V2_KID) {
     try {
-      return decryptJson<T>(parsed, key);
+      return decryptJson<T>(parsed, key, { aad: aadV2 });
     } catch {
       throw corruptSealedColumn(column);
     }
   }
+  try {
+    return decryptJson<T>(parsed, key, { aad: aadV2 });
+  } catch {
+    try {
+      return decryptJson<T>(parsed, key, { aad: sealedColumnAadV1(context.id, context.tenantId, column) });
+    } catch {
+      try {
+        return decryptJson<T>(parsed, key);
+      } catch {
+        throw corruptSealedColumn(column);
+      }
+    }
+  }
 }
 
-function sealColumn(value: unknown, key: Buffer, aad: string): string {
-  return JSON.stringify(sealPayload(value, key, { aad }));
+function sealColumn(
+  value: unknown,
+  key: Buffer,
+  context: { id: string; tenantId: string; organizationId: string | null | undefined },
+  column: SealedDataSourceColumn,
+): string {
+  return JSON.stringify(
+    sealPayload(value, key, {
+      aad: sealedColumnAadV2(context.id, context.tenantId, context.organizationId, column),
+      kid: DS_AAD_V2_KID,
+    }),
+  );
+}
+
+/** Migration helper: try opening one sealed `data_sources` column under a caller-provided wrap key. */
+export function tryOpenDataSourceColumnWithWrapKey(
+  stored: string,
+  wrapKey: Buffer,
+  context: { id: string; tenantId: string; organizationId: string | null | undefined },
+  column: SealedDataSourceColumn,
+): { ok: true; value: unknown } | { ok: false } {
+  try {
+    const key = dataSourceSealingKeyFor(wrapKey);
+    return { ok: true, value: openSealedColumn<unknown>(stored, key, context, column) };
+  } catch {
+    return { ok: false };
+  }
+}
+
+/** Migration helper: re-seal `data_sources` columns from source context into destination context. */
+export function resealDataSourceColumnWithWrapKey(
+  stored: string,
+  wrapKey: Buffer,
+  from: { id: string; tenantId: string; organizationId: string | null | undefined },
+  to: { id: string; tenantId: string; organizationId: string | null | undefined },
+  column: SealedDataSourceColumn,
+): string {
+  const key = dataSourceSealingKeyFor(wrapKey);
+  const opened = tryOpenDataSourceColumnWithWrapKey(stored, wrapKey, from, column);
+  if (!opened.ok) {
+    return stored;
+  }
+  return sealColumn(opened.value, key, to, column);
 }
 
 /** Sealed halves of a row; never log or return what `open*` gives back outside the connector. */
@@ -192,7 +267,7 @@ export function openSourceConfig<T>(row: DataSourceRow): T {
   return openSealedColumn<T>(
     row.config_sealed,
     dataSourceSealingKey(),
-    sealedColumnAad(row.id, row.tenant_id, "config_sealed"),
+    { id: row.id, tenantId: row.tenant_id, organizationId: row.organization_id },
     "config_sealed",
   );
 }
@@ -200,7 +275,7 @@ export function openSourceSecret<T>(row: DataSourceRow): T {
   return openSealedColumn<T>(
     row.secret_sealed,
     dataSourceSealingKey(),
-    sealedColumnAad(row.id, row.tenant_id, "secret_sealed"),
+    { id: row.id, tenantId: row.tenant_id, organizationId: row.organization_id },
     "secret_sealed",
   );
 }
@@ -211,7 +286,7 @@ export function openTableAllowlist(row: DataSourceRow): string[] {
   return openSealedColumn<string[]>(
     row.table_allowlist_sealed,
     dataSourceSealingKey(),
-    sealedColumnAad(row.id, row.tenant_id, "table_allowlist_sealed"),
+    { id: row.id, tenantId: row.tenant_id, organizationId: row.organization_id },
     "table_allowlist_sealed",
   );
 }
@@ -248,11 +323,11 @@ export function insertDataSource(input: {
       workspaceId,
       input.kind,
       input.name,
-      sealColumn(input.config, key, sealedColumnAad(id, input.tenantId, "config_sealed")),
-      sealColumn(input.secret, key, sealedColumnAad(id, input.tenantId, "secret_sealed")),
+      sealColumn(input.config, key, { id, tenantId: input.tenantId, organizationId }, "config_sealed"),
+      sealColumn(input.secret, key, { id, tenantId: input.tenantId, organizationId }, "secret_sealed"),
       input.secretLast4,
       input.tableAllowlist
-        ? sealColumn(input.tableAllowlist, key, sealedColumnAad(id, input.tenantId, "table_allowlist_sealed"))
+        ? sealColumn(input.tableAllowlist, key, { id, tenantId: input.tenantId, organizationId }, "table_allowlist_sealed")
         : null,
       input.createdBy,
       now,
@@ -315,7 +390,12 @@ export function deleteSourceCredentials(scope: DataSourceScope, id: string): voi
       "UPDATE data_sources SET secret_sealed = ?, secret_last4 = NULL, status = 'disabled', updated_at = ? WHERE id = ? AND tenant_id = ? AND organization_id = ?",
     )
     .run(
-      sealColumn({ removed: true }, key, sealedColumnAad(row.id, row.tenant_id, "secret_sealed")),
+      sealColumn(
+        { removed: true },
+        key,
+        { id: row.id, tenantId: row.tenant_id, organizationId: row.organization_id },
+        "secret_sealed",
+      ),
       Date.now(),
       row.id,
       scope.tenantId,

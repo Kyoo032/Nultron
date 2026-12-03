@@ -466,8 +466,11 @@ export async function handlePostDocumentsRegen(request: HostRequest): Promise<Ho
     }
     releaseSpend = guard.release;
     const result = await withRunSlot(tenant, () =>
-      withGenerativeGuardScope(tenant, "text", () =>
-        regenerateDocumentSection(tenant, request.body ?? null, request.abortSignal),
+      withGenerativeGuardScope(
+        tenant,
+        "text",
+        () => regenerateDocumentSection(tenant, request.body ?? null, request.abortSignal),
+        { reservedMicros: guard.reservedMicros },
       ),
     );
     return jsonOk(result, 200, undefined, guard.headers);
@@ -565,8 +568,11 @@ export async function handlePostPresentationsRegen(request: HostRequest): Promis
     }
     releaseSpend = guard.release;
     const result = await withRunSlot(tenant, () =>
-      withGenerativeGuardScope(tenant, "text", () =>
-        regeneratePresentationSlide(tenant, request.body ?? null, request.abortSignal),
+      withGenerativeGuardScope(
+        tenant,
+        "text",
+        () => regeneratePresentationSlide(tenant, request.body ?? null, request.abortSignal),
+        { reservedMicros: guard.reservedMicros },
       ),
     );
     return jsonOk(result, 200, undefined, guard.headers);

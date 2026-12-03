@@ -10,7 +10,7 @@ import {
   videoCapabilities,
   type TenantContext,
 } from "@agentforge/core";
-import { db, editJobs, editUnplaced, media } from "@agentforge/db";
+import { db, editUnplaced, media } from "@agentforge/db";
 import { loadPricingCatalog } from "../account-usage";
 import { jsonError, jsonOk } from "../errors";
 import { requireGatewayAllowedFor } from "../gateway-gate";
@@ -457,13 +457,17 @@ export async function handlePostEditAgent(request: HostRequest): Promise<HostRes
     try {
       const body = asRecord(request.body);
       const text = typeof body.text === "string" ? body.text : "";
-      const events = await withGenerativeGuardScope(tenant, "text", () =>
-        runEditAgent({
-          tenant,
-          projectId: request.params.projectId,
-          text,
-          abortSignal: request.abortSignal,
-        }),
+      const events = await withGenerativeGuardScope(
+        tenant,
+        "text",
+        () =>
+          runEditAgent({
+            tenant,
+            projectId: request.params.projectId,
+            text,
+            abortSignal: request.abortSignal,
+          }),
+        { reservedMicros: guard.reservedMicros },
       );
       return { type: "stream", status: 200, events: guardRunStream(releaseAll, events) };
     } catch (error) {
@@ -843,10 +847,16 @@ export async function handlePostEditGenerate(request: HostRequest): Promise<Host
     }
     // The generation outlives this request, so both reservations stay held until the job is over (SR-138, SEC-05).
     const spendRelease = spend.release;
-    held = () => {
+    let released = false;
+    const releaseHeld = (): void => {
+      if (released) {
+        return;
+      }
+      released = true;
       spendRelease();
       runSlot();
     };
+    held = releaseHeld;
 
     const placeAt =
       body.placeAt && typeof body.placeAt === "object"
@@ -858,47 +868,38 @@ export async function handlePostEditGenerate(request: HostRequest): Promise<Host
                 : 0,
           }
         : undefined;
-    const jobsBefore = new Set(
-      (await db.select({ id: editJobs.id }).from(editJobs).where(eq(editJobs.projectId, projectId))).map((row) => row.id),
-    );
-    let result: Awaited<ReturnType<typeof startGenerateJob>>;
-    try {
-      result = await startGenerateJob(
-        tenant,
-        projectId,
-        {
-          kind,
-          prompt,
-          aspect: resolved.aspect,
-          tier: body.tier === "draft" || body.tier === "standard" || body.tier === "cinematic" ? body.tier : undefined,
-          model: resolved.model,
-          seconds: resolved.seconds,
-          resolution: resolved.resolution,
-          audio: typeof body.audio === "boolean" ? body.audio : undefined,
-          quality: typeof body.quality === "string" ? body.quality : undefined,
-          imageResolution: typeof body.imageResolution === "string" ? body.imageResolution : undefined,
-          outputFormat: typeof body.outputFormat === "string" ? body.outputFormat : undefined,
-          imageUrl,
-          imageAssetId,
-          count: resolved.count,
-          placeAt,
-          toolKey: kind,
+    const result = await startGenerateJob(
+      tenant,
+      projectId,
+      {
+        kind,
+        prompt,
+        aspect: resolved.aspect,
+        tier: body.tier === "draft" || body.tier === "standard" || body.tier === "cinematic" ? body.tier : undefined,
+        model: resolved.model,
+        seconds: resolved.seconds,
+        resolution: resolved.resolution,
+        audio: typeof body.audio === "boolean" ? body.audio : undefined,
+        quality: typeof body.quality === "string" ? body.quality : undefined,
+        imageResolution: typeof body.imageResolution === "string" ? body.imageResolution : undefined,
+        outputFormat: typeof body.outputFormat === "string" ? body.outputFormat : undefined,
+        imageUrl,
+        imageAssetId,
+        count: resolved.count,
+        placeAt,
+        toolKey: kind,
+      },
+      {
+        runId: "owner",
+        onSettled: releaseHeld,
+        // Ownership transfers to `enqueueEditJob`'s `onSettled` callback at the exact moment this
+        // request's job row is enqueued, never via a project-wide table diff that can race another request.
+        onEnqueued: () => {
+          held = undefined;
         },
-        { runId: "owner", onSettled: held, resolved },
-      );
-    } catch (error) {
-      let enqueued = true;
-      try {
-        const jobsAfter = await db.select({ id: editJobs.id }).from(editJobs).where(eq(editJobs.projectId, projectId));
-        enqueued = jobsAfter.some((row) => !jobsBefore.has(row.id));
-      } catch {
-        enqueued = true;
-      }
-      if (enqueued) {
-        held = undefined;
-      }
-      throw error;
-    }
+        resolved,
+      },
+    );
     held = undefined;
     return jsonOk(result, 201, undefined, rate.headers);
   } catch (error) {

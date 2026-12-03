@@ -348,9 +348,13 @@ export function takeVectorHits(
   return hits;
 }
 
+const IS_LITTLE_ENDIAN = new Uint8Array(new Uint32Array([0x01020304]).buffer)[0] === 0x04;
+
 /**
  * A stored embedding as an array-like of numbers. Rows are written as JSON arrays (TEXT); a compact
- * little-endian Float32 BLOB is read too, without a copy. Anything unreadable scores 0, as before.
+ * little-endian Float32 BLOB is read too (zero-copy when 4-byte aligned on a little-endian host,
+ * bounded DataView copy when unaligned so a pooled Node Buffer slab is never read out of bounds).
+ * Anything unreadable scores 0, as before.
  */
 export function decodeEmbedding(stored: unknown): ArrayLike<unknown> {
   if (typeof stored === "string") {
@@ -363,10 +367,18 @@ export function decodeEmbedding(stored: unknown): ArrayLike<unknown> {
   }
   if (stored instanceof Uint8Array) {
     const count = Math.floor(stored.byteLength / 4);
-    if (stored.byteOffset % 4 === 0) {
+    if (count === 0) {
+      return EMPTY_EMBEDDING;
+    }
+    if (IS_LITTLE_ENDIAN && stored.byteOffset % 4 === 0) {
       return new Float32Array(stored.buffer, stored.byteOffset, count);
     }
-    return new Float32Array(stored.slice(0, count * 4).buffer);
+    const view = new DataView(stored.buffer, stored.byteOffset, count * 4);
+    const out = new Float32Array(count);
+    for (let i = 0; i < count; i += 1) {
+      out[i] = view.getFloat32(i * 4, true);
+    }
+    return out;
   }
   return EMPTY_EMBEDDING;
 }

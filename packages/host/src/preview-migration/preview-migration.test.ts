@@ -1344,6 +1344,99 @@ describe("preview migration engine", () => {
     }
   });
 
+  it("re-seals AAD-bound data_sources columns for the destination tenant/org and passes G6", async () => {
+    const { dataSourceSealingKeyFor, tryOpenDataSourceColumnWithWrapKey } = await import("../data-sources/store");
+    const manifest = fixture();
+    const deskA = manifest.desks.find((d) => d.username === "nultron");
+    if (!deskA) throw new Error("expected nultron in fixture");
+
+    const dsKey = dataSourceSealingKeyFor(wrapKey);
+    const db = new Database(path.join(deskA.dataDir, "agentforge.sqlite"));
+    put(db, "data_sources", {
+      id: "ds-aad-migrated",
+      tenant_id: "local-tenant",
+      organization_id: null,
+      workspace_id: null,
+      kind: "postgres",
+      name: "AAD DB",
+      config_sealed: JSON.stringify(
+        sealPayload(
+          { kind: "postgres", host: "db.example.test", port: 5432, database: "app", user: "ro" },
+          dsKey,
+          { aad: "data-source-v2:ds-aad-migrated:local-tenant::config_sealed", kid: "ds-aad-v2" },
+        ),
+      ),
+      secret_sealed: JSON.stringify(
+        sealPayload({ kind: "postgres", secret: "s3cr3t" }, dsKey, {
+          aad: "data-source-v2:ds-aad-migrated:local-tenant::secret_sealed",
+          kid: "ds-aad-v2",
+        }),
+      ),
+      secret_last4: "cr3t",
+      status: "active",
+      table_allowlist_sealed: JSON.stringify(
+        sealPayload(["orders"], dsKey, {
+          aad: "data-source-v2:ds-aad-migrated:local-tenant::table_allowlist_sealed",
+          kid: "ds-aad-v2",
+        }),
+      ),
+      last_sync_at: null,
+      last_sync_result: null,
+      created_by: "local-owner",
+      created_at: 1_700_000_000_000,
+      updated_at: 1_700_000_000_000,
+    });
+    db.close();
+
+    const destDataDir = temp("dest-data-sources-aad");
+    const imp = await importWave(manifest, { destDataDir, wrapKey, wave: "all" });
+    expect(imp.ok).toBe(true);
+
+    const ver = await verifyMigration(manifest, { destDataDir, wrapKey, wave: "all" });
+    expect(ver.ok).toBe(true);
+    expect(ver.gates.find((g) => g.gate === "G6")?.ok).toBe(true);
+
+    const dest = new Database(path.join(destDataDir, "agentforge.sqlite"), { readonly: true });
+    try {
+      const migrated = dest
+        .prepare("SELECT id, tenant_id, organization_id, config_sealed, secret_sealed, table_allowlist_sealed FROM data_sources WHERE id = ?")
+        .get("ds-aad-migrated") as {
+        id: string;
+        tenant_id: string;
+        organization_id: string | null;
+        config_sealed: string;
+        secret_sealed: string;
+        table_allowlist_sealed: string;
+      };
+      const destCtx = { id: migrated.id, tenantId: migrated.tenant_id, organizationId: migrated.organization_id };
+      expect(tryOpenDataSourceColumnWithWrapKey(migrated.config_sealed, wrapKey, destCtx, "config_sealed")).toEqual({
+        ok: true,
+        value: { kind: "postgres", host: "db.example.test", port: 5432, database: "app", user: "ro" },
+      });
+      expect(tryOpenDataSourceColumnWithWrapKey(migrated.secret_sealed, wrapKey, destCtx, "secret_sealed")).toEqual({
+        ok: true,
+        value: { kind: "postgres", secret: "s3cr3t" },
+      });
+      expect(
+        tryOpenDataSourceColumnWithWrapKey(migrated.table_allowlist_sealed, wrapKey, destCtx, "table_allowlist_sealed"),
+      ).toEqual({
+        ok: true,
+        value: ["orders"],
+      });
+      // Old local-tenant context must no longer open the migrated row.
+      expect(
+        tryOpenDataSourceColumnWithWrapKey(
+          migrated.secret_sealed,
+          wrapKey,
+          { id: migrated.id, tenantId: "local-tenant", organizationId: null },
+          "secret_sealed",
+        ),
+      ).toEqual({ ok: false });
+    } finally {
+      dest.close();
+    }
+  });
+
   it("resumes unfinished file publication and endpoint key export after a post-commit crash without overwriting completed desks", async () => {
     const manifest = fixture();
     const normalised = normaliseManifest(manifest);

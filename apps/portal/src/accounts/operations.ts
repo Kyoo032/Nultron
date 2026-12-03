@@ -530,6 +530,9 @@ export async function setAccountEndpoint(
       throw error;
     }
   }
+  if (target === null && input.gatewayKey) {
+    return { ok: false, reason: "invalid_gateway_endpoint" };
+  }
   return inTenant<EndpointChanged, SetEndpointRefusal>(deps.store, tenantId, async (ops) => {
     const account = await findPerson(ops, tenantId, input.person);
     // A code-mode member holds no password credential, so `findPerson` misses them; the person

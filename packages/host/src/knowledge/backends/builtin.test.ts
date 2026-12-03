@@ -287,6 +287,16 @@ describe("builtin backend lazy vector decrypt", () => {
     expect(cosineWithNormPrefix([1, 2], queryNormPrefix([1, 2]), decodeEmbedding('{"a":1}'))).toBe(0);
     const blob = Buffer.from(new Float32Array([0.5, 0.25]).buffer);
     expect(Array.from(decodeEmbedding(blob) as Float32Array)).toEqual([0.5, 0.25]);
+
+    // Unaligned subarray inside a larger pooled Buffer slab must decode ONLY its own slice bytes.
+    const slab = Buffer.alloc(64, 0x3f);
+    const unaligned = slab.subarray(3, 3 + 16);
+    const dv = new DataView(unaligned.buffer, unaligned.byteOffset, unaligned.byteLength);
+    dv.setFloat32(0, 1.5, true);
+    dv.setFloat32(4, -0.75, true);
+    dv.setFloat32(8, 0.125, true);
+    dv.setFloat32(12, 4.0, true);
+    expect(Array.from(decodeEmbedding(unaligned) as Float32Array)).toEqual([1.5, -0.75, 0.125, 4.0]);
   });
 });
 

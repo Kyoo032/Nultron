@@ -49,16 +49,19 @@ const ACCOUNT_HEADER_RE =
  * from there rather than spelled again here.
  */
 export function financeHeaderIsAmount(header: string): boolean {
-  const text = header.trim();
+  const raw = header.trim();
+  // Replace `_` with spaces so machine-style headers (`salary_idr`, `debit_card`, `net_amount`)
+  // match `\b` word boundaries cleanly while keeping `e-mail`, `a/c`, and period shapes intact.
+  const text = raw.replace(/_/g, " ");
   if (
     text === "" ||
     NIK_HEADER_RE.test(text) ||
     NPWP_HEADER_RE.test(text) ||
-    /\bcredit\s+card\b|\bkartu\s+kredit\b/i.test(text)
+    /\b(?:credit|debit)\s+card\b|\bkartu\s+(?:kredit|debit)\b/i.test(text)
   ) {
     return false;
   }
-  return AMOUNT_HEADER_RE.test(text) || isPeriodLabel(text) || isPeriodHeader(text);
+  return AMOUNT_HEADER_RE.test(text) || isPeriodLabel(raw) || isPeriodHeader(raw);
 }
 
 /**
@@ -67,7 +70,8 @@ export function financeHeaderIsAmount(header: string): boolean {
  * Wajib Pajak" is not thrown away as a tax amount), and everything else is read after it.
  */
 export function classifyFinanceHeader(header: string): FinanceColumnKind | null {
-  const text = header.trim();
+  const raw = header.trim();
+  const text = raw.replace(/_/g, " ");
   if (text === "") {
     return null;
   }
@@ -77,7 +81,7 @@ export function classifyFinanceHeader(header: string): FinanceColumnKind | null 
   if (NPWP_HEADER_RE.test(text)) {
     return "npwp";
   }
-  if (financeHeaderIsAmount(text)) {
+  if (financeHeaderIsAmount(raw)) {
     return null;
   }
   if (EMAIL_HEADER_RE.test(text)) {

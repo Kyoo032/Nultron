@@ -35,8 +35,7 @@ function gatewayKeyAad(context: GatewayKeyContext): string {
 
 const wrapCache = new WeakMap<PortalKey, Buffer>();
 
-/** The key this portal seals and opens endpoint keys under. DER export, never the seed alone. */
-export function gatewayKeyWrap(key: PortalKey): Buffer {
+function cachedGatewayKeyWrap(key: PortalKey): Buffer {
   const cached = wrapCache.get(key);
   if (cached) {
     return cached;
@@ -45,6 +44,11 @@ export function gatewayKeyWrap(key: PortalKey): Buffer {
   const wrap = Buffer.from(hkdfSync("sha256", der, Buffer.alloc(0), WRAP_INFO, WRAP_BYTES));
   wrapCache.set(key, wrap);
   return wrap;
+}
+
+/** The key this portal seals and opens endpoint keys under. Returns a copy so callers cannot corrupt the cache. */
+export function gatewayKeyWrap(key: PortalKey): Buffer {
+  return Buffer.from(cachedGatewayKeyWrap(key));
 }
 
 type Envelope = { v: number; iv: string; tag: string; data: string };
@@ -85,7 +89,7 @@ export function withGatewayKeySealContext<T>(context: GatewayKeyContext, fn: () 
 /** `{"v":1|2,"iv","tag","data"}` — what `users.gateway_key_sealed` holds. */
 export function sealGatewayKey(raw: string, key: PortalKey, context?: GatewayKeyContext): string {
   const binding = context ?? activeSealContext;
-  const wrap = gatewayKeyWrap(key);
+  const wrap = cachedGatewayKeyWrap(key);
   const iv = randomBytes(IV_BYTES);
   const cipher = createCipheriv("aes-256-gcm", wrap, iv, { authTagLength: AUTH_TAG_BYTES });
   if (binding) {
@@ -133,7 +137,7 @@ export function openGatewayKey(sealed: string, key: PortalKey, context?: Gateway
   if (!isEnvelope(envelope)) {
     return null;
   }
-  const wrap = gatewayKeyWrap(key);
+  const wrap = cachedGatewayKeyWrap(key);
   const aad = context ? gatewayKeyAad(context) : undefined;
   if (envelope.v === AAD_PAYLOAD_VERSION) {
     // v2 is the AAD marker: without the exact user and endpoint this envelope is not a key at all.

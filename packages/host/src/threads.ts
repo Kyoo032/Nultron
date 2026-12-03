@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, lt, ne, or, sql } from "drizzle-orm";
 import { agents, checkpointWalTruncate, db, messages, runs, threads, toolInvocations } from "@agentforge/db";
 import type { ContentPart, InputModality, TenantContext } from "@agentforge/core";
 import { ApiError, DEFAULT_CHAT_SLUG, isDefaultChatAgent, openPayload, sealPayload } from "@agentforge/core";
@@ -199,38 +199,54 @@ export async function listPastSessionsForAgent(
   const named: Array<{ id: string; title: string; createdAt: Date }> = [];
   const want = Math.max(0, limit);
   const pageSize = pastSessionsPageSize(want);
-  for (let offset = 0; named.length < want; offset += pageSize) {
-    const page = await db
+  let cursor: { createdAt: Date; rowid: number } | null = null;
+  while (named.length < want) {
+    const page: Array<{ id: string; title: string; createdAt: Date; rowid: number }> = await db
       .select({
         id: threads.id,
         title: threads.title,
         createdAt: threads.createdAt,
+        rowid: sql<number>`rowid`,
       })
       .from(threads)
       .where(
-        and(
-          eq(threads.organizationId, tenant.organizationId),
-          eq(threads.agentId, agentId),
-          eq(threads.userId, tenant.userId),
-          ne(threads.id, excludeThreadId),
-        ),
+        cursor
+          ? and(
+              eq(threads.organizationId, tenant.organizationId),
+              eq(threads.agentId, agentId),
+              eq(threads.userId, tenant.userId),
+              ne(threads.id, excludeThreadId),
+              or(
+                lt(threads.createdAt, cursor.createdAt),
+                and(eq(threads.createdAt, cursor.createdAt), lt(sql`rowid`, cursor.rowid)),
+              ),
+            )
+          : and(
+              eq(threads.organizationId, tenant.organizationId),
+              eq(threads.agentId, agentId),
+              eq(threads.userId, tenant.userId),
+              ne(threads.id, excludeThreadId),
+            ),
       )
-      // `rowid` breaks createdAt ties so a page boundary can never skip or repeat a thread.
-      .orderBy(desc(threads.createdAt), asc(sql`rowid`))
-      .limit(pageSize)
-      .offset(offset);
+      // Matching DESC on both `created_at` and `rowid` lets SQLite walk
+      // `threads_org_user_agent_created_idx` backwards with zero temp B-tree sort, while keyset
+      // pagination prevents inserts/deletes between pages from skipping or duplicating rows.
+      .orderBy(desc(threads.createdAt), desc(sql`rowid`))
+      .limit(pageSize);
     for (const row of page) {
       const title = openThreadTitle(row.title);
       if (!isDefaultThreadTitle(title)) {
-        named.push({ ...row, title });
+        named.push({ id: row.id, title, createdAt: row.createdAt });
         if (named.length >= want) {
           break;
         }
       }
     }
-    if (page.length < pageSize) {
+    const last = page.at(-1);
+    if (!last || page.length < pageSize) {
       break;
     }
+    cursor = { createdAt: last.createdAt, rowid: Number(last.rowid) };
   }
 
   const summaries: PastSessionSummary[] = [];

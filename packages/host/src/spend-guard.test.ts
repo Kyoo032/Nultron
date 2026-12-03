@@ -545,12 +545,56 @@ describe("spend-guard (SEC-05)", () => {
       if (admitted.ok) {
         expect(admitted.headers["RateLimit-Remaining"]).toBe("2");
         expect(inFlightSpendMicros(tenant)).toBe(2_000_000);
-        // Inner calls inside the route scope must NOT double-burn RPM tokens.
-        withGenerativeGuardScope(tenant, admitted.bucket, () => {
-          const innerRelease = admitInternalGenerativeCall(tenant, { env, nowMs: 1_000 });
-          innerRelease();
-        });
+        // Inner calls inside the route scope must NOT double-burn RPM tokens or double-reserve outer credit.
+        withGenerativeGuardScope(
+          tenant,
+          admitted.bucket,
+          () => {
+            const innerRelease = admitInternalGenerativeCall(tenant, { env, nowMs: 1_000 });
+            expect(inFlightSpendMicros(tenant)).toBe(2_000_000);
+            innerRelease();
+          },
+          { reservedMicros: admitted.reservedMicros },
+        );
         admitted.release();
+        expect(inFlightSpendMicros(tenant)).toBe(0);
+      }
+    });
+
+    it("lets the first child claim outer route credit without double-reserving while still charging concurrent siblings", () => {
+      const tightEnv = {
+        NODE_ENV: "production",
+        AGENTFORGE_DAILY_SPEND_CAP_USD: "0.08",
+        AGENTFORGE_MONTHLY_SPEND_CAP_USD: "10",
+      };
+      const nowMs = Date.UTC(2026, 11, 3, 10, 0, 0);
+      const outer = enforceGenerativeRouteGuard(
+        { method: "POST", path: "/api/v1/documents/regenerate", body: {}, headers: {} },
+        tenant,
+        { env: tightEnv, nowMs },
+      );
+      expect(outer.ok).toBe(true);
+      if (outer.ok) {
+        expect(outer.reservedMicros).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
+        expect(inFlightSpendMicros(tenant)).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
+        withGenerativeGuardScope(
+          tenant,
+          outer.bucket,
+          () => {
+            // First child claims outer's $0.05 credit instead of double-reserving $0.10 > $0.08.
+            const first = admitInternalGenerativeCall(tenant, { env: tightEnv, nowMs });
+            expect(inFlightSpendMicros(tenant)).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
+            // A concurrent second child has no outer credit left and exceeds the $0.08 cap.
+            expect(() => admitInternalGenerativeCall(tenant, { env: tightEnv, nowMs })).toThrow(SpendGuardError);
+            first();
+            // After the first child releases, a sequential child can reuse outer credit cleanly.
+            const second = admitInternalGenerativeCall(tenant, { env: tightEnv, nowMs });
+            expect(inFlightSpendMicros(tenant)).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
+            second();
+          },
+          { reservedMicros: outer.reservedMicros },
+        );
+        outer.release();
         expect(inFlightSpendMicros(tenant)).toBe(0);
       }
     });

@@ -166,6 +166,43 @@ describe("seeded SQL table-reference properties", () => {
       expect(referenceNames(sqlText, "postgres"), sqlText).toEqual(["orders"]);
     }
   });
+
+  it("catches comma-joined tables placed after JOIN ON or USING clauses (SR-268 review)", () => {
+    const queries = [
+      "SELECT * FROM a JOIN b ON a.id = b.id, secret",
+      "SELECT * FROM a JOIN b USING (id), secret",
+      "SELECT * FROM a LEFT JOIN b ON (a.id = b.id), secret s",
+      "SELECT * FROM a JOIN b ON a.id = b.id AND COALESCE(a.x, b.x) > 0, secret",
+      "SELECT * FROM a JOIN b ON a.except = 1, secret",
+      "SELECT * FROM a JOIN b ON offset = b.id, secret",
+    ];
+    for (const dialect of ["postgres", "mysql"] as const) {
+      for (const sqlText of queries) {
+        const refs = referenceNames(sqlText, dialect);
+        expect(refs, `${dialect}: ${sqlText}`).toContain("secret");
+      }
+    }
+  });
+
+  it("rejects MySQL parenthesized alias-then-comma tricks and server-config functions while keeping valid SQL", () => {
+    for (const bad of [
+      "SELECT * FROM ((SELECT 1) except, secret)",
+      "SELECT * FROM ((SELECT 1) UNION (SELECT 2), secret)",
+      "SELECT * FROM ((SELECT 1) offset, secret)",
+    ]) {
+      expect(() => referenceNames(bad, "mysql"), bad).toThrow(ApiError);
+      expect(() => referenceNames(bad, "postgres"), bad).toThrow(ApiError);
+    }
+    for (const fn of ["pg_show_all_settings()", "pg_hba_file_rules()", "pg_config()", "pg_get_indexdef(1)"]) {
+      expect(() => assertReadOnlySelect(`SELECT ${fn}`, "postgres"), fn).toThrow(ApiError);
+    }
+    expect(referenceNames("SELECT x FROM (SELECT 1) AS t(x)", "postgres")).toEqual([]);
+    expect(referenceNames("SELECT * FROM allowed AS a(id, name)", "postgres")).toEqual(["allowed"]);
+    expect(referenceNames("SELECT * FROM ((SELECT id FROM allowed) ORDER BY id LIMIT 5) AS t", "postgres")).toEqual([
+      "allowed",
+    ]);
+    expect(referenceNames("SELECT 1 FROM DUAL", "mysql")).toEqual(["DUAL"]);
+  });
 });
 
 describe("seeded dataSourceLimits properties", () => {
