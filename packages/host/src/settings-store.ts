@@ -32,11 +32,33 @@ import { log } from "./log";
 export { getLocalVaultKey, localDataDir } from "@agentforge/db/vault-key";
 
 /**
+ * Derived per-organisation fingerprint keys. Each entry remembers the wrap key it was derived from
+ * and is only served while that key is still current, so a rotated `AGENTFORGE_SECRETS_KEY` or
+ * `.master-key` never yields an HMAC key derived from the old one. Bounded: oldest entry goes first.
+ */
+const FINGERPRINT_KEY_CACHE_MAX = 256;
+const fingerprintKeyCache = new Map<string, { vaultKey: Buffer; derived: Buffer }>();
+
+/**
  * Per-organisation HMAC key for wire key fingerprints (SEC-13):
  * `HMAC-SHA256(getLocalVaultKey(), "key-fingerprint-v1:" + organizationId)`.
  */
 export function tenantFingerprintKey(organizationId: string): Buffer {
-  return createHmac("sha256", getLocalVaultKey()).update(`key-fingerprint-v1:${organizationId}`, "utf8").digest();
+  const vaultKey = getLocalVaultKey();
+  const hit = fingerprintKeyCache.get(organizationId);
+  if (hit?.vaultKey.equals(vaultKey)) {
+    return Buffer.from(hit.derived);
+  }
+  const derived = createHmac("sha256", vaultKey).update(`key-fingerprint-v1:${organizationId}`, "utf8").digest();
+  fingerprintKeyCache.delete(organizationId);
+  if (fingerprintKeyCache.size >= FINGERPRINT_KEY_CACHE_MAX) {
+    const oldest = fingerprintKeyCache.keys().next().value;
+    if (oldest !== undefined) {
+      fingerprintKeyCache.delete(oldest);
+    }
+  }
+  fingerprintKeyCache.set(organizationId, { vaultKey: Buffer.from(vaultKey), derived: Buffer.from(derived) });
+  return derived;
 }
 
 /** Salted wire fingerprint `key:<8 hex>` scoped to one organisation, or `null` when missing/blank. */
@@ -492,10 +514,19 @@ function clearStoredBypass(tenantId: string, file: SettingsFileV2): boolean {
 function loadSettingsFile(tenantId: string): SettingsFileV2 {
   const backend = tenantStateBackend();
   const slot = backend.describe(tenantId, SETTINGS_KEY);
+  // Stamp first: a hot read whose change token still matches the cache never pays for the payload
+  // (a file read, or a `tenant_state` row with the whole envelope). A null stamp is NOT a shortcut to
+  // "empty": the db backend's `read` adopts a legacy file in that case, so it falls through to `read`.
+  const cached = payloadCache.get(slot);
+  if (cached) {
+    const stamp = backend.stamp(tenantId, SETTINGS_KEY);
+    if (stamp !== null && stamp === cached.stamp) {
+      return cached.file;
+    }
+  }
   const stored = backend.read(tenantId, SETTINGS_KEY);
 
   if (stored) {
-    const cached = payloadCache.get(slot);
     if (cached && cached.stamp === stored.stamp) {
       return cached.file;
     }
@@ -845,4 +876,5 @@ export function saveUserKeyLater(scope: UserScope, now: number = Date.now()): Ke
 /** Test seam: forget every decrypted payload so a suite can rewrite the store underneath. */
 export function resetSettingsCacheForTests(): void {
   payloadCache.clear();
+  fingerprintKeyCache.clear();
 }

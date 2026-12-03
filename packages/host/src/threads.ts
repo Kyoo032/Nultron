@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, ne } from "drizzle-orm";
+import { and, asc, desc, eq, ne, sql } from "drizzle-orm";
 import { agents, checkpointWalTruncate, db, messages, runs, threads, toolInvocations } from "@agentforge/db";
 import type { ContentPart, InputModality, TenantContext } from "@agentforge/core";
 import { ApiError, DEFAULT_CHAT_SLUG, isDefaultChatAgent, openPayload, sealPayload } from "@agentforge/core";
@@ -170,35 +170,75 @@ export type PastSessionSummary = {
   preview: string | null;
 };
 
+/**
+ * Thread rows read per page while collecting named sessions. Titles are sealed and the "is this
+ * still a default title" test runs on the opened value, so the filter cannot move into SQL; paging
+ * keeps a long-lived agent from opening every thread it ever had just to list the newest few.
+ */
+export function pastSessionsPageSize(limit: number): number {
+  return Math.max(limit * 4, 32);
+}
+
+export type ListPastSessionsOptions = {
+  /**
+   * Whether to read each session's first user message for `preview` (one `messages` query and one
+   * AES-GCM open per session). Default true. `formatPastSessionsHint`, which runs on every Chat
+   * turn and never shows a preview, passes false and gets `preview: null`.
+   */
+  includePreview?: boolean;
+};
+
 export async function listPastSessionsForAgent(
   tenant: TenantContext,
   agentId: string,
   excludeThreadId: string,
   limit = 12,
+  options: ListPastSessionsOptions = {},
 ): Promise<PastSessionSummary[]> {
-  const rows = await db
-    .select({
-      id: threads.id,
-      title: threads.title,
-      createdAt: threads.createdAt,
-    })
-    .from(threads)
-    .where(
-      and(
-        eq(threads.organizationId, tenant.organizationId),
-        eq(threads.agentId, agentId),
-        eq(threads.userId, tenant.userId),
-        ne(threads.id, excludeThreadId),
-      ),
-    )
-    .orderBy(desc(threads.createdAt));
-  const named = rows
-    .map((row) => ({ ...row, title: openThreadTitle(row.title) }))
-    .filter((row) => !isDefaultThreadTitle(row.title))
-    .slice(0, limit);
+  const includePreview = options.includePreview ?? true;
+  const named: Array<{ id: string; title: string; createdAt: Date }> = [];
+  const want = Math.max(0, limit);
+  const pageSize = pastSessionsPageSize(want);
+  for (let offset = 0; named.length < want; offset += pageSize) {
+    const page = await db
+      .select({
+        id: threads.id,
+        title: threads.title,
+        createdAt: threads.createdAt,
+      })
+      .from(threads)
+      .where(
+        and(
+          eq(threads.organizationId, tenant.organizationId),
+          eq(threads.agentId, agentId),
+          eq(threads.userId, tenant.userId),
+          ne(threads.id, excludeThreadId),
+        ),
+      )
+      // `rowid` breaks createdAt ties so a page boundary can never skip or repeat a thread.
+      .orderBy(desc(threads.createdAt), asc(sql`rowid`))
+      .limit(pageSize)
+      .offset(offset);
+    for (const row of page) {
+      const title = openThreadTitle(row.title);
+      if (!isDefaultThreadTitle(title)) {
+        named.push({ ...row, title });
+        if (named.length >= want) {
+          break;
+        }
+      }
+    }
+    if (page.length < pageSize) {
+      break;
+    }
+  }
 
   const summaries: PastSessionSummary[] = [];
   for (const row of named) {
+    if (!includePreview) {
+      summaries.push({ id: row.id, title: row.title, createdAt: row.createdAt, preview: null });
+      continue;
+    }
     const [firstUser] = await db
       .select({ content: messages.content })
       .from(messages)

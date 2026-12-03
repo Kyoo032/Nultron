@@ -88,6 +88,7 @@ export const tenantUsage = sqliteTable(
     index("tenant_usage_tenant_mode_idx").on(table.tenantId, table.mode, table.at),
     index("tenant_usage_unpriced_idx").on(table.unpricedReason, table.at),
     index("tenant_usage_period_idx").on(table.tenantId, table.billingPeriodStart),
+    index("tenant_usage_tenant_org_at_idx").on(table.tenantId, table.organizationId, table.at),
   ],
 );
 
@@ -450,7 +451,19 @@ export const threads = sqliteTable(
     title: text("title").notNull().default("New thread"),
     createdAt: createdAt(),
   },
-  (table) => [index("threads_org_user_idx").on(table.organizationId, table.userId)],
+  (table) => [
+    index("threads_org_user_idx").on(table.organizationId, table.userId),
+    // Workspace delete cascades and per-desk sweeps look threads up by desk alone.
+    index("threads_workspace_idx").on(table.workspaceId),
+    // Per-desk thread lists: (org, desk, user[, agent]) ordered by created_at.
+    index("threads_org_ws_user_agent_created_idx").on(
+      table.organizationId,
+      table.workspaceId,
+      table.userId,
+      table.agentId,
+      table.createdAt,
+    ),
+  ],
 );
 
 export const messages = sqliteTable(
@@ -467,7 +480,11 @@ export const messages = sqliteTable(
     content: text("content", { mode: "json" }).$type<unknown>().notNull(),
     createdAt: createdAt(),
   },
-  (table) => [index("messages_org_thread_idx").on(table.organizationId, table.threadId)],
+  (table) => [
+    index("messages_org_thread_idx").on(table.organizationId, table.threadId),
+    // "First user message of a thread" (session previews) without sorting the whole thread.
+    index("messages_org_thread_role_created_idx").on(table.organizationId, table.threadId, table.role, table.createdAt),
+  ],
 );
 
 export const runs = sqliteTable(

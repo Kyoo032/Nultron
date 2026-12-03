@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { randomBytes } from "crypto";
 import { type EnvLike, isServerMode, wrappingKeyFromSecret } from "@agentforge/core";
@@ -186,14 +186,83 @@ export function warnWeakDeskVaultKey(env: EnvLike = process.env, warn: (message:
   }
 }
 
+/**
+ * Derived wrap keys, one slot per source. `getLocalVaultKey()` runs once per sealed row (settings,
+ * message bodies, vector bodies, tool I/O), and every call used to re-validate the env secret twice
+ * or, on a desk, `mkdir` + `exists` + read `.master-key` + SHA-256 it.
+ *
+ * Each slot is keyed by EXACTLY what the derived key depends on, so a change is never served stale:
+ * - `server` / `deskEnv`: the trimmed `AGENTFORGE_SECRETS_KEY` string. A different string is a miss
+ *   and runs the full validation again, so every refusal still fires on the value it was given.
+ * - `file`: the `.master-key` path plus its stat identity (inode, size, mtime, ctime). Editing,
+ *   rotating, restoring or deleting the file changes the identity and is re-read on the next call.
+ *
+ * Refusals are never cached. Callers get a copy, so nothing outside this module can corrupt a slot.
+ */
+type VaultKeySlot = { id: string; key: Buffer };
+const vaultKeyCache: { server?: VaultKeySlot; deskEnv?: VaultKeySlot; file?: VaultKeySlot } = {};
+
+/** Test seam: forget every memoized wrap key. */
+export function resetVaultKeyCacheForTests(): void {
+  vaultKeyCache.server = undefined;
+  vaultKeyCache.deskEnv = undefined;
+  vaultKeyCache.file = undefined;
+}
+
+function cachedKey(slot: VaultKeySlot | undefined, id: string): Buffer | null {
+  return slot && slot.id === id ? Buffer.from(slot.key) : null;
+}
+
+/** Stat identity of `.master-key`, or null when it is missing (the slow path then creates it). */
+function masterKeyIdentity(file: string): string | null {
+  try {
+    const stat = statSync(file);
+    return `${file}\u0000${stat.ino}\u0000${stat.size}\u0000${stat.mtimeMs}\u0000${stat.ctimeMs}`;
+  } catch {
+    return null;
+  }
+}
+
+function masterFileKey(env: EnvLike): Buffer {
+  const file = resolve(localDataDir(env), MASTER_KEY_FILE);
+  const before = masterKeyIdentity(file);
+  if (before) {
+    const hit = cachedKey(vaultKeyCache.file, before);
+    if (hit) {
+      return hit;
+    }
+  }
+  const key = wrappingKeyFromSecret(readOrCreateMasterKeyFile(env));
+  // Stamped with the identity AFTER the read: a file this call just created has one only now, and a
+  // write that raced the read leaves a different identity, so the next call re-reads it.
+  const after = masterKeyIdentity(file);
+  if (after && (before === null || before === after)) {
+    vaultKeyCache.file = { id: after, key: Buffer.from(key) };
+  }
+  return key;
+}
+
 export function getLocalVaultKey(env: EnvLike = process.env): Buffer {
   const fromEnv = env.AGENTFORGE_SECRETS_KEY?.trim();
   if (!isServerMode(env)) {
+    if (!fromEnv) {
+      return masterFileKey(env);
+    }
+    const hit = cachedKey(vaultKeyCache.deskEnv, fromEnv);
+    if (hit) {
+      return hit;
+    }
     warnWeakDeskVaultKey(env);
-    return wrappingKeyFromSecret(fromEnv || readOrCreateMasterKeyFile(env));
+    const key = wrappingKeyFromSecret(fromEnv);
+    vaultKeyCache.deskEnv = { id: fromEnv, key: Buffer.from(key) };
+    return key;
   }
   if (!fromEnv) {
     throw new Error(SERVER_VAULT_KEY_REQUIRED);
+  }
+  const hit = cachedKey(vaultKeyCache.server, fromEnv);
+  if (hit) {
+    return hit;
   }
   if (vaultKeyEntropyBytes(fromEnv) < MIN_VAULT_KEY_BYTES) {
     throw new Error(SERVER_VAULT_KEY_TOO_WEAK);
@@ -203,5 +272,7 @@ export function getLocalVaultKey(env: EnvLike = process.env): Buffer {
   if (!hasKeyLikeVariety(decodeVaultKey(fromEnv))) {
     throw new Error(SERVER_VAULT_KEY_NOT_RANDOM);
   }
-  return wrappingKeyFromSecret(fromEnv);
+  const key = wrappingKeyFromSecret(fromEnv);
+  vaultKeyCache.server = { id: fromEnv, key: Buffer.from(key) };
+  return key;
 }

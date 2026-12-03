@@ -1,9 +1,15 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { wrappingKeyFromSecret } from "@agentforge/core";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+
+// Transparent spy on `readFileSync`, so the memoization tests can count `.master-key` reads.
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual, readFileSync: vi.fn(actual.readFileSync) };
+});
 import {
   getLocalVaultKey,
   hasKeyLikeVariety,
@@ -11,6 +17,7 @@ import {
   MASTER_KEY_FILE_UNUSABLE,
   MIN_DISTINCT_KEY_BYTES,
   MIN_VAULT_KEY_BYTES,
+  resetVaultKeyCacheForTests,
   SERVER_VAULT_KEY_NOT_RANDOM,
   SERVER_VAULT_KEY_TOO_WEAK,
   sqliteFilePath,
@@ -414,5 +421,105 @@ describe("warnWeakDeskVaultKey", () => {
     derive({ AGENTFORGE_DATA_DIR: dataDir(), AGENTFORGE_SECRETS_KEY: randomBytes(32).toString("hex") });
     derive({ AGENTFORGE_DATA_DIR: dataDir() });
     expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+describe("getLocalVaultKey memoization", () => {
+  const masterKeyReads = () =>
+    vi.mocked(readFileSync).mock.calls.filter(([path]) => String(path).endsWith(MASTER_KEY_FILE)).length;
+
+  afterEach(() => {
+    vi.mocked(readFileSync).mockClear();
+    resetVaultKeyCacheForTests();
+  });
+
+  it("reads .master-key once for a hot loop and still returns the same key", () => {
+    const dir = dataDir();
+    const env = { AGENTFORGE_DATA_DIR: dir };
+    const first = getLocalVaultKey(env);
+    const reads = masterKeyReads();
+    for (let i = 0; i < 100; i += 1) {
+      expect(getLocalVaultKey(env)).toEqual(first);
+    }
+    expect(masterKeyReads()).toBe(reads);
+    expect(first).toEqual(wrappingKeyFromSecret(readFileSync(join(dir, MASTER_KEY_FILE), "utf8").trim()));
+  });
+
+  it("re-reads .master-key as soon as it is rewritten, deleted or corrupted", () => {
+    const dir = dataDir();
+    const env = { AGENTFORGE_DATA_DIR: dir };
+    const file = join(dir, MASTER_KEY_FILE);
+    const a = randomBytes(32).toString("hex");
+    writeFileSync(file, a, "utf8");
+    expect(getLocalVaultKey(env)).toEqual(wrappingKeyFromSecret(a));
+
+    const b = randomBytes(32).toString("hex");
+    writeFileSync(file, b, "utf8");
+    expect(getLocalVaultKey(env)).toEqual(wrappingKeyFromSecret(b));
+
+    unlinkSync(file);
+    const minted = getLocalVaultKey(env);
+    expect(existsSync(file)).toBe(true);
+    expect(minted).not.toEqual(wrappingKeyFromSecret(b));
+    expect(minted).toEqual(wrappingKeyFromSecret(readFileSync(file, "utf8").trim()));
+
+    writeFileSync(file, "", "utf8");
+    expect(() => getLocalVaultKey(env)).toThrow(MASTER_KEY_FILE_UNUSABLE);
+  });
+
+  it("keeps one key per data dir, never serving one desk's key to another", () => {
+    const one = getLocalVaultKey({ AGENTFORGE_DATA_DIR: dataDir() });
+    const two = getLocalVaultKey({ AGENTFORGE_DATA_DIR: dataDir() });
+    expect(one).not.toEqual(two);
+  });
+
+  it("hands out copies: a caller that scribbles on its key cannot poison the cache", () => {
+    const env = { AGENTFORGE_SERVER: "1", AGENTFORGE_SECRETS_KEY: randomBytes(32).toString("hex") };
+    const first = getLocalVaultKey(env);
+    const expected = Buffer.from(first);
+    first.fill(0);
+    expect(getLocalVaultKey(env)).toEqual(expected);
+
+    const desk = { AGENTFORGE_DATA_DIR: dataDir() };
+    const deskKey = getLocalVaultKey(desk);
+    const deskExpected = Buffer.from(deskKey);
+    deskKey.fill(0);
+    expect(getLocalVaultKey(desk)).toEqual(deskExpected);
+  });
+
+  it("follows a changed AGENTFORGE_SECRETS_KEY in server mode and still refuses a bad one after a good one", () => {
+    const good = randomBytes(32).toString("hex");
+    expect(getLocalVaultKey({ AGENTFORGE_SERVER: "1", AGENTFORGE_SECRETS_KEY: good })).toEqual(
+      wrappingKeyFromSecret(good),
+    );
+    const rotated = randomBytes(32).toString("base64");
+    expect(getLocalVaultKey({ AGENTFORGE_SERVER: "1", AGENTFORGE_SECRETS_KEY: rotated })).toEqual(
+      wrappingKeyFromSecret(rotated),
+    );
+    expect(() => getLocalVaultKey({ AGENTFORGE_SERVER: "1", AGENTFORGE_SECRETS_KEY: "hunter2" })).toThrow(
+      SERVER_VAULT_KEY_TOO_WEAK,
+    );
+    expect(() => getLocalVaultKey({ AGENTFORGE_SERVER: "1", AGENTFORGE_SECRETS_KEY: "a".repeat(64) })).toThrow(
+      SERVER_VAULT_KEY_NOT_RANDOM,
+    );
+    expect(() => getLocalVaultKey({ AGENTFORGE_SERVER: "1" })).toThrow();
+    // Back to the good key: served from the cache, unchanged.
+    expect(getLocalVaultKey({ AGENTFORGE_SERVER: "1", AGENTFORGE_SECRETS_KEY: ` ${rotated} ` })).toEqual(
+      wrappingKeyFromSecret(rotated),
+    );
+  });
+
+  it("never serves a server-validated key to a desk or the reverse without its own checks", () => {
+    const passphrase = "correct horse battery staple";
+    const dir = dataDir();
+    // A desk accepts a passphrase...
+    expect(getLocalVaultKey({ AGENTFORGE_DATA_DIR: dir, AGENTFORGE_SECRETS_KEY: passphrase })).toEqual(
+      wrappingKeyFromSecret(passphrase),
+    );
+    // ...and the server still refuses the same string, cache or not.
+    expect(() => getLocalVaultKey({ AGENTFORGE_SERVER: "1", AGENTFORGE_SECRETS_KEY: passphrase })).toThrow(
+      SERVER_VAULT_KEY_TOO_WEAK,
+    );
+    expect(existsSync(join(dir, MASTER_KEY_FILE))).toBe(false);
   });
 });
