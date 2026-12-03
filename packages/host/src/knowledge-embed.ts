@@ -12,7 +12,7 @@ import {
 } from "@agentforge/core";
 import { sql } from "@agentforge/db";
 import { loadSettings, type SettingsScope } from "./settings-store";
-import { andVisibleSource } from "./knowledge-visibility";
+import { andVisibleSource, andVisibleSourceId } from "./knowledge-visibility";
 import { openVectorBody, sealVectorBody } from "./knowledge-vector-seal";
 import { log } from "./log";
 
@@ -89,7 +89,7 @@ function isStubEmbedding(scope?: SettingsScope): boolean {
 
 async function liveEmbedBatch(texts: string[], model: string, scope?: SettingsScope): Promise<number[][]> {
   const settings = loadSettings(scope);
-  const key = settings.openaiApiKey;
+  const key = resolveProviderKeys(settings).openai;
   if (!key) {
     return texts.map((text) => stubEmbed(text));
   }
@@ -276,18 +276,31 @@ export async function indexSourceVectors(
 }
 
 export async function reembedWorkspaceChunks(tenant: TenantContext, model: string): Promise<void> {
+  const ws = workspaceId(tenant);
+  const visible = andVisibleSourceId(tenant, "knowledge_chunks.source_id");
   const rows = sql
-    .prepare(`SELECT source_id, body FROM knowledge_chunks WHERE workspace_id = ? ORDER BY source_id, rowid`)
-    .all(workspaceId(tenant)) as Array<{ source_id: string; body: string }>;
-  const bySource = new Map<string, string[]>();
+    .prepare(
+      `SELECT knowledge_chunks.source_id AS source_id, knowledge_chunks.body AS body,
+              knowledge_sources.created_at AS source_created_at
+       FROM knowledge_chunks
+       JOIN knowledge_sources
+         ON knowledge_sources.id = knowledge_chunks.source_id
+        AND knowledge_sources.workspace_id = knowledge_chunks.workspace_id
+       WHERE knowledge_chunks.workspace_id = ?${visible.sql}
+       ORDER BY knowledge_chunks.source_id, knowledge_chunks.rowid`,
+    )
+    .all(ws, ...visible.params) as Array<{ source_id: string; body: string; source_created_at: number }>;
+  const bySource = new Map<string, { chunks: string[]; sourceCreatedAt: number }>();
   for (const row of rows) {
-    const list = bySource.get(row.source_id) ?? [];
-    list.push(row.body);
-    bySource.set(row.source_id, list);
+    const entry = bySource.get(row.source_id) ?? { chunks: [], sourceCreatedAt: row.source_created_at };
+    entry.chunks.push(row.body);
+    bySource.set(row.source_id, entry);
   }
-  sql.prepare("DELETE FROM knowledge_vectors WHERE workspace_id = ?").run(workspaceId(tenant));
-  for (const [sourceId, chunks] of bySource) {
-    await indexSourceVectors(tenant, sourceId, chunks, model);
+  // There is deliberately no workspace-wide vector wipe here. `indexSourceVectors` replaces exactly
+  // one visible source's rows inside its created_at-checked transaction; on a hosted desk a colleague's
+  // private Chat vectors are outside that set and stay untouched.
+  for (const [sourceId, entry] of bySource) {
+    await indexSourceVectors(tenant, sourceId, entry.chunks, model, entry.sourceCreatedAt);
   }
 }
 

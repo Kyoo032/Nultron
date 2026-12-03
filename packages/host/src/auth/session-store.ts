@@ -23,7 +23,7 @@
  * row that has been revoked in the meantime. `save` touches neither.
  */
 import type { Database } from "@agentforge/db";
-import { and, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { hashSessionId, type SessionRecord } from "./session";
 import { endpointMac, endpointMacVerify, openEndpointKey, sealEndpointKey } from "./session-secrets";
 
@@ -393,7 +393,12 @@ export function createDrizzleSessionStore(database: Database): SessionStore {
       await database
         .update(authSessions)
         .set({ refreshSealed: null, endpointKeySealed: null })
-        .where(and(lte(authSessions.expiresAt, before), isNotNull(authSessions.refreshSealed)));
+        .where(
+          and(
+            lte(authSessions.expiresAt, before),
+            or(isNotNull(authSessions.refreshSealed), isNotNull(authSessions.endpointKeySealed)),
+          ),
+        );
       return Number((result as { changes?: number }).changes ?? 0);
     },
   };
@@ -425,8 +430,8 @@ export function createHostSessionStore(): SessionStore {
     async readRefreshSealed(id) {
       return (await resolve()).readRefreshSealed(id);
     },
-    async readEndpointKey(id) {
-      return (await resolve()).readEndpointKey(id);
+    async readEndpointKey(id, expectedEndpoint) {
+      return (await resolve()).readEndpointKey(id, expectedEndpoint);
     },
     async purgeExpired(before) {
       return (await resolve()).purgeExpired(before);

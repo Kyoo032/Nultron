@@ -13,6 +13,7 @@ import { createSession, hashSessionId, revokedSession, slidSession, type Session
 import { openRefresh, sealRefresh } from "./session-secrets";
 import {
   createDrizzleSessionStore,
+  createHostSessionStore,
   createMemorySessionStore,
   createMemoryTokenVault,
   type SessionStore,
@@ -233,6 +234,30 @@ describe.each(implementations)("SessionStore (%s)", (_name, make) => {
     expect(await store.find(dead.id)).toBeNull();
   });
 
+
+  it("wipes the endpoint key of an idled session even when no refresh token remains", async () => {
+    const store = make();
+    const endpoint = "https://assigned-gateway.example/v1";
+    const idle = sessionFor({ expiresAt: T0 - 1, gatewayEndpoint: endpoint });
+    await store.create(idle, null, "sk-endpoint-idle");
+    expect(await store.readEndpointKey(idle.id, endpoint)).toBe("sk-endpoint-idle");
+    await store.purgeExpired(T0);
+    expect(await store.find(idle.id)).not.toBeNull();
+    expect(await store.readEndpointKey(idle.id, endpoint)).toBeNull();
+  });
+
+  it("never pairs a rotated endpoint key with the endpoint it replaced", async () => {
+    const store = make();
+    const first = "https://gateway-one.example/v1";
+    const second = "https://gateway-two.example/v1";
+    const session = sessionFor({ gatewayEndpoint: first });
+    await store.create(session, null, "sk-first-endpoint");
+    expect(await store.readEndpointKey(session.id, first)).toBe("sk-first-endpoint");
+    await store.recordRotation(session.id, T0 + 10 * 60 * 1000, null, second, "sk-second-endpoint");
+    expect(await store.readEndpointKey(session.id, first)).toBeNull();
+    expect(await store.readEndpointKey(session.id, second)).toBe("sk-second-endpoint");
+  });
+
   it("records nothing for a session it does not hold", async () => {
     const store = make();
     await store.recordRotation("no-such-session", T0, "sealed");
@@ -282,6 +307,19 @@ describe("the SQLite store at rest", () => {
       )
       .run(raw, T0, T0, T0 + 60_000, T0 + 120_000);
     expect(await drizzleStore.find(raw)).toBeNull();
+  });
+});
+
+describe("createHostSessionStore", () => {
+  it("forwards the expected endpoint so a rotated row cannot pair the old endpoint with the new key", async () => {
+    const store = createHostSessionStore();
+    const first = "https://gateway-wrapper-one.example/v1";
+    const second = "https://gateway-wrapper-two.example/v1";
+    const session = sessionFor({ userId: "usr_host_wrapper_endpoint", gatewayEndpoint: first });
+    await store.create(session, null, "sk-wrapper-first");
+    await store.recordRotation(session.id, T0 + 10 * 60 * 1000, null, second, "sk-wrapper-second");
+    expect(await store.readEndpointKey(session.id, first)).toBeNull();
+    expect(await store.readEndpointKey(session.id, second)).toBe("sk-wrapper-second");
   });
 });
 

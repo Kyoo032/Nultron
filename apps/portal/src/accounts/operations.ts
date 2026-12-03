@@ -25,6 +25,7 @@
  */
 import { normaliseEmail } from "../crypto";
 import { InvalidGatewayEndpointError, normaliseGatewayEndpoint } from "../gateway-endpoint";
+import { withGatewayKeySealContext, type GatewayKeyContext } from "../gateway-key";
 import { changeMemberRole, type ChangeRoleRefusal } from "../invites/role";
 import type { PasswordHasher } from "../password/hash";
 import { generateInitialPassword } from "../password/generate";
@@ -41,7 +42,7 @@ export interface AccountDeps {
    * Seals a raw endpoint key for `users.gateway_key_sealed` (DFIND-155). Required only when
    * `setAccountEndpoint` is given a key; the CLI wires it to the signing key.
    */
-  readonly sealEndpointKey?: (raw: string) => string;
+  readonly sealEndpointKey?: (raw: string, context?: GatewayKeyContext) => string;
 }
 
 type Refusal<R extends string> = { readonly ok: false; readonly reason: R };
@@ -548,7 +549,13 @@ export async function setAccountEndpoint(
     }
     // The key is sealed here, at the door: the raw value crosses one argument boundary and is in
     // no column, log line or audit row. `--clear` and an endpoint set with no key both write NULL.
-    const sealed = input.gatewayKey && deps.sealEndpointKey ? deps.sealEndpointKey(input.gatewayKey) : null;
+    const keyContext = target ? { userId: user.id, gatewayEndpoint: target } : undefined;
+    const rawGatewayKey = input.gatewayKey;
+    const sealEndpointKey = deps.sealEndpointKey;
+    const sealed =
+      rawGatewayKey && sealEndpointKey && keyContext
+        ? withGatewayKeySealContext(keyContext, () => sealEndpointKey(rawGatewayKey, keyContext))
+        : null;
     if (input.gatewayKey && !deps.sealEndpointKey) {
       throw new RollBack("key_wrap_unavailable" as SetEndpointRefusal);
     }

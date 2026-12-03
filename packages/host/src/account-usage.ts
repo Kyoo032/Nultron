@@ -120,14 +120,16 @@ export function customerThisKey(state: ThisKeyState): CustomerThisKeyState {
 }
 
 async function thisKeyFor(settings: StoredSecrets): Promise<CustomerThisKeyState> {
-  const baseURL = gatewayBaseUrlFor(settings);
-  const id = thisKeyCacheId(baseURL, settings.openaiApiKey);
+  const providerKeys = resolveProviderKeys(settings);
+  const baseURL = providerKeys.openaiBaseUrl;
+  const apiKey = providerKeys.openai;
+  const id = thisKeyCacheId(baseURL, apiKey);
   if (thisKeyCache && thisKeyCache.id === id && Date.now() - thisKeyCache.at < THIS_KEY_TTL_MS) {
     return customerThisKey(thisKeyCache.state);
   }
   const state = await loadThisKeyState({
     baseURL,
-    apiKey: settings.openaiApiKey,
+    apiKey,
   });
   thisKeyCache = { at: Date.now(), id, state };
   return customerThisKey(state);
@@ -279,7 +281,7 @@ export async function loadLocalAccountUsage(
     }
   }
   return {
-    thisKey: settings.openaiApiKey
+    thisKey: resolveProviderKeys(settings).openai
       ? { status: "error", message: "This-key usage updates after you generate." }
       : { status: "needs_key" },
     desk: deskTokens([...fromRuns, ...deskRecords(tenant)]),
@@ -290,7 +292,9 @@ export async function loadAccountUsage(settings: StoredSecrets, tenant: TenantCo
   // The price catalog is no longer shown here, but loading it keeps `cachedPricingCatalog` warm for
   // the metering hot path (`usage-record.ts`). Started alongside this-key so an offline desk pays one
   // timeout, not two in a row (this sits on GET /settings, which the app shell waits for).
-  const pricingEarly = settings.openaiApiKey ? pricingFor(gatewayBaseUrlFor(settings)).catch(() => null) : null;
+  const pricingEarly = resolveProviderKeys(settings).openai
+    ? pricingFor(gatewayBaseUrlFor(settings)).catch(() => null)
+    : null;
   const [thisKey, runRows] = await Promise.all([thisKeyFor(settings), listRunUsage(tenant)]);
   const fromRuns: RunUsageRecord[] = [];
   for (const row of runRows) {
@@ -362,12 +366,12 @@ export async function loadRangeUsage(
   const [thisKey, runRows] = await Promise.all([thisKeyFor(settings), listRunUsage(tenant)]);
   const timed = [...timedRunsInRange(runRows, range, now), ...timedDeskInRange(tenant, range, now)];
 
-  if (!settings.openaiApiKey && timed.length === 0) {
+  if (!resolveProviderKeys(settings).openai && timed.length === 0) {
     return { range, thisKey, desk: deskTokens([]), buckets: emptyBuckets(range, now) };
   }
 
   // Not shown, but kept warm for metering (see `loadAccountUsage`).
-  if (settings.openaiApiKey) {
+  if (resolveProviderKeys(settings).openai) {
     await pricingFor(gatewayBaseUrlFor(settings)).catch(() => null);
   }
 
