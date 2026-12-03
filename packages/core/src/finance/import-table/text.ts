@@ -11,10 +11,13 @@
  * total of the rows above it is tagged `[subtotal]` so the parse step can leave it out of the items.
  */
 import {
+  classifyFinanceHeader,
   financeHeaderIsAmount,
   financeHeaderNamesIdentifier,
   isBankAccountCueHeader,
   isBankAccountDigits,
+  isExplicitAccountNumberHeader,
+  isFormattedMoneyValue,
 } from "../pii-columns";
 import {
   FINANCE_FIGURES_TEXT_MAX,
@@ -150,32 +153,36 @@ function narrowLines(
   const valueHeader = (block.header[value] ?? "").trim();
   const hasValidatedAmountHeader =
     valueHeader !== "" &&
-    !/[{}=;]/.test(valueHeader) &&
+    !/[[\]{}=;]/.test(valueHeader) &&
     financeHeaderIsAmount(valueHeader) &&
     !financeHeaderNamesIdentifier(valueHeader);
+  const amountTag = hasValidatedAmountHeader ? valueHeader : "Amount";
   const emitted = block.body.flatMap((row, index) => {
     const context = contexts[index] ?? { section: "", kind: "row" as const, label: "" };
     if (context.kind === "note") {
       return [{ line: noteLine(context), dropped: "" }];
     }
-    const figure = amount(row[value] ?? "");
+    const rawCell = row[value] ?? "";
+    const figure = amount(rawCell);
     if (figure === null || context.kind === "heading") {
       return [{ line: "", dropped: context.kind === "heading" ? "" : context.label }];
     }
     const name = (label >= 0 ? row[label] : "") || fallbackLabel;
     const when = period >= 0 ? (row[period] ?? "") : "";
     const baseLine = `${tagged(flags[index] ?? false, context.section, name)}${when ? ` (${when})` : ""}: ${figure}`;
-    // When a narrow row under a validated amount column (`Item | Amount`) happens to carry a
-    // bank-cue label and an unformatted 9–20 digit figure (`BCA_Payroll | 1234560000`), retain the
-    // amount header as a privacy-only `{@Header=value}` annotation so the second-pass privacy guard
-    // preserves the amount while `readFiguresText` strips it before constructing `FigureRow.columns`
-    // and unstructured pasted lines (`BCA_Payroll: 1234560000`) continue masking account numbers.
-    const line =
-      hasValidatedAmountHeader &&
-      isBankAccountCueHeader(name, { allowPayrollWord: true }) &&
-      isBankAccountDigits(figure)
-        ? `${baseLine} {@${valueHeader}=${figure}}`
-        : baseLine;
+    // When a narrow row under a validated amount column (`Item | Amount`) or formatted monetary
+    // cell (`1.250.000.000`) happens to carry a bank-cue or ambiguous cash-in-bank label
+    // (`BCA_Payroll`, `Rekening Bank`) whose normalised value looks like bare account digits, emit
+    // a dedicated `[[Header]]` privacy tag outside `{...}` register syntax so the second-pass
+    // figures-text guard preserves the amount, register columns like `@Rate` stay unambiguous, and
+    // unstructured pasted lines (`BCA_Payroll: 1234560000`, `Rekening Bank: 1234567890`) continue
+    // masking account numbers.
+    const needsAmountTag =
+      (hasValidatedAmountHeader || isFormattedMoneyValue(rawCell)) &&
+      isBankAccountDigits(figure) &&
+      (isBankAccountCueHeader(name, { allowPayrollWord: true }) ||
+        (classifyFinanceHeader(name) === "account" && !isExplicitAccountNumberHeader(name)));
+    const line = needsAmountTag ? `${baseLine} [[${amountTag}]]` : baseLine;
     return [
       {
         line,

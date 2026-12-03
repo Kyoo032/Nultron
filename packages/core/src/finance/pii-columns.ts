@@ -59,7 +59,7 @@ const ACCOUNT_HEADER_RE = new RegExp(
   "i",
 );
 const EXPLICIT_ACCOUNT_NUMBER_RE = new RegExp(
-  `\\bno\\b\\.?\\s*rek|\\bnomor\\s*rek|\\bnorek\\b|\\baccount\\s*(?:(?:no|number)\\b\\.?|#)|\\b${BANK_OR_NAME_PART}\\s*(?:(?:no|number)\\b\\.?|#)`,
+  `\\bno\\b\\.?\\s*rek|\\bnomor\\s*rek|\\bnorek\\b|\\b(?:account|rekening)\\s*(?:(?:no|number)\\b\\.?|#)|\\b${BANK_OR_NAME_PART}\\s*(?:(?:no|number)\\b\\.?|#)`,
   "i",
 );
 const CARD_HEADER_RE = /\b(?:credit|debit|payment|atm|bank)?\s*card\b|\bkartu\b/i;
@@ -85,6 +85,37 @@ export function isAccountBalanceHeader(header: string): boolean {
     (BALANCE_MODIFIER_RE.test(text) || LEDGER_ACCOUNT_LABEL_RE.test(text)) &&
     !EXPLICIT_ACCOUNT_NUMBER_RE.test(text)
   );
+}
+
+/**
+ * True when a header explicitly asks for an account *number* (`No. Rekening`, `Nomor Rekening`,
+ * `Norek`, `Account No.`, `Account Number`, `Rekening No.`, `BCA No.`), as opposed to an ambiguous
+ * bank-account label such as `Rekening Bank` that can title either a cash-in-bank balance or an
+ * account number depending on value formatting and column context.
+ */
+export function isExplicitAccountNumberHeader(header: string): boolean {
+  return EXPLICIT_ACCOUNT_NUMBER_RE.test(header.trim().replace(/_/g, " "));
+}
+
+const CURRENCY_OR_PAREN_MONEY_RE = /^(?:\s*(?:rp|idr|usd|eur|sgd|myr|gbp|aud|jpy|[$€£¥])|\s*\()/i;
+const GROUPED_MONEY_CELL_RE =
+  /^\s*[+-]?(?:[1-9]\d{0,2}(?:\.\d{3}){2,}(?:,\d+)?|[1-9]\d{0,2}(?:,\d{3}){2,}(?:\.\d+)?)\s*$/;
+
+/**
+ * True for values formatted unmistakably as currency or accounting negatives (`Rp 1.250.000.000`,
+ * `$1,250,000`, `(23.960.000.000)`), never bare account digits.
+ */
+export function isCurrencyFormattedValue(value: string): boolean {
+  return CURRENCY_OR_PAREN_MONEY_RE.test(value);
+}
+
+/**
+ * True for currency/accounting formatted amounts OR thousands-grouped monetary balances with no
+ * leading zero (`1.250.000.000`, `1,250,000,000`, `125.512.345`). Rejects bare digits, leading-zero
+ * codes (`012.345.678`), hyphen/space-separated account numbers, and 4-digit trailing groups.
+ */
+export function isFormattedMoneyValue(value: string): boolean {
+  return CURRENCY_OR_PAREN_MONEY_RE.test(value) || GROUPED_MONEY_CELL_RE.test(value);
 }
 
 const SPECIFIC_BANK_NAME_PART =

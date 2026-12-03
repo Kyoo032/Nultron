@@ -45,8 +45,8 @@ const DERIVED_TAG = /^\[subtotal\]\s*/i;
 const SECTION_TAG = /^\[([^\]]+)\]\s*/;
 const NARROW_LINE = /^(.*?)\s*\(([^()]*)\)\s*:\s*(.+)$/;
 const PLAIN_LINE = /^([^:]+):\s*(.+)$/;
-/** Privacy-only amount-header tail written by `narrowLines` (`{@Amount=1234560000}`). */
-const PRIVACY_TAIL = /\s*\{@[^{}]*\}\s*$/;
+/** Privacy-only amount-column tag written by `narrowLines` (`[[Amount]]`). */
+const PRIVACY_TAIL = /\s*\[\[[^[\]]+\]\]\s*$/;
 const ISO_DAY = /^(\d{4}-\d{1,2})-\d{1,2}$/;
 const SKIP_LINE = /^(sheet|ledger|note)\s*:/i;
 const OPENING_LABEL = /saldo\s*awal|kas\s*awal|opening\s*(cash|balance)|beginning\s*(cash|balance)/i;

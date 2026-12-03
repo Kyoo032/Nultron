@@ -31,6 +31,8 @@ const COMPACT_PAIR = /^([^=]+)=(.*)$/;
 /** `{Gaji Pokok=8500000; +Reimbursement=1250000}` — every amount column a register row carried. */
 const REGISTER_TAIL = /\s*\{([^{}]*)\}\s*$/;
 const REGISTER_PAIR = /^\s*(\+)?\s*([^=]+?)\s*=\s*(.+?)\s*$/;
+/** `[[Amount]]` — privacy-only amount-column tag written by `narrowLines` outside `{...}` syntax. */
+const NARROW_AMOUNT_TAG = /\s*\[\[[^[\]]+\]\]\s*$/;
 const CURRENCY_PREFIX = /^\s*(Rp|IDR|USD|EUR|GBP|SGD|MYR|AUD|JPY|\$|€|£)\s*/i;
 /** A day number in front of a month name: "31 Des 2024" is one date, not a 31 and a period. */
 const LEADING_DAY = /^\d{1,2}\s+/;
@@ -203,11 +205,6 @@ function compactRows(cells: readonly string[], order: number, style: NumberStyle
  */
 function readColumns(text: string, style: NumberStyle): RegisterCell[] {
   return text.split(";").flatMap((entry) => {
-    // Entries prefixed with `@` (`{@Amount=1234560000}`) are privacy-only amount-header annotations
-    // from `narrowLines` and must never become register columns on `FigureRow`.
-    if (entry.trimStart().startsWith("@")) {
-      return [];
-    }
     const pair = REGISTER_PAIR.exec(entry);
     const amount = pair ? readAmount(pair[3] ?? "", style) : null;
     const label = (pair?.[2] ?? "").trim();
@@ -218,9 +215,10 @@ function readColumns(text: string, style: NumberStyle): RegisterCell[] {
 }
 
 function narrowRow(line: string, order: number, style: NumberStyle): FigureRow | null {
-  const tail = REGISTER_TAIL.exec(line);
+  const cleaned = line.replace(NARROW_AMOUNT_TAG, "");
+  const tail = REGISTER_TAIL.exec(cleaned);
   const columns = tail ? readColumns(tail[1] ?? "", style) : [];
-  const match = NARROW_LINE.exec(tail ? line.slice(0, tail.index) : line);
+  const match = NARROW_LINE.exec(tail ? cleaned.slice(0, tail.index) : cleaned);
   if (!match) {
     return null;
   }

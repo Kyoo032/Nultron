@@ -27,6 +27,9 @@ import {
   isAccountBalanceHeader,
   isBankAccountCueHeader,
   isBankAccountDigits,
+  isCurrencyFormattedValue,
+  isExplicitAccountNumberHeader,
+  isFormattedMoneyValue,
   pseudonymAllocator,
   type FinanceColumnKind,
 } from "./pii-columns";
@@ -153,7 +156,11 @@ const PAREN_MONEY_VETO_RE =
 const PAYROLL_BANK_QUALIFIER_RE = /\b(?:payroll|transfer|tujuan|destination)\b/i;
 const GENERIC_ACCOUNT_SLOT_HEADER_RE =
   /^(?:no\.?|nomor|number|num|#|id|kode|code|ref(?:erence)?|destination|tujuan|target|beneficiary|recipient|route|routing|payout\s+destination|bank\s+destination|bank\s+details?|details?|info)$/i;
-const FORMATTED_MONEY_CELL_RE = /^(?:\s*(?:rp|idr|usd|eur|sgd|myr|gbp|aud|jpy|[$€£¥])|\s*\()/i;
+const NARROW_AMOUNT_TAG_RE = /\s*\[\[([^[\]]+)\]\]\s*$/;
+
+function isProtectedAccountMoney(label: string, value: string): boolean {
+  return isCurrencyFormattedValue(value) || (!isExplicitAccountNumberHeader(label) && isFormattedMoneyValue(value));
+}
 
 function rowHasPersonColumn(rule: ColumnRules | null): boolean {
   return (
@@ -215,7 +222,7 @@ function rowSlotIdentifierKind(
   if (rowKind === "account" && !isBankAccountDigits(cell)) {
     return null;
   }
-  if (rowKind !== "account" && FORMATTED_MONEY_CELL_RE.test(cell)) {
+  if (rowKind !== "account" && isCurrencyFormattedValue(cell)) {
     return null;
   }
   return fitsDigitRange(cell, rowKind) ? rowKind : null;
@@ -603,7 +610,7 @@ function scanRegisterEntry(rawEntry: string, rowLabel: string): { text: string; 
   const rawLeft = rawEntry.slice(0, eq);
   const rawRight = rawEntry.slice(eq + 1);
   const leftTrim = rawLeft.trim();
-  const key = leftTrim.startsWith("+") || leftTrim.startsWith("@") ? leftTrim.slice(1).trim() : leftTrim;
+  const key = leftTrim.startsWith("+") ? leftTrim.slice(1).trim() : leftTrim;
   const val = rawRight.trim();
   if (key === "") {
     const masked = maskPii(rawEntry);
@@ -726,7 +733,7 @@ function scanRegisterLine(line: string, index: number, hits: FinancePiiHit[]): s
   const hasPair = rawEntries.some((entry) => {
     const trimmed = entry.trim();
     const eq = trimmed.indexOf("=");
-    return eq > 0 && trimmed.slice(0, eq).replace(/^[+@]/, "").trim() !== "" && trimmed.slice(eq + 1).trim() !== "";
+    return eq > 0 && trimmed.slice(0, eq).replace(/^\+/, "").trim() !== "" && trimmed.slice(eq + 1).trim() !== "";
   });
   if (!hasPair) {
     return null;
@@ -767,7 +774,7 @@ function scanRegisterLine(line: string, index: number, hits: FinancePiiHit[]): s
     if (eq <= 0) {
       return [];
     }
-    const key = rawEntry.slice(0, eq).trim().replace(/^[+@]/, "").trim();
+    const key = rawEntry.slice(0, eq).trim().replace(/^\+/, "").trim();
     const val = rawEntry.slice(eq + 1).trim();
     if (
       key === "" ||
@@ -795,7 +802,7 @@ function scanRegisterLine(line: string, index: number, hits: FinancePiiHit[]): s
     labelKind !== null &&
     labelKind !== "name" &&
     labelKind !== "email" &&
-    !(labelKind === "account" && FORMATTED_MONEY_CELL_RE.test(lead)) &&
+    !(labelKind === "account" && isProtectedAccountMoney(label, lead)) &&
     fitsDigitRange(lead, labelKind)
   ) {
     maskedLeadSlice = `${leadingWs}${PII_MASK[labelKind]}${trailingWs}`;
@@ -836,6 +843,107 @@ function scanRegisterLine(line: string, index: number, hits: FinancePiiHit[]): s
 }
 
 /**
+ * Redacts a narrow imported amount line carrying a `[[Header]]` privacy tag emitted by
+ * `narrowLines` (`BCA_Payroll: 1234560000 [[Amount]]`, `Rekening Bank: 1250000000 [[Amount]]`).
+ * Keeping this outside `{...}` register syntax ensures genuine register columns such as `@Rate`
+ * never collide with privacy annotations, while explicit identifier labels (`No. Rekening`, `NIK`,
+ * `Phone`), NIKs, cards, and non-amount tags (`[[Ref]]`) still mask.
+ */
+function scanNarrowAmountAnnotatedLine(line: string, index: number, hits: FinancePiiHit[]): string | null {
+  const tag = NARROW_AMOUNT_TAG_RE.exec(line);
+  if (!tag) {
+    return null;
+  }
+  const before = line.slice(0, tag.index);
+  const at = before.lastIndexOf(":");
+  if (at <= 0) {
+    return null;
+  }
+  const label = before.slice(0, at);
+  const rawVal = before.slice(at + 1);
+  const val = rawVal.trim();
+  const tagHeader = (tag[1] ?? "").trim();
+  if (!parsesAsAmount(val)) {
+    return null;
+  }
+  const validatedAmountTag =
+    tagHeader !== "" && financeHeaderIsAmount(tagHeader) && !financeHeaderNamesIdentifier(tagHeader);
+
+  const lineKinds: PiiKind[] = [];
+  const pushKind = (kind: PiiKind) => {
+    if (!lineKinds.includes(kind)) {
+      lineKinds.push(kind);
+    }
+  };
+
+  const maskedLabel = maskPii(label);
+  if (maskedLabel !== label) {
+    for (const found of freeTextKinds(label)) {
+      pushKind(found);
+    }
+  }
+  const rawTagTail = line.slice(tag.index);
+  const maskedTagTail = maskPii(rawTagTail);
+  if (maskedTagTail !== rawTagTail) {
+    for (const found of freeTextKinds(rawTagTail)) {
+      pushKind(found);
+    }
+  }
+
+  const leadingWs = rawVal.slice(0, rawVal.length - rawVal.trimStart().length);
+  const trailingWs = rawVal.slice(rawVal.trimEnd().length);
+  const labelKind = identifierHeaderMaskKind(label);
+  const allowSigned = isFinanceLineLabel(label) && isSignedSpaceGroupedAmount(val);
+  let maskedValSlice = rawVal;
+
+  if (
+    labelKind !== null &&
+    labelKind !== "name" &&
+    labelKind !== "email" &&
+    !(
+      labelKind === "account" &&
+      (isProtectedAccountMoney(label, val) || (validatedAmountTag && !isExplicitAccountNumberHeader(label)))
+    ) &&
+    (labelKind === "card" || labelKind === "id"
+      ? fitsDigitRange(val, labelKind) || amountShapedPii(val)
+      : fitsDigitRange(val, labelKind))
+  ) {
+    maskedValSlice = `${leadingWs}${PII_MASK[labelKind]}${trailingWs}`;
+    pushKind(labelKind);
+  } else if (wholeCellNik(val) && scanPii(val).length === 0) {
+    maskedValSlice = `${leadingWs}${PII_MASK.nik}${trailingWs}`;
+    pushKind("nik");
+  } else if (amountShapedPii(val) && !allowSigned) {
+    const maskedVal = maskPii(rawVal);
+    if (maskedVal !== rawVal) {
+      maskedValSlice = maskedVal;
+      for (const found of freeTextKinds(rawVal)) {
+        pushKind(found);
+      }
+    }
+  } else if (!validatedAmountTag) {
+    if (isBankAccountCueHeader(label, { allowPayrollWord: true }) && isBankAccountDigits(val)) {
+      maskedValSlice = `${leadingWs}${PII_MASK.account}${trailingWs}`;
+      pushKind("account");
+    } else {
+      const cued = maskCuedValue(label, rawVal, { ignoreSignedSpacePhone: allowSigned });
+      if (cued.kinds.length > 0) {
+        maskedValSlice = cued.masked;
+        for (const found of cued.kinds) {
+          pushKind(found);
+        }
+      }
+    }
+  }
+
+  const redacted = `${maskedLabel}:${maskedValSlice}${maskedTagTail}`;
+  for (const found of lineKinds) {
+    hits.push({ kind: found, line: index, preview: previewOf(redacted) });
+  }
+  return redacted;
+}
+
+/**
  * `Nama karyawan: Budi` — the words before the colon are the only header a pasted line ever has.
  * The value has to fit the kind as well: "Karyawan 1 (Jan): 12000000" is a payroll amount, and a
  * label that happens to say "karyawan" must not cost it its digits.
@@ -845,12 +953,13 @@ function redactLabelledLine(line: string): { text: string; kind: FinanceColumnKi
   if (at <= 0) {
     return null;
   }
-  const kind = classifyFinanceHeader(line.slice(0, at));
+  const label = line.slice(0, at);
+  const kind = classifyFinanceHeader(label);
   const value = line.slice(at + 1).trim();
   if (!kind || value === "") {
     return null;
   }
-  if (kind === "account" && FORMATTED_MONEY_CELL_RE.test(value)) {
+  if (kind === "account" && isProtectedAccountMoney(label, value)) {
     return null;
   }
   if (kind === "name" || kind === "email" ? parsesAsAmount(value) : !fitsDigitRange(value, kind)) {
@@ -898,6 +1007,10 @@ function scanPlainLine(line: string, index: number, hits: FinancePiiHit[]): stri
   const register = scanRegisterLine(line, index, hits);
   if (register !== null) {
     return register;
+  }
+  const narrowAnnotated = scanNarrowAmountAnnotatedLine(line, index, hits);
+  if (narrowAnnotated !== null) {
+    return narrowAnnotated;
   }
   const labelled = redactLabelledLine(line);
   if (labelled) {

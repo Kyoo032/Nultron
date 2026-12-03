@@ -5,6 +5,7 @@ import {
   readFiguresText,
   readRatioRows,
   readRegister,
+  registerTable,
   type FinanceSheet,
   type LineItem,
 } from "@agentforge/core/finance";
@@ -873,8 +874,68 @@ describe("restoreFinanceAmounts PII safety", () => {
     expect(pastedRekeningBank.figuresText).not.toContain("1234560000");
     expect(pastedRekeningBank.figuresText).toContain("Rekening Bank: [account]");
 
-    const formattedRekeningBank = guardFinanceInput({ figuresText: "Rekening Bank: Rp 1.250.000.000" });
+    const formattedRekeningBank = guardFinanceInput({
+      figuresText: "Rekening Bank: Rp 1.250.000.000\nRekening Bank: 1.250.000.000",
+    });
     expect(formattedRekeningBank.pii).toEqual(EMPTY_FINANCE_PII);
-    expect(formattedRekeningBank.figuresText).toBe("Rekening Bank: Rp 1.250.000.000");
+    expect(formattedRekeningBank.figuresText).toBe("Rekening Bank: Rp 1.250.000.000\nRekening Bank: 1.250.000.000");
+
+    // 11. Currency-free spreadsheets with `Rekening Bank` balances (`Item | Amount` and
+    //     `Item | Details` with grouped thousands) preserve the balance across import + second-pass
+    //     guard, while a genuine register column whose header starts with `@` (`@Rate`) survives
+    //     round-trip into `readRegister` and `registerTable`.
+    const currencyFreeBalanceSheet: FinanceSheet = {
+      name: "Neraca",
+      rows: [
+        ["Item", "Amount"],
+        ["Rekening Bank", "1.250.000.000"],
+        ["Kas", "250.000.000"],
+      ],
+    };
+    const guardedCurrencyFree = guardFinanceInput({ sheet: currencyFreeBalanceSheet });
+    expect(guardedCurrencyFree.pii).toEqual(EMPTY_FINANCE_PII);
+    const reGuardedCurrencyFree = guardFinanceInput({ figuresText: guardedCurrencyFree.figuresText });
+    expect(reGuardedCurrencyFree.figuresText).toBe(guardedCurrencyFree.figuresText);
+    expect(reGuardedCurrencyFree.pii).toEqual(EMPTY_FINANCE_PII);
+    const parsedCurrencyFree = readFiguresText(reGuardedCurrencyFree.figuresText);
+    expect(parsedCurrencyFree.rows.find((row) => row.label === "Rekening Bank")?.amount).toBe(1250000000);
+    expect(readRatioRows(reGuardedCurrencyFree.figuresText).rows.find((row) => row.label === "Rekening Bank")?.amount).toBe(
+      1250000000,
+    );
+
+    const groupedDetailsBalance: FinanceSheet = {
+      name: "Cash Details",
+      rows: [
+        ["Item", "Details"],
+        ["Rekening Bank", "1.250.000.000"],
+        ["Rent", "20.000.000"],
+      ],
+    };
+    const guardedGroupedDetails = guardFinanceInput({ sheet: groupedDetailsBalance });
+    const reGuardedGroupedDetails = guardFinanceInput({ figuresText: guardedGroupedDetails.figuresText });
+    expect(reGuardedGroupedDetails.figuresText).toBe(guardedGroupedDetails.figuresText);
+    expect(readFiguresText(reGuardedGroupedDetails.figuresText).rows[0]).toMatchObject({
+      label: "Rekening Bank",
+      amount: 1250000000,
+    });
+
+    const atHeaderRegister: FinanceSheet = {
+      name: "Contractor Payroll",
+      rows: [
+        ["Payroll Employee", "@Rate", "Net Pay"],
+        ["Budi Santoso", "150000", "9000000"],
+        ["Siti Aminah", "175000", "10500000"],
+        ["Andi Kurniawan", "200000", "12000000"],
+      ],
+    };
+    const guardedAtHeader = guardFinanceInput({ sheet: atHeaderRegister });
+    const reGuardedAtHeader = guardFinanceInput({ figuresText: guardedAtHeader.figuresText });
+    expect(reGuardedAtHeader.figuresText).toBe(guardedAtHeader.figuresText);
+    const parsedAtHeader = readFiguresText(reGuardedAtHeader.figuresText);
+    const atItems = lineItemsFromRows(parsedAtHeader.rows).items;
+    const atReading = readRegister(atItems);
+    expect(atReading?.columns.map((column) => column.label)).toEqual(["@Rate", "Net Pay"]);
+    expect(atReading?.columns.find((column) => column.label === "@Rate")?.total).toBe(525000);
+    expect(registerTable(atItems, "en")?.columns).toContain("@Rate");
   });
 });
