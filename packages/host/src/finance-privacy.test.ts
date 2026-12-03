@@ -1161,5 +1161,16 @@ describe("restoreFinanceAmounts PII safety", () => {
       "Sheet: Balance Sheet\nCurrent Assets (Jan): 300\nNote: The reporting currency remains EUR, unchanged from last year.",
     );
     expect(ratioWithContinuityEur.currency).toBe("EUR");
+
+    const ratioWithHistoricalComparativeEur = readRatioRows(
+      "Sheet: Balance Sheet\nCurrent Assets (Jan): 300\nNote: The comparative figures were reported in EUR last year.",
+    );
+    expect(ratioWithHistoricalComparativeEur.currency).toBe("");
+
+    const ratioWithPastedTitleEur = readRatioRows(
+      "Balance Sheet (EUR)\nCurrent assets (Jan): 300\nCurrent liabilities (Jan): 100",
+    );
+    expect(ratioWithPastedTitleEur.currency).toBe("EUR");
+    expect(ratioWithPastedTitleEur.rows.every((row) => row.currency === "EUR")).toBe(true);
   });
 });

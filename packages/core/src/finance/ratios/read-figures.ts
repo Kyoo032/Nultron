@@ -172,10 +172,57 @@ function ratioAmountFields(lines: readonly string[]): string[] {
   return fields;
 }
 
+function isRatioDataLine(line: string, header: Header | null): boolean {
+  if (line.includes(CELL_SEPARATOR)) {
+    if (!header) {
+      return false;
+    }
+    const cells = line.split(CELL_SEPARATOR).map((cell) => cell.trim());
+    return header.columns.some((column) => readRatioAmount(cells[column.index] ?? "") !== null);
+  }
+  const match = NARROW_LINE.exec(line);
+  const val = match?.[2]?.trim() ?? "";
+  return val !== "" && readRatioAmount(val) !== null;
+}
+
+function ratioStructuralLines(lines: readonly string[]): string[] {
+  const structural: string[] = [];
+  let header: Header | null = null;
+  let seenData = false;
+  for (const line of lines) {
+    if (NOTE_LINE.test(line)) {
+      continue;
+    }
+    if (SHEET_LINE.test(line)) {
+      header = null;
+      structural.push(line);
+      continue;
+    }
+    if (line.includes(CELL_SEPARATOR)) {
+      const next = readHeader(line.split(CELL_SEPARATOR).map((cell) => cell.trim()));
+      if (next) {
+        header = next;
+        structural.push(line);
+        continue;
+      }
+    }
+    if (isRatioDataLine(line, header)) {
+      seenData = true;
+      continue;
+    }
+    // Standalone statement title line pasted above the first figure row (e.g. `Balance Sheet (EUR)`).
+    if (!seenData && !line.includes(CELL_SEPARATOR) && !NARROW_LINE.test(line) && !isScopedCurrencyNote(line)) {
+      structural.push(line);
+    }
+  }
+  return structural;
+}
+
 /**
  * The currency the text is written in, prioritizing currency markers on parsed amount values, then
- * explicit currency declarations / whole-statement denomination notes / structural sheet headers,
- * then unscoped notes, and only finally incidental non-note text (such as prose inputs).
+ * explicit currency declarations / whole-statement denomination notes / structural sheet headers
+ * and standalone pre-table titles (`Balance Sheet (EUR)`), then unscoped notes, and only finally
+ * incidental non-note text (such as prose inputs).
  */
 export function readRatioCurrency(text: string): string {
   const lines = text
@@ -193,16 +240,7 @@ export function readRatioCurrency(text: string): string {
       return declared;
     }
   }
-  const structuralLines = lines.filter((line) => {
-    if (SHEET_LINE.test(line)) {
-      return true;
-    }
-    if (!line.includes(CELL_SEPARATOR)) {
-      return false;
-    }
-    return readHeader(line.split(CELL_SEPARATOR).map((cell) => cell.trim())) !== null;
-  });
-  const fromStructural = readRatioCurrencyFrom(structuralLines.join("\n"));
+  const fromStructural = readRatioCurrencyFrom(ratioStructuralLines(lines).join("\n"));
   if (fromStructural) {
     return fromStructural;
   }

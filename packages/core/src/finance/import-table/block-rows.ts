@@ -24,7 +24,7 @@ export type RowContext = {
 
 /** Unambiguous cash-flow direction headings that still establish a section even in mixed case. */
 const CASHFLOW_DIRECTION_HEADING_RE =
-  /^(?:(?:operating|investing|financing)\s+)?(?:cash\s*(?:in|out|inflows?|outflows?)|kas\s*(?:masuk|keluar)|arus\s+kas\s*(?:masuk|keluar)|pemasukan|pengeluaran|disbursements?|inflows?|outflows?)(?=$|[\s\-:(])/i;
+  /^(?:(?:operating|investing|financing)\s+)?(?:cash\s*(?:in|out|inflows?|outflows?)|kas\s*(?:masuk|keluar)|arus\s+kas\s*(?:masuk|keluar)|pemasukan|penerimaan|pengeluaran|receipts?|disbursements?|payments?|expenses?|beban|biaya|inflows?|outflows?)(?=$|[\s\-:(])/i;
 
 /**
  * A single stray heading is a stray row; a sheet that groups its rows does it more than once. So a

@@ -501,8 +501,25 @@ describe("a bank export", () => {
     expect(rowAt(parsedTitleCase.items, "Operating cash out", "Jan")?.amount).toBe(300);
     expect(rowAt(parsedTitleCase.items, "Operating cash in", "Jan")?.amount).toBe(0);
 
-    // Lone `Payments received` heading keeps positive customer receipts as cash inflows (not
-    // misclassified as cash out via the word `payments`).
+    // Lone `Payments` / `Expenses` headings keep unsigned expenses as cash outflows, while
+    // `Payments received` keeps positive customer receipts as cash inflows.
+    for (const heading of ["Payments", "Expenses"]) {
+      const outflowSheet: FinanceSheet = {
+        name: "Cash Flow",
+        rows: [
+          ["Item", "Period", "Amount"],
+          [heading],
+          ["Rent", "Jan", "1200"],
+        ],
+      };
+      const guardedOutflow = guardFinanceInput({ sheet: outflowSheet });
+      const parsedOutflow = (await parse(guardedOutflow.figuresText)) as {
+        items: CashflowItem[];
+      };
+      expect(rowAt(parsedOutflow.items, "Operating cash out", "Jan")?.amount).toBe(1_200);
+      expect(rowAt(parsedOutflow.items, "Operating cash in", "Jan")?.amount).toBe(0);
+    }
+
     const paymentsReceivedSheet: FinanceSheet = {
       name: "Cash Flow",
       rows: [
@@ -518,12 +535,18 @@ describe("a bank export", () => {
     expect(rowAt(parsedPaymentsReceived.items, "Operating cash in", "Jan")?.amount).toBe(1_200);
     expect(rowAt(parsedPaymentsReceived.items, "Operating cash out", "Jan")?.amount).toBe(0);
 
-    // Continuity note about current reporting currency (`unchanged from last year`) is NOT a
-    // prior-year restriction and still supplies EUR for bare amounts.
+    // Continuity note about current reporting currency (`unchanged from last year`) supplies EUR
+    // for bare amounts, while past-only comparative wording (`were reported in EUR last year`)
+    // stays excluded so English bare amounts keep the USD default.
     const unchangedReportingCurrency = (await parse(
       "Sheet: Cash Flow\nReceipt (Jan): 1200\nNote: The reporting currency remains EUR, unchanged from last year.",
     )) as { currency: string; items: CashflowItem[] };
     expect(unchangedReportingCurrency.currency).toBe("EUR");
+
+    const historicalComparativeNote = (await parse(
+      "Sheet: Cash Flow\nReceipt (Jan): 1200\nNote: The comparative figures were reported in EUR last year.",
+    )) as { currency: string; items: CashflowItem[] };
+    expect(historicalComparativeNote.currency).toBe("USD");
 
     // Standalone USD sheet with Indonesian row labels and an `Amount ($)` header must report USD,
     // not fall back to IDR from Indonesian labels.

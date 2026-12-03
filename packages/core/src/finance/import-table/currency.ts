@@ -142,20 +142,21 @@ export function parseDenominationStatement(raw: string): string | null {
   return secondary === primary ? primary : null;
 }
 
-const SCOPED_PERIOD_RESTRICTION_RE =
-  /^(?:prior|previous|last)[\s-]?year\b|\b(?:prior|previous|last)[\s-]?year\s+(?:figures?|amounts?|numbers?|balances?|totals?|values?|only)\b|\bfor\s+(?:the\s+)?(?:prior|previous|last)[\s-]?year\b|^(?:angka|nilai|jumlah)\s+tahun\s+(?:lalu|sebelumnya)\b|\btahun\s+(?:lalu|sebelumnya)\s+saja\b/i;
+const PRIOR_PERIOD_MENTION_RE =
+  /\b(?:prior[\s-]?year|previous[\s-]?year|last[\s-]?year|comparative(?:\s+figures?|\s+period|\s+year)?|tahun\s+(?:lalu|sebelumnya))\b/i;
+const CURRENT_CURRENCY_CONTINUITY_RE =
+  /\b(?:unchanged\s+from|remains?|still\s+(?:in|reported\s+in|expressed\s+in)|continues?\s+to\s+be|sama\s+dengan|tetap\s+(?:dalam|menggunakan)|tidak\s+berubah)\b/i;
 
 /**
  * True when a note discusses currency only for a narrower scope (such as a scoped currency note
- * rejected by `parseDenominationStatement`, or an explicit prior-year restriction like
- * `Prior-year figures are in SGD.`) and must therefore be excluded from generic whole-statement
- * currency fallback. Continuity notes about current reporting currency (`unchanged from last
- * year`) return `false`.
+ * rejected by `parseDenominationStatement`, or a historical/comparative note mentioning a prior
+ * period without an affirmative current-currency continuity cue such as `remains` / `unchanged
+ * from last year`) and must therefore be excluded from generic whole-statement currency fallback.
  */
 export function isScopedCurrencyNote(raw: string): boolean {
+  if (isCurrencyNoteStatement(raw) && parseDenominationStatement(raw) === null) {
+    return true;
+  }
   const body = raw.trim().replace(NOTE_PREFIX_RE, "").trim();
-  return (
-    (isCurrencyNoteStatement(raw) && parseDenominationStatement(raw) === null) ||
-    SCOPED_PERIOD_RESTRICTION_RE.test(body)
-  );
+  return PRIOR_PERIOD_MENTION_RE.test(body) && !CURRENT_CURRENCY_CONTINUITY_RE.test(body);
 }
