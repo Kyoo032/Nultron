@@ -66,15 +66,21 @@ const SCALE_UNIT_PART = "(?:in\\s+)?(?:thousands?|millions?|billions?|ribu|juta|
  * `All amounts are in SGD, rounded to the nearest dollar.`, `Note: Amounts in SGD (thousands).`,
  * `Denominated in SGD`, or `Currency: SGD`. Deliberately refuses embedded section headings
  * (`CASH OUT - AMOUNTS IN USD`), scoped qualifiers (`Prior-year figures are in SGD.`,
- * `Note: Pending EUR conversion`), and multi-currency lists (`Amounts in SGD, USD`).
+ * `Amounts in SGD, prior year only.`, `Note: Pending EUR conversion`), and multi-currency lists
+ * (`Amounts in SGD, JPY and USD`).
  */
 const WHOLE_STATEMENT_DENOMINATION_RE = new RegExp(
   `^(?:(?:all\\s+)?(?:amounts?|figures?|values?|numbers?|balances?|totals?|entries)\\s+(?:are\\s+)?(?:expressed\\s+|denominated\\s+|reported\\s+|stated\\s+|shown\\s+)?in\\s+|(?:semua\\s+)?(?:angka|nilai|jumlah)\\s+(?:dalam|berbentuk)\\s+|(?:expressed|denominated|reported|stated)\\s+in\\s+|(?:currency|mata\\s+uang|unit|denomination|satuan)\\s*(?::|is|adalah|=)\\s*)(${DENOMINATION_CODE_PART})(?:\\s*\\(\\s*(?:(${DENOMINATION_PARENS_PART})|${SCALE_UNIT_PART})\\s*\\))?(?:\\s+${SCALE_UNIT_PART})?(?=\\s*(?:\\.|,|;|$|\\b(?:unless|except|kecuali)\\b))`,
   "i",
 );
 
-const LISTED_OTHER_CURRENCY_RE =
-  /^(?:\s*(?:,|\/|&|\band\b|\bor\b|\bdan\b|\batau\b)\s*)+(?:(?:IDR|Rp\.?|USD|EUR|GBP|SGD|AUD|CAD|HKD|NZD|MXN|TWD|BND)\b|[€£])/i;
+/**
+ * Positive allowlist for trailing comma/semicolon clauses after a denomination declaration:
+ * only rounding, scale, or explicit exception clauses preserve whole-statement scope; arbitrary
+ * scope qualifiers (`prior year only`) or currency lists (`JPY and USD`) stay rejected.
+ */
+const VALID_TRAILING_CLAUSE_RE =
+  /^\s*(?:$|\.|(?:[,;]\s*)?(?:unless|except|kecuali)\b|[,;]\s*(?:(?:rounded|rounding|dibulatkan|pembulatan)\b|(?:to\s+(?:the\s+)?)?nearest\b|(?:(?:in|dalam)\s+)?(?:thousands?|millions?|billions?|ribu(?:an)?|juta(?:an)?|miliar(?:an)?|milyar(?:an)?|000s?)\b))/i;
 
 function normalizeDenominationToken(raw: string): string {
   const token = raw.trim().toUpperCase().replace(/\.$/, "");
@@ -106,7 +112,7 @@ export function parseDenominationStatement(raw: string): string | null {
     return null;
   }
   const trailing = body.slice(match.index + match[0].length);
-  if (LISTED_OTHER_CURRENCY_RE.test(trailing)) {
+  if (!VALID_TRAILING_CLAUSE_RE.test(trailing)) {
     return null;
   }
   const primary = normalizeDenominationToken(match[1]);

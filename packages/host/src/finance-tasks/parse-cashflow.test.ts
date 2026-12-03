@@ -433,6 +433,16 @@ describe("a bank export", () => {
     )) as { currency: string; items: CashflowItem[] };
     expect(pastedPriorYear.currency).toBe("USD");
 
+    const pastedScopedTrailing = (await parse(
+      "Sheet: Cash Flow\nReceipt (Jan): $ 1200\nNote: Amounts in SGD, prior year only.",
+    )) as { currency: string; items: CashflowItem[] };
+    expect(pastedScopedTrailing.currency).toBe("USD");
+
+    const pastedMultiCurrencyList = (await parse(
+      "Sheet: Cash Flow\nReceipt (Jan): $ 1200\nNote: Amounts in SGD, JPY and USD.",
+    )) as { currency: string; items: CashflowItem[] };
+    expect(pastedMultiCurrencyList.currency).toBe("USD");
+
     // Standalone USD sheet with Indonesian row labels and an `Amount ($)` header must report USD,
     // not fall back to IDR from Indonesian labels.
     const indonesianUsdDollarHeader: FinanceSheet = {
