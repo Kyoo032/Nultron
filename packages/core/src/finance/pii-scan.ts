@@ -160,7 +160,7 @@ const PAYROLL_BANK_ACCOUNT_HEADER_RE = new RegExp(
   `^(?:(?:${BANK_CUE_MODIFIER_PART}|payroll)\\s+)*${BANK_NAME_PART}(?:\\s+(?:${BANK_CUE_MODIFIER_PART}|payroll))*$`,
   "i",
 );
-const PAYROLL_BANK_QUALIFIER_RE = /\b(?:payroll|transfer|tujuan|destination)\b/i;
+const ROUTING_BANK_QUALIFIER_RE = /\b(?:transfer|tujuan|destination)\b/i;
 const GENERIC_ACCOUNT_SLOT_HEADER_RE =
   /^(?:no\.?|nomor|number|num|#|id|kode|code|ref(?:erence)?|destination|tujuan|target|beneficiary|recipient|route|routing|payout\s+destination|bank\s+destination|bank\s+details?|details?|info)$/i;
 
@@ -246,15 +246,20 @@ function cueVariants(cue: string): string[] {
   if (trimmed === "" || isAccountBalanceHeader(trimmed) || financeHeaderIsAmount(trimmed)) {
     return [];
   }
-  const match = TRAILING_PAREN_RE.exec(trimmed);
-  const parenContent = (match?.[1] ?? "").replace(/_/g, " ");
-  if (match && !PAREN_MONEY_VETO_RE.test(parenContent) && !financeHeaderIsAmount(parenContent)) {
-    const base = trimmed.slice(0, match.index).trim();
+  const normalized = trimmed.replace(/_/g, " ");
+  const match = TRAILING_PAREN_RE.exec(normalized);
+  const parenContent = match?.[1] ?? "";
+  if (
+    match &&
+    (financeHeaderNamesIdentifier(parenContent) ||
+      (!PAREN_MONEY_VETO_RE.test(parenContent) && !financeHeaderIsAmount(parenContent)))
+  ) {
+    const base = normalized.slice(0, match.index).trim();
     if (base !== "" && !isAccountBalanceHeader(base) && !financeHeaderIsAmount(base)) {
-      return [trimmed, base];
+      return [normalized, base];
     }
   }
-  return [trimmed];
+  return [normalized];
 }
 
 /**
@@ -367,6 +372,15 @@ export function financeIdentifierCells(rows: ReadonlyArray<ReadonlyArray<string>
           (isBankAccountCueHeader(header, { allowPayrollWord }) &&
             isBankAccountDigits(cell) &&
             !isFinanceLineLabel(rowLabel)))
+      ) {
+        return true;
+      }
+      const rowSlotKind = allowsRowBankCue(rule, header) ? classifyFinanceHeader(rowLabel) : null;
+      if (
+        rowSlotKind !== null &&
+        rowSlotKind !== "name" &&
+        rowSlotKind !== "email" &&
+        fitsDigitRange(cell, rowSlotKind)
       ) {
         return true;
       }
@@ -533,6 +547,16 @@ function scanRow(row: ReadonlyArray<string>, rowIndex: number, context: RowConte
     }
     const prevCell = column > 0 ? (row[column - 1] ?? "") : "";
     const rowCueAllowed = kind === null && allowsRowBankCue(rules, headerText);
+    const rowSlotKind = rowCueAllowed ? classifyFinanceHeader(rowLabel) : null;
+    if (
+      rowSlotKind !== null &&
+      rowSlotKind !== "name" &&
+      rowSlotKind !== "email" &&
+      fitsDigitRange(cell, rowSlotKind)
+    ) {
+      hits.push({ kind: rowSlotKind, cell: where, preview: PII_MASK[rowSlotKind] });
+      return PII_MASK[rowSlotKind];
+    }
     const rowCued = rowCueAllowed
       ? maskCuedValue(rowLabel, cell, { ignoreSignedSpacePhone: allowSignedAmount })
       : { masked: cell, kinds: [] };
@@ -917,8 +941,8 @@ function scanPlainLine(line: string, index: number, hits: FinancePiiHit[]): stri
     const label = line.slice(0, colon);
     const rawVal = line.slice(colon + 1);
     if (
-      isBankAccountCueHeader(label, { allowPayrollWord: true }) &&
-      PAYROLL_BANK_QUALIFIER_RE.test(label.replace(/_/g, " ")) &&
+      isBankAccountCueHeader(label) &&
+      ROUTING_BANK_QUALIFIER_RE.test(label.replace(/_/g, " ")) &&
       isBankAccountDigits(rawVal)
     ) {
       const maskedLabel = maskPii(label);

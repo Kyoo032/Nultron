@@ -740,5 +740,38 @@ describe("restoreFinanceAmounts PII safety", () => {
     expect(parsedSparse.deterministic).toBe(true);
     expect(parsedSparse.rows).toHaveLength(3);
     expect(parsedSparse.rows[0]).toMatchObject({ label: "BCA", amount: 1375000000 });
+
+    // 9. Narrow `Item | Amount` sheet with `BCA_Payroll | 1234560000` survives both sheet import
+    //    and second-pass figuresText parsing, while `Label | Number` with `BCA (Interest_A/C)` masks
+    //    the account number in both sheet and figuresText.
+    const narrowPayrollExpense: FinanceSheet = {
+      name: "Expenses",
+      rows: [
+        ["Item", "Amount"],
+        ["BCA_Payroll", "1234560000"],
+        ["Rent", "200000000"],
+      ],
+    };
+    const guardedNarrowPayroll = guardFinanceInput({ sheet: narrowPayrollExpense });
+    expect(guardedNarrowPayroll.pii).toEqual(EMPTY_FINANCE_PII);
+    const reGuardedNarrowPayroll = guardFinanceInput({ figuresText: guardedNarrowPayroll.figuresText });
+    expect(reGuardedNarrowPayroll.figuresText).toBe(guardedNarrowPayroll.figuresText);
+    const parsedNarrowPayroll = readFiguresText(reGuardedNarrowPayroll.figuresText);
+    expect(parsedNarrowPayroll.deterministic).toBe(true);
+    expect(parsedNarrowPayroll.rows.map((r) => [r.label, r.amount])).toEqual([
+      ["BCA_Payroll", 1234560000],
+      ["Rent", 200000000],
+    ]);
+
+    const interestAccountSheet: FinanceSheet = {
+      name: "Accounts",
+      rows: [
+        ["Label", "Number"],
+        ["BCA (Interest_A/C)", "1234567890"],
+      ],
+    };
+    const guardedInterestAccount = guardFinanceInput({ sheet: interestAccountSheet });
+    expect(guardedInterestAccount.sheet.rows[1]).toEqual(["BCA (Interest_A/C)", "[account]"]);
+    expect(guardedInterestAccount.figuresText).not.toContain("1234567890");
   });
 });

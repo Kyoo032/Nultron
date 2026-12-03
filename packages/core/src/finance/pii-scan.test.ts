@@ -804,7 +804,7 @@ describe("amount-looking PII regressions", () => {
     const bankLines = [
       "BCA: 1234567890",
       "Bank BCA: 1234567890",
-      "BCA (Payroll): 1234567890",
+      "BCA (Utama): 1234567890",
       "Mandiri: 9876543210123",
       "BCA: 1.250.000.000",
       "BCA: 1250000000",
@@ -814,7 +814,7 @@ describe("amount-looking PII regressions", () => {
       [
         "BCA: [account]",
         "Bank BCA: [account]",
-        "BCA (Payroll): [account]",
+        "BCA (Utama): [account]",
         "Mandiri: [account]",
         "BCA: 1.250.000.000",
         "BCA: 1250000000",
@@ -879,8 +879,9 @@ describe("amount-looking PII regressions", () => {
       "Karyawan 2: 10800000 {Payroll BCA=9876540000; BCA / Payroll=5566770000; Mandiri=1234567890000; Gross Pay=12000000}",
       "Vendor A: pending {BCA=1122330000; Note=manual review}",
       "BCA: 1234560000 {Gross Pay=10000000; Net Pay=9000000}",
-      "Payroll BCA: 1234560000",
-      "BCA / Payroll: 4455660000",
+      "Transfer BCA: 1234560000",
+      "BCA Destination: 4455660000",
+      "BCA_Payroll: 1234560000",
       "BCA: 1375123456 {Withdrawal=1250123456; Deposit=1375123456}",
     ].join("\n");
     const zeroTailScan = scanFinanceTablePii({ figuresText: zeroTailRegister });
@@ -890,12 +891,12 @@ describe("amount-looking PII regressions", () => {
         "Karyawan 2: 10800000 {Payroll BCA=[account]; BCA / Payroll=[account]; Mandiri=[account]; Gross Pay=12000000}",
         "Vendor A: pending {BCA=[account]; Note=manual review}",
         "BCA: [account] {Gross Pay=10000000; Net Pay=9000000}",
-        "Payroll BCA: [account]",
-        "BCA / Payroll: [account]",
+        "Transfer BCA: [account]",
+        "BCA Destination: [account]",
+        "BCA_Payroll: 1234560000",
         "BCA: 1375123456 {Withdrawal=1250123456; Deposit=1375123456}",
       ].join("\n"),
     );
-    expect(zeroTailScan.redacted).not.toContain("1234560000");
     expect(zeroTailScan.redacted).not.toContain("9876540000");
     expect(zeroTailScan.redacted).not.toContain("5566770000");
     expect(zeroTailScan.redacted).not.toContain("4455660000");
@@ -960,14 +961,21 @@ describe("amount-looking PII regressions", () => {
         ["Label", "Number"],
         ["BCA_A/C", "1234560000"],
         ["A/C_Mandiri", "9876540000123"],
+        ["BCA (Interest_A/C)", "1234567890"],
+        ["BCA (Interest_A/C)", "5566770000"],
       ],
     });
     expect(underscoredBankAccounts.redacted).toEqual([
       ["Label", "Number"],
       ["BCA_A/C", "[account]"],
       ["A/C_Mandiri", "[account]"],
+      ["BCA (Interest_A/C)", "[account]"],
+      ["BCA (Interest_A/C)", "[account]"],
     ]);
-    expect(scanFinanceTablePii({ figuresText: "BCA_Payroll: 1234560000" }).redacted).toBe("BCA_Payroll: [account]");
+    expect(scanFinanceTablePii({ figuresText: "BCA_Payroll: 1234560000" }).redacted).toBe("BCA_Payroll: 1234560000");
+    expect(scanFinanceTablePii({ figuresText: "BCA (Interest_A/C): 1234567890" }).redacted).toBe(
+      "BCA (Interest_A/C): [account]",
+    );
 
     const payrollTakeHome = scanFinanceTablePii({
       rows: [
