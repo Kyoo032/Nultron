@@ -935,5 +935,44 @@ describe("amount-looking PII regressions", () => {
       ["Karyawan 2", "Mandiri", "[account]", "12000000", "10800000"],
       ["Karyawan 3", "DBS", "[account]", "8000000", "7200000"],
     ]);
+
+    // 9. Bank-prefixed financial columns (`BCA Loan`, `BCA Credit Line`) and payroll net-pay
+    //    columns immediately after `Bank` (`Take Home`, `Custom Net`) are never misclassified as
+    //    accounts, and sparse bank registers with a single recognized amount entry (`{Deposit=...}`)
+    //    preserve their lead figure.
+    const branchLoans = scanFinanceTablePii({
+      rows: [
+        ["Branch", "BCA Loan", "BCA Credit Line", "BCA"],
+        ["Jakarta", "1250000000", "2345678901", "1234560000"],
+      ],
+    });
+    expect(branchLoans.redacted).toEqual([
+      ["Branch", "BCA Loan", "BCA Credit Line", "BCA"],
+      ["Jakarta", "1250000000", "2345678901", "[account]"],
+    ]);
+
+    const payrollTakeHome = scanFinanceTablePii({
+      rows: [
+        ["Employee", "Gross Pay", "Bank", "Take Home", "Custom Net"],
+        ["Budi Santoso", "1300000000", "BCA", "1234560000", "1234567890"],
+      ],
+    });
+    expect(payrollTakeHome.redacted).toEqual([
+      ["Employee", "Gross Pay", "Bank", "Take Home", "Custom Net"],
+      ["Karyawan 1", "1300000000", "BCA", "1234560000", "1234567890"],
+    ]);
+
+    const sparseBankRegister = [
+      "BCA: 1375000000 {Deposit=1375000000}",
+      "BCA: 1375123456 {Deposit=1375123456}",
+      "BCA: 1234567890 {Ref=1234567890}",
+    ].join("\n");
+    expect(scanFinanceTablePii({ figuresText: sparseBankRegister }).redacted).toBe(
+      [
+        "BCA: 1375000000 {Deposit=1375000000}",
+        "BCA: 1375123456 {Deposit=1375123456}",
+        "BCA: [account] {Ref=1234567890}",
+      ].join("\n"),
+    );
   });
 });

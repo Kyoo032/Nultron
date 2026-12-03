@@ -689,5 +689,54 @@ describe("restoreFinanceAmounts PII safety", () => {
     expect(guardedDest.figuresText).not.toContain("1122334455");
     expect(guardedDest.figuresText).toContain("Gross Pay=10000000");
     expect(guardedDest.figuresText).toContain("Net Pay=10800000");
+
+    // 8. Branch loan sheet (`Branch | BCA Loan`) preserves unformatted loan figures while still
+    //    masking bare `BCA` account columns; payroll `Employee | Gross Pay | Bank | Take Home`
+    //    preserves take-home pay immediately after `Bank`; and sparse bank register rows with a
+    //    blank withdrawal (`BCA: 1375000000 {Deposit=1375000000}`) survive both guards and parse.
+    const branchLoanSheet: FinanceSheet = {
+      name: "Branch Loans",
+      rows: [
+        ["Branch", "BCA Loan", "BCA"],
+        ["Jakarta", "1250000000", "1234560000"],
+      ],
+    };
+    const guardedLoans = guardFinanceInput({ sheet: branchLoanSheet });
+    expect(guardedLoans.sheet.rows[1]).toEqual(["Jakarta", "1250000000", "[account]"]);
+    expect(guardedLoans.figuresText).toContain("Jakarta: 1250000000");
+    expect(guardedLoans.figuresText).not.toContain("1234560000");
+
+    const takeHomeSheet: FinanceSheet = {
+      name: "Payroll Net",
+      rows: [
+        ["Employee", "Gross Pay", "Bank", "Take Home"],
+        ["Budi Santoso", "1300000000", "BCA", "1234560000"],
+        ["Siti Aminah", "1400000000", "Mandiri", "1320000000"],
+        ["Andi Kurniawan", "1500000000", "BRI", "1410000000"],
+      ],
+    };
+    const guardedTakeHome = guardFinanceInput({ sheet: takeHomeSheet });
+    expect(guardedTakeHome.sheet.rows[1]).toEqual(["Karyawan 1", "1300000000", "BCA", "1234560000"]);
+    expect(guardedTakeHome.figuresText).toContain("Karyawan 1: 1234560000");
+    expect(guardedTakeHome.figuresText).toContain("Gross Pay=1300000000");
+    expect(guardedTakeHome.figuresText).toContain("Take Home=1234560000");
+
+    const sparseBankSheet: FinanceSheet = {
+      name: "Sparse Bank Tx",
+      rows: [
+        ["Bank", "Withdrawal", "Deposit"],
+        ["BCA", "", "1375000000"],
+        ["Mandiri", "500000000", "600000000"],
+        ["BRI", "300000000", "400000000"],
+      ],
+    };
+    const guardedSparse = guardFinanceInput({ sheet: sparseBankSheet });
+    expect(guardedSparse.figuresText).toContain("BCA: 1375000000 {Deposit=1375000000}");
+    const reGuardedSparse = guardFinanceInput({ figuresText: guardedSparse.figuresText });
+    expect(reGuardedSparse.figuresText).toBe(guardedSparse.figuresText);
+    const parsedSparse = readFiguresText(reGuardedSparse.figuresText);
+    expect(parsedSparse.deterministic).toBe(true);
+    expect(parsedSparse.rows).toHaveLength(3);
+    expect(parsedSparse.rows[0]).toMatchObject({ label: "BCA", amount: 1375000000 });
   });
 });

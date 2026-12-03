@@ -148,36 +148,41 @@ const TRAILING_PAREN_RE = /\s*\(([^()]+)\)\s*$/;
 const PAREN_MONEY_VETO_RE =
   /\b(?:saldo|balance|kas|cash|dividends?|revenue|pendapatan|profit|laba|loss|rugi|total|subtotal|jumlah|amount|nilai|value|fee|biaya|beban|expense|cost|interest|bunga)\b/i;
 
-const KNOWN_BANK_NAME_RE =
-  /\b(?:bca|bri|bni|mandiri|bsi|permata|danamon|btn|panin|maybank|mega|uob|hsbc|citibank|jago|seabank|jenius|blu|cimb(?:\s+niaga)?|ocbc(?:\s+nisp)?)\b/i;
-const BANK_ENTITY_VETO_RE = /\b(?:pt|cv|tbk|ud|inc|ltd|llc|corp|persero|yayasan|koperasi)\b/i;
-const PERIOD_WORD_RE =
-  /\b(?:(?:19|20)\d{2}|fy\s*\d{2,4}|q[1-4]|h[12]|jan(?:uary|uari)?|feb(?:ruary|ruari)?|mar(?:ch|et)?|apr(?:il)?|may|mei|jun(?:e|i)?|jul(?:y|i)?|aug(?:ust)?|agu(?:stus)?|agt|sep(?:t(?:ember)?)?|oct(?:ober)?|okt(?:ober)?|nov(?:ember)?|nop(?:ember)?|dec(?:ember)?|des(?:ember)?|ytd|mtd|qtd|monthly|quarterly|annual|yearly|bulanan|tahunan)\b/i;
+const BANK_NAME_PART =
+  "(?:bca|bri|bni|mandiri|bsi|permata|danamon|btn|panin|maybank|mega|uob|hsbc|citibank|jago|seabank|jenius|blu|cimb(?:\\s+niaga)?|ocbc(?:\\s+nisp)?)";
+const BANK_CUE_MODIFIER_PART =
+  "(?:bank|transfer|tujuan|destination|utama|primary|main|secondary|va|virtual\\s+account|iban|account|acct|a\\/c|rek(?:ening)?|no\\.?|nomor|number|#)";
+const BANK_ACCOUNT_HEADER_RE = new RegExp(
+  `^(?:${BANK_CUE_MODIFIER_PART}\\s+)*${BANK_NAME_PART}(?:\\s+${BANK_CUE_MODIFIER_PART})*$`,
+  "i",
+);
+const PAYROLL_BANK_ACCOUNT_HEADER_RE = new RegExp(
+  `^(?:(?:${BANK_CUE_MODIFIER_PART}|payroll)\\s+)*${BANK_NAME_PART}(?:\\s+(?:${BANK_CUE_MODIFIER_PART}|payroll))*$`,
+  "i",
+);
 const PAYROLL_BANK_QUALIFIER_RE = /\b(?:payroll|transfer|tujuan|destination)\b/i;
 const GENERIC_ACCOUNT_SLOT_HEADER_RE =
-  /^(?:no\.?|nomor|number|num|#|id|kode|code|ref(?:erence)?|destination|tujuan|target|beneficiary|recipient|route|routing|bank\s+details?|details?|info)$/i;
+  /^(?:no\.?|nomor|number|num|#|id|kode|code|ref(?:erence)?|destination|tujuan|target|beneficiary|recipient|route|routing|payout\s+destination|bank\s+destination|bank\s+details?|details?|info)$/i;
 
 /**
- * True when a label or column header names a specific bank without any balance, movement, amount,
- * period, or corporate-entity qualifier (`BCA`, `Bank BCA`, `Mandiri`, `BRI`). Delegates directly
- * to {@link financeHeaderIsAmount} so movement/balance headings (`BCA Payment`, `BRI Payout`,
- * `BCA November Balance`, `Saldo BCA`) always take precedence over the ambiguous bank cue.
+ * Positive allowlist for bank-account cue headers (`BCA`, `Bank BCA`, `Mandiri`, `Transfer BCA`,
+ * `BCA Utama`, and `Payroll BCA` / `BCA (Payroll)` when `allowPayrollWord` is enabled). Any header
+ * carrying another word — such as `BCA Loan`, `BCA Payment`, `BRI Payout`, `BCA November Balance`,
+ * or `PT Baja Karya Mandiri` — returns `false` so financial amounts under bank-prefixed columns are
+ * never misclassified as account numbers.
  */
 function isBankAccountCueHeader(header: string, options: { readonly allowPayrollWord?: boolean } = {}): boolean {
-  const text = header.trim().replace(/_/g, " ");
-  if (text === "" || !KNOWN_BANK_NAME_RE.test(text) || BANK_ENTITY_VETO_RE.test(text)) {
+  const normalized = header
+    .trim()
+    .replace(/[_()[\]-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (normalized === "" || isAccountBalanceHeader(header)) {
     return false;
   }
-  const checkText = options.allowPayrollWord ? text.replace(/\bpayroll\b/gi, "").trim() : text;
-  if (
-    checkText === "" ||
-    financeHeaderIsAmount(checkText) ||
-    isAccountBalanceHeader(text) ||
-    PERIOD_WORD_RE.test(text)
-  ) {
-    return false;
-  }
-  return true;
+  return options.allowPayrollWord
+    ? PAYROLL_BANK_ACCOUNT_HEADER_RE.test(normalized)
+    : BANK_ACCOUNT_HEADER_RE.test(normalized);
 }
 
 /**
@@ -211,12 +216,12 @@ function adjacentBankColumn(rule: ColumnRules | null, column: number, prevCell: 
 }
 
 /**
- * True when a table column may legitimately inherit an account cue from the row label or adjacent
- * cell: headerless rows, blank/numeric headers, explicit account-slot headers (`Number`, `No.`,
- * `Destination`, `Tujuan`, `Route`, `Beneficiary`), or any non-amount column directly beside a
- * bank-name cell in a person/payroll table. Named monetary/transaction columns stay protected.
+ * True when a table column has positive evidence of being an account-number slot (headerless row,
+ * blank or non-period numeric header, or explicit account/routing slot heading such as `Number`,
+ * `No.`, `Destination`, `Tujuan`, `Beneficiary`, `Route`, `Details`). Arbitrary named columns
+ * beside a bank name (such as `Take Home`, `Withdrawal`, `Deposit`) stay protected as figures.
  */
-function allowsRowBankCue(rule: ColumnRules | null, headerText: string, prevCell: string): boolean {
+function allowsRowBankCue(rule: ColumnRules | null, headerText: string): boolean {
   if (rule === null) {
     return true;
   }
@@ -227,10 +232,7 @@ function allowsRowBankCue(rule: ColumnRules | null, headerText: string, prevCell
   if (trimmed === "" || GENERIC_ACCOUNT_SLOT_HEADER_RE.test(trimmed)) {
     return true;
   }
-  if (parsesAsAmount(trimmed) && !isPeriodHeader(trimmed) && !isPeriodLabel(trimmed)) {
-    return true;
-  }
-  return rowHasPersonColumn(rule) && isBankAccountCueHeader(prevCell);
+  return parsesAsAmount(trimmed) && !isPeriodHeader(trimmed) && !isPeriodLabel(trimmed);
 }
 
 function cueVariants(cue: string): string[] {
@@ -239,7 +241,8 @@ function cueVariants(cue: string): string[] {
     return [];
   }
   const match = TRAILING_PAREN_RE.exec(trimmed);
-  if (match && !PAREN_MONEY_VETO_RE.test(match[1] ?? "")) {
+  const parenContent = match?.[1] ?? "";
+  if (match && !PAREN_MONEY_VETO_RE.test(parenContent) && !financeHeaderIsAmount(parenContent)) {
     const base = trimmed.slice(0, match.index).trim();
     if (base !== "" && !isAccountBalanceHeader(base) && !financeHeaderIsAmount(base)) {
       return [trimmed, base];
@@ -362,7 +365,7 @@ export function financeIdentifierCells(rows: ReadonlyArray<ReadonlyArray<string>
         return true;
       }
       if (
-        allowsRowBankCue(rule, header, prevCell) &&
+        allowsRowBankCue(rule, header) &&
         (maskCuedValue(rowLabel, cell, { ignoreSignedSpacePhone }).kinds.length > 0 ||
           (prevCell !== rowLabel && maskCuedValue(prevCell, cell, { ignoreSignedSpacePhone }).kinds.length > 0) ||
           (!isFinanceLineLabel(rowLabel) &&
@@ -523,7 +526,7 @@ function scanRow(row: ReadonlyArray<string>, rowIndex: number, context: RowConte
       return PII_MASK.account;
     }
     const prevCell = column > 0 ? (row[column - 1] ?? "") : "";
-    const rowCueAllowed = kind === null && allowsRowBankCue(rules, headerText, prevCell);
+    const rowCueAllowed = kind === null && allowsRowBankCue(rules, headerText);
     const rowCued = rowCueAllowed
       ? maskCuedValue(rowLabel, cell, { ignoreSignedSpacePhone: allowSignedAmount })
       : { masked: cell, kinds: [] };
@@ -778,7 +781,10 @@ function scanRegisterLine(line: string, index: number, hits: FinancePiiHit[]): s
     return [{ key, val }];
   });
   const leadMatchesAmountColumn =
-    leadIsAmount && cleanNumericEntries.length >= 2 && cleanNumericEntries.some((entry) => entry.val === lead);
+    leadIsAmount &&
+    cleanNumericEntries.some(
+      (entry) => entry.val === lead && (financeHeaderIsAmount(entry.key) || cleanNumericEntries.length >= 2),
+    );
 
   let maskedLeadSlice = leadSlice;
   const leadingWs = leadSlice.slice(0, leadSlice.length - leadSlice.trimStart().length);
