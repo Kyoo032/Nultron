@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TenantContext } from "@agentforge/core";
-import type { CashflowItem } from "@agentforge/core/finance";
+import type { CashflowItem, FinanceSheet } from "@agentforge/core/finance";
+import { guardFinanceInput } from "../finance-privacy";
 import { parseCashflowInput } from "./parse-cashflow";
 
 const TENANT = { organizationId: "o", workspaceId: "w", userId: "u", role: "owner" } as unknown as TenantContext;
@@ -124,6 +125,35 @@ describe("a bank export", () => {
     expect(rowAt(parsed.items, "Operating cash in", "2024-01")?.amount).toBe(44_000);
     expect(rowAt(parsed.items, "Operating cash out", "2024-01")?.amount).toBe(26_700);
     expect(rowAt(parsed.items, "Operating cash out", "2024-02")?.amount).toBe(12_500);
+  });
+
+  it("does not rescale pasted dot-thousands figures when combined with an uploaded bank balance", async () => {
+    const uploaded: FinanceSheet = {
+      name: "Cash balance",
+      rows: [
+        ["Item", "Amount"],
+        ["Rekening Bank", "1250000000"],
+      ],
+    };
+    const guarded = guardFinanceInput({ sheet: uploaded });
+    const combined = `${guarded.figuresText}\nCash in (Jan): 12.500\nRent (Jan): -5.000`;
+    const parsed = (await parse(combined)) as { items: CashflowItem[] };
+    expect(rowAt(parsed.items, "Operating cash in", "Jan")?.amount).toBe(12_500);
+    expect(rowAt(parsed.items, "Operating cash out", "Jan")?.amount).toBe(5_000);
+  });
+
+  it("preserves header-only EUR currency from an imported English bank balance sheet", async () => {
+    const uploaded: FinanceSheet = {
+      name: "Cash balance",
+      rows: [
+        ["Item", "Amount EUR"],
+        ["Rekening Bank", "1250000000"],
+        ["Rent", "200000000"],
+      ],
+    };
+    const guarded = guardFinanceInput({ sheet: uploaded });
+    const parsed = (await parse(guarded.figuresText)) as { currency: string; items: CashflowItem[] };
+    expect(parsed.currency).toBe("EUR");
   });
 });
 

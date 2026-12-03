@@ -44,6 +44,36 @@ import { registerSheetLines } from "./register-text";
 export { DERIVED_TAG };
 /** Share of a column's filled cells that must be figures before it is the value column. */
 const NUMERIC_COLUMN_SHARE = 0.6;
+/** Currencies every downstream Finance reader (`figures-text`, `ratios`, `cashflow`) recognizes. */
+const HEADER_CURRENCY_CODES = new Set(["IDR", "USD", "EUR", "GBP", "SGD"]);
+const HEADER_CURRENCY_WORD_RE = /\b([A-Za-z]{2,3})\b\.?/g;
+const HEADER_CURRENCY_SYMBOL_RE = /(?:^|[\s([{|/_-])(€|£|\$)(?=$|[\s)\]}|/_-])/g;
+const HAS_CURRENCY_PREFIX_RE = /^(?:[A-Za-z]{3}\s|Rp\s|[$€£¥])/i;
+
+function headerCurrencyOf(header: string): string {
+  const normalized = header.replace(/_/g, " ");
+  const found: string[] = [];
+  for (const match of normalized.matchAll(HEADER_CURRENCY_WORD_RE)) {
+    const word = (match[1] ?? "").toUpperCase();
+    if (word === "RP") {
+      found.push("IDR");
+    } else if (HEADER_CURRENCY_CODES.has(word)) {
+      found.push(word);
+    }
+  }
+  for (const match of normalized.matchAll(HEADER_CURRENCY_SYMBOL_RE)) {
+    const sym = match[1];
+    if (sym === "€") {
+      found.push("EUR");
+    } else if (sym === "£") {
+      found.push("GBP");
+    } else if (sym === "$") {
+      found.push("USD");
+    }
+  }
+  const unique = [...new Set(found)];
+  return unique.length === 1 ? (unique[0] as string) : "";
+}
 
 type ReadAmount = (cell: string) => string | null;
 
@@ -153,6 +183,8 @@ function narrowLines(
   const valueHeader = (block.header[value] ?? "").trim();
   const hasValidatedAmountHeader =
     valueHeader !== "" && financeHeaderIsAmount(valueHeader) && !financeHeaderNamesIdentifier(valueHeader);
+  const headerCurrency =
+    valueHeader !== "" && !financeHeaderNamesIdentifier(valueHeader) ? headerCurrencyOf(valueHeader) : "";
   const emitted = block.body.flatMap((row, index) => {
     const context = contexts[index] ?? { section: "", kind: "row" as const, label: "" };
     if (context.kind === "note") {
@@ -165,20 +197,26 @@ function narrowLines(
     }
     const name = (label >= 0 ? row[label] : "") || fallbackLabel;
     const when = period >= 0 ? (row[period] ?? "") : "";
+    const withHeaderCurrency =
+      headerCurrency !== "" && !HAS_CURRENCY_PREFIX_RE.test(figure) && !figure.endsWith("%")
+        ? `${headerCurrency} ${figure}`
+        : figure;
     // When a narrow row under a validated amount column (`Item | Amount`, `Amount [IDR]`,
     // `Amount | IDR`) or formatted monetary cell (`1.250.000.000`) carries a bank-cue or ambiguous
     // cash-in-bank label (`BCA_Payroll`, `Rekening Bank`) whose normalised value is 9–20 bare
-    // digits, format the integer with comma thousands grouping (`1,234,560,000`). Every downstream
-    // Finance reader parses comma-grouped integers natively without synthetic tags, while
+    // digits (with no currency prefix), format the integer with comma thousands grouping
+    // (`1,234,560,000`). Downstream Finance readers parse comma-grouped integers natively while
     // unstructured pasted bare digits (`BCA_Payroll: 1234560000`, `Rekening Bank: 1234567890`)
     // continue masking to `[account]`.
     const preserveAsGroupedAmount =
       (hasValidatedAmountHeader || isFormattedMoneyValue(rawCell)) &&
-      /^[1-9]\d{8,19}$/.test(figure) &&
-      isBankAccountDigits(figure) &&
+      /^[1-9]\d{8,19}$/.test(withHeaderCurrency) &&
+      isBankAccountDigits(withHeaderCurrency) &&
       (isBankAccountCueHeader(name, { allowPayrollWord: true }) ||
         (classifyFinanceHeader(name) === "account" && allowsGroupedAccountBalance(name)));
-    const formattedFigure = preserveAsGroupedAmount ? figure.replace(/\B(?=(\d{3})+(?!\d))/g, ",") : figure;
+    const formattedFigure = preserveAsGroupedAmount
+      ? withHeaderCurrency.replace(/\B(?=(\d{3})+(?!\d))/g, ",")
+      : withHeaderCurrency;
     const line = `${tagged(flags[index] ?? false, context.section, name)}${when ? ` (${when})` : ""}: ${formattedFigure}`;
     return [
       {

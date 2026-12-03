@@ -1004,5 +1004,72 @@ describe("restoreFinanceAmounts PII safety", () => {
     expect(spoofedPasted.figuresText).not.toContain("1234560000");
     expect(spoofedPasted.figuresText).not.toContain("5566778899");
     expect(spoofedPasted.figuresText).not.toContain("1.250.000.000");
+
+    // 13. Combining an uploaded bank balance with pasted figures in either separator convention
+    //     never rescales pasted amounts, and header-only currencies (`Amount EUR`) are preserved
+    //     on unmarked figures without overwriting explicit per-cell currencies or false-matching
+    //     ordinary English headers (`All Amounts`).
+    const uploadedBalance: FinanceSheet = {
+      name: "Cash balance",
+      rows: [
+        ["Item", "Amount"],
+        ["Rekening Bank", "1250000000"],
+        ["Rent", "200000000"],
+      ],
+    };
+    const guardedUploaded = guardFinanceInput({ sheet: uploadedBalance });
+    const withCommaDecimals = `${guardedUploaded.figuresText}\nRevenue: 12,50\nFee: 5,250`;
+    const parsedCommaDecimals = readFiguresText(withCommaDecimals);
+    expect(parsedCommaDecimals.rows.find((row) => row.label === "Rekening Bank")?.amount).toBe(1250000000);
+    expect(parsedCommaDecimals.rows.find((row) => row.label === "Revenue")?.amount).toBe(12.5);
+    expect(parsedCommaDecimals.rows.find((row) => row.label === "Fee")?.amount).toBe(5.25);
+
+    const withDotThousands = `${guardedUploaded.figuresText}\nCash in (Jan): 12.500`;
+    const parsedDotThousands = readFiguresText(withDotThousands);
+    expect(parsedDotThousands.rows.find((row) => row.label === "Rekening Bank")?.amount).toBe(1250000000);
+    expect(parsedDotThousands.rows.find((row) => row.label === "Cash in")?.amount).toBe(12500);
+
+    const euroBalanceSheet: FinanceSheet = {
+      name: "Cash balance",
+      rows: [
+        ["Item", "Amount EUR"],
+        ["Rekening Bank", "1250000000"],
+        ["Rent", "200000000"],
+      ],
+    };
+    const guardedEuro = guardFinanceInput({ sheet: euroBalanceSheet });
+    const reGuardedEuro = guardFinanceInput({ figuresText: guardedEuro.figuresText });
+    expect(reGuardedEuro.figuresText).toBe(guardedEuro.figuresText);
+    expect(reGuardedEuro.pii).toEqual(EMPTY_FINANCE_PII);
+    expect(reGuardedEuro.figuresText).toContain("Rekening Bank: EUR 1250000000");
+    expect(reGuardedEuro.figuresText).toContain("Rent: EUR 200000000");
+    const euroRatios = readRatioRows(reGuardedEuro.figuresText);
+    expect(euroRatios.currency).toBe("EUR");
+    expect(euroRatios.rows.find((row) => row.label === "Rekening Bank")?.amount).toBe(1250000000);
+
+    const mixedCellCurrencySheet: FinanceSheet = {
+      name: "FX Cash",
+      rows: [
+        ["Item", "Amount EUR"],
+        ["Rekening Bank", "1250000000"],
+        ["USD Deposit", "USD 50000"],
+      ],
+    };
+    const guardedMixedFx = guardFinanceInput({ sheet: mixedCellCurrencySheet });
+    expect(guardedMixedFx.figuresText).toContain("Rekening Bank: EUR 1250000000");
+    expect(guardedMixedFx.figuresText).toContain("USD Deposit: USD 50000");
+    const parsedMixedFx = readFiguresText(guardedMixedFx.figuresText);
+    expect(parsedMixedFx.rows.find((row) => row.label === "Rekening Bank")?.currency).toBe("EUR");
+    expect(parsedMixedFx.rows.find((row) => row.label === "USD Deposit")?.currency).toBe("USD");
+
+    const allAmountsSheet: FinanceSheet = {
+      name: "Summary",
+      rows: [
+        ["Item", "All Amounts"],
+        ["Rent", "200000"],
+      ],
+    };
+    const guardedAllAmounts = guardFinanceInput({ sheet: allAmountsSheet });
+    expect(guardedAllAmounts.figuresText).not.toContain("ALL 200000");
   });
 });

@@ -30,11 +30,13 @@ import {
   cashflowLedgerFromSentence,
   isPeriodLabel,
   isSignedBook,
+  sheetNumberStyle,
   type CashflowCategory,
   type CashflowFold,
   type CashflowItem,
   type CashflowOpening,
   type LineItem,
+  type NumberStyle,
 } from "@agentforge/core/finance";
 import { guardFinanceInput, mergeFinancePii, type FinancePiiSummary } from "../finance-privacy";
 import { FIGURES_TEXT_MAX } from "../finance-generate";
@@ -58,6 +60,7 @@ const CURRENCY_MARK: ReadonlyArray<readonly [RegExp, string]> = Object.freeze([
   [/\bIDR\b|Rp\s?\d/i, "IDR"],
   [/\bUSD\b|\$\s?\d/, "USD"],
   [/\bEUR\b|€\s?\d/, "EUR"],
+  [/\bGBP\b|£\s?\d/, "GBP"],
   [/\bSGD\b/i, "SGD"],
 ]);
 
@@ -80,14 +83,12 @@ export type CashflowParseResult = {
   readonly pii: FinancePiiSummary;
 };
 
-/** "1.250.000" is a million and a quarter in an Indonesian book and 1.25 in an English one. */
-function numberStyle(text: string): "thousands" | "decimal" {
-  const dots = (text.match(/\d\.\d{3}(?!\d)/g) ?? []).length;
-  const commas = (text.match(/\d,\d{3}(?!\d)/g) ?? []).length;
-  return dots > commas ? "thousands" : "decimal";
+/** Decide point and comma separator roles independently, matching `figures-text.ts`. */
+function numberStyle(text: string): NumberStyle {
+  return sheetNumberStyle(text.split(/\r?\n/).map((line) => line.split(/[|:=]/).map((cell) => cell.trim())));
 }
 
-function readAmount(raw: string, style: "thousands" | "decimal"): number | null {
+function readAmount(raw: string, style: NumberStyle): number | null {
   const value = cellValue(raw.trim(), style);
   return value === null || !Number.isFinite(value) ? null : value;
 }
@@ -112,7 +113,7 @@ function wideHeaderAt(lines: readonly string[]): number {
   });
 }
 
-function wideRows(lines: readonly string[], headerAt: number, style: "thousands" | "decimal"): SourceRow[] {
+function wideRows(lines: readonly string[], headerAt: number, style: NumberStyle): SourceRow[] {
   const header = (lines[headerAt] ?? "").split("|").map((cell) => cell.trim());
   const columns = header.flatMap((cell, index) => (index > 0 && isPeriodLabel(cell) ? [{ index, period: cell }] : []));
   return lines.slice(headerAt + 1).flatMap((line) => {
@@ -130,7 +131,7 @@ function wideRows(lines: readonly string[], headerAt: number, style: "thousands"
 }
 
 /** `Label (period): amount`, and `Label: amount` for a line that carries no period of its own. */
-function narrowRows(lines: readonly string[], style: "thousands" | "decimal"): SourceRow[] {
+function narrowRows(lines: readonly string[], style: NumberStyle): SourceRow[] {
   return lines.flatMap((line) => {
     if (SKIP_LINE.test(line) || line.includes("|")) {
       return [];

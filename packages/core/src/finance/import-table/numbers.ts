@@ -147,7 +147,14 @@ function firstVote(votes: ReadonlyArray<PointStyle | null>): PointStyle | null {
 export function sheetNumberStyle(rows: ReadonlyArray<ReadonlyArray<string>>): NumberStyle {
   const bodies = rows.flatMap((row) => row.map(magnitudeText)).filter((body) => body !== "");
   const evidence = bodies.map(evidenceOf);
-  const comma = firstVote(evidence.map((item) => item.comma)) ?? "thousands";
+  const commaVotes = evidence.map((item) => item.comma);
+  // Explicit comma-decimal evidence (`12,50`, `0,25`) overrides multi-comma grouping (`1,250,000,000`)
+  // when a pasted decimal-comma block follows an imported bank balance: `parseGrouped` still reads
+  // `1,250,000,000` via `commas > 1`, while single-comma rows (`5,250`) stay decimal.
+  const comma =
+    (commaVotes.includes("decimal") && !evidence.some((item) => item.point === "decimal" && item.comma === "thousands")
+      ? "decimal"
+      : firstVote(commaVotes)) ?? "thousands";
   const point =
     firstVote(evidence.map((item) => item.point)) ??
     // A sheet that uses the comma as its decimal mark is writing points as thousands.
