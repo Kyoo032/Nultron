@@ -1111,6 +1111,13 @@ describe("restoreFinanceAmounts PII safety", () => {
     expect(guardedEmployeeAccount.figuresText).not.toContain("773311990");
     expect(guardedEmployeeAccount.figuresText).toContain("[account]: 9000000");
 
+    const pastedAccountHolderName = guardFinanceInput({
+      figuresText: "Account Holder Name (as on ID): Budi Santoso\nPlease review this payout.",
+    });
+    expect(pastedAccountHolderName.pii.kinds).toContain("name");
+    expect(pastedAccountHolderName.figuresText).not.toContain("Budi Santoso");
+    expect(pastedAccountHolderName.figuresText).toContain("Account Holder Name (as on ID): [name]");
+
     const numberedColumnSheet: FinanceSheet = {
       name: "Summary",
       rows: [

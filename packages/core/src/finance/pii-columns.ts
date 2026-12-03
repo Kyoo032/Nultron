@@ -39,6 +39,15 @@ const EXPLICIT_PHONE_NUMBER_RE =
 const PERSON_NOUN_RE = /\b(?:karyawan|employee|pegawai|penerima|payee|staff)\b/i;
 const NAME_HEADER_RE = /\b(?:nama|name|karyawan|employee|pegawai|penerima|payee|staff)\b/i;
 const EXPLICIT_NAME_WORD_RE = /\b(?:nama|name)\b/i;
+// Parenthetical spelling instructions on a name heading (`Account Holder Name (as on ID)`,
+// `Nama Pemilik Rekening (sesuai KTP)`) tell the reader how to spell the name rather than asking
+// for an ID number.
+const NAME_MATCHING_ID_QUALIFIER_RE =
+  /\(\s*(?:(?:as\s+(?:shown\s+)?on|per|from|matching|sesuai(?:\s+dengan)?)\s+(?:your\s+|official\s+|gov(?:ernment)?\s+)?(?:id|ktp|nik|passport|paspor|card|kartu|bank\s+(?:card|account)|records?)[^)]*)\)/gi;
+
+function normalizeHeaderForClassification(header: string): string {
+  return header.trim().replace(/_/g, " ").replace(NAME_MATCHING_ID_QUALIFIER_RE, " ").replace(/\s+/g, " ").trim();
+}
 // Note: `#` is non-word, so never wrap it in `\b...\b`.
 const EXPLICIT_NUMBER_OR_ID_RE =
   /(?:^|[\s_-])#(?=$|[\s\d_-])|\b(?:no\.?|nomor|number|num|id|code|kode|ref(?:erence)?)\b/i;
@@ -209,7 +218,7 @@ export function isBankAccountDigits(value: string): boolean {
  * with {@link financeHeaderIsAmount}.
  */
 export function financeHeaderNamesIdentifier(header: string): boolean {
-  const text = header.trim().replace(/_/g, " ");
+  const text = normalizeHeaderForClassification(header);
   if (text === "") {
     return false;
   }
@@ -264,7 +273,7 @@ export function financeHeaderIsAmount(header: string): boolean {
  */
 export function classifyFinanceHeader(header: string): FinanceColumnKind | null {
   const raw = header.trim();
-  const text = raw.replace(/_/g, " ");
+  const text = normalizeHeaderForClassification(raw);
   if (text === "") {
     return null;
   }
@@ -286,12 +295,12 @@ export function classifyFinanceHeader(header: string): FinanceColumnKind | null 
   // Explicit account-number or account-holder identifier headings (`Employee Account Number`,
   // `No. Rekening Karyawan`, `Payee Account No.`, `Bank Account Holder #`, `Account Holder ID`)
   // always classify as `"account"` so bare digits and IDs are masked to `[account]`.
-  if (isExplicitAccountNumberHeader(raw) || (ACCOUNT_HOLDER_RE.test(text) && EXPLICIT_NUMBER_OR_ID_RE.test(text))) {
+  if (isExplicitAccountNumberHeader(text) || (ACCOUNT_HOLDER_RE.test(text) && EXPLICIT_NUMBER_OR_ID_RE.test(text))) {
     return "account";
   }
   // Account-holder name columns (`Employee Bank Account Name`, `Payee Account Name`,
-  // `Account Holder Name`, `Nama Pemilik Rekening`) carry payee names rather than account
-  // numbers; pseudonymizing them as `"name"` keeps payouts distinguishable and prevents
+  // `Account Holder Name (as on ID)`, `Nama Pemilik Rekening`) carry payee names rather than
+  // account numbers; pseudonymizing them as `"name"` keeps payouts distinguishable and prevents
   // downstream readers from stripping `[account]` as a section tag.
   if (
     !EXPLICIT_NUMBER_OR_ID_RE.test(text) &&
@@ -299,7 +308,7 @@ export function classifyFinanceHeader(header: string): FinanceColumnKind | null 
   ) {
     return "name";
   }
-  if (ACCOUNT_HEADER_RE.test(text) && !isAccountBalanceHeader(raw)) {
+  if (ACCOUNT_HEADER_RE.test(text) && !isAccountBalanceHeader(text)) {
     return "account";
   }
   if (PERSON_NOUN_RE.test(text) || (EXPLICIT_NAME_WORD_RE.test(text) && !NAME_HEADER_VETO_RE.test(text))) {

@@ -63,14 +63,18 @@ const SCALE_UNIT_PART = "(?:in\\s+)?(?:thousands?|millions?|billions?|ribu|juta|
  * (`layout.ts`, `text.ts`) and cash-flow parser (`parse-cashflow.ts`).
  *
  * Only matches standalone whole-statement declarations such as `All amounts are in SGD`,
- * `Note: Amounts in SGD (thousands).`, `Denominated in SGD`, or `Currency: SGD`. Deliberately
- * refuses embedded section headings (`CASH OUT - AMOUNTS IN USD`) and scoped qualifiers
- * (`Prior-year figures are in SGD.`, `Note: Pending EUR conversion`).
+ * `All amounts are in SGD, rounded to the nearest dollar.`, `Note: Amounts in SGD (thousands).`,
+ * `Denominated in SGD`, or `Currency: SGD`. Deliberately refuses embedded section headings
+ * (`CASH OUT - AMOUNTS IN USD`), scoped qualifiers (`Prior-year figures are in SGD.`,
+ * `Note: Pending EUR conversion`), and multi-currency lists (`Amounts in SGD, USD`).
  */
 const WHOLE_STATEMENT_DENOMINATION_RE = new RegExp(
-  `^(?:(?:all\\s+)?(?:amounts?|figures?|values?|numbers?|balances?|totals?|entries)\\s+(?:are\\s+)?(?:expressed\\s+|denominated\\s+|reported\\s+|stated\\s+|shown\\s+)?in\\s+|(?:semua\\s+)?(?:angka|nilai|jumlah)\\s+(?:dalam|berbentuk)\\s+|(?:expressed|denominated|reported|stated)\\s+in\\s+|(?:currency|mata\\s+uang|unit|denomination|satuan)\\s*(?::|is|adalah|=)\\s*)(${DENOMINATION_CODE_PART})(?:\\s*\\(\\s*(?:(${DENOMINATION_PARENS_PART})|${SCALE_UNIT_PART})\\s*\\))?(?:\\s+${SCALE_UNIT_PART})?\\s*(?:\\.|;|$|(?:,\\s*)?\\b(?:unless|except|kecuali)\\b)`,
+  `^(?:(?:all\\s+)?(?:amounts?|figures?|values?|numbers?|balances?|totals?|entries)\\s+(?:are\\s+)?(?:expressed\\s+|denominated\\s+|reported\\s+|stated\\s+|shown\\s+)?in\\s+|(?:semua\\s+)?(?:angka|nilai|jumlah)\\s+(?:dalam|berbentuk)\\s+|(?:expressed|denominated|reported|stated)\\s+in\\s+|(?:currency|mata\\s+uang|unit|denomination|satuan)\\s*(?::|is|adalah|=)\\s*)(${DENOMINATION_CODE_PART})(?:\\s*\\(\\s*(?:(${DENOMINATION_PARENS_PART})|${SCALE_UNIT_PART})\\s*\\))?(?:\\s+${SCALE_UNIT_PART})?(?=\\s*(?:\\.|,|;|$|\\b(?:unless|except|kecuali)\\b))`,
   "i",
 );
+
+const LISTED_OTHER_CURRENCY_RE =
+  /^(?:\s*(?:,|\/|&|\band\b|\bor\b|\bdan\b|\batau\b)\s*)+(?:(?:IDR|Rp\.?|USD|EUR|GBP|SGD|AUD|CAD|HKD|NZD|MXN|TWD|BND)\b|[€£])/i;
 
 function normalizeDenominationToken(raw: string): string {
   const token = raw.trim().toUpperCase().replace(/\.$/, "");
@@ -89,7 +93,7 @@ function normalizeDenominationToken(raw: string): string {
 /**
  * Returns the explicit ISO currency code declared by a standalone whole-statement denomination
  * footnote (optionally prefixed with `Note:` / `Catatan:`), or `null` for section headings,
- * scoped prior-year notes, or incidental currency mentions.
+ * scoped prior-year notes, multi-currency lists, or incidental currency mentions.
  */
 export function parseDenominationStatement(raw: string): string | null {
   const trimmed = raw.trim();
@@ -99,6 +103,10 @@ export function parseDenominationStatement(raw: string): string | null {
   const body = trimmed.replace(NOTE_PREFIX_RE, "").trim();
   const match = WHOLE_STATEMENT_DENOMINATION_RE.exec(body);
   if (!match?.[1]) {
+    return null;
+  }
+  const trailing = body.slice(match.index + match[0].length);
+  if (LISTED_OTHER_CURRENCY_RE.test(trailing)) {
     return null;
   }
   const primary = normalizeDenominationToken(match[1]);

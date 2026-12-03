@@ -946,10 +946,19 @@ function redactLabelledLine(line: string): { text: string; kind: FinanceColumnKi
   if (kind === "account" && isProtectedAccountMoney(label, value)) {
     return null;
   }
-  if (kind === "name" || kind === "email" ? parsesAsAmount(value) : !fitsDigitRange(value, kind)) {
-    return null;
+  if (kind === "name" || kind === "email") {
+    return parsesAsAmount(value) ? null : { text: `${line.slice(0, at + 1)} ${PII_MASK[kind]}`, kind };
   }
-  return { text: `${line.slice(0, at + 1)} ${PII_MASK[kind]}`, kind };
+  if (fitsDigitRange(value, kind)) {
+    return { text: `${line.slice(0, at + 1)} ${PII_MASK[kind]}`, kind };
+  }
+  // Combined labels such as `Employee Name / Account No.: Budi Santoso` or
+  // `Account Holder Name & ID: Budi Santoso` classify as `"account"` for numeric protection, but
+  // when a pasted prose line carries a non-numeric name value it must still be masked as `[name]`.
+  if (kind === "account" && /\b(?:nama|name)\b/i.test(label) && !parsesAsAmount(value)) {
+    return { text: `${line.slice(0, at + 1)} ${PII_MASK.name}`, kind: "name" };
+  }
+  return null;
 }
 
 function fitsDigitRange(value: string, kind: FinanceColumnKind | "card" | "id"): boolean {

@@ -1154,10 +1154,29 @@ describe("amount-looking PII regressions", () => {
       "Bank Account Holder Name",
       "Payee Account Name",
       "Account Holder Name",
+      "Account Holder Name (as on ID)",
       "Nama Pemilik Rekening",
+      "Nama Pemilik Rekening (sesuai KTP)",
     ]) {
       expect(classifyFinanceHeader(header)).toBe("name");
     }
+    expect(
+      scanFinanceTablePii({
+        figuresText: [
+          "Account Holder Name (as on ID): Budi Santoso",
+          "Nama Pemilik Rekening (sesuai KTP): Siti Aminah",
+          "Account Holder Name & ID: Andi Wijaya",
+          "Account Holder Name & ID: 1234567890",
+        ].join("\n"),
+      }).redacted,
+    ).toBe(
+      [
+        "Account Holder Name (as on ID): [name]",
+        "Nama Pemilik Rekening (sesuai KTP): [name]",
+        "Account Holder Name & ID: [name]",
+        "Account Holder Name & ID: [account]",
+      ].join("\n"),
+    );
     expect(
       scanFinanceTablePii({
         rows: [

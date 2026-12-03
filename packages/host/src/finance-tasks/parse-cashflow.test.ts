@@ -367,6 +367,29 @@ describe("a bank export", () => {
     )) as { currency: string; items: CashflowItem[] };
     expect(pastedSgdFootnote.currency).toBe("SGD");
 
+    // Comma-separated rounding/scale qualifiers after a currency declaration must also be
+    // recognized for both workbook imports and pasted figures.
+    const sgdRoundedFootnoteSheet: FinanceSheet = {
+      name: "Cash Flow",
+      rows: [
+        ["Item", "Period", "Amount ($)"],
+        ["Receipt", "Jan", "1200"],
+        ["All amounts are in SGD, rounded to the nearest dollar."],
+      ],
+    };
+    const guardedSgdRounded = guardFinanceInput({ sheet: sgdRoundedFootnoteSheet });
+    const parsedSgdRounded = (await parse(guardedSgdRounded.figuresText)) as {
+      currency: string;
+      items: CashflowItem[];
+    };
+    expect(parsedSgdRounded.currency).toBe("SGD");
+    expect(rowAt(parsedSgdRounded.items, "Operating cash in", "Jan")?.amount).toBe(1_200);
+
+    const pastedSgdRounded = (await parse(
+      "Sheet: Cash Flow\nReceipt (Jan): $ 1200\nNote: All amounts are in SGD, rounded to the nearest dollar.",
+    )) as { currency: string; items: CashflowItem[] };
+    expect(pastedSgdRounded.currency).toBe("SGD");
+
     // Section heading containing embedded denomination words (`CASH OUT - AMOUNTS IN USD`) must
     // remain a section heading (not a note) so positive expenses under it stay cash out.
     const sectionWithEmbeddedDenomination: FinanceSheet = {
