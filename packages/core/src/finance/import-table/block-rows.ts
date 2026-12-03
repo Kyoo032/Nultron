@@ -89,27 +89,30 @@ export function cashflowSectionDirection(section: string): "inflow" | "outflow" 
     return null;
   }
   const analysed = parts.map(segmentDirections);
-  // Pass 1: explicit cash-movement direction from innermost heading outward.
+  // Walk from innermost heading outward: explicit cash-movement direction beats generic accounting
+  // subheadings (`CASH OUT / Revenue Sharing` -> outflow), while a generic descendant can still
+  // narrow a dual-direction ancestor (`CASH IN AND OUT / Income` -> inflow).
+  let descendantGeneric: "inflow" | "outflow" | null = null;
   for (let index = analysed.length - 1; index >= 0; index -= 1) {
-    const dir = analysed[index]?.explicit ?? null;
-    if (dir === "inflow" || dir === "outflow") {
-      return dir;
+    const entry = analysed[index];
+    if (!entry) {
+      continue;
     }
-    if (dir === "both") {
-      return null;
+    if (entry.explicit === "inflow" || entry.explicit === "outflow") {
+      return entry.explicit;
+    }
+    if (entry.explicit === "both") {
+      return descendantGeneric;
+    }
+    if (descendantGeneric === null) {
+      if (entry.generic === "inflow" || entry.generic === "outflow") {
+        descendantGeneric = entry.generic;
+      } else if (entry.generic === "both") {
+        return null;
+      }
     }
   }
-  // Pass 2: generic accounting direction words only when no heading gave an explicit direction.
-  for (let index = analysed.length - 1; index >= 0; index -= 1) {
-    const dir = analysed[index]?.generic ?? null;
-    if (dir === "inflow" || dir === "outflow") {
-      return dir;
-    }
-    if (dir === "both") {
-      return null;
-    }
-  }
-  return null;
+  return descendantGeneric;
 }
 
 function isUnambiguousCashflowDirectionHeading(label: string): boolean {
@@ -130,19 +133,20 @@ function nextHeadingPath(path: ReadonlyArray<string>, label: string): string[] {
   if (headingDepth(root) === 1) {
     return pushHeading(path, segment);
   }
-  // Beneath a mixed-case parent (`Cash In`), a neutral subheading (`Card Settlements`) nests to
-  // preserve its parent direction, while a new explicit/directional heading (`Cash Out`, `Expenses`)
-  // or a sibling generic heading under a non-explicit parent (`Expenses` -> `Revenue`) replaces it.
+  // Only nest a neutral mixed-case subheading beneath an explicit cash-flow direction parent
+  // (`Cash In` -> `Card Settlements`). Peer mixed-case headings (`Current Assets` -> `Current
+  // Liabilities`, `Cash In` -> `Cash Out`) replace each other so balance-sheet sections stay flat.
   const rootDir = segmentDirections(root);
   const segDir = segmentDirections(segment);
   if (
-    segDir.explicit !== null ||
-    CASHFLOW_DIRECTION_HEADING_RE.test(segment) ||
-    (rootDir.explicit === null && segDir.generic !== null && segDir.generic !== rootDir.generic)
+    (rootDir.explicit === "inflow" || rootDir.explicit === "outflow") &&
+    segDir.explicit === null &&
+    segDir.generic === null &&
+    !CASHFLOW_DIRECTION_HEADING_RE.test(segment)
   ) {
-    return [segment];
+    return pushHeading(path, segment);
   }
-  return pushHeading(path, segment);
+  return [segment];
 }
 
 /**

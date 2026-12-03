@@ -1201,6 +1201,7 @@ describe("restoreFinanceAmounts PII safety", () => {
     // USD note, while introductory prose (`See the separate balance sheet prepared in USD`) is ignored.
     for (const title of [
       "Consolidated Balance Sheet (EUR)",
+      "Consolidated Balance Sheet Prepared Under IFRS (EUR)",
       "Balance Sheet (EUR '000)",
       "Balance Sheet (EUR in 000s)",
       "Balance Sheet - EUR in 000s",

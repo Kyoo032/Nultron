@@ -212,8 +212,13 @@ const STATEMENT_HEADING_NOUN_RE =
 const TITLE_NOTE_PREFIX_RE =
   /^(?:note|notes|footnote|catatan|keterangan|disclaimer|remark|see|refer(?:\s+to)?|attached|below|please)\b/i;
 const TITLE_PROSE_CLAUSE_RE =
-  /\b(?:was|were|is|are|been|being|has|have|had|will|would|should|could|must|translated|converted|excluded|included|prepared|please|adalah|merupakan|dikonversi|diterjemahkan)\b/i;
-const TITLE_MAX_CHARS = 80;
+  /\b(?:was|were|is|are|been|being|has|have|had|will|would|should|could|must|translated|converted|excluded|included|please|adalah|merupakan|dikonversi|diterjemahkan)\b/i;
+/** Reject bare prose clauses like `Separate balance sheet prepared in USD` (without a parenthesized unit). */
+const TITLE_PREPARED_IN_CURRENCY_RE = new RegExp(
+  `\\b(?:prepared|reported|stated|expressed|denominated|shown)\\s+in\\s+(?:${TITLE_CURRENCY_CODE}|${TITLE_CURRENCY_SYMBOL})`,
+  "i",
+);
+const TITLE_MAX_CHARS = 100;
 
 function normalizeRatioTitleToken(raw: string | undefined): string {
   if (!raw) {
@@ -224,10 +229,10 @@ function normalizeRatioTitleToken(raw: string | undefined): string {
 
 /**
  * Extract a currency code only from an explicit currency qualifier on a concise standalone
- * statement heading (`Consolidated Balance Sheet (EUR)`, `Balance Sheet (EUR '000)`,
+ * statement heading (`Consolidated Balance Sheet Prepared Under IFRS (EUR)`, `Balance Sheet (EUR '000)`,
  * `Neraca (Rp jutaan)`, `Income Statement - GBP`, `Balance Sheet in EUR`), never from free-form
- * introductory prose (`USD subsidiary balances were translated for consolidation.`) or
- * non-statement captions (`Foreign subsidiaries (USD)`).
+ * introductory prose (`USD subsidiary balances were translated for consolidation.`,
+ * `See the separate balance sheet prepared in USD`) or non-statement captions.
  */
 function ratioTitleCurrency(line: string): string {
   const trimmed = line.trim();
@@ -250,7 +255,9 @@ function ratioTitleCurrency(line: string): string {
       codes.add(code);
     }
   }
-  const suffix = TITLE_DASH_CURRENCY_RE.exec(trimmed) ?? TITLE_IN_CURRENCY_RE.exec(trimmed);
+  const suffix =
+    TITLE_DASH_CURRENCY_RE.exec(trimmed) ??
+    (TITLE_PREPARED_IN_CURRENCY_RE.test(trimmed) ? null : TITLE_IN_CURRENCY_RE.exec(trimmed));
   if (suffix) {
     const code = normalizeRatioTitleToken(suffix[1] ?? suffix[2]);
     if (code) {

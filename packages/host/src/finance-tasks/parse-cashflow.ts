@@ -85,6 +85,7 @@ type SourceRow = {
   readonly label: string;
   readonly section: string;
   readonly derived: boolean;
+  readonly signedSource: boolean;
   readonly cells: Cell[];
 };
 
@@ -99,38 +100,61 @@ export type CashflowParseResult = {
   readonly pii: FinancePiiSummary;
 };
 
+/** Split pasted or imported figures text into per-sheet blocks so `Ledger:` markers stay scoped. */
+function splitSheetBlocks(lines: readonly string[]): string[][] {
+  const blocks: string[][] = [];
+  let current: string[] = [];
+  for (const line of lines) {
+    if (SHEET_LINE.test(line) && current.length > 0) {
+      blocks.push(current);
+      current = [line];
+      continue;
+    }
+    current.push(line);
+  }
+  if (current.length > 0) {
+    blocks.push(current);
+  }
+  return blocks;
+}
+
 /** Extract only the amount-column / value fields the cash-flow reader consumes, excluding titles and notes. */
 function amountFieldTexts(text: string): string[] {
-  const lines = text
+  const allLines = text
     .split(/\r?\n/)
     .map((line) => line.trim())
-    .filter((line) => line !== "" && !SKIP_LINE.test(line));
-  const headerAt = wideHeaderAt(lines);
-  const wide =
-    headerAt >= 0
-      ? (() => {
-          const header = (lines[headerAt] ?? "").split("|").map((cell) => cell.trim());
-          const indices = header.flatMap((cell, index) => (index > 0 && isPeriodLabel(cell) ? [index] : []));
-          return lines.slice(headerAt + 1).flatMap((line) => {
-            if (!line.includes("|")) {
-              return [];
-            }
-            const cells = line.split("|").map((cell) => cell.trim());
-            return indices.map((index) => cells[index] ?? "");
-          });
-        })()
-      : [];
-  const above = headerAt >= 0 ? lines.slice(0, headerAt) : lines;
-  const narrow = above.flatMap((line) => {
-    if (line.includes("|")) {
-      return [];
+    .filter((line) => line !== "");
+  const fields: string[] = [];
+  for (const block of splitSheetBlocks(allLines)) {
+    const lines = block.filter((line) => !SKIP_LINE.test(line));
+    const headerAt = wideHeaderAt(lines);
+    if (headerAt >= 0) {
+      const header = (lines[headerAt] ?? "").split("|").map((cell) => cell.trim());
+      const indices = header.flatMap((cell, index) => (index > 0 && isPeriodLabel(cell) ? [index] : []));
+      for (const line of lines.slice(headerAt + 1)) {
+        if (!line.includes("|")) {
+          continue;
+        }
+        const cells = line.split("|").map((cell) => cell.trim());
+        for (const index of indices) {
+          fields.push(cells[index] ?? "");
+        }
+      }
     }
-    const withPeriod = NARROW_LINE.exec(line);
-    const plain = withPeriod ? null : PLAIN_LINE.exec(line);
-    const raw = withPeriod?.[3] ?? plain?.[2];
-    return raw ? [raw.trim()] : [];
-  });
-  return [...wide, ...narrow].filter((cell) => cell !== "");
+    const above = headerAt >= 0 ? lines.slice(0, headerAt) : lines;
+    for (const line of above) {
+      if (line.includes("|")) {
+        continue;
+      }
+      const withPeriod = NARROW_LINE.exec(line);
+      const plain = withPeriod ? null : PLAIN_LINE.exec(line);
+      const raw = withPeriod?.[3] ?? plain?.[2];
+      if (raw) {
+        fields.push(raw.trim());
+      }
+    }
+  }
+  return fields.filter((cell) => cell !== "");
 }
 
 /** Decide point and comma separator roles from parsed amount fields alone, never notes or prose. */
@@ -164,7 +188,7 @@ function wideHeaderAt(lines: readonly string[]): number {
   });
 }
 
-function wideRows(lines: readonly string[], headerAt: number, style: NumberStyle): SourceRow[] {
+function wideRows(lines: readonly string[], headerAt: number, style: NumberStyle, signedSource: boolean): SourceRow[] {
   const header = (lines[headerAt] ?? "").split("|").map((cell) => cell.trim());
   const columns = header.flatMap((cell, index) => (index > 0 && isPeriodLabel(cell) ? [{ index, period: cell }] : []));
   return lines.slice(headerAt + 1).flatMap((line) => {
@@ -177,12 +201,12 @@ function wideRows(lines: readonly string[], headerAt: number, style: NumberStyle
       const amount = readAmount(cells[column.index] ?? "", style);
       return amount === null ? [] : [{ period: column.period, amount }];
     });
-    return values.length === 0 || tags.label === "" ? [] : [{ ...tags, cells: values }];
+    return values.length === 0 || tags.label === "" ? [] : [{ ...tags, signedSource, cells: values }];
   });
 }
 
 /** `Label (period): amount`, and `Label: amount` for a line that carries no period of its own. */
-function narrowRows(lines: readonly string[], style: NumberStyle): SourceRow[] {
+function narrowRows(lines: readonly string[], style: NumberStyle, signedSource: boolean): SourceRow[] {
   return lines.flatMap((line) => {
     if (SKIP_LINE.test(line) || line.includes("|")) {
       return [];
@@ -193,7 +217,7 @@ function narrowRows(lines: readonly string[], style: NumberStyle): SourceRow[] {
     const period = monthOfPeriod(withPeriod?.[2] ?? "");
     const amount = readAmount(withPeriod?.[3] ?? plain?.[2] ?? "", style);
     const tags = stripTags(raw);
-    return amount === null || tags.label === "" ? [] : [{ ...tags, cells: [{ period, amount }] }];
+    return amount === null || tags.label === "" ? [] : [{ ...tags, signedSource, cells: [{ period, amount }] }];
   });
 }
 
@@ -210,7 +234,11 @@ function mergeRows(rows: readonly SourceRow[]): SourceRow[] {
   const merged: SourceRow[] = [];
   for (const row of rows) {
     const at = merged.findIndex(
-      (entry) => entry.label === row.label && entry.section === row.section && entry.derived === row.derived,
+      (entry) =>
+        entry.label === row.label &&
+        entry.section === row.section &&
+        entry.derived === row.derived &&
+        entry.signedSource === row.signedSource,
     );
     const current = merged[at];
     if (!current) {
@@ -381,9 +409,26 @@ function sourceRows(text: string): SourceRow[] {
     .map((line) => line.trim())
     .filter((line) => line !== "");
   const style = numberStyle(text);
-  const headerAt = wideHeaderAt(lines);
-  const above = headerAt >= 0 ? lines.slice(0, headerAt) : lines;
-  return mergeRows([...(headerAt >= 0 ? wideRows(lines, headerAt, style) : []), ...narrowRows(above, style)]);
+  const collected: SourceRow[] = [];
+  for (const block of splitSheetBlocks(lines)) {
+    const isLedgerBlock = block.some((line) => LEDGER_LINE.test(line));
+    const headerAt = wideHeaderAt(block);
+    const above = headerAt >= 0 ? block.slice(0, headerAt) : block;
+    const rawRows = [
+      ...(headerAt >= 0 ? wideRows(block, headerAt, style, isLedgerBlock) : []),
+      ...narrowRows(above, style, isLedgerBlock),
+    ];
+    const hasNegativeOperating = rawRows.some(
+      (row) =>
+        !row.derived &&
+        !OPENING_LABEL.test(row.label) &&
+        !isFinancingCategory(row.label) &&
+        row.cells.some((cell) => cell.amount < 0),
+    );
+    const signedSource = isLedgerBlock || hasNegativeOperating;
+    collected.push(...rawRows.map((row) => ({ ...row, signedSource })));
+  }
+  return mergeRows(collected);
 }
 
 function readFigures(body: unknown): string {
@@ -421,27 +466,30 @@ export const parseCashflowInput: FinanceTaskParser = async (_tenant: TenantConte
   const language: "id" | "en" = INDONESIAN.test(typed) ? "id" : "en";
   // Each category keeps its own figure per period, so the studio can move it between variable, fixed
   // and one-off later and have every derived number fold again from the same place.
-  // Distinguish a signed ledger (explicit `Ledger:` marker from a transaction list or any negative
-  // operating amount) from an unsigned workbook before using cell amounts as directional hints:
-  // unsigned rows rely on section and label rules, while signed ledgers honor transaction signs
-  // (including credits-only bank exports) and preserve outflow cost behaviour whenever a category
-  // has a negative period even if an earlier period held zero or a positive refund.
-  const hasLedgerMarker = typed.split(/\r?\n/).some((line) => LEDGER_LINE.test(line.trim()));
-  const signedBook =
-    hasLedgerMarker ||
-    categoryRows.some((row) => !isFinancingCategory(row.label) && row.cells.some((cell) => cell.amount < 0));
+  // Honor transaction signs per source sheet block (`Ledger:` marker or negative operating amounts
+  // within that block). Unsigned blocks rely on section and label rules; if the combined workbook
+  // also contains signed negative rows, unsigned outflow amounts are stored negatively so both
+  // initial folding and later studio refolding (`isSignedBook`) keep them on the cash-out side.
+  const anyNegativeOperating = categoryRows.some(
+    (row) => !isFinancingCategory(row.label) && row.cells.some((cell) => cell.amount < 0),
+  );
   const categories: CashflowCategory[] = categoryRows.map((row) => {
-    const amountHint = signedBook
+    const amountHint = row.signedSource
       ? (row.cells.find((cell) => cell.amount < 0)?.amount ??
         row.cells.find((cell) => cell.amount !== 0)?.amount ??
         row.cells[0]?.amount)
       : undefined;
+    const classified = classifyCashflowLabel(row.label, { section: row.section, amount: amountHint });
+    const negateForSignedFold = anyNegativeOperating && !row.signedSource && classified.kind === "outflow";
     return {
-      ...classifyCashflowLabel(row.label, { section: row.section, amount: amountHint }),
-      amounts: row.cells.map((cell) => ({ period: cell.period, amount: cell.amount })),
+      ...classified,
+      amounts: row.cells.map((cell) => ({
+        period: cell.period,
+        amount: negateForSignedFold ? -Math.abs(cell.amount) : cell.amount,
+      })),
     };
   });
-  const folds = foldCategories(categories, signedBook || isSignedBook(categories));
+  const folds = foldCategories(categories, isSignedBook(categories));
   const order = foldPeriodOrder(categories);
   const currency = currencyOf(typed, language);
   const redactedItems = redactItems(

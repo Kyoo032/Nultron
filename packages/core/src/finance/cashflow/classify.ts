@@ -19,6 +19,12 @@ const DEFAULTED = 0.6;
 /** The side came from the sheet's own section heading or from the sign, not from the words. */
 const FROM_CONTEXT = 0.9;
 
+const CUSTOMER_RECEIPT_LABEL = /\b(?:customer|client)\s+(?:invoices?|payments?)\b/i;
+const EXPLICIT_OUTFLOW_LABEL =
+  /\b(?:(?:supplier|vendor|contractor|utility|tax)\s+(?:invoices?|bills?|payments?)|(?:invoices?|bills?|fees?|expenses?|taxes?|rent|salaries|wages|payroll|refunds?)\s+(?:paid|settled|disbursed|issued)|payments?\s+(?:to\s+(?:suppliers?|vendors?)|made))\b/i;
+const EXPLICIT_INFLOW_LABEL =
+  /\b(?:(?:fees?|invoices?|payments?|grants?|refunds?|subscriptions?|retainers?|royalties|commissions?)\s+(?:received|collected)|(?:received|collected)\s+from\s+(?:customers?|clients?))\b/i;
+
 const INFLOW_LABEL =
   /\b(?:penjualan|pendapatan|omzet|bunga|hibah|grants?|refunds?|pengembalian|invoices?|receipts?|penerimaan|pemasukan|cash[\s-]+in(?:flows?)?|kas[\s-]+masuk|inflows?)\b|\binterest\b(?!\s+(?:expense|paid|cost|charge|payment)s?\b)|\bincomes?\b(?!\s+tax(?:es|ation)?\b)|\brevenues?\b(?!\s+(?:tax(?:es)?|shar(?:e|ing))\b)|\bsales\b(?!\s+tax(?:es)?\b)|\bsubscriptions?\b(?!\s+fees?\b)/i;
 
@@ -81,6 +87,12 @@ function kindOf(label: string, hint: CashflowClassifyHint): { kind: CashflowRowK
   }
   if (hint.amount !== undefined && hint.amount !== 0) {
     return { kind: hint.amount < 0 ? "outflow" : "inflow", confidence: FROM_CONTEXT };
+  }
+  if (CUSTOMER_RECEIPT_LABEL.test(label) || (EXPLICIT_INFLOW_LABEL.test(label) && !EXPLICIT_OUTFLOW_LABEL.test(label))) {
+    return { kind: "inflow", confidence: STRONG };
+  }
+  if (EXPLICIT_OUTFLOW_LABEL.test(label)) {
+    return { kind: "outflow", confidence: DEFAULTED };
   }
   if (INFLOW_LABEL.test(label)) {
     return { kind: "inflow", confidence: STRONG };

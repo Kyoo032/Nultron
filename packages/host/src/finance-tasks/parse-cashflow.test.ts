@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TenantContext } from "@agentforge/core";
-import type { CashflowItem, FinanceSheet } from "@agentforge/core/finance";
+import { foldCategories, type CashflowCategory, type CashflowItem, type FinanceSheet } from "@agentforge/core/finance";
 import { guardFinanceInput } from "../finance-privacy";
 import { parseCashflowInput } from "./parse-cashflow";
 
@@ -703,7 +703,8 @@ describe("a bank export", () => {
     expect(janRevShareOut?.breakdown?.fixed).toBe(0);
 
     // Unsectioned unsigned workbooks recognize plural inflow labels (`Grants received`,
-    // `Client invoices collected`).
+    // `Client invoices collected`) and explicit money-direction phrases (`Supplier invoices paid`
+    // vs `Subscription fees received`).
     const pluralInflowsSheet: FinanceSheet = {
       name: "Cash Flow",
       rows: [
@@ -720,6 +721,63 @@ describe("a bank export", () => {
     expect(rowAt(parsedPluralInflows.items, "Operating cash out", "Jan")?.amount).toBe(0);
     expect(rowAt(parsedPluralInflows.items, "Operating cash in", "Feb")?.amount).toBe(1_900);
     expect(rowAt(parsedPluralInflows.items, "Operating cash out", "Feb")?.amount).toBe(0);
+
+    const invoiceAndFeeDirections = (await parse(
+      "Supplier invoices paid (Jan): 100\nSubscription fees received (Jan): 50\nSubscription fees (Feb): 40",
+    )) as { items: CashflowItem[] };
+    expect(rowAt(invoiceAndFeeDirections.items, "Operating cash in", "Jan")?.amount).toBe(50);
+    expect(rowAt(invoiceAndFeeDirections.items, "Operating cash out", "Jan")?.amount).toBe(100);
+    expect(rowAt(invoiceAndFeeDirections.items, "Operating cash in", "Feb")?.amount).toBe(0);
+    expect(rowAt(invoiceAndFeeDirections.items, "Operating cash out", "Feb")?.amount).toBe(40);
+
+    // Under a combined `CASH IN AND OUT` parent, generic `Income` and `Expenses` subsections narrow
+    // the direction on unsigned sheets.
+    const combinedWithIncomeAndExpenses: FinanceSheet = {
+      name: "Cash Flow",
+      rows: [
+        ["Item", "Jan", "Feb"],
+        ["CASH IN AND OUT"],
+        ["Income"],
+        ["Shopify", "100", "120"],
+        ["Expenses"],
+        ["Rent", "80", "80"],
+      ],
+    };
+    const guardedCombinedSub = guardFinanceInput({ sheet: combinedWithIncomeAndExpenses });
+    const parsedCombinedSub = (await parse(guardedCombinedSub.figuresText)) as {
+      items: CashflowItem[];
+    };
+    expect(rowAt(parsedCombinedSub.items, "Operating cash in", "Jan")?.amount).toBe(100);
+    expect(rowAt(parsedCombinedSub.items, "Operating cash out", "Jan")?.amount).toBe(80);
+    expect(rowAt(parsedCombinedSub.items, "Operating cash in", "Feb")?.amount).toBe(120);
+    expect(rowAt(parsedCombinedSub.items, "Operating cash out", "Feb")?.amount).toBe(80);
+
+    // Multi-sheet workbook combining a credits-only `Ledger:` tab with a separate unsigned
+    // `CASH OUT` summary tab keeps ledger credits in cash in and unsigned costs in cash out, both
+    // during initial parse and when refolding categories in the studio.
+    const unsignedCostsTab: FinanceSheet = {
+      name: "Costs",
+      rows: [
+        ["Item", "2024-01", "2024-02"],
+        ["CASH OUT"],
+        ["Rent", "500", "500"],
+      ],
+    };
+    const guardedCosts = guardFinanceInput({ sheet: unsignedCostsTab });
+    const combinedTabsText = `${guardedCredits.figuresText}\n\n${guardedCosts.figuresText}`;
+    const parsedCombinedTabs = (await parse(combinedTabsText)) as {
+      items: CashflowItem[];
+      categories: readonly CashflowCategory[];
+    };
+    expect(rowAt(parsedCombinedTabs.items, "Operating cash in", "2024-01")?.amount).toBe(8_500);
+    expect(rowAt(parsedCombinedTabs.items, "Operating cash out", "2024-01")?.amount).toBe(500);
+    expect(rowAt(parsedCombinedTabs.items, "Operating cash in", "2024-02")?.amount).toBe(8_700);
+    expect(rowAt(parsedCombinedTabs.items, "Operating cash out", "2024-02")?.amount).toBe(500);
+    const refolded = foldCategories(parsedCombinedTabs.categories);
+    expect(refolded.get("2024-01")?.cashIn).toBe(8_500);
+    expect(refolded.get("2024-01")?.cashOut).toBe(500);
+    expect(refolded.get("2024-02")?.cashIn).toBe(8_700);
+    expect(refolded.get("2024-02")?.cashOut).toBe(500);
 
     // Continuity note about current reporting currency (`unchanged from last year`) supplies EUR
     // for bare amounts, while past-only comparative wording (`were reported in EUR last year`)
