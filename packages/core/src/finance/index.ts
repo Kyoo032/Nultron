@@ -330,6 +330,7 @@ export {
   isDerivedLabel,
   isMonthWord,
   isPeriodLabel,
+  isScopedCurrencyNote,
   joinSheetTexts,
   normalizeAmount,
   ordinalPeriod,

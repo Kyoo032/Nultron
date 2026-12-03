@@ -463,6 +463,44 @@ describe("a bank export", () => {
     expect(rowAt(parsedScopedNote.items, "Operating cash out", "Jan")?.amount).toBe(300);
     expect(rowAt(parsedScopedNote.items, "Operating cash in", "Jan")?.amount).toBe(0);
 
+    // Same scoped prior-year note on a plain `Amount` column (no `$`) stays excluded from
+    // currency fallback so English sheets keep the USD default instead of inheriting SGD.
+    const plainAmountScopedNote: FinanceSheet = {
+      name: "Cash Flow",
+      rows: [
+        ["Item", "Period", "Amount"],
+        ["Receipt", "Jan", "1200"],
+        ["AMOUNTS IN SGD, PRIOR YEAR ONLY."],
+      ],
+    };
+    const guardedPlainScoped = guardFinanceInput({ sheet: plainAmountScopedNote });
+    const parsedPlainScoped = (await parse(guardedPlainScoped.figuresText)) as {
+      currency: string;
+      items: CashflowItem[];
+    };
+    expect(parsedPlainScoped.currency).toBe("USD");
+    expect(rowAt(parsedPlainScoped.items, "Operating cash in", "Jan")?.amount).toBe(1_200);
+
+    // Mixed-case `Cash Out` heading remains an active section even when a currency footnote is
+    // the only other single-cell row in the block.
+    const titleCaseCashOutWithNote: FinanceSheet = {
+      name: "Cash Flow",
+      rows: [
+        ["Item", "Period", "Amount ($)"],
+        ["Cash Out"],
+        ["Amounts in SGD, prior year only."],
+        ["Rent", "Jan", "300"],
+      ],
+    };
+    const guardedTitleCase = guardFinanceInput({ sheet: titleCaseCashOutWithNote });
+    const parsedTitleCase = (await parse(guardedTitleCase.figuresText)) as {
+      currency: string;
+      items: CashflowItem[];
+    };
+    expect(parsedTitleCase.currency).toBe("USD");
+    expect(rowAt(parsedTitleCase.items, "Operating cash out", "Jan")?.amount).toBe(300);
+    expect(rowAt(parsedTitleCase.items, "Operating cash in", "Jan")?.amount).toBe(0);
+
     // Standalone USD sheet with Indonesian row labels and an `Amount ($)` header must report USD,
     // not fall back to IDR from Indonesian labels.
     const indonesianUsdDollarHeader: FinanceSheet = {

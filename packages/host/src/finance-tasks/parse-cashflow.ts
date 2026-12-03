@@ -29,6 +29,7 @@ import {
   foldPeriodOrder,
   cashflowLedgerFromSentence,
   isPeriodLabel,
+  isScopedCurrencyNote,
   isSignedBook,
   parseDenominationStatement,
   sheetNumberStyle,
@@ -327,7 +328,7 @@ function currencyOf(text: string, language: "id" | "en"): string {
   if (DOLLAR_SIGN_MARK.test(amountText) || DOLLAR_SIGN_MARK.test(structuralText)) {
     return "USD";
   }
-  const noteLines = lines.filter((line) => SKIP_LINE.test(line) && !SHEET_LINE.test(line));
+  const noteLines = lines.filter((line) => SKIP_LINE.test(line) && !SHEET_LINE.test(line) && !isScopedCurrencyNote(line));
   const fromNotes = CURRENCY_MARK.find(([pattern]) => pattern.test(noteLines.join("\n")))?.[1];
   if (fromNotes) {
     return fromNotes;

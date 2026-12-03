@@ -1129,5 +1129,32 @@ describe("restoreFinanceAmounts PII safety", () => {
     expect(guardedNumbered.pii).toEqual(EMPTY_FINANCE_PII);
     expect(guardedNumbered.figuresText).toContain("23960123456");
     expect(guardedNumbered.figuresText).not.toContain("[phone]");
+
+    // 16. Ratio currency inference ignores scoped prior-year currency notes (`AMOUNTS IN IDR,
+    //     PRIOR YEAR ONLY.`) when current figures are USD, while still honoring whole-statement
+    //     denomination notes (`All amounts are in IDR.`).
+    const ratioWithPriorYearIdr: FinanceSheet = {
+      name: "Balance Sheet",
+      rows: [
+        ["Item", "Period", "Amount USD"],
+        ["Current Assets", "Jan", "300"],
+        ["AMOUNTS IN IDR, PRIOR YEAR ONLY."],
+      ],
+    };
+    const guardedRatioScoped = guardFinanceInput({ sheet: ratioWithPriorYearIdr });
+    const parsedRatioScoped = readRatioRows(guardedRatioScoped.figuresText);
+    expect(parsedRatioScoped.currency).toBe("USD");
+    expect(parsedRatioScoped.rows.find((row) => row.label === "Current Assets")?.currency).toBe("USD");
+
+    const ratioWithWholeStatementIdr: FinanceSheet = {
+      name: "Balance Sheet",
+      rows: [
+        ["Item", "Period", "Amount"],
+        ["Current Assets", "Jan", "300"],
+        ["All amounts are in IDR."],
+      ],
+    };
+    const guardedRatioWhole = guardFinanceInput({ sheet: ratioWithWholeStatementIdr });
+    expect(readRatioRows(guardedRatioWhole.figuresText).currency).toBe("IDR");
   });
 });

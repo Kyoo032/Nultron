@@ -141,3 +141,14 @@ export function parseDenominationStatement(raw: string): string | null {
   const secondary = normalizeDenominationToken(rawSecondary);
   return secondary === primary ? primary : null;
 }
+
+const SCOPED_PERIOD_NOTE_RE = /\b(?:prior[\s-]?year|previous[\s-]?year|last[\s-]?year|tahun\s+(?:lalu|sebelumnya))\b/i;
+
+/**
+ * True when a note discusses currency only for a narrower scope (such as a scoped currency note
+ * rejected by `parseDenominationStatement`, or a prior-year currency footnote) and must therefore
+ * be excluded from generic whole-statement currency fallback.
+ */
+export function isScopedCurrencyNote(raw: string): boolean {
+  return (isCurrencyNoteStatement(raw) && parseDenominationStatement(raw) === null) || SCOPED_PERIOD_NOTE_RE.test(raw);
+}

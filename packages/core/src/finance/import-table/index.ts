@@ -37,6 +37,7 @@ export {
   isCurrencyCode,
   isCurrencyNoteStatement,
   isMonthWord,
+  isScopedCurrencyNote,
   parseDenominationStatement,
 } from "./currency";
 export { cellValue, magnitudeText, normalizeAmount, sheetNumberStyle, sheetPointStyle } from "./numbers";

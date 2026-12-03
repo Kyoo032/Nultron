@@ -22,10 +22,16 @@ export type RowContext = {
   readonly label: string;
 };
 
+/** Unambiguous cash-flow direction headings that still establish a section even in mixed case. */
+const CASHFLOW_DIRECTION_HEADING_RE =
+  /^(?:(?:operating|investing|financing)\s+)?(?:cash\s*(?:in|out|inflows?|outflows?)|kas\s*(?:masuk|keluar)|arus\s+kas\s*(?:masuk|keluar)|pemasukan|penerimaan|pengeluaran|receipts?|disbursements?|payments?|expenses?|beban|biaya|inflows?|outflows?)(?=$|[\s\-:(])/i;
+
 /**
  * A single stray heading is a stray row; a sheet that groups its rows does it more than once. So a
- * mixed-case heading only opens a section when the block has at least two headings, while an ALL-CAPS
- * one always does — that is the shape of every statement that separates ASET from LIABILITAS.
+ * mixed-case heading only opens a section when the block has at least two headings, while an
+ * ALL-CAPS heading or an unambiguous cash-flow direction heading (`Cash Out`, `Cash In`,
+ * `Kas Keluar`) always does — that is the shape of every statement that separates ASET from
+ * LIABILITAS or inflows from outflows.
  */
 export function rowContexts(body: ReadonlyArray<ReadonlyArray<string>>, labelAt: number): RowContext[] {
   const headings = body.filter((row) => isSectionHeading(row) && !isNoteRow(row));
@@ -38,7 +44,7 @@ export function rowContexts(body: ReadonlyArray<ReadonlyArray<string>>, labelAt:
     if (isNoteRow(row)) {
       all.push({ section, kind: "note", label });
     } else if (isSectionHeading(row)) {
-      const opens = useAll || headingDepth(label) === 1;
+      const opens = useAll || headingDepth(label) === 1 || CASHFLOW_DIRECTION_HEADING_RE.test(label);
       all.push({ section: opens ? pushHeading(path, label).join(" / ") : section, kind: "heading", label });
     } else {
       all.push({ section, kind: "row", label });

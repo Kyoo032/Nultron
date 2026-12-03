@@ -12,7 +12,13 @@
  * is negative is the sheet's statement and not ours. And it carries the `[subtotal]` tag through, so
  * the caller can drop totals rather than silently adding a company's assets to itself.
  */
-import { DERIVED_TAG, financePeriodHeaders, isPeriodLabel } from "../import-table";
+import {
+  DERIVED_TAG,
+  financePeriodHeaders,
+  isPeriodLabel,
+  isScopedCurrencyNote,
+  parseDenominationStatement,
+} from "../import-table";
 import { labeledAmountLines } from "../plain-sentences";
 import { readImportedLabel, type RatioRowInput } from "./classify";
 
@@ -109,8 +115,9 @@ function narrowRow(line: string, currency: string): RatioRowInput[] {
     : [{ label: read.label, section: read.section, derived: read.derived, period, amount, currency }];
 }
 
-/** The currency the text is written in, from whatever symbol it happens to carry. */
-export function readRatioCurrency(text: string): string {
+const RATIO_CURRENCY_CODES: ReadonlySet<string> = new Set(["IDR", "USD", "EUR", "GBP"]);
+
+function readRatioCurrencyFrom(text: string): string {
   if (/\bRp\b|\bIDR\b/i.test(text)) {
     return "IDR";
   }
@@ -121,6 +128,32 @@ export function readRatioCurrency(text: string): string {
     return "EUR";
   }
   return /\bGBP\b|£/.test(text) ? "GBP" : "";
+}
+
+/**
+ * The currency the text is written in, preferring currencies carried on data/header lines over
+ * whole-statement denomination footnotes and excluding scoped currency notes (such as prior-year
+ * currency footnotes) from overriding current figures.
+ */
+export function readRatioCurrency(text: string): string {
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  const nonNoteLines = lines.filter((line) => !NOTE_LINE.test(line));
+  const fromData = readRatioCurrencyFrom(nonNoteLines.join("\n"));
+  if (fromData) {
+    return fromData;
+  }
+  const noteLines = lines.filter((line) => NOTE_LINE.test(line));
+  for (const line of noteLines) {
+    const declared = parseDenominationStatement(line);
+    if (declared && RATIO_CURRENCY_CODES.has(declared)) {
+      return declared;
+    }
+  }
+  const unscopedNotes = noteLines.filter((line) => !isScopedCurrencyNote(line));
+  return readRatioCurrencyFrom(unscopedNotes.join("\n"));
 }
 
 /**
