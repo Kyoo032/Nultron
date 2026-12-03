@@ -43,4 +43,29 @@ describe("a bank export with no sections", () => {
   it("keeps a funding round out of trade whatever the sign says", () => {
     expect(classifyCashflowLabel("Financing", { amount: 2_500_000 }).kind).toBe("financing");
   });
+
+  it("defers to the amount sign when a section heading names both directions", () => {
+    for (const section of [
+      "Receipts and Disbursements",
+      "RECEIPTS AND DISBURSEMENTS",
+      "Cash In and Out",
+      "Cash In / Cash Out",
+      "Kas Masuk dan Keluar",
+      "Pemasukan dan Pengeluaran",
+    ]) {
+      expect(classifyCashflowLabel("Office renovation", { section, amount: -1_200 })).toMatchObject({
+        kind: "outflow",
+        behaviour: "oneOff",
+      });
+      expect(classifyCashflowLabel("Sales", { section, amount: 2_000 })).toMatchObject({
+        kind: "inflow",
+      });
+    }
+    expect(
+      classifyCashflowLabel("Office renovation", { section: "RECEIPTS AND DISBURSEMENTS / Cash Out", amount: 1_200 }),
+    ).toMatchObject({
+      kind: "outflow",
+      behaviour: "oneOff",
+    });
+  });
 });

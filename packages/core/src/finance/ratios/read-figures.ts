@@ -185,8 +185,73 @@ function isRatioDataLine(line: string, header: Header | null): boolean {
   return val !== "" && readRatioAmount(val) !== null;
 }
 
-function ratioStructuralLines(lines: readonly string[]): string[] {
-  const structural: string[] = [];
+const TITLE_CURRENCY_TOKEN = "(?:IDR|Rp\\.?|USD|EUR|GBP|\\$|€|£)";
+const TITLE_SCALE_PART =
+  "(?:(?:in\\s+|dalam\\s+)?(?:thousands?|millions?|billions?|ribu(?:an)?|juta(?:an)?|miliar(?:an)?|milyar(?:an)?|000s?))";
+const TITLE_PARENS_CURRENCY_RE = new RegExp(
+  `\\(\\s*(?:(?:in|dalam)\\s+)?(${TITLE_CURRENCY_TOKEN})(?:\\s*[,/-]?\\s*${TITLE_SCALE_PART})?\\s*\\)`,
+  "gi",
+);
+const TITLE_DASH_CURRENCY_RE = new RegExp(
+  `\\s[-–—]\\s*(?:(?:in|dalam)\\s+)?(${TITLE_CURRENCY_TOKEN})(?:\\s+${TITLE_SCALE_PART})?\\s*:?\\s*$`,
+  "i",
+);
+const TITLE_IN_CURRENCY_RE = new RegExp(
+  `\\s+(?:in|dalam)\\s+(${TITLE_CURRENCY_TOKEN})(?:\\s+${TITLE_SCALE_PART})?\\s*:?\\s*$`,
+  "i",
+);
+const STATEMENT_HEADING_NOUN_RE =
+  /\b(?:balance\s+sheet|income\s+statement|profit\s*(?:and|&)\s*loss|p\s*&\s*l|cash\s*flow|trial\s+balance|statement\s+of|financial\s+(?:statements?|position|summary|ratios|highlights|report|results|overview|performance)|financials|management\s+accounts|monthly\s+accounts|(?:annual|quarterly)\s+report|key\s+ratios|neraca(?:\s+saldo)?|laba\s+rugi|laporan\s+(?:keuangan|laba\s+rugi|posisi\s+keuangan|arus\s+kas)|arus\s+kas|(?:ringkasan|ikhtisar|rasio)\s+keuangan)\b/i;
+const TITLE_NOTE_PREFIX_RE = /^(?:note|notes|footnote|catatan|keterangan|disclaimer|remark)\b/i;
+const TITLE_PROSE_CLAUSE_RE =
+  /\b(?:was|were|is|are|been|being|has|have|had|will|would|should|could|must|translated|converted|excluded|included|consolidated|prepared|please|adalah|merupakan|dikonversi|diterjemahkan)\b/i;
+const TITLE_MAX_CHARS = 80;
+
+/**
+ * Extract a currency code only from an explicit currency qualifier on a concise standalone
+ * statement heading (`Balance Sheet (EUR)`, `Neraca (Rp jutaan)`, `Income Statement - GBP`,
+ * `Balance Sheet in EUR`), never from free-form introductory prose (`USD subsidiary balances were
+ * translated for consolidation.`) or non-statement captions (`Foreign subsidiaries (USD)`).
+ */
+function ratioTitleCurrency(line: string): string {
+  const trimmed = line.trim();
+  if (
+    trimmed === "" ||
+    trimmed.length > TITLE_MAX_CHARS ||
+    /[.!?]$/.test(trimmed) ||
+    trimmed.includes(";") ||
+    TITLE_NOTE_PREFIX_RE.test(trimmed) ||
+    TITLE_PROSE_CLAUSE_RE.test(trimmed) ||
+    isScopedCurrencyNote(trimmed) ||
+    !STATEMENT_HEADING_NOUN_RE.test(trimmed)
+  ) {
+    return "";
+  }
+  const codes = new Set<string>();
+  for (const match of trimmed.matchAll(TITLE_PARENS_CURRENCY_RE)) {
+    const code = match[1] ? readRatioCurrencyFrom(match[1]) : "";
+    if (code) {
+      codes.add(code);
+    }
+  }
+  const suffix = TITLE_DASH_CURRENCY_RE.exec(trimmed) ?? TITLE_IN_CURRENCY_RE.exec(trimmed);
+  if (suffix?.[1]) {
+    const code = readRatioCurrencyFrom(suffix[1]);
+    if (code) {
+      codes.add(code);
+    }
+  }
+  return codes.size === 1 ? ([...codes][0] ?? "") : "";
+}
+
+function ratioStructuralGroups(lines: readonly string[]): {
+  readonly headers: readonly string[];
+  readonly sheets: readonly string[];
+  readonly titles: readonly string[];
+} {
+  const headers: string[] = [];
+  const sheets: string[] = [];
+  const titles: string[] = [];
   let header: Header | null = null;
   let seenData = false;
   for (const line of lines) {
@@ -195,14 +260,14 @@ function ratioStructuralLines(lines: readonly string[]): string[] {
     }
     if (SHEET_LINE.test(line)) {
       header = null;
-      structural.push(line);
+      sheets.push(line);
       continue;
     }
     if (line.includes(CELL_SEPARATOR)) {
       const next = readHeader(line.split(CELL_SEPARATOR).map((cell) => cell.trim()));
       if (next) {
         header = next;
-        structural.push(line);
+        headers.push(line);
         continue;
       }
     }
@@ -210,19 +275,19 @@ function ratioStructuralLines(lines: readonly string[]): string[] {
       seenData = true;
       continue;
     }
-    // Standalone statement title line pasted above the first figure row (e.g. `Balance Sheet (EUR)`).
-    if (!seenData && !line.includes(CELL_SEPARATOR) && !NARROW_LINE.test(line) && !isScopedCurrencyNote(line)) {
-      structural.push(line);
+    if (!seenData && !line.includes(CELL_SEPARATOR) && !NARROW_LINE.test(line)) {
+      titles.push(line);
     }
   }
-  return structural;
+  return { headers, sheets, titles };
 }
 
 /**
  * The currency the text is written in, prioritizing currency markers on parsed amount values, then
- * explicit currency declarations / whole-statement denomination notes / structural sheet headers
- * and standalone pre-table titles (`Balance Sheet (EUR)`), then unscoped notes, and only finally
- * incidental non-note text (such as prose inputs).
+ * explicit whole-statement denomination declarations, then wide table column headers and `Sheet:`
+ * lines, then standalone pre-table statement titles with an explicit currency qualifier (`Balance
+ * Sheet (EUR)`), then unscoped notes, and only finally incidental non-note text (such as prose
+ * inputs with no structured rows).
  */
 export function readRatioCurrency(text: string): string {
   const lines = text
@@ -240,9 +305,20 @@ export function readRatioCurrency(text: string): string {
       return declared;
     }
   }
-  const fromStructural = readRatioCurrencyFrom(ratioStructuralLines(lines).join("\n"));
-  if (fromStructural) {
-    return fromStructural;
+  const { headers, sheets, titles } = ratioStructuralGroups(lines);
+  const fromHeaders = readRatioCurrencyFrom(headers.join("\n"));
+  if (fromHeaders) {
+    return fromHeaders;
+  }
+  const fromSheets = readRatioCurrencyFrom(sheets.join("\n"));
+  if (fromSheets) {
+    return fromSheets;
+  }
+  for (const title of titles) {
+    const fromTitle = ratioTitleCurrency(title);
+    if (fromTitle) {
+      return fromTitle;
+    }
   }
   const noteLines = lines.filter((line) => NOTE_LINE.test(line));
   const unscopedNotes = noteLines.filter((line) => !isScopedCurrencyNote(line));
@@ -251,7 +327,7 @@ export function readRatioCurrency(text: string): string {
     return fromNotes;
   }
   if (amountFields.length === 0) {
-    const nonNoteLines = lines.filter((line) => !NOTE_LINE.test(line));
+    const nonNoteLines = lines.filter((line) => !NOTE_LINE.test(line) && !isScopedCurrencyNote(line));
     return readRatioCurrencyFrom(nonNoteLines.join("\n"));
   }
   return "";

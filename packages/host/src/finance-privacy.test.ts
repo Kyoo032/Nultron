@@ -1172,5 +1172,28 @@ describe("restoreFinanceAmounts PII safety", () => {
     );
     expect(ratioWithPastedTitleEur.currency).toBe("EUR");
     expect(ratioWithPastedTitleEur.rows.every((row) => row.currency === "EUR")).toBe(true);
+
+    // Introductory prose mentioning USD must never override a EUR table header or inject USD into
+    // an unmarked table.
+    const ratioWithProseAndEurHeader = readRatioRows(
+      "USD subsidiary balances were translated for consolidation.\nAccount (EUR) | Jan | Feb\nCurrent Assets | 300 | 400",
+    );
+    expect(ratioWithProseAndEurHeader.currency).toBe("EUR");
+    expect(ratioWithProseAndEurHeader.rows.every((row) => row.currency === "EUR")).toBe(true);
+
+    const ratioWithProseAndUnmarkedHeader = readRatioRows(
+      "USD subsidiary balances were translated for consolidation.\nAccount | Jan | Feb\nCurrent Assets | 300 | 400",
+    );
+    expect(ratioWithProseAndUnmarkedHeader.currency).toBe("");
+
+    const ratioWithNonStatementCaption = readRatioRows(
+      "Foreign subsidiaries (USD)\nAccount | Jan | Feb\nCurrent Assets | 300 | 400",
+    );
+    expect(ratioWithNonStatementCaption.currency).toBe("");
+
+    const ratioWithTitleAndStrongerHeader = readRatioRows(
+      "Balance Sheet (USD)\nAccount (EUR) | Jan | Feb\nCurrent Assets | 300 | 400",
+    );
+    expect(ratioWithTitleAndStrongerHeader.currency).toBe("EUR");
   });
 });

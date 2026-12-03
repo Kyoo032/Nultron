@@ -22,9 +22,63 @@ export type RowContext = {
   readonly label: string;
 };
 
-/** Unambiguous cash-flow direction headings that still establish a section even in mixed case. */
+const INFLOW_SECTION_RE =
+  /\b(?:kas[\s-]+masuk|pemasukan|penerimaan|cash[\s-]+in(?:flows?)?|inflows?|receipts?|payments?\s+(?:received|from\s+(?:customers?|clients?))|incomes?|pendapatan|revenues?)\b/i;
+const OUTFLOW_SECTION_RE =
+  /\b(?:kas[\s-]+keluar|pengeluaran|cash[\s-]+out(?:flows?)?|outflows?|disbursements?|expenses?|beban|biaya)\b|\bpayments?\b(?!\s+(?:received|from\s+(?:customers?|clients?)))/i;
+/** Shorthand headings that name both sides without repeating the prefix ("Cash In and Out", "Kas Masuk dan Keluar"). */
+const DUAL_DIRECTION_SECTION_RE =
+  /\b(?:cash[\s-]+in(?:flows?)?\s*(?:and|&|\/|-|vs\.?|versus|less|or)\s*(?:cash[\s-]+)?out(?:flows?)?|cash[\s-]+out(?:flows?)?\s*(?:and|&|\/|-|vs\.?|versus|less|or)\s*(?:cash[\s-]+)?in(?:flows?)?|kas[\s-]+masuk\s*(?:dan|&|\/|-|vs\.?|atau)\s*(?:kas[\s-]+)?keluar|kas[\s-]+keluar\s*(?:dan|&|\/|-|vs\.?|atau)\s*(?:kas[\s-]+)?masuk|arus\s+kas\s+masuk\s*(?:dan|&|\/|-|vs\.?|atau)\s*(?:arus\s+kas\s+|kas[\s-]+)?keluar|payments?\s+received\s*(?:and|&|\/|or)\s*(?:paid|made|disbursed|sent))\b/i;
+
+/** Cash-flow direction headings that still establish a section even in mixed case, when unambiguous. */
 const CASHFLOW_DIRECTION_HEADING_RE =
-  /^(?:(?:operating|investing|financing)\s+)?(?:cash\s*(?:in|out|inflows?|outflows?)|kas\s*(?:masuk|keluar)|arus\s+kas\s*(?:masuk|keluar)|pemasukan|penerimaan|pengeluaran|receipts?|disbursements?|payments?|expenses?|beban|biaya|inflows?|outflows?)(?=$|[\s\-:(])/i;
+  /^(?:(?:operating|investing|financing)\s+)?(?:cash[\s-]*(?:in|out|inflows?|outflows?|receipts?|disbursements?|payments?)|kas[\s-]*(?:masuk|keluar)|arus\s+kas[\s-]*(?:masuk|keluar)|pemasukan|penerimaan|pengeluaran|receipts?|disbursements?|payments?|expenses?|beban|biaya|inflows?|outflows?)(?=$|[\s\-:(])/i;
+
+type SegmentDirection = "inflow" | "outflow" | "both" | null;
+
+function segmentDirection(text: string): SegmentDirection {
+  const hasDual = DUAL_DIRECTION_SECTION_RE.test(text);
+  const hasIn = INFLOW_SECTION_RE.test(text);
+  const hasOut = OUTFLOW_SECTION_RE.test(text);
+  if (hasDual || (hasIn && hasOut)) {
+    return "both";
+  }
+  if (hasOut) {
+    return "outflow";
+  }
+  if (hasIn) {
+    return "inflow";
+  }
+  return null;
+}
+
+/**
+ * Unambiguous cash-flow direction named by a section heading (or nested `PARENT / Child` path),
+ * returning `null` for neutral or dual-direction headings (`Receipts and Disbursements`,
+ * `Cash In / Cash Out`, `Kas Masuk dan Keluar`) so callers defer to the row's amount sign.
+ */
+export function cashflowSectionDirection(section: string): "inflow" | "outflow" | null {
+  const whole = segmentDirection(section);
+  if (whole === "inflow" || whole === "outflow") {
+    return whole;
+  }
+  if (whole === "both" && section.includes(" / ")) {
+    const parts = section.split(" / ").map((part) => segmentDirection(part));
+    const leaf = parts.at(-1);
+    const parent = parts.slice(0, -1);
+    // Only let an unambiguous child refine a dual-direction or neutral parent
+    // (`RECEIPTS AND DISBURSEMENTS / Cash Out`), never split a single slash heading (`Cash In / Cash Out`).
+    if ((leaf === "inflow" || leaf === "outflow") && parent.every((dir) => dir === "both" || dir === null)) {
+      return leaf;
+    }
+  }
+  return null;
+}
+
+function isUnambiguousCashflowDirectionHeading(label: string): boolean {
+  const dir = segmentDirection(label);
+  return CASHFLOW_DIRECTION_HEADING_RE.test(label) && (dir === "inflow" || dir === "outflow");
+}
 
 /**
  * A single stray heading is a stray row; a sheet that groups its rows does it more than once. So a
@@ -44,7 +98,7 @@ export function rowContexts(body: ReadonlyArray<ReadonlyArray<string>>, labelAt:
     if (isNoteRow(row)) {
       all.push({ section, kind: "note", label });
     } else if (isSectionHeading(row)) {
-      const opens = useAll || headingDepth(label) === 1 || CASHFLOW_DIRECTION_HEADING_RE.test(label);
+      const opens = useAll || headingDepth(label) === 1 || isUnambiguousCashflowDirectionHeading(label);
       all.push({ section: opens ? pushHeading(path, label).join(" / ") : section, kind: "heading", label });
     } else {
       all.push({ section, kind: "row", label });

@@ -535,6 +535,29 @@ describe("a bank export", () => {
     expect(rowAt(parsedPaymentsReceived.items, "Operating cash in", "Jan")?.amount).toBe(1_200);
     expect(rowAt(parsedPaymentsReceived.items, "Operating cash out", "Jan")?.amount).toBe(0);
 
+    // A lone dual-direction heading (`Receipts and Disbursements`) must not tag negative one-off
+    // payments as inflows and collapse their cost behaviour into `fixed`.
+    for (const heading of ["Receipts and Disbursements", "RECEIPTS AND DISBURSEMENTS", "Cash In and Out"]) {
+      const dualDirectionSheet: FinanceSheet = {
+        name: "Cash Flow",
+        rows: [
+          ["Item", "Jan", "Feb"],
+          [heading],
+          ["Sales", "2000", "2100"],
+          ["Office renovation", "-1200", "0"],
+        ],
+      };
+      const guardedDual = guardFinanceInput({ sheet: dualDirectionSheet });
+      const parsedDual = (await parse(guardedDual.figuresText)) as {
+        items: CashflowItem[];
+      };
+      expect(rowAt(parsedDual.items, "Operating cash in", "Jan")?.amount).toBe(2_000);
+      const janOut = rowAt(parsedDual.items, "Operating cash out", "Jan");
+      expect(janOut?.amount).toBe(1_200);
+      expect(janOut?.breakdown?.oneOff).toBe(1_200);
+      expect(janOut?.breakdown?.fixed).toBe(0);
+    }
+
     // Continuity note about current reporting currency (`unchanged from last year`) supplies EUR
     // for bare amounts, while past-only comparative wording (`were reported in EUR last year`)
     // stays excluded so English bare amounts keep the USD default.

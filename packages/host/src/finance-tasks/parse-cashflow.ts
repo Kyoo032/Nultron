@@ -419,10 +419,13 @@ export const parseCashflowInput: FinanceTaskParser = async (_tenant: TenantConte
   const language: "id" | "en" = INDONESIAN.test(typed) ? "id" : "en";
   // Each category keeps its own figure per period, so the studio can move it between variable, fixed
   // and one-off later and have every derived number fold again from the same place.
-  const categories: CashflowCategory[] = categoryRows.map((row) => ({
-    ...classifyCashflowLabel(row.label, { section: row.section, amount: row.cells[0]?.amount }),
-    amounts: row.cells.map((cell) => ({ period: cell.period, amount: cell.amount })),
-  }));
+  const categories: CashflowCategory[] = categoryRows.map((row) => {
+    const representativeAmount = row.cells.find((cell) => cell.amount !== 0)?.amount ?? row.cells[0]?.amount;
+    return {
+      ...classifyCashflowLabel(row.label, { section: row.section, amount: representativeAmount }),
+      amounts: row.cells.map((cell) => ({ period: cell.period, amount: cell.amount })),
+    };
+  });
   const folds = foldCategories(categories, isSignedBook(categories));
   const order = foldPeriodOrder(categories);
   const currency = currencyOf(typed, language);

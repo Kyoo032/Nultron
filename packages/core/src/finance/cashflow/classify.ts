@@ -8,6 +8,7 @@
  * `CASHFLOW_CONFIRM_BELOW` for confirmation before a single number is computed, so a wrong rule costs
  * the reader one click and never a wrong report.
  */
+import { cashflowSectionDirection } from "../import-table";
 import { isFinancingCategory } from "./ledger";
 import type { CashflowCategory, CashflowRole, CashflowRowKind, CostBehaviour } from "./types";
 
@@ -17,11 +18,6 @@ const STRONG = 1;
 const DEFAULTED = 0.6;
 /** The side came from the sheet's own section heading or from the sign, not from the words. */
 const FROM_CONTEXT = 0.9;
-
-const INFLOW_SECTION =
-  /kas masuk|pemasukan|penerimaan|cash in|inflow|receipts|payments?\s+(?:received|from\s+(?:customers?|clients?))|income|pendapatan|revenue/i;
-const OUTFLOW_SECTION =
-  /kas keluar|pengeluaran|cash out|outflow|payments(?!\s+(?:received|from\s+(?:customers?|clients?)))|expense|beban|biaya/i;
 
 const INFLOW_LABEL =
   /penjualan|pendapatan|omzet|revenue|sales|income|bunga|interest|hibah|grant|refund|pengembalian|subscription|invoice/i;
@@ -75,12 +71,9 @@ function kindOf(label: string, hint: CashflowClassifyHint): { kind: CashflowRowK
   if (hint.kind !== undefined) {
     return { kind: hint.kind, confidence: FROM_CONTEXT };
   }
-  const section = hint.section ?? "";
-  if (OUTFLOW_SECTION.test(section)) {
-    return { kind: "outflow", confidence: FROM_CONTEXT };
-  }
-  if (INFLOW_SECTION.test(section)) {
-    return { kind: "inflow", confidence: FROM_CONTEXT };
+  const sectionDirection = cashflowSectionDirection(hint.section ?? "");
+  if (sectionDirection !== null) {
+    return { kind: sectionDirection, confidence: FROM_CONTEXT };
   }
   if (hint.amount !== undefined && hint.amount !== 0) {
     return { kind: hint.amount < 0 ? "outflow" : "inflow", confidence: FROM_CONTEXT };
