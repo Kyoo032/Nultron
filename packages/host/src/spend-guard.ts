@@ -480,31 +480,6 @@ export function admitGenerativeSpend(
   return { allowed: true, release, reservedMicros: reserveMicros };
 }
 
-/** Verify spend caps have not been crossed without taking a second in-flight reservation. */
-function assertSpendQuotaNotExceeded(tenant: TenantContext, options: AdmitSpendOptions = {}): void {
-  const env = options.env ?? process.env;
-  const caps = spendQuotaCapsMicros(env, options.active);
-  if (caps.day === null && caps.month === null) {
-    return;
-  }
-  const nowMs = options.nowMs ?? Date.now();
-  const readTotals = options.totalsFor ?? tenantUsageTotals;
-  if (caps.day !== null) {
-    const day = utcDayWindow(nowMs);
-    const dayTotals = readTotals(tenant, { from: day.start, to: day.end });
-    if (effectiveSpendMicros(dayTotals) >= caps.day) {
-      throw buildSpendQuotaRefusal(tenant, "day", day.retryAfterSeconds).error;
-    }
-  }
-  if (caps.month !== null) {
-    const month = utcMonthWindow(nowMs);
-    const monthTotals = readTotals(tenant, { from: month.start, to: month.end });
-    if (effectiveSpendMicros(monthTotals) >= caps.month) {
-      throw buildSpendQuotaRefusal(tenant, "month", month.retryAfterSeconds).error;
-    }
-  }
-}
-
 // ----------------------------------------------------------------------------- (c) spend-spike alert
 
 const spikeAlertedAt = new Map<string, number>();
@@ -940,12 +915,16 @@ export function admitInternalGenerativeCall(
 ): () => void {
   const outer = guardScope.getStore();
   if (outer && outer.tenantKey === tenantKey(tenant)) {
-    assertSpendQuotaNotExceeded(tenant, {
+    const spend = admitGenerativeSpend(tenant, {
+      estimatedUsd: options.estimatedUsd,
       env: options.env,
       nowMs: options.nowMs,
       active: options.active,
     });
-    return () => undefined;
+    if (!spend.allowed) {
+      throw spend.error;
+    }
+    return spend.release;
   }
   const bucket = options.bucket ?? "text";
   const rate = checkGenerativeRateLimit(tenant, bucket, {

@@ -588,7 +588,7 @@ describe("spend-guard (SEC-05)", () => {
       rmSync(runDataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     });
 
-    it("propagates withGenerativeGuardScope into work so nested sub-calls do not double-charge RPM or in-flight spend", async () => {
+    it("propagates withGenerativeGuardScope into work so nested sub-calls do not double-charge RPM while reserving nested spend", async () => {
       process.env.AGENTFORGE_GENERATIVE_RATE_LIMIT = "on";
       process.env.AGENTFORGE_GEN_TEXT_RPM = "60";
       process.env.AGENTFORGE_GEN_TEXT_BURST = "1";
@@ -625,8 +625,25 @@ describe("spend-guard (SEC-05)", () => {
 
       expect(frames.some((f) => f.includes("Done."))).toBe(true);
       expect(sawInFlightBeforeInner).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
-      expect(sawInFlightDuringInner).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
+      expect(sawInFlightDuringInner).toBe(FALLBACK_UNPRICED_RESERVE_MICROS * 2);
       expect(inFlightSpendMicros(liveTenant)).toBe(0);
+    });
+
+    it("nested internal calls take incremental reservations and cannot pass the daily cap", () => {
+      const env = { AGENTFORGE_DAILY_SPEND_CAP_USD: "1.00", AGENTFORGE_MONTHLY_SPEND_CAP_USD: "10.00" };
+      const nowMs = Date.UTC(2026, 10, 30, 12, 0, 0);
+      resetSpendGuardState();
+      withGenerativeGuardScope(tenant, "text", () => {
+        const outerRelease = admitInternalGenerativeCall(tenant, { env, nowMs, estimatedUsd: 0.6 });
+        expect(inFlightSpendMicros(tenant)).toBe(600_000);
+        expect(() => admitInternalGenerativeCall(tenant, { env, nowMs, estimatedUsd: 0.5 })).toThrow(SpendGuardError);
+        const innerRelease = admitInternalGenerativeCall(tenant, { env, nowMs, estimatedUsd: 0.4 });
+        expect(inFlightSpendMicros(tenant)).toBe(1_000_000);
+        innerRelease();
+        expect(inFlightSpendMicros(tenant)).toBe(600_000);
+        outerRelease();
+      });
+      expect(inFlightSpendMicros(tenant)).toBe(0);
     });
 
     it("releases the in-flight spend reservation if synchronous setup throws before work starts", async () => {

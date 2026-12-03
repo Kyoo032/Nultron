@@ -19,6 +19,7 @@ import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ensureSchema } from "./ensure-schema";
 import {
+  AGENT_SCOPED_PRE_CASCADE_TABLES,
   CASCADED_TABLES,
   CASCADE_ROOT_TABLE,
   KEPT_TENANT_TABLES,
@@ -82,6 +83,7 @@ function seedTenant(sqlite: Database.Database, id: string): Seeded {
       "INSERT INTO agents (id, organization_id, workspace_id, name, slug, created_by_user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .run(agentId, orgId, workspaceId, agentId, agentId, userId, now, now);
+  sqlite.prepare("INSERT INTO agent_tool_allowlist (agent_id, tool_key) VALUES (?, 'web_fetch')").run(agentId);
   sqlite
     .prepare(
       "INSERT INTO threads (id, organization_id, workspace_id, agent_id, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -220,6 +222,7 @@ describe("the purge plan covers the whole schema", () => {
       buckets.set(name, bucket);
     };
     for (const name of CASCADED_TABLES) add(name, "cascaded");
+    for (const name of AGENT_SCOPED_PRE_CASCADE_TABLES) add(name, "byAgentBeforeCascade");
     for (const name of WORKSPACE_SCOPED_TABLES) add(name, "byWorkspace");
     for (const name of TENANT_SCOPED_TABLES) add(name, "byTenant");
     for (const name of Object.keys(KEPT_TENANT_TABLES)) add(name, "kept");
@@ -240,7 +243,7 @@ describe("the purge plan covers the whole schema", () => {
 
   it("every table it names by hand really exists, so a DELETE cannot throw mid-transaction", () => {
     const real = new Set(tableNames(sqlite));
-    for (const name of [...WORKSPACE_SCOPED_TABLES, ...TENANT_SCOPED_TABLES, CASCADE_ROOT_TABLE]) {
+    for (const name of [...WORKSPACE_SCOPED_TABLES, ...TENANT_SCOPED_TABLES, ...AGENT_SCOPED_PRE_CASCADE_TABLES, CASCADE_ROOT_TABLE]) {
       expect(real.has(name), `${name} is missing from the schema`).toBe(true);
     }
   });
@@ -277,6 +280,7 @@ describe("purgeTenantRows", () => {
     // Cascaded.
     expect(count(sqlite, "workspaces", "organization_id", alpha.orgId)).toBe(0);
     expect(count(sqlite, "agents", "organization_id", alpha.orgId)).toBe(0);
+    expect(count(sqlite, "agent_tool_allowlist", "agent_id", alpha.agentId)).toBe(0);
     expect(count(sqlite, "threads", "organization_id", alpha.orgId)).toBe(0);
     expect(count(sqlite, "messages", "organization_id", alpha.orgId)).toBe(0);
     expect(count(sqlite, "media", "organization_id", alpha.orgId)).toBe(0);
@@ -308,6 +312,7 @@ describe("purgeTenantRows", () => {
     purgeTenantRows(sqlite, alpha.tenantId);
     expect(count(sqlite, "organizations", "tenant_id", beta.tenantId)).toBe(1);
     expect(count(sqlite, "workspaces", "organization_id", beta.orgId)).toBe(1);
+    expect(count(sqlite, "agent_tool_allowlist", "agent_id", beta.agentId)).toBe(1);
     expect(count(sqlite, "threads", "organization_id", beta.orgId)).toBe(1);
     expect(count(sqlite, "messages", "organization_id", beta.orgId)).toBe(1);
     expect(count(sqlite, "media", "organization_id", beta.orgId)).toBe(1);

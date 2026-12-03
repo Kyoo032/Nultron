@@ -513,3 +513,37 @@ describe("scanFinanceTablePii(lineItems)", () => {
     expect(JSON.stringify(items)).toBe(before);
   });
 });
+
+describe("amount-looking PII regressions", () => {
+  it("does not classify Credit Card, Corporate Email, or Community Phone as amount columns", () => {
+    const scan = scanFinanceTablePii({
+      rows: [
+        ["Credit Card", "Corporate Email", "Community Phone"],
+        ["378 282 246 310 005", "person@example.com", "+62 812 345 678"],
+      ],
+    });
+    expect(scan.redacted).toEqual([
+      ["Credit Card", "Corporate Email", "Community Phone"],
+      ["[card]", "[email]", "[phone]"],
+    ]);
+  });
+
+  it("masks amount-shaped phones, cards, and wrapped NIKs outside amount columns", () => {
+    const scan = scanFinanceTablePii({
+      rows: [
+        ["Item", "Notes"],
+        ["phone", "+62 812 345 678"],
+        ["card", "378 282 246 310 005"],
+        ["rupiah-shaped nik", "Rp 3201010101900001"],
+        ["bracketed nik", "(3201010101900001)"],
+      ],
+    });
+    expect(scan.redacted).toEqual([
+      ["Item", "Notes"],
+      ["phone", "[phone]"],
+      ["card", "[card]"],
+      ["rupiah-shaped nik", "[nik]"],
+      ["bracketed nik", "([nik])"],
+    ]);
+  });
+});

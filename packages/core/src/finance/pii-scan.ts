@@ -74,6 +74,15 @@ function parsesAsAmount(value: string): boolean {
   return cellValue(value) !== null;
 }
 
+function wholeCellNik(value: string): boolean {
+  const match = /^\s*(?:(?:rp|idr)\s*)?\(?\s*(\d{16})\s*\)?\s*$/i.exec(value);
+  return match !== null && isNikDigits(match[1] ?? "");
+}
+
+function amountShapedPii(value: string): boolean {
+  return scanPii(value).length > 0 || wholeCellNik(value);
+}
+
 /** The kinds the shared scanner found in one piece of free text, in first-seen order. */
 function freeTextKinds(value: string): PiiKind[] {
   return [...new Set(scanPii(value).map((finding) => finding.kind))];
@@ -157,8 +166,12 @@ function scanRow(row: ReadonlyArray<string>, rowIndex: number, context: RowConte
     // nothing below may rewrite it — except a bare 16-digit NIK in a non-amount / headerless column
     // (SR-187), which cannot be a round rupiah total.
     const isAmountColumn = rules !== null && financeHeaderIsAmount(rules.header[column] ?? "");
-    if (parsesAsAmount(cell) && (isAmountColumn || !isNikDigits(cell.trim()))) {
+    if (parsesAsAmount(cell) && (isAmountColumn || !amountShapedPii(cell))) {
       return cell;
+    }
+    if (wholeCellNik(cell) && scanPii(cell).length === 0) {
+      hits.push({ kind: "nik", cell: where, preview: PII_MASK.nik });
+      return PII_MASK.nik;
     }
     const masked = maskPii(cell);
     if (masked === cell) {
@@ -221,9 +234,9 @@ function fitsDigitRange(value: string, kind: FinanceColumnKind): boolean {
 function scannablePart(line: string): string | null {
   const at = line.indexOf(":");
   if (at > 0 && parsesAsAmount(line.slice(at + 1))) {
-    return isNikDigits(line.slice(at + 1).trim()) ? line : line.slice(0, at);
+    return amountShapedPii(line.slice(at + 1)) ? line : line.slice(0, at);
   }
-  return parsesAsAmount(line) && !isNikDigits(line.trim()) ? null : line;
+  return parsesAsAmount(line) && !amountShapedPii(line) ? null : line;
 }
 
 function scanPlainLine(line: string, index: number, hits: FinancePiiHit[]): string {
@@ -231,6 +244,17 @@ function scanPlainLine(line: string, index: number, hits: FinancePiiHit[]): stri
   if (labelled) {
     hits.push({ kind: labelled.kind, line: index, preview: previewOf(labelled.text) });
     return labelled.text;
+  }
+  if (wholeCellNik(line) && scanPii(line).length === 0) {
+    hits.push({ kind: "nik", line: index, preview: PII_MASK.nik });
+    return PII_MASK.nik;
+  }
+  const colon = line.indexOf(":");
+  const value = colon > 0 ? line.slice(colon + 1).trim() : "";
+  if (value && wholeCellNik(value) && scanPii(value).length === 0) {
+    const text = `${line.slice(0, colon + 1)} ${PII_MASK.nik}`;
+    hits.push({ kind: "nik", line: index, preview: previewOf(text) });
+    return text;
   }
   const scannable = scannablePart(line);
   if (scannable === null) {

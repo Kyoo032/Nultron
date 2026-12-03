@@ -8,8 +8,10 @@ import {
   runPresenter,
   runTeachingDeck,
 } from "../education/harness";
+import { requireGatewayAllowedFor } from "../gateway-gate";
 import { retrieveChunks } from "../knowledge";
 import { localeForRun } from "../run-context";
+import { enforceGenerativeRouteGuard, spendGuardErrorResult } from "../spend-guard";
 import { getTenant } from "../tenant";
 import type { HostRequest, HostResult } from "../types";
 
@@ -38,23 +40,32 @@ export async function handlePostEducationExam(request: HostRequest): Promise<Hos
     const tenant = await getTenant(request);
     const topic = topicFrom(request.body);
     const locale = localeForRun();
+    requireGatewayAllowedFor(tenant);
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
     let passages: ExamPassage[] = [];
     try {
-      const found = await retrieveChunks(tenant, topic || "lesson", 6);
-      passages = passagesFromKnowledge(
-        found.chunks.map((chunk) => ({
-          sourceId: chunk.sourceId,
-          sourceName: chunk.sourceName,
-          body: chunk.body,
-        })),
-      );
-    } catch {
-      passages = [];
+      try {
+        const found = await retrieveChunks(tenant, topic || "lesson", 6);
+        passages = passagesFromKnowledge(
+          found.chunks.map((chunk) => ({
+            sourceId: chunk.sourceId,
+            sourceName: chunk.sourceName,
+            body: chunk.body,
+          })),
+        );
+      } catch {
+        passages = [];
+      }
+    } finally {
+      guard.release();
     }
     const run = runExamFromKnowledge(locale, topic, passages);
-    return jsonOk({ ...run.exam, locale, ...run.language, harness: run.trace });
+    return jsonOk({ ...run.exam, locale, ...run.language, harness: run.trace }, 200, undefined, guard.headers);
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
   }
 }
 

@@ -21,7 +21,7 @@ const NPWP_HEADER_RE = /\bnpwp\b|nomor\s*pokok\s*wajib\s*pajak/i;
  * whatever else its words say. "Gaji Karyawan" is a payroll amount, not a person.
  */
 const AMOUNT_HEADER_RE =
-  /(jumlah|amount|total|gaji|salary|nominal|saldo|balance|harga|price|biaya|cost|nilai|value|debit|kredit|credit|pendapatan|revenue|beban|expense|bonus|tunjangan|allowance|potongan|deduction|netto|bruto|gross|upah|wage|qty|kuantitas|unit|jam|hour|persen|percent|rate)/i;
+  /\b(?:jumlah|amount|total|gaji|salary|nominal|saldo|balance|harga|price|biaya|cost|nilai|value|debit|kredit|credit|pendapatan|revenue|beban|expense|bonus|tunjangan|allowance|potongan|deduction|netto|bruto|gross|upah|wage|qty|kuantitas|unit|jam|hour|persen|percent|rate)\b/i;
 
 const EMAIL_HEADER_RE = /\b(?:e-?mail|surel)\b/i;
 const PHONE_HEADER_RE = /\b(?:telp|telepon|telephone|phone|hp|handphone|wa|whatsapp|mobile|seluler)\b|no\.?\s*hp/i;
@@ -50,7 +50,12 @@ const ACCOUNT_HEADER_RE =
  */
 export function financeHeaderIsAmount(header: string): boolean {
   const text = header.trim();
-  if (text === "" || NIK_HEADER_RE.test(text) || NPWP_HEADER_RE.test(text)) {
+  if (
+    text === "" ||
+    NIK_HEADER_RE.test(text) ||
+    NPWP_HEADER_RE.test(text) ||
+    /\bcredit\s+card\b|\bkartu\s+kredit\b/i.test(text)
+  ) {
     return false;
   }
   return AMOUNT_HEADER_RE.test(text) || isPeriodLabel(text) || isPeriodHeader(text);

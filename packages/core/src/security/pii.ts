@@ -249,7 +249,37 @@ function amountBody(raw: string): string {
  * grouping survives it. A currency mark never enters the match at all — the phone pattern holds no
  * letters — so `Rp (1.250.000.000)` is judged on its digits like any other figure.
  */
+/**
+ * `+62 812 345 678` and `+1 212 555 019` group like thousands once the sign is peeled, but the
+ * leading `+` and spaces are how an international phone is written. Sign-bearing amounts keep their
+ * dots or commas (`+23.960.000.000`, `+1,250,000`), so this veto is deliberately narrow.
+ */
+function looksLikePlusSpacedPhone(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("+") || !/^\+[\d\s]+$/.test(trimmed) || !/\s/.test(trimmed)) {
+    return false;
+  }
+  const digits = digitsOnly(trimmed);
+  if (digits.length < 10 || digits.length > 15) {
+    return false;
+  }
+  const groups = trimmed.slice(1).trim().split(/\s+/);
+  return groups.length >= 3 && /^\d{1,3}$/.test(groups[0] ?? "") && groups.slice(1).every((part) => /^\d{3,4}$/.test(part));
+}
+
+/** A separated Luhn-valid PAN is a card even when its digit groups are uniform enough to resemble money. */
+function looksLikeSeparatedPan(raw: string): boolean {
+  if (!/[ -]/.test(raw)) {
+    return false;
+  }
+  const digits = digitsOnly(raw);
+  return digits.length >= 13 && digits.length <= 19 && passesLuhn(digits) && CARD_PREFIX_RE.test(digits);
+}
+
 function looksLikeAmount(raw: string): boolean {
+  if (looksLikePlusSpacedPhone(raw) || looksLikeSeparatedPan(raw)) {
+    return false;
+  }
   const body = amountBody(raw);
   return GROUPED_THOUSANDS_RE.test(body) || ROUND_TOTAL_RE.test(body) || PLAIN_DECIMAL_RE.test(body);
 }
@@ -490,9 +520,46 @@ const SKIP_JSON_MASK_KEYS: ReadonlySet<string> = new Set([
 
 const STANDALONE_LINK_RE = /^(?:https?:\/\/|\/api\/|data:)\S+$/i;
 
+/**
+ * Links stay technically intact, but a query string or `data:` payload is still text a person can
+ * write PII into. Only those mutable payloads are scanned; clean URLs and UUID paths pass through
+ * byte-for-byte, and a plain path that merely resembles an email remains untouched.
+ */
+function maskStandaloneLinkPii(value: string): string {
+  const trimmed = value.trim();
+  if (!STANDALONE_LINK_RE.test(trimmed)) {
+    return maskPii(value);
+  }
+  if (/^data:/i.test(trimmed)) {
+    const comma = trimmed.indexOf(",");
+    if (comma < 0) {
+      return value;
+    }
+    const payload = trimmed.slice(comma + 1);
+    if (scanPii(payload).length === 0) {
+      return value;
+    }
+    return `${trimmed.slice(0, comma + 1)}${maskPii(payload)}`;
+  }
+  const queryAt = trimmed.indexOf("?");
+  if (queryAt < 0) {
+    return value;
+  }
+  const fragmentAt = trimmed.indexOf("#", queryAt + 1);
+  const queryEnd = fragmentAt >= 0 ? fragmentAt : trimmed.length;
+  const query = trimmed.slice(queryAt, queryEnd);
+  if (scanPii(query).length === 0) {
+    return value;
+  }
+  return `${trimmed.slice(0, queryAt)}${maskPii(query)}${trimmed.slice(queryEnd)}`;
+}
+
 function maskPiiJsonWalk(value: unknown, key: string | undefined, seen: WeakSet<object>): unknown {
   if (typeof value === "string") {
-    if ((key && SKIP_JSON_MASK_KEYS.has(key)) || STANDALONE_LINK_RE.test(value.trim())) {
+    if (STANDALONE_LINK_RE.test(value.trim())) {
+      return maskStandaloneLinkPii(value);
+    }
+    if (key && SKIP_JSON_MASK_KEYS.has(key)) {
       return value;
     }
     return maskPii(value);

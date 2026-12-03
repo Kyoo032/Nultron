@@ -16,7 +16,7 @@
  *  - **Redaction may hide an identifier, never a figure.** {@link restoreFinanceAmounts} checks the
  *    second one after the fact, so no future pattern can quietly eat a number again.
  */
-import { ApiError } from "@agentforge/core";
+import { ApiError, isNikDigits, scanPii } from "@agentforge/core";
 import type { PiiKind } from "@agentforge/core";
 import {
   cellValue,
@@ -89,6 +89,15 @@ export type FinanceRestoredCell = { readonly row: number; readonly column: numbe
  * and every ratio built on it was wrong. The pattern that did that is fixed; this is what makes the
  * next one survivable.
  */
+function wholeCellNik(value: string): boolean {
+  const match = /^\s*(?:(?:rp|idr)\s*)?\(?\s*(\d{16})\s*\)?\s*$/i.exec(value);
+  return match !== null && isNikDigits(match[1] ?? "");
+}
+
+function originallyPii(value: string): boolean {
+  return scanPii(value).length > 0 || wholeCellNik(value);
+}
+
 export function restoreFinanceAmounts(
   rows: ReadonlyArray<ReadonlyArray<string>>,
   redacted: ReadonlyArray<ReadonlyArray<string>>,
@@ -99,7 +108,12 @@ export function restoreFinanceAmounts(
     row.map((after, column) => {
       const before = rows[rowIndex]?.[column] ?? after;
       const amount = cellValue(before);
-      if (identifying[rowIndex]?.[column] === true || amount === null || cellValue(after) === amount) {
+      if (
+        identifying[rowIndex]?.[column] === true ||
+        amount === null ||
+        cellValue(after) === amount ||
+        originallyPii(before)
+      ) {
         return after;
       }
       restored.push({ row: rowIndex, column });
