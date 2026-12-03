@@ -161,6 +161,14 @@ const FORBIDDEN_FUNCTIONS = new Set([
   "pg_logical_slot_peek_changes",
   "pg_logical_slot_get_binary_changes",
   "pg_logical_slot_peek_binary_changes",
+  "pg_notify",
+  "pg_stat_get_activity",
+  "pg_ls_logicalsnapdir",
+  "pg_ls_logicalmapdir",
+  "pg_ls_replslotdir",
+  "pg_get_viewdef",
+  "pg_get_functiondef",
+  "current_setting",
   "http",
   "http_get",
   "http_post",
@@ -268,6 +276,11 @@ export function tokenizeSql(sqlText: string, dialect?: SqlDialect): SqlToken[] {
       continue;
     }
     if (c === "'" || c === '"' || c === "`") {
+      if (c === "`" && dialect === "postgres") {
+        // Postgres never quotes identifiers with backticks; accepting them here would tokenize a
+        // syntax error as a name and can disagree with the server about where live SQL begins.
+        throw REFUSED("Backtick identifiers are not allowed in Postgres");
+      }
       const { body, end } = readQuoted(sqlText, i, c);
       if (c !== "`" && body.includes("\\")) {
         throw REFUSED("Backslashes inside quoted text are not allowed");
@@ -389,7 +402,11 @@ const BYTES_DEFAULT = 25 * 1024 * 1024;
 
 function envInt(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
   const raw = Number(env[name]);
-  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : fallback;
+  if (!Number.isFinite(raw)) {
+    return fallback;
+  }
+  const integer = Math.floor(raw);
+  return integer < 1 ? fallback : Math.min(fallback, integer);
 }
 
 /** Row cap, server-side statement timeout and sync byte cap; the env may only tighten defaults. */

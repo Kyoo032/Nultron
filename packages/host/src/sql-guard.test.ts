@@ -130,6 +130,30 @@ describe("assertReadOnlySql and quoted identifiers", () => {
     expect(assertReadOnlySql(`SELECT "x'" FROM data WHERE b = 'attach'`)).toContain("attach");
   });
 
+  it("treats brackets and backticks as identifier delimiters, not string-shaped hiding places", () => {
+    const attacks = [
+      "SELECT 1 AS ['], (SELECT group_concat(sql) FROM sqlite_master), 2 AS [']",
+      "SELECT 1 AS `'], (SELECT group_concat(sql) FROM sqlite_master), 2 AS `'",
+      "SELECT 1 AS ['], (SELECT group_concat(sql) FROM sqlite_master) -- ']",
+      "SELECT 1 AS `'], (SELECT group_concat(sql) FROM sqlite_master) -- '`",
+      "SELECT 1 AS ['], (SELECT group_concat(sql) FROM sqlite_master)",
+      "SELECT 1 AS `'], (SELECT group_concat(sql) FROM sqlite_master)",
+      "SELECT * FROM [sqlite_master]",
+      "SELECT * FROM `sqlite_master`",
+    ];
+    for (const sql of attacks) {
+      expect(() => assertReadOnlySql(sql), sql).toThrow(ApiError);
+    }
+  });
+
+  it("accepts valid bracketed and backticked identifiers while rejecting unterminated ones", () => {
+    expect(assertReadOnlySql("SELECT [it's], `to``tal` FROM data")).toBe("SELECT [it's], `to``tal` FROM data");
+    expect(() => assertReadOnlySql("SELECT [abc FROM data")).toThrow(ApiError);
+    expect(() => assertReadOnlySql("SELECT `abc FROM data")).toThrow(ApiError);
+    expect(() => assertReadOnlySql("SELECT [a\nb] FROM data")).toThrow(ApiError);
+    expect(() => assertReadOnlySql("SELECT `a\nb` FROM data")).toThrow(ApiError);
+  });
+
   it("rejects an unterminated string or identifier instead of guessing where it ends", () => {
     expect(() => assertReadOnlySql('SELECT "a FROM data')).toThrow(ApiError);
     expect(() => assertReadOnlySql("SELECT 'a FROM data")).toThrow(ApiError);

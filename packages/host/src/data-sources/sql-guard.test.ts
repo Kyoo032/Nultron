@@ -165,6 +165,24 @@ describe("assertReadOnlySelect", () => {
     expect(assertReadOnlySelect('SELECT u & "mask" FROM flags WHERE u&1 = 1')).toContain("u&1");
   });
 
+  it("refuses Postgres backticks and the catalog/config functions that bypass the allowlist", () => {
+    expect(() => assertReadOnlySelect("SELECT `x` FROM orders", "postgres")).toThrow(ApiError);
+    // MySQL's own identifier quoting remains valid for MySQL-shaped input.
+    expect(assertReadOnlySelect("SELECT `x` FROM orders", "mysql")).toContain("`x`");
+    for (const sql of [
+      "SELECT pg_notify('channel', 'payload')",
+      "SELECT * FROM pg_stat_get_activity(1)",
+      "SELECT * FROM pg_ls_logicalsnapdir()",
+      "SELECT * FROM pg_ls_logicalmapdir()",
+      "SELECT * FROM pg_ls_replslotdir()",
+      "SELECT pg_get_viewdef('secret_users')",
+      "SELECT pg_get_functiondef(1)",
+      "SELECT current_setting('shared_preload_libraries')",
+    ]) {
+      expect(() => assertReadOnlySelect(sql, "postgres"), sql).toThrow(ApiError);
+    }
+  });
+
   it("keeps semicolons and dashes inside string literals safe", () => {
     expect(assertReadOnlySelect("SELECT * FROM t WHERE note = 'a;b'")).toContain("'a;b'");
     expect(assertReadOnlySelect("SELECT * FROM t WHERE note = 'x''s -- not a comment'")).toContain("not a comment");
@@ -172,13 +190,18 @@ describe("assertReadOnlySelect", () => {
 });
 
 describe("dataSourceLimits", () => {
-  it("defaults to the W1 caps and only accepts positive env overrides", () => {
-    const fresh = { ...process.env };
+  it("defaults to the W1 caps and only accepts tightening integer env overrides", () => {
+    const fresh: NodeJS.ProcessEnv = {};
     expect(dataSourceLimits(fresh).sqlMaxRows).toBe(500);
     expect(dataSourceLimits(fresh).sqlTimeoutMs).toBe(2_000);
     expect(dataSourceLimits(fresh).syncMaxBytes).toBe(25 * 1024 * 1024);
     const custom = { ...fresh, AGENTFORGE_DATA_SQL_MAX_ROWS: "100", AGENTFORGE_DATA_SQL_TIMEOUT_MS: "nope" };
     expect(dataSourceLimits(custom).sqlMaxRows).toBe(100);
     expect(dataSourceLimits(custom).sqlTimeoutMs).toBe(2_000);
+    expect(dataSourceLimits({ AGENTFORGE_DATA_SQL_MAX_ROWS: "999999" }).sqlMaxRows).toBe(500);
+    expect(dataSourceLimits({ AGENTFORGE_DATA_SQL_MAX_ROWS: "0.5" }).sqlMaxRows).toBe(500);
+    expect(dataSourceLimits({ AGENTFORGE_DATA_SQL_MAX_ROWS: "100.9" }).sqlMaxRows).toBe(100);
+    expect(dataSourceLimits({ AGENTFORGE_DATA_SQL_TIMEOUT_MS: "999999" }).sqlTimeoutMs).toBe(2_000);
+    expect(dataSourceLimits({ AGENTFORGE_DATA_SYNC_MAX_BYTES: "999999999" }).syncMaxBytes).toBe(25 * 1024 * 1024);
   });
 });
