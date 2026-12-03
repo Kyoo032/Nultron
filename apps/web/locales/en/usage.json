@@ -36,7 +36,8 @@
       "day": "One bar per day · last {count} days · {span}",
       "week": "One bar per week · last {count} weeks · {span}",
       "month": "One bar per month · last {count} months · {span}"
-    }
+    },
+    "noTokens": "Runs in this range reported no tokens."
   },
   "byModel": {
     "label": "Tokens by model",

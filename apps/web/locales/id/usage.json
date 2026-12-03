@@ -36,7 +36,8 @@
       "day": "Satu batang per hari · {count} hari terakhir · {span}",
       "week": "Satu batang per minggu · {count} minggu terakhir · {span}",
       "month": "Satu batang per bulan · {count} bulan terakhir · {span}"
-    }
+    },
+    "noTokens": "Proses dalam rentang ini tidak melaporkan token."
   },
   "byModel": {
     "label": "Token per model",

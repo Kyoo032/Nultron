@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
+import { planLabel } from "@/components/chat-usage-chip";
 import { KeyQuotaMeter, UsagePanel, deskTokensLine, thisKeyLine, type AccountUsage } from "@/components/usage-panel";
+import type { AccountPlan } from "./plans-api";
 import { applyLocale, resetLocaleForTests } from "./i18n";
 
 function renderPanel(usage: AccountUsage | null): string {
@@ -126,5 +128,38 @@ describe("UsagePanel quota as a percentage (DFIND-230)", () => {
       },
     };
     expect(thisKeyLine(unreachable, "Pusat Token")).toContain("Gateway tidak bisa dihubungi");
+  });
+});
+
+describe("ChatUsageChip hosted plan line (Devin Review on #314)", () => {
+  const plan = (over: Partial<AccountPlan> = {}): AccountPlan => ({
+    enforced: true,
+    tierId: "pro",
+    kind: "enterprise",
+    status: "active",
+    seatCap: null,
+    seatsInUse: 1,
+    periodEnd: null,
+    block: null,
+    warnings: [],
+    quotaUsedPercent: null,
+    ...over,
+  });
+
+  it("shows the hosted plan's quota percentage when the portal has set one", () => {
+    applyLocale("en");
+    expect(planLabel(plan({ quotaUsedPercent: 37 }))).toBe("Pro · 37% of quota used");
+    expect(planLabel(plan({ quotaUsedPercent: 37 }))).not.toMatch(/\$|USD/);
+  });
+
+  it("falls back to the seat count, then the plan name, when no quota is set", () => {
+    applyLocale("en");
+    expect(planLabel(plan({ seatCap: 20, seatsInUse: 3 }))).toBe("Pro · 3 of 20 seats");
+    expect(planLabel(plan())).toBe("Plan: Pro");
+  });
+
+  it("names no tier when the host matched none", () => {
+    applyLocale("en");
+    expect(planLabel(plan({ tierId: null, quotaUsedPercent: 37 }))).toBeNull();
   });
 });

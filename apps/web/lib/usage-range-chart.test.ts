@@ -53,3 +53,18 @@ describe("UsageRangeChart in tokens (DFIND-230)", () => {
     expect(axisTokens(3_400_000)).toBe("3.4M");
   });
 });
+
+describe("empty states (Devin Review on #314)", () => {
+  it("says runs reported no tokens when runs exist but none has a positive count", () => {
+    applyLocale("en");
+    const markup = renderToStaticMarkup(
+      createElement(UsageRangeChart, {
+        minKeep: 1,
+        productName: "Nultron",
+        buckets: [{ key: "a", label: "Mon", models: [{ model: "voice-reply", runCount: 1, inputTokens: 0, outputTokens: 0 }] }],
+      }),
+    );
+    expect(markup).toContain("Runs in this range reported no tokens.");
+    expect(markup).not.toContain("No Nultron runs in this range.");
+  });
+});

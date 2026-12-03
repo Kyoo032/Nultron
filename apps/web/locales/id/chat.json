@@ -151,6 +151,7 @@
     "connectKey": "Pemakaian · hubungkan kunci",
     "planSeats": "{plan} · {used} dari {cap} seat",
     "planName": "Paket: {plan}",
+    "planQuota": "{plan} · {percent}% kuota terpakai",
     "unlimited": "Pemakaian · Tanpa batas",
     "percentUsed": "Kuota · {percent}% terpakai",
     "error": "Pemakaian tidak tersedia"

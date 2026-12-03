@@ -42,11 +42,22 @@ export function axisTokens(value: number): string {
 /** Hand-rolled stacked bars of tokens by bucket × model. No chart library. */
 export function UsageRangeChart({ buckets, productName = "Nultron", minKeep = 7 }: Props) {
   const visible = trimLeadingEmptyBuckets(buckets, minKeep);
-  const hasTokens = visible.some((bucket) => bucket.models.some((row) => totalTokens(row) > 0));
-  if (visible.length === 0 || !hasTokens) {
+  // Two different empty states (Devin Review on #314): no runs at all, versus runs the gateway
+  // reported with zero tokens — a voice reply can record a run whose usage report carries no
+  // counts. The desk summary still counts that run, so the chart must not say none happened.
+  const hasRuns = visible.some((bucket) => bucket.models.length > 0);
+  if (visible.length === 0 || !hasRuns) {
     return (
       <p className="mt-4 text-sm text-[var(--text-2)]" data-testid="usage-range-empty">
         {t("usage.chart.empty", { productName })}
+      </p>
+    );
+  }
+  const hasTokens = visible.some((bucket) => bucket.models.some((row) => totalTokens(row) > 0));
+  if (!hasTokens) {
+    return (
+      <p className="mt-4 text-sm text-[var(--text-2)]" data-testid="usage-range-empty">
+        {t("usage.chart.noTokens", { productName })}
       </p>
     );
   }

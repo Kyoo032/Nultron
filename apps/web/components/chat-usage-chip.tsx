@@ -25,10 +25,19 @@ type SettingsUsage = {
   thisKey?: ThisKeyUsage;
 };
 
-function planLabel(plan: AccountPlan): string | null {
+/**
+ * The hosted plan line: the package name, its seats when it has a cap, and — the number the quota
+ * ruling is about (DFIND-230) — how much of this month's bundled token quota is used, as a
+ * percentage. The percentage comes before the seat count because it is the quota the customer
+ * actually watches; the plan name alone hid it in Chat (Devin Review on #314).
+ */
+export function planLabel(plan: AccountPlan): string | null {
   const tier = plan.tierId ? findTier(plan.tierId) : null;
   const name = tier ? t(tier.nameKey) : null;
   if (!name) return null;
+  if (plan.quotaUsedPercent !== null) {
+    return t("chat.usage.planQuota", { plan: name, percent: plan.quotaUsedPercent });
+  }
   if (plan.seatCap !== null) {
     return t("chat.usage.planSeats", { plan: name, used: plan.seatsInUse, cap: plan.seatCap });
   }
