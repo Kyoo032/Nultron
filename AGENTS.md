@@ -23,7 +23,7 @@ A folder outside this table prints `other`. Verify the branch before starting wo
 
 `main` and `dev` are the only long-lived branches. Delete topic branches after their changes and local work are accounted for. Merge the promotion PR without squash or rebase so `main` retains the tested `dev` history. If `main` advances independently, sync it into `dev` and reverify the preview before promotion.
 
-`dev` is the only source for hosted previews. `main` is the only source for production deploys. Preview must use separate credentials, storage, and volumes; never reuse production data or the retired preview volumes. See the [deployment and promotion checklist](docs/internal/maps/release-and-sync-lanes.md). **Automatic deploys are not active yet.** Rizky owns GitHub protection settings and the production cutover. Until automatic deploys are verified and explicitly enabled, a release or deploy requires Rizky's go at that moment.
+`dev` is the only source for hosted previews. `main` is the only source for production deploys. Preview must use separate credentials, storage, and volumes; never reuse production data or the retired preview volumes. See the [deployment and promotion checklist](docs/internal/maps/release-and-sync-lanes.md). Merging into `dev` triggers `Hosted deploy` (`Preview rollout`) on the Dell deploy runner; promoting `dev` to `main` (always a merge commit, never squash/rebase) triggers `Hosted deploy` (`Production rollout`) only after preview verification, `pnpm ci:local --formal`, and Rizky's explicit go.
 
 Rules that always apply:
 
@@ -34,6 +34,17 @@ Rules that always apply:
 - `Kyoo032/hyp-ai` is a standalone codebase. Nothing syncs between it and `Kyoo032/Nultron`.
 - Include a `Lanes:` line (using `enterprise` and/or `tester` from [`lanes.json`](lanes.json)) in PR descriptions and commits touching protected files.
 - Never commit or push unless Rizky asks.
+
+## Standard multi-agent delivery workflow
+
+Every non-trivial change follows this end-to-end pipeline:
+
+1. **Sync and keep branches clean.** Run `git fetch origin` and `pnpm where`, then cut a fresh topic branch or worktree from `origin/dev`. Keep `main` and `dev` as the only long-lived local branches; tag unmerged local experiments (`archive/<name>-YYYY-MM-DD`) before pruning stale branches or clean merged worktrees.
+2. **Parallelize with pstack worktrees.** Do not solo multi-domain tasks. Split independent work by disjoint owned file sets across isolated `worktree` delegates routed per [`.claude/rules/pstack-models.md`](.claude/rules/pstack-models.md) (never fast mode, never `claude-fable-*`). Paste [`.cursor/skills/change-agentforge/preamble.md`](.cursor/skills/change-agentforge/preamble.md) at the top of shared-code prompts.
+3. **Close invariants with property tests and docs.** Turn every fixed security, parser, crypto, or PII bug into a deterministic or `fast-check` property test (`*.property.test.ts`). In the same branch, record findings (`SR-###`) in [`docs/internal/security-register.md`](docs/internal/security-register.md), refresh every touched map in [`docs/internal/maps/`](docs/internal/maps/README.md), and append a `Lanes:` entry to [`docs/internal/unreleased.md`](docs/internal/unreleased.md).
+4. **Run the 3-vendor `interrogate reviewers` panel.** Integrate all worktrees onto one clean topic branch, then run read-only cross-vendor review on `dev..HEAD` using the `interrogate reviewers` roster in [`.claude/rules/pstack-models.md`](.claude/rules/pstack-models.md). Fix valid Critical, High, Medium, and Low findings directly with regression tests before pushing.
+5. **Verify locally and keep formal checks in sync.** Run `pnpm verify:paid-gate` (when touching guarded run/media paths), `pnpm lane-guard`, `pnpm formal:sync-check` (if a covered TLA+ file moved, verify via pinned TLC — locally or in `eclipse-temurin:17-jre` — and update `Sync commit:` only after TLC passes), `pnpm sandbox:build`, and `pnpm ci:local`. Cite `.ci-local/<timestamp>/summary.md` in the PR.
+6. **Ship through `dev` → preview → `main` → production.** Push and open a topic PR to `dev` (with `Lanes:`), wait for Dell `PR validation` (`checks`) and Devin Review, fix valid comments, and merge to `dev`. Confirm `Hosted deploy` (`Preview rollout`) passes for that exact `dev` SHA, then open or update the `dev` → `main` promotion PR, wait for `PR validation` (`pnpm ci:local --formal` + preview evidence gate) and Devin Review, merge with a **merge commit** (no squash/rebase) on Rizky's go, and verify `Hosted deploy` (`Production rollout`) completes cleanly.
 
 ## Product direction and boundaries
 
