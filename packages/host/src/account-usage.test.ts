@@ -221,6 +221,34 @@ describe("account-usage (SEC-07 key name strip & PRD-3 cold-cache pricing)", () 
     expect(usage.thisKey.status).toBe("ok");
     expect(authorizations).toEqual(["Bearer sk-issued-without-settings-key"]);
   });
+  it("keeps distinct gateway catalogs warm across alternating A -> B -> A loads without eviction", async () => {
+    const fetchedUrls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: unknown) => {
+        const url = String(input);
+        fetchedUrls.push(url);
+        const model = url.includes("gateway-a.example") ? "model-a" : "model-b";
+        return new Response(
+          JSON.stringify({ data: [{ model_name: model, quota_type: 0, model_ratio: 1 }] }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    const a = "https://gateway-a.example/v1";
+    const b = "https://gateway-b.example/v1";
+    const catA1 = await loadPricingCatalog(a, { allowStub: true });
+    const catB1 = await loadPricingCatalog(b, { allowStub: true });
+    const catA2 = await loadPricingCatalog(`${a}/`, { allowStub: true });
+
+    expect(catA1?.models[0]?.modelName).toBe("model-a");
+    expect(catB1?.models[0]?.modelName).toBe("model-b");
+    expect(catA2).toBe(catA1);
+    expect(fetchedUrls).toHaveLength(2);
+    expect(cachedPricingCatalog(a)).toBe(catA1);
+    expect(cachedPricingCatalog(b)).toBe(catB1);
+  });
 });
 
 describe("quotaUsedPercent", () => {

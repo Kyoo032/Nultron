@@ -231,9 +231,9 @@ describe("public route table (F5a)", () => {
         mode: "knowledge",
         unit: "tokens",
         input_tokens: 12,
+        cost_usd_micros: 1,
         unpriced_reason: null,
       });
-      expect(pricedRows[0]?.cost_usd_micros).not.toBeNull();
 
       // Subsequent search succeeds under $0.08 because the cached priced embedding cost well under $0.03.
       const pricedSearch = await dispatchPublicApi({
@@ -241,10 +241,62 @@ describe("public route table (F5a)", () => {
         query: { query: "cashflow" },
       });
       expect(pricedSearch.status).toBe(200);
-      // Pricing catalog stayed cached across batches/requests.
+      // Pricing catalog stayed cached across batches/requests, and the search accrued another >=1 microdollar.
       expect(pricingFetches).toBe(1);
+      const afterSearchRows = sql
+        .prepare("SELECT cost_usd_micros FROM tenant_usage WHERE tenant_id = ? AND mode = 'knowledge'")
+        .all(tenant.tenantId) as Array<{ cost_usd_micros: number | null }>;
+      expect(afterSearchRows).toEqual([{ cost_usd_micros: 1 }, { cost_usd_micros: 1 }]);
+
+      // Tiered-billing (unpriced) catalog entries stay unpriced rather than being treated as free or 1 micro.
+      sql.prepare("DELETE FROM tenant_usage WHERE tenant_id = ?").run(tenant.tenantId);
+      clearPricingCache();
+      globalThis.fetch = (async (input, init) => {
+        if (String(input).endsWith("/api/pricing")) {
+          return new Response(
+            JSON.stringify({
+              data: [{ model_name: "text-embedding-3-small", quota_type: 1, model_ratio: 0, completion_ratio: 1, model_price: 0 }],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as { input?: string[] };
+        const inputs = Array.isArray(parsed.input) ? parsed.input : [];
+        return new Response(
+          JSON.stringify({
+            model: "text-embedding-3-small",
+            data: inputs.map((_, index) => ({ index, embedding: [0.1, 0.2, 0.3] })),
+            usage: { prompt_tokens: 12, total_tokens: 12 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as typeof fetch;
+      const tieredSearch = await dispatchPublicApi({
+        ...request("/api/public/v1/knowledge/search", "GET", { authorization: `Bearer ${key}` }),
+        query: { query: "cashflow" },
+      });
+      expect(tieredSearch.status).toBe(200);
+      const tieredRow = sql
+        .prepare("SELECT cost_usd_micros, unpriced_reason FROM tenant_usage WHERE tenant_id = ? AND mode = 'knowledge'")
+        .get(tenant.tenantId) as { cost_usd_micros: number | null; unpriced_reason: string | null } | undefined;
+      expect(tieredRow).toEqual({ cost_usd_micros: null, unpriced_reason: "tiered_billing" });
 
       // 2. Cold pricing cache + catalog outage -> falls back to unpriced ($0.05) and blocks the next request.
+      globalThis.fetch = (async (input, init) => {
+        if (String(input).endsWith("/api/pricing")) {
+          return new Response("catalog unavailable", { status: 503 });
+        }
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as { input?: string[] };
+        const inputs = Array.isArray(parsed.input) ? parsed.input : [];
+        return new Response(
+          JSON.stringify({
+            model: "text-embedding-3-small",
+            data: inputs.map((_, index) => ({ index, embedding: [0.1, 0.2, 0.3] })),
+            usage: { prompt_tokens: 12, total_tokens: 12 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as typeof fetch;
       sql.prepare("DELETE FROM tenant_usage WHERE tenant_id = ?").run(tenant.tenantId);
       clearPricingCache();
       pricingAvailable = false;

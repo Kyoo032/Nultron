@@ -1,6 +1,7 @@
 import {
   DEFAULT_OPENAI_BASE_URL,
   cosineSimilarity,
+  explainRunUsd,
   hasLiveProvider,
   maskPii,
   parseEmbeddingResponse,
@@ -9,6 +10,7 @@ import {
   stubEmbed,
   type KnowledgeModels,
   type TenantContext,
+  type UnpricedReason,
 } from "@agentforge/core";
 import { sql } from "@agentforge/db";
 import { loadSettings, type SettingsScope } from "./settings-store";
@@ -17,8 +19,8 @@ import { requireGatewayAllowedFor } from "./gateway-gate";
 import { ftsSourceFilter } from "./knowledge-text";
 import { andVisibleSource, andVisibleSourceId } from "./knowledge-visibility";
 import { isSealedVectorBody, openVectorBody, sealVectorBody } from "./knowledge-vector-seal";
-import { admitInternalGenerativeCall } from "./spend-guard";
-import { recordTokenUsage } from "./usage-record";
+import { admitInternalGenerativeCall, checkSpendSpike } from "./spend-guard";
+import { recordUsage } from "./tenant-usage";
 import { log } from "./log";
 
 const EMBED_BATCH = 16;
@@ -107,9 +109,11 @@ function isTenantContext(scope: SettingsScope | undefined): scope is TenantConte
  * monthly spend caps and plan allowances account for knowledge indexing and retrieval calls.
  *
  * When the gateway reports token counts, refreshes the pricing catalog on a cold/expired cache via
- * `loadPricingCatalog(base)` (coalesced and cached per gateway) so cheap embeddings are priced
- * accurately instead of falling back to the $0.05 unpriced reserve. Catalog outages or omitted
- * token counts still land as unpriced so cumulative caps fail closed.
+ * `loadPricingCatalog(baseUrl)` (keyed per gateway) so cheap embeddings are priced accurately
+ * instead of falling back to the $0.05 unpriced reserve. Strictly positive sub-microdollar
+ * estimates apply a conservative 1-microdollar floor so short embeddings still accumulate toward
+ * cumulative caps, while genuine zero-cost models remain 0 and catalog outages/omitted token
+ * counts land as unpriced.
  */
 async function recordEmbeddingBatchUsage(
   scope: SettingsScope | undefined,
@@ -135,14 +139,40 @@ async function recordEmbeddingBatchUsage(
       ? (body as { model: string }).model.trim() || model
       : model;
   try {
-    const catalog = rawTokens !== null ? await loadPricingCatalog(baseUrl) : null;
-    recordTokenUsage(
-      scope,
-      rawTokens !== null
-        ? { model: responseModel, inputTokens: rawTokens, outputTokens: 0 }
-        : { model: responseModel, inputTokens: 0, outputTokens: 0, unknown: true },
-      { mode: "knowledge", catalog },
-    );
+    let costUsdMicros: number | null = null;
+    let unpricedReason: UnpricedReason | undefined;
+    if (rawTokens === null) {
+      unpricedReason = "usage_unknown";
+    } else {
+      const catalog = await loadPricingCatalog(baseUrl);
+      if (!catalog) {
+        unpricedReason = "catalog_unavailable";
+      } else {
+        const estimate = explainRunUsd({ model: responseModel, inputTokens: rawTokens, outputTokens: 0 }, catalog);
+        if (estimate.usd === null) {
+          unpricedReason = estimate.reason;
+        } else if (estimate.usd > 0) {
+          // Conservative 1-microdollar floor so positive sub-microdollar embedding batches still
+          // accumulate toward cumulative caps instead of rounding down to zero.
+          costUsdMicros = Math.max(1, Math.ceil(estimate.usd * 1_000_000));
+        } else {
+          costUsdMicros = 0;
+        }
+      }
+    }
+    const row = recordUsage(scope, {
+      mode: "knowledge",
+      model: responseModel,
+      unit: "tokens",
+      quantity: rawTokens ?? 0,
+      inputTokens: rawTokens ?? 0,
+      outputTokens: 0,
+      costUsdMicros,
+      ...(unpricedReason ? { unpricedReason } : {}),
+    });
+    if (row) {
+      void checkSpendSpike(scope).catch(() => undefined);
+    }
   } catch {
     // Ledger failures must never break a completed embedding batch.
   }
