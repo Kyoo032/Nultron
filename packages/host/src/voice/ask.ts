@@ -297,6 +297,7 @@ export async function askNultron(input: AskInput, options: AskOptions = {}): Pro
         // the facts, but the gateway refuses Thinking off for some models (`claude-sonnet-5-5` answers 400 to
         // `none`, 2026-11-20), and every voice ask then failed.
         body: { content: question, reasoningEffort: "low" },
+        protectSpendDuringKnowledge: true,
         locale,
       });
       state.model = prepared.version.model;

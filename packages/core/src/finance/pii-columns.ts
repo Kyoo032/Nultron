@@ -17,25 +17,35 @@ const NIK_HEADER_RE = /\b(?:nik|ktp)\b|no\.?\s*ktp|nomor\s*induk\s*kependudukan/
 const NPWP_HEADER_RE = /\bnpwp\b|nomor\s*pokok\s*wajib\s*pajak/i;
 
 /**
- * An amount header outranks every rule below it: a column of money is never an identifying column,
- * whatever else its words say. "Gaji Karyawan" is a payroll amount, not a person.
- *
- * Covers standard currency/measure headers, budget/actual scenario columns (matching
- * `./import-table/periods.ts`), and common P&L / balance-sheet / cash-flow labels. Explicit
- * identifier headers (NIK, NPWP, email, card, tax ID, non-expense phone, non-balance account, or
- * explicit name columns) always take precedence in {@link financeHeaderIsAmount}.
+ * Direct money/measure words that can legitimately modify a person noun ("Gaji Karyawan",
+ * "Tunjangan Pegawai", "Bonus Staff") so those columns stay figures rather than person names.
  */
-const AMOUNT_HEADER_RE =
-  /\b(?:jumlah|amount|total|subtotal|sub-total|gaji|salary|payroll|nominal|saldo|balance|harga|price|biaya|cost|cogs|hpp|nilai|value|figure|figures|angka|debit|kredit|credit|pendapatan|revenue|sales|penjualan|omzet|omset|beban|expense|opex|capex|bonus|tunjangan|allowance|potongan|deduction|discount|diskon|netto|bruto|gross|net|upah|wage|qty|kuantitas|unit|jam|hour|persen|percent|rate|actual|actuals|aktual|realisasi|realisation|budget|anggaran|plan|rencana|forecast|proyeksi|projected|target|estimate|estimasi|ytd|mtd|qtd|variance|varians|selisih|rkap|prior|previous|current|change|delta|diff|difference|profit|laba|loss|rugi|income|penghasilan|margin|ebitda|ebit|cash|kas|cashflow|arus\s+kas|asset|assets|aset|liability|liabilities|liabilitas|kewajiban|equity|ekuitas|modal|debt|utang|hutang|tax|pajak|fee|commission|komisi|interest|bunga|dividend|dividen|rent|sewa|inflow|outflow|spend|spending|depreciation|depresiasi|amortization|amortisasi|inventory|persediaan|receivable|piutang|payable|allocation|alokasi|investment|investasi)\b/i;
+const COMPENSATION_AMOUNT_RE =
+  /\b(?:jumlah|amount|total|subtotal|sub-total|gaji|salary|nominal|saldo|balance|harga|price|biaya|cost|nilai|value|debit|kredit|credit|pendapatan|revenue|beban|expense|bonus|tunjangan|allowance|potongan|deduction|netto|bruto|gross|upah|wage|qty|kuantitas|unit|jam|hour|persen|percent|rate)\b/i;
+
+/**
+ * Budget/actual scenario columns (matching `./import-table/periods.ts`) and common financial
+ * statement line-item terms. These recognize amount columns and financial labels (`Actual`,
+ * `Budget`, `COGS`, `Sales`, `EBITDA`) without overriding person-identifying columns such as
+ * `Payroll Employee` or `Sales Employee`.
+ */
+const FINANCE_LINE_AMOUNT_RE =
+  /\b(?:payroll|cogs|hpp|figure|figures|angka|sales|penjualan|omzet|omset|opex|capex|discount|diskon|net|actual|actuals|aktual|realisasi|realisation|budget|anggaran|plan|rencana|forecast|proyeksi|projected|target|estimate|estimasi|ytd|mtd|qtd|variance|varians|selisih|rkap|prior|previous|current|change|delta|diff|difference|profit|laba|loss|rugi|income|penghasilan|margin|ebitda|ebit|cash|kas|cashflow|arus\s+kas|asset|assets|aset|liability|liabilities|liabilitas|kewajiban|equity|ekuitas|modal|debt|utang|hutang|tax|pajak|fee|commission|komisi|interest|bunga|dividend|dividen|rent|sewa|inflow|outflow|spend|spending|depreciation|depresiasi|amortization|amortisasi|inventory|persediaan|receivable|piutang|payable|allocation|alokasi|investment|investasi)\b/i;
 
 const EMAIL_HEADER_RE = /\b(?:e-?mail|surel)\b/i;
 const PHONE_HEADER_RE = /\b(?:telp|telepon|telephone|phone|hp|handphone|wa|whatsapp|mobile|seluler)\b|no\.?\s*hp/i;
+const EXPLICIT_PHONE_NUMBER_RE =
+  /\b(?:no\.?|nomor|number|#)\s*(?:hp|telp|telepon|telephone|phone|wa|whatsapp)\b|\b(?:phone|telephone|hp|telp|telepon)\s*(?:no\.?|nomor|number|#)\b/i;
 const NAME_HEADER_RE = /\b(?:nama|name|karyawan|employee|pegawai|penerima|payee|staff)\b/i;
 const EXPLICIT_NAME_WORD_RE = /\b(?:nama|name)\b/i;
 
-/** "Nama Akun", "Account Name", "Nama Barang" title a ledger line, not a person. */
+/**
+ * "Nama Akun", "Account Name", "Nama Barang", "Expense Name", "Revenue Name" title a ledger line,
+ * not a person. Deliberately excludes `sales` / `penjualan` so person-name columns such as
+ * `Sales Name` still pseudonymize people.
+ */
 const NAME_HEADER_VETO_RE =
-  /\b(?:akun|account|perkiraan|barang|item|produk|product|jasa|service|proyek|project|bank|pos|kategori|category|sheet|kolom|column|file|berkas|dokumen|document|periode|period|mata\s*uang|currency)\b/i;
+  /\b(?:akun|account|perkiraan|barang|item|produk|product|jasa|service|proyek|project|bank|pos|kategori|category|sheet|kolom|column|file|berkas|dokumen|document|periode|period|mata\s*uang|currency|beban|biaya|expense|cost|pendapatan|revenue|aset|asset|liabilitas|liability|ekuitas|equity|modal|anggaran|budget|laba|profit|rugi|loss|komponen|component|line|gl|ledger|coa|departemen|department|divisi|division|cost\s*center)\b/i;
 
 /**
  * An account NUMBER, never a bank's name. "Bank" on its own titles the column that says where the
@@ -44,16 +54,27 @@ const NAME_HEADER_VETO_RE =
  */
 const ACCOUNT_HEADER_RE =
   /no\.?\s*rek|nomor\s*rek|\b(?:rekening|norek|acct)\b|a\/c|account\s*(?:no\.?|number|#)|\bbank\s*(?:account|acct|a\/c|no\.?|number|#)/i;
+const EXPLICIT_ACCOUNT_NUMBER_RE =
+  /no\.?\s*rek|nomor\s*rek|\bnorek\b|account\s*(?:no\.?|number|#)|bank\s*(?:no\.?|number|#)/i;
 const CARD_HEADER_RE = /\b(?:credit|debit|payment|atm|bank)?\s*card\b|\bkartu\b/i;
 const TAX_ID_HEADER_RE = /\btax\s*(?:id|no\.?|number|code)\b/i;
 const EXPENSE_MODIFIER_RE = /\b(?:beban|biaya|expense|cost)\b/i;
 const BALANCE_MODIFIER_RE = /\b(?:saldo|balance)\b/i;
 
+function isPhoneExpenseHeader(text: string): boolean {
+  return PHONE_HEADER_RE.test(text) && EXPENSE_MODIFIER_RE.test(text) && !EXPLICIT_PHONE_NUMBER_RE.test(text);
+}
+
+function isAccountBalanceHeader(text: string): boolean {
+  return ACCOUNT_HEADER_RE.test(text) && BALANCE_MODIFIER_RE.test(text) && !EXPLICIT_ACCOUNT_NUMBER_RE.test(text);
+}
+
 /**
  * True when a label explicitly names a personal/financial identifier kind (phone, email, NIK,
  * NPWP, tax ID, bank account number, or card), even if it also contains an amount word such as
- * "Balance inquiry phone" or "Total Card". Used to prevent mixed labels from suppressing PII
- * masking on amount-shaped identifiers.
+ * "Balance inquiry phone" or "Total Card". Distinguishes genuine expense/balance labels such as
+ * "Beban Telepon" and "Saldo Rekening" from phone/account-number columns using one shared rule
+ * with {@link financeHeaderIsAmount}.
  */
 export function financeHeaderNamesIdentifier(header: string): boolean {
   const text = header.trim().replace(/_/g, " ");
@@ -65,8 +86,8 @@ export function financeHeaderNamesIdentifier(header: string): boolean {
     NPWP_HEADER_RE.test(text) ||
     TAX_ID_HEADER_RE.test(text) ||
     EMAIL_HEADER_RE.test(text) ||
-    PHONE_HEADER_RE.test(text) ||
-    ACCOUNT_HEADER_RE.test(text) ||
+    (PHONE_HEADER_RE.test(text) && !isPhoneExpenseHeader(text)) ||
+    (ACCOUNT_HEADER_RE.test(text) && !isAccountBalanceHeader(text)) ||
     CARD_HEADER_RE.test(text)
   );
 }
@@ -85,20 +106,15 @@ export function financeHeaderIsAmount(header: string): boolean {
   // Replace `_` with spaces so machine-style headers (`salary_idr`, `debit_card`, `net_amount`)
   // match `\b` word boundaries cleanly while keeping `e-mail`, `a/c`, and period shapes intact.
   const text = raw.replace(/_/g, " ");
-  if (
-    text === "" ||
-    NIK_HEADER_RE.test(text) ||
-    NPWP_HEADER_RE.test(text) ||
-    TAX_ID_HEADER_RE.test(text) ||
-    EMAIL_HEADER_RE.test(text) ||
-    CARD_HEADER_RE.test(text) ||
-    EXPLICIT_NAME_WORD_RE.test(text) ||
-    (PHONE_HEADER_RE.test(text) && !EXPENSE_MODIFIER_RE.test(text)) ||
-    (ACCOUNT_HEADER_RE.test(text) && !BALANCE_MODIFIER_RE.test(text))
-  ) {
+  if (text === "" || financeHeaderNamesIdentifier(raw) || EXPLICIT_NAME_WORD_RE.test(text)) {
     return false;
   }
-  return AMOUNT_HEADER_RE.test(text) || isPeriodLabel(raw) || isPeriodHeader(raw);
+  if (NAME_HEADER_RE.test(text)) {
+    // Only direct compensation/measure words ("Gaji Karyawan", "Bonus Staff") override a person-noun
+    // header; domain words like "Payroll Employee" or "Sales Employee" stay employee-name columns.
+    return COMPENSATION_AMOUNT_RE.test(text);
+  }
+  return COMPENSATION_AMOUNT_RE.test(text) || FINANCE_LINE_AMOUNT_RE.test(text) || isPeriodLabel(raw) || isPeriodHeader(raw);
 }
 
 /**

@@ -680,4 +680,48 @@ describe("amount-looking PII regressions", () => {
       ].join("\n"),
     );
   });
+
+  it("distinguishes telephone expenses, ledger-line names, payroll employee names, and stray phones under Actual/Budget", () => {
+    // 1. P&L year columns with Beban Telepon row preserve signed amounts while masking Balance inquiry phone.
+    const pnl = scanFinanceTablePii({
+      rows: [
+        ["Keterangan", "2024", "2023"],
+        ["Beban Telepon", "+1 234 567 890", "+1 345 678 901"],
+        ["Balance inquiry phone", "+1 234 567 890", "+1 345 678 901"],
+      ],
+    });
+    expect(pnl.redacted).toEqual([
+      ["Keterangan", "2024", "2023"],
+      ["Beban Telepon", "+1 234 567 890", "+1 345 678 901"],
+      ["Balance inquiry phone", "[phone]", "[phone]"],
+    ]);
+
+    // 2. Expense Name / Revenue Name keep ledger labels; Payroll Employee / Sales Name pseudonymize people; Gaji Karyawan keeps salary.
+    const mixedHeaders = scanFinanceTablePii({
+      rows: [
+        ["Expense Name", "Revenue Name", "Payroll Employee", "Sales Name", "Gaji Karyawan"],
+        ["Rent", "SaaS Subscriptions", "Budi Santoso", "Siti Aminah", "8.500.000"],
+        ["Utilities", "Consulting", "Andi Kurniawan", "Dewi Anggraini", "12.000.000"],
+      ],
+    });
+    expect(mixedHeaders.redacted).toEqual([
+      ["Expense Name", "Revenue Name", "Payroll Employee", "Sales Name", "Gaji Karyawan"],
+      ["Rent", "SaaS Subscriptions", "Karyawan 1", "Karyawan 2", "8.500.000"],
+      ["Utilities", "Consulting", "Karyawan 3", "Karyawan 4", "12.000.000"],
+    ]);
+
+    // 3. Under Actual/Budget, non-financial rows (e.g. Vendor A, Acme Corp) still mask detected international phones.
+    const phonesInBudget = scanFinanceTablePii({
+      rows: [
+        ["Item", "Actual", "Budget"],
+        ["Sales", "+23 960 123 456", "+20 000 000 000"],
+        ["Vendor A", "+62 812 345 678", "+1 234 567 890"],
+      ],
+    });
+    expect(phonesInBudget.redacted).toEqual([
+      ["Item", "Actual", "Budget"],
+      ["Sales", "+23 960 123 456", "+20 000 000 000"],
+      ["Vendor A", "[phone]", "[phone]"],
+    ]);
+  });
 });

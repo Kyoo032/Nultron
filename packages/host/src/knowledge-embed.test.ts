@@ -656,6 +656,7 @@ describe("knowledge-embed", () => {
     });
 
     let embeddingFetches = 0;
+    const embeddedBatchInputs: string[][] = [];
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (async (input, init) => {
       if (String(input).includes("/models")) {
@@ -667,6 +668,7 @@ describe("knowledge-embed", () => {
       embeddingFetches += 1;
       const parsed = JSON.parse(String(init?.body ?? "{}")) as { input?: string[] };
       const inputs = Array.isArray(parsed.input) ? parsed.input : [];
+      embeddedBatchInputs.push(inputs);
       // Omit `usage` so each batch records as unpriced ($0.05 conservative reserve).
       return new Response(
         JSON.stringify({ data: inputs.map((_, index) => ({ index, embedding: [0, 1, 0] })) }),
@@ -744,13 +746,36 @@ describe("knowledge-embed", () => {
         createdAt,
       );
       const beforeMulti = embeddingFetches;
+      embeddedBatchInputs.length = 0;
       const migratedMulti = await reembedStaleVisibleSources(owner, MODEL_NEW);
       expect(migratedMulti).toBe(0);
       expect(embeddingFetches - beforeMulti).toBe(1);
+      expect(embeddedBatchInputs).toHaveLength(1);
+      expect(embeddedBatchInputs[0]).toHaveLength(16);
       const retained = sql
-        .prepare("SELECT model FROM knowledge_vectors WHERE workspace_id = ? AND source_id = ?")
-        .get(owner.workspaceId, multiBatchId) as { model: string } | undefined;
+        .prepare("SELECT model FROM knowledge_vectors WHERE workspace_id = ? AND source_id = ? AND model = ?")
+        .get(owner.workspaceId, multiBatchId, MODEL_OLD) as { model: string } | undefined;
       expect(retained?.model).toBe(MODEL_OLD);
+      const stagedCount = sql
+        .prepare("SELECT count(*) AS n FROM knowledge_vectors WHERE workspace_id = ? AND source_id = ? AND model LIKE '__staging__:%'")
+        .get(owner.workspaceId, multiBatchId) as { n: number };
+      expect(stagedCount.n).toBe(16);
+
+      // Once quota renews (next day), reembedStaleVisibleSources resumes at chunk 16 (only 4 remaining
+      // chunks) without re-charging chunks 0..15, then swaps atomically to all 20 MODEL_NEW vectors.
+      sql.prepare("DELETE FROM tenant_usage WHERE tenant_id = ?").run(owner.tenantId);
+      resetSpendGuardState();
+      embeddedBatchInputs.length = 0;
+      const beforeResume = embeddingFetches;
+      const migratedResume = await reembedStaleVisibleSources(owner, MODEL_NEW);
+      expect(migratedResume).toBe(1);
+      expect(embeddingFetches - beforeResume).toBe(1);
+      expect(embeddedBatchInputs).toHaveLength(1);
+      expect(embeddedBatchInputs[0]).toHaveLength(4);
+      const swapped = sql
+        .prepare("SELECT model, count(*) AS n FROM knowledge_vectors WHERE workspace_id = ? AND source_id = ? GROUP BY model")
+        .all(owner.workspaceId, multiBatchId) as Array<{ model: string; n: number }>;
+      expect(swapped).toEqual([{ model: MODEL_NEW, n: 20 }]);
     } finally {
       globalThis.fetch = originalFetch;
       delete process.env.AGENTFORGE_DAILY_SPEND_CAP_USD;

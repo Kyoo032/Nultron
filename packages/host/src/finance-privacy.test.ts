@@ -401,4 +401,54 @@ describe("restoreFinanceAmounts PII safety", () => {
     ]);
     expect(healed.restored).toEqual([{ row: 1, column: 1 }]);
   });
+
+  it("preserves Beban Telepon & Expense Name while masking Payroll Employee and non-financial phones before narrowLines", () => {
+    const phoneExpenseSheet: FinanceSheet = {
+      name: "P&L",
+      rows: [
+        ["Keterangan", "2024", "2023"],
+        ["Beban Telepon", "+1 234 567 890", "+1 345 678 901"],
+        ["Balance inquiry phone", "+1 234 567 890", "+1 345 678 901"],
+      ],
+    };
+    const guardedPnl = guardFinanceInput({ sheet: phoneExpenseSheet });
+    expect(guardedPnl.sheet.rows[1]).toEqual(["Beban Telepon", "+1 234 567 890", "+1 345 678 901"]);
+    expect(guardedPnl.sheet.rows[2]).toEqual(["Balance inquiry phone", "[phone]", "[phone]"]);
+    expect(guardedPnl.figuresText).toContain("Beban Telepon");
+    expect(guardedPnl.figuresText).toContain("1234567890");
+    expect(guardedPnl.figuresText).toContain("1345678901");
+
+    const expenseNameSheet: FinanceSheet = {
+      name: "Opex",
+      rows: [
+        ["Expense Name", "Amount"],
+        ["Rent", "5000000"],
+      ],
+    };
+    const guardedExpense = guardFinanceInput({ sheet: expenseNameSheet });
+    expect(guardedExpense.figuresText).toContain("Rent: 5000000");
+    expect(guardedExpense.figuresText).not.toContain("Karyawan");
+
+    const payrollEmployeeSheet: FinanceSheet = {
+      name: "Payroll",
+      rows: [
+        ["Payroll Employee", "Actual"],
+        ["Budi Santoso", "8500000"],
+      ],
+    };
+    const guardedPayroll = guardFinanceInput({ sheet: payrollEmployeeSheet });
+    expect(guardedPayroll.figuresText).toContain("Karyawan 1: 8500000");
+    expect(guardedPayroll.figuresText).not.toContain("Budi Santoso");
+
+    const vendorPhoneSheet: FinanceSheet = {
+      name: "Contacts",
+      rows: [
+        ["Item", "Actual"],
+        ["Vendor A", "+62 812 345 678"],
+      ],
+    };
+    const guardedVendor = guardFinanceInput({ sheet: vendorPhoneSheet });
+    expect(guardedVendor.sheet.rows[1]).toEqual(["Vendor A", "[phone]"]);
+    expect(guardedVendor.figuresText).not.toContain("62812345678");
+  });
 });

@@ -162,11 +162,15 @@ function rowLabelText(row: ReadonlyArray<string>, column: number): string {
 }
 
 /**
- * Which cells sit in a positively recognized financial amount column (e.g. `Actual`, `Budget`,
- * `Revenue`, `2024`, `salary_idr`) whose header and row label do not name an identifier.
+ * Which cells sit in a positively recognized financial amount context: a non-identifier amount
+ * column (e.g. `Actual`, `Budget`, `Revenue`, `2024`, `salary_idr`) whose row label ALSO
+ * positively names a financial line item (e.g. `Sales`, `COGS`, `Beban Telepon`) rather than an
+ * arbitrary party/contact label (`Vendor A`, `Balance inquiry phone`).
  *
  * Shared between {@link scanRow} and `restoreFinanceAmounts` (`packages/host/src/finance-privacy.ts`)
- * so ambiguous signed space-grouped amounts (e.g. `+23 960 123 456`) stay consistent end-to-end.
+ * so ambiguous plus-and-space grouped amounts (`+23 960 123 456`) survive under financial rows while
+ * stray international phones (`+62 812 345 678` on a vendor/contact row) stay masked before
+ * `narrowLines` strips formatting into bare digits.
  */
 export function financeAmountCells(rows: ReadonlyArray<ReadonlyArray<string>>): boolean[][] {
   const rules = rulesByRow(rows);
@@ -178,7 +182,8 @@ export function financeAmountCells(rows: ReadonlyArray<ReadonlyArray<string>>): 
         rules[index] !== null &&
         financeHeaderIsAmount(header) &&
         !financeHeaderNamesIdentifier(header) &&
-        !financeHeaderNamesIdentifier(rowLabel)
+        !financeHeaderNamesIdentifier(rowLabel) &&
+        financeHeaderIsAmount(rowLabel)
       );
     }),
   );
@@ -227,14 +232,15 @@ function scanRow(row: ReadonlyArray<string>, rowIndex: number, context: RowConte
     // 123 456`) resolve as figures while cards, NIKs, and non-3-digit phone shapes stay masked.
     const headerText = rules?.header[column] ?? "";
     const rowLabel = rowLabelText(row, column);
-    const isAmountColumn =
+    const isAmountContext =
       rules !== null &&
       financeHeaderIsAmount(headerText) &&
       !financeHeaderNamesIdentifier(headerText) &&
-      !financeHeaderNamesIdentifier(rowLabel);
+      !financeHeaderNamesIdentifier(rowLabel) &&
+      financeHeaderIsAmount(rowLabel);
     if (
       parsesAsAmount(cell) &&
-      (!amountShapedPii(cell) || (isAmountColumn && isSignedSpaceGroupedAmount(cell)))
+      (!amountShapedPii(cell) || (isAmountContext && isSignedSpaceGroupedAmount(cell)))
     ) {
       return cell;
     }
