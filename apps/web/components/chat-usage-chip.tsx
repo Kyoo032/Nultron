@@ -31,6 +31,15 @@ type SettingsUsage = {
  * percentage. The percentage comes before the seat count because it is the quota the customer
  * actually watches; the plan name alone hid it in Chat (Devin Review on #314).
  */
+/**
+ * Where the hosted plan line sends the customer. The licence quota lives on the Settings plan
+ * card (`account-plan-quota`); `/usage` meters the gateway key, a different quota with a different
+ * period, so the licence number must not link there (Devin Review on #316).
+ */
+export function hostedPlanHref(): string {
+  return "/settings";
+}
+
 export function planLabel(plan: AccountPlan): string | null {
   const tier = plan.tierId ? findTier(plan.tierId) : null;
   const name = tier ? t(tier.nameKey) : null;
@@ -61,7 +70,7 @@ export function ChatUsageChip() {
             if (next) {
               setLabel(next);
               setTitle(undefined);
-              setHref("/usage");
+              setHref(hostedPlanHref());
               return;
             }
           }
