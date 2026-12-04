@@ -1268,5 +1268,33 @@ describe("section classification edge cases", () => {
         section: "CURRENT LIABILITIES / Revenue - Advance Fees",
       }).bucket,
     ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region CommaRef",
+        amount: 500,
+        section: "CURRENT ASSETS / Refunds, Allowances and Discounts on Revenue",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region OxfordRef",
+        amount: 500,
+        section: "Refunds, Allowances, and Discounts on Revenue",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region SalesTaxRef",
+        amount: 500,
+        section: "CURRENT ASSETS / Refunds and Rebates on Sales Tax",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Region RevTaxRef",
+        amount: 500,
+        section: "Refunds on Revenue Tax",
+      }).bucket,
+    ).toBe("excluded");
   });
 });

@@ -152,14 +152,16 @@ const PNL_SECTION_RE =
   /^(?:(?:total\s+)?(?:(?:operating|net|gross|other)\s+(?:revenues?|sales|incomes?|profits?|loss(?:es)?|margins?)|(?:[a-z0-9&'-]+\s+){0,3}revenues?|sales|pendapatan(?:\s+(?:usaha|operasi(?:onal)?|lain(?:[\s-]+lain)?))?|penjualan(?:\s+bersih)?|cost\s+of\s+\S.*|direct\s+costs?|cogs|harga\s+pokok(?:\s+(?:penjualan|produksi))?|beban\s+pokok(?:\s+(?:penjualan|pendapatan))?|hpp|(?:(?:operating|other|general|admin(?:istrative)?|selling|sg&a|non[\s-]?operating|finance|financial|interest)(?:\s+(?:and|&)\s+(?:general|admin(?:istrative)?|selling))?\s+)?(?:expenses?|costs?)|beban(?:\s+(?:usaha|operasi(?:onal)?|keuangan|bunga|pajak|lain(?:[\s-]+lain)?))?|biaya(?:\s+(?:usaha|operasi(?:onal)?))?|income\s+statement|profit\s+(?:and|&)\s+loss|laba\s+(?:kotor|usaha|bersih|rugi)))(?=$|\s*[-–—:(]|\s+(?:from|dari|after|setelah)\b)/i;
 const PNL_STATEMENT_TITLE_RE =
   /^(?:income\s+statement|statement\s+of\s+(?:profit\s+(?:and|&)\s+loss|operations|comprehensive\s+income|income)|profit\s+(?:and|&)\s+loss|laporan\s+laba\s+rugi)(?=$|\s*[-–—:(])/i;
+const COST_OF_ACTIVITY_PREFIX_RE = /^(?:total\s+)?cost\s+of\s+(?:[^,;:–—()\n-]|(?<=\S)-(?=\S))+/i;
 const PNL_BALANCE_SHEET_MODIFIER_RE = new RegExp(STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_PART, "i");
 const CONTRA_REVENUE_SECTION_RE = new RegExp(CONTRA_REVENUE_SECTION_PART, "i");
 
 function isPnlSectionHeading(heading: string): boolean {
   const cleaned = stripRevenueSourceSuffix(headingSubject(heading));
+  const modifierCheckText = cleaned.replace(COST_OF_ACTIVITY_PREFIX_RE, "");
   return (
     PNL_SECTION_RE.test(cleaned) &&
-    !PNL_BALANCE_SHEET_MODIFIER_RE.test(cleaned) &&
+    !PNL_BALANCE_SHEET_MODIFIER_RE.test(modifierCheckText) &&
     !CONTRA_REVENUE_SECTION_RE.test(cleaned)
   );
 }

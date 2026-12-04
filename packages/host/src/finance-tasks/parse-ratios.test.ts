@@ -814,6 +814,12 @@ describe("parseRatiosFigures", () => {
         ["CURRENT ASSETS", ""],
         ["Online Store Refunds on Sales", ""],
         ["Region East", "200"],
+        ["CURRENT ASSETS", ""],
+        ["Refunds, Allowances and Discounts on Revenue", ""],
+        ["Region Comma", "500"],
+        ["CURRENT ASSETS", ""],
+        ["Refunds and Rebates on Sales Tax", ""],
+        ["Region SalesTax", "500"],
         ["CURRENT LIABILITIES", ""],
         ["Revenue - Advance Fees", ""],
         ["Region Adv", "500"],
@@ -928,6 +934,14 @@ describe("parseRatiosFigures", () => {
     expect(parsed.buckets.find((row) => row.label === "Region East")).toMatchObject({
       bucket: "excluded",
       section: "Online Store Refunds on Sales",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region Comma")).toMatchObject({
+      bucket: "excluded",
+      section: "Refunds, Allowances and Discounts on Revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region SalesTax")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "CURRENT ASSETS / Refunds and Rebates on Sales Tax",
     });
     expect(parsed.buckets.find((row) => row.label === "Region Adv")).toMatchObject({
       bucket: "current-liability",

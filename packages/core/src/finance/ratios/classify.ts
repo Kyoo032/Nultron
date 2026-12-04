@@ -25,6 +25,7 @@ import {
   RATIO_SECTION_RULES,
   RATIO_UNKNOWN_CONFIDENCE,
   STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_RE,
+  TAX_REFUND_HEADING_RE,
   stripCollateralClauses,
   stripDeductionClauses,
   stripFundingSourceSuffix,
@@ -147,7 +148,8 @@ function matchSectionSegment(segment: string): RatioClassification | null {
   }
   const assetFlat = normalizeRatioLabel(stripInclusionClauses(base));
   const debtFlat = normalizeRatioLabel(stripFundingSourceSuffix(base));
-  const revenueFlat = normalizeRatioLabel(stripRevenueSourceSuffix(base));
+  const revenueRaw = stripRevenueSourceSuffix(base);
+  const revenueFlat = normalizeRatioLabel(revenueRaw);
   const rule = RATIO_SECTION_RULES.find((entry) => {
     const flat =
       entry.subjectKind === "asset"
@@ -157,7 +159,16 @@ function matchSectionSegment(segment: string): RatioClassification | null {
           : entry.subjectKind === "revenue"
             ? revenueFlat
             : defaultFlat;
-    return flat !== "" && entry.pattern.test(flat) && !(entry.veto?.test(flat) ?? false);
+    if (flat === "" || !entry.pattern.test(flat) || (entry.veto?.test(flat) ?? false)) {
+      return false;
+    }
+    if (
+      entry.subjectKind === "revenue" &&
+      (CONTRA_REVENUE_SECTION_RE.test(revenueRaw) || TAX_REFUND_HEADING_RE.test(revenueRaw))
+    ) {
+      return false;
+    }
+    return true;
   });
   return rule
     ? { bucket: rule.bucket, confidence: RATIO_SECTION_CONFIDENCE, source: "section", reason: rule.id }
@@ -213,7 +224,8 @@ function bySection(section: string): RatioClassification | null {
     const baseSubject = baseSectionSubject(segment);
     const subjectFlat = normalizeRatioLabel(baseSubject);
     const debtFlat = debtSectionSubject(segment);
-    const revenueFlat = normalizeRatioLabel(stripRevenueSourceSuffix(baseSubject));
+    const revenueRaw = stripRevenueSourceSuffix(baseSubject);
+    const revenueFlat = normalizeRatioLabel(revenueRaw);
     const matched = matchSectionSegment(segment);
     if (
       matched &&
@@ -232,7 +244,7 @@ function bySection(section: string): RatioClassification | null {
     }
     if (
       hasBalanceSheetAncestor &&
-      CONTRA_REVENUE_SECTION_RE.test(revenueFlat) &&
+      CONTRA_REVENUE_SECTION_RE.test(revenueRaw) &&
       !STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_RE.test(revenueFlat)
     ) {
       return null;
