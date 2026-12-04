@@ -1408,5 +1408,299 @@ describe("section classification edge cases", () => {
         section: "Tax Credit Consulting Revenue",
       }).bucket,
     ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Wilayah Utara",
+        amount: 500,
+        section: "LIABILITAS LANCAR / Pendapatan dari Jasa Diterima di Muka",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Wilayah Jasa",
+        amount: 500,
+        section: "LIABILITAS LANCAR / Pendapatan dari Jasa Pengelolaan Aset",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region AdvRev",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Revenue from Services Received in Advance",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region PayRev",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Revenue from Services Payable",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region SvcRecRev",
+        amount: 500,
+        section: "INCOME STATEMENT / Revenue from Servicing Receivables",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region ProvSvcRev",
+        amount: 500,
+        section: "INCOME STATEMENT / Revenue from Provision of Services",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Export Region",
+        amount: 500,
+        section: "CURRENT ASSETS / VAT Refunds on Revenue",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Export VatCred",
+        amount: 500,
+        section: "CURRENT ASSETS / VAT Refunds and Credits on Revenue",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Export VatCol",
+        amount: 500,
+        section: "CURRENT ASSETS / Refunds of VAT Collected on Revenue",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Wilayah PpnSolo",
+        amount: 500,
+        section: "INCOME STATEMENT / Pengembalian PPN atas Penjualan Ekspor",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region ProvRet",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Provision for Sales Returns",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region ResRet",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Reserve for Sales Returns",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region AllowRet",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Allowance for Sales Returns",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region PlainRet",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Sales Returns",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region RetAllow",
+        amount: 500,
+        section: "CURRENT ASSETS / Sales Returns and Allowances",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Wilayah ProvId",
+        amount: 500,
+        section: "LIABILITAS LANCAR / Provisi Retur Penjualan",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Wilayah Komisi",
+        amount: 500,
+        section: "INCOME STATEMENT / Pendapatan Provisi dan Komisi",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region CollRec",
+        amount: 500,
+        section: "CURRENT ASSETS / Revenue from Collection of Receivables",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region CollPay",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Revenue from Collection of Receivables Payable",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region TaxYearBare",
+        amount: 500,
+        section: "INCOME STATEMENT / Refunds of Gross Revenue Tax 2025",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region TaxYearParen",
+        amount: 500,
+        section: "INCOME STATEMENT / Refunds of Gross Revenue Tax (2025)",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region TaxYearAsset",
+        amount: 500,
+        section: "CURRENT ASSETS / Refunds of Gross Revenue Tax 2025",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Region TaxFy",
+        amount: 500,
+        section: "INCOME STATEMENT / Refunds of Gross Revenue Tax FY2025",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region WarOpex",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Operating Expenses (Warranty Provisions)",
+      }).bucket,
+    ).toBe("opex");
+    expect(
+      classifyRatioRow({
+        label: "Region WarOpexPnl",
+        amount: 500,
+        section: "INCOME STATEMENT / Operating Expenses (Warranty Provisions)",
+      }).bucket,
+    ).toBe("opex");
+    expect(
+      classifyRatioRow({
+        label: "Region ResOpex",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Operating Expenses: Credit Loss Reserves",
+      }).bucket,
+    ).toBe("opex");
+    expect(
+      classifyRatioRow({
+        label: "Region AccOpex",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Operating Expenses (Accrued)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region ProvOpexHead",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Operating Expense Provisions",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region ProvForOpex",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Provision for Operating Expenses",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region ClosingProvBal",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Operating Expenses (Closing Provision Balance)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region ClosingLtProv",
+        amount: 500,
+        section: "NON-CURRENT LIABILITIES / Operating Expenses (Closing Long-Term Warranty Provisions)",
+      }).bucket,
+    ).toBe("other-noncurrent-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region PriorYrClosingProv",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Operating Expenses (Prior Year Closing Warranty Provisions)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region Closing30DayProv",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Operating Expenses (Closing 30-Day Return Provisions)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region ClosingCostOverrun",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Operating Expenses (Closing Cost Overrun Provisions)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region ClosingDateProv",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Operating Expenses (Closing 31-Dec-2025 Provisions)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region ClosingAtYearEnd",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Operating Expenses (Closing at Year-End Provisions)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region ClosingCostsOpex",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Operating Expenses (Closing Costs and Warranty Provisions)",
+      }).bucket,
+    ).toBe("opex");
+    expect(
+      classifyRatioRow({
+        label: "Region StoreClosingOpex",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Operating Expenses (Store Closing Costs with Provisions)",
+      }).bucket,
+    ).toBe("opex");
+    expect(
+      classifyRatioRow({
+        label: "Region DayFirstDateOpex",
+        amount: 500,
+        section: "INCOME STATEMENT / Operating Expenses (Year Ending 31-Dec-2025 Provisions)",
+      }).bucket,
+    ).toBe("opex");
+    expect(
+      classifyRatioRow({
+        label: "Region YearClosingOpex",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Operating Expenses (Year Closing 31-Dec-2025 Provisions)",
+      }).bucket,
+    ).toBe("opex");
+    expect(
+      classifyRatioRow({
+        label: "Region WarPeriod",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Operating Expenses (Warranty Provisions, Year Ending Jun)",
+      }).bucket,
+    ).toBe("opex");
+    expect(
+      classifyRatioRow({
+        label: "Region AcqAsset",
+        amount: 500,
+        section: "NON-CURRENT ASSETS / Cost of Acquisition of Assets",
+      }).bucket,
+    ).toBe("other-noncurrent-asset");
   });
 });

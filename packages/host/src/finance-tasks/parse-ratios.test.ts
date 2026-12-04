@@ -853,8 +853,84 @@ describe("parseRatiosFigures", () => {
         ["CURRENT LIABILITIES", ""],
         ["Cost of Services Payable", ""],
         ["Region CostPay", "500"],
+        ["Cost of Servicing Receivables Payable", ""],
+        ["Region SvcPay", "400"],
         ["Revenue - Advance Fees", ""],
         ["Region Adv", "500"],
+        ["Provision for Sales Returns", ""],
+        ["Region ProvRet", "500"],
+        ["Sales Returns", ""],
+        ["Region PlainRet", "250"],
+        ["LIABILITAS LANCAR", ""],
+        ["Pendapatan dari Jasa Diterima di Muka", ""],
+        ["Wilayah Utara", "500"],
+        ["Pendapatan dari Jasa Pengelolaan Aset", ""],
+        ["Wilayah Jasa", "500"],
+        ["CURRENT ASSETS", ""],
+        ["VAT Refunds on Revenue", ""],
+        ["Export Region", "500"],
+        ["Refunds of VAT Collected on Revenue", ""],
+        ["Export VatCol", "300"],
+        ["Sales Returns and Allowances", ""],
+        ["Region RetAllow", "200"],
+        ["NON-CURRENT ASSETS", ""],
+        ["Cost of Fixed Assets", ""],
+        ["Region CapCost", "600"],
+        ["Cost of Acquisition of Assets", ""],
+        ["Region AcqAsset", "500"],
+        ["Cost of Acquiring Fixed Assets", ""],
+        ["Region AcqFixed", "450"],
+        ["CURRENT ASSETS", ""],
+        ["Revenue from Collection of Receivables", ""],
+        ["Region CollRec", "500"],
+        ["CURRENT LIABILITIES", ""],
+        ["Revenue from Collection of Receivables Payable", ""],
+        ["Region CollPay", "450"],
+        ["Operating Expenses (Warranty Provisions)", ""],
+        ["Region WarOpex", "500"],
+        ["CURRENT LIABILITIES", ""],
+        ["Operating Expenses (Warranty Provisions, Year Ending Jun)", ""],
+        ["Region WarPeriod", "500"],
+        ["CURRENT LIABILITIES", ""],
+        ["Operating Expenses (Closing Provision Balance)", ""],
+        ["Region ClosingProvBal", "500"],
+        ["NON-CURRENT LIABILITIES", ""],
+        ["Operating Expenses (Closing Long-Term Warranty Provisions)", ""],
+        ["Region ClosingLtProv", "500"],
+        ["CURRENT LIABILITIES", ""],
+        ["Operating Expenses (Prior Year Closing Warranty Provisions)", ""],
+        ["Region PriorYrClosingProv", "500"],
+        ["Operating Expenses (Closing 30-Day Return Provisions)", ""],
+        ["Region Closing30DayProv", "500"],
+        ["Operating Expenses (Closing Cost Overrun Provisions)", ""],
+        ["Region ClosingCostOverrun", "500"],
+        ["Operating Expenses (Closing 31-Dec-2025 Provisions)", ""],
+        ["Region ClosingDateProv", "500"],
+        ["Operating Expenses (Closing at Year-End Provisions)", ""],
+        ["Region ClosingAtYearEnd", "500"],
+        ["Operating Expenses (Closing Costs and Warranty Provisions)", ""],
+        ["Region ClosingCostsOpex", "500"],
+        ["CURRENT LIABILITIES", ""],
+        ["Operating Expenses (Store Closing Costs with Provisions)", ""],
+        ["Region StoreClosingOpex", "500"],
+        ["INCOME STATEMENT", ""],
+        ["Operating Expenses (Year Ending 31-Dec-2025 Provisions)", ""],
+        ["Region DayFirstDateOpex", "500"],
+        ["CURRENT LIABILITIES", ""],
+        ["Operating Expenses (Year Closing 31-Dec-2025 Provisions)", ""],
+        ["Region YearClosingOpex", "500"],
+        ["CURRENT LIABILITIES", ""],
+        ["Cost of Custody of Assets Payable", ""],
+        ["Region CustPay", "350"],
+        ["Operating Expenses (Accrued)", ""],
+        ["Region AccOpex", "320"],
+        ["Operating Expense Provisions", ""],
+        ["Region ProvOpexHead", "280"],
+        ["INCOME STATEMENT", ""],
+        ["Refunds of Gross Revenue Tax 2025", ""],
+        ["Region TaxYearBare", "500"],
+        ["Refunds of Gross Revenue Tax (2025)", ""],
+        ["Region TaxYearParen", "400"],
       ],
     };
     const guarded = guardFinanceInput({ sheet });
@@ -1018,9 +1094,130 @@ describe("parseRatiosFigures", () => {
       bucket: "current-liability",
       section: "CURRENT LIABILITIES / Cost of Services Payable",
     });
+    expect(parsed.buckets.find((row) => row.label === "Region SvcPay")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Cost of Servicing Receivables Payable",
+    });
     expect(parsed.buckets.find((row) => row.label === "Region Adv")).toMatchObject({
       bucket: "current-liability",
       section: "CURRENT LIABILITIES / Revenue - Advance Fees",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region ProvRet")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Provision for Sales Returns",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region PlainRet")).toMatchObject({
+      bucket: "excluded",
+      section: "Sales Returns",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Wilayah Utara")).toMatchObject({
+      bucket: "current-liability",
+      section: "LIABILITAS LANCAR / Pendapatan dari Jasa Diterima di Muka",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Wilayah Jasa")).toMatchObject({
+      bucket: "revenue",
+      section: "Pendapatan dari Jasa Pengelolaan Aset",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Export Region")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "CURRENT ASSETS / VAT Refunds on Revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Export VatCol")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "CURRENT ASSETS / Refunds of VAT Collected on Revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region RetAllow")).toMatchObject({
+      bucket: "excluded",
+      section: "Sales Returns and Allowances",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region CapCost")).toMatchObject({
+      bucket: "other-noncurrent-asset",
+      section: "NON-CURRENT ASSETS / Cost of Fixed Assets",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region AcqAsset")).toMatchObject({
+      bucket: "other-noncurrent-asset",
+      section: "NON-CURRENT ASSETS / Cost of Acquisition of Assets",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region AcqFixed")).toMatchObject({
+      bucket: "other-noncurrent-asset",
+      section: "NON-CURRENT ASSETS / Cost of Acquiring Fixed Assets",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region CollRec")).toMatchObject({
+      bucket: "revenue",
+      section: "Revenue from Collection of Receivables",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region CollPay")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Revenue from Collection of Receivables Payable",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region WarOpex")).toMatchObject({
+      bucket: "opex",
+      section: "Operating Expenses (Warranty Provisions)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region WarPeriod")).toMatchObject({
+      bucket: "opex",
+      section: "Operating Expenses (Warranty Provisions, Year Ending Jun)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region ClosingProvBal")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Operating Expenses (Closing Provision Balance)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region ClosingLtProv")).toMatchObject({
+      bucket: "other-noncurrent-liability",
+      section: "NON-CURRENT LIABILITIES / Operating Expenses (Closing Long-Term Warranty Provisions)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region PriorYrClosingProv")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Operating Expenses (Prior Year Closing Warranty Provisions)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region Closing30DayProv")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Operating Expenses (Closing 30-Day Return Provisions)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region ClosingCostOverrun")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Operating Expenses (Closing Cost Overrun Provisions)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region ClosingDateProv")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Operating Expenses (Closing 31-Dec-2025 Provisions)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region ClosingAtYearEnd")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Operating Expenses (Closing at Year-End Provisions)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region ClosingCostsOpex")).toMatchObject({
+      bucket: "opex",
+      section: "Operating Expenses (Closing Costs and Warranty Provisions)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region StoreClosingOpex")).toMatchObject({
+      bucket: "opex",
+      section: "Operating Expenses (Store Closing Costs with Provisions)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region DayFirstDateOpex")).toMatchObject({
+      bucket: "opex",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region YearClosingOpex")).toMatchObject({
+      bucket: "opex",
+      section: "Operating Expenses (Year Closing 31-Dec-2025 Provisions)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region CustPay")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Cost of Custody of Assets Payable",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region AccOpex")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Operating Expenses (Accrued)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region ProvOpexHead")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Operating Expense Provisions",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region TaxYearBare")).toMatchObject({
+      bucket: "excluded",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region TaxYearParen")).toMatchObject({
+      bucket: "excluded",
     });
   });
 

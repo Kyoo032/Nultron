@@ -18,10 +18,12 @@
 import {
   BALANCE_SHEET_ACCOUNT_MODIFIER_PART,
   CONTRA_REVENUE_SECTION_PART,
+  CORE_STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_PART,
   INVESTMENT_CLASS_QUALIFIER_PART,
   LENDER_LOAN_VETO_PART,
   STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_PART,
   TAX_REFUND_HEADING_PART,
+  hasStrictBalanceSheetAccountModifier,
   isContraRevenueText,
   isTaxRefundText,
   stripCollateralClauses,
@@ -214,7 +216,7 @@ export type RatioSectionRule = {
   readonly bucket: RatioBucket;
   readonly pattern: RegExp;
   readonly veto?: RegExp;
-  readonly subjectKind?: "asset" | "debt" | "revenue";
+  readonly subjectKind?: "asset" | "debt" | "opex" | "revenue";
 };
 
 /**
@@ -223,6 +225,7 @@ export type RatioSectionRule = {
  * even when nothing in the label itself does.
  */
 export {
+  hasStrictBalanceSheetAccountModifier,
   isContraRevenueText,
   isTaxRefundText,
   stripCollateralClauses,
@@ -250,7 +253,7 @@ const EQUITY_SECTION_VETO_RE = new RegExp(
 );
 export const BALANCE_SHEET_ACCOUNT_MODIFIER_RE = new RegExp(BALANCE_SHEET_ACCOUNT_MODIFIER_PART);
 export const STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_RE = new RegExp(STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_PART);
-const OPEX_SECTION_VETO_RE = STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_RE;
+const OPEX_SECTION_VETO_RE = new RegExp(CORE_STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_PART);
 export const CONTRA_REVENUE_SECTION_RE = new RegExp(CONTRA_REVENUE_SECTION_PART, "i");
 export const TAX_REFUND_HEADING_RE = new RegExp(TAX_REFUND_HEADING_PART, "i");
 const REVENUE_SECTION_VETO_RE = new RegExp(
@@ -323,6 +326,7 @@ export const RATIO_SECTION_RULES: readonly RatioSectionRule[] = Object.freeze([
   {
     id: "section-opex",
     bucket: "opex",
+    subjectKind: "opex",
     pattern: /beban usaha|beban operasi|operating expense/,
     veto: OPEX_SECTION_VETO_RE,
   },
