@@ -322,21 +322,33 @@ describe("parseRatiosFigures", () => {
       rows: [
         ["Account", "2024"],
         ["NON-CURRENT ASSETS", ""],
+        ["Non-Current Portion – Employee Loans", ""],
+        ["Employee Loan Counterparty", "100"],
         ["Current Assets", ""],
         ["Escrow balance", "150"],
         ["NON-CURRENT LIABILITIES", ""],
         ["Current Liabilities", ""],
         ["Vendor Accruals", "120"],
+        ["ASSET FINANCING", ""],
+        ["Current Portion of Long-Term Debt", ""],
+        ["Facility Y", "140"],
         ["LONG-TERM DEBT", ""],
         ["Short-Term Debt", ""],
         ["Facility Z", "200"],
+        ["Non-Current Borrowings (Asset-Based Lending)", ""],
+        ["Facility ABL", "180"],
       ],
     };
     const guarded = guardFinanceInput({ sheet });
     const parsed = await parseRatiosFigures(tenant, { figures: guarded.figuresText });
+    expect(parsed.buckets.find((row) => row.label === "Employee Loan Counterparty")?.bucket).toBe(
+      "other-noncurrent-asset",
+    );
     expect(parsed.buckets.find((row) => row.label === "Escrow balance")?.bucket).toBe("other-current-asset");
     expect(parsed.buckets.find((row) => row.label === "Vendor Accruals")?.bucket).toBe("current-liability");
+    expect(parsed.buckets.find((row) => row.label === "Facility Y")?.bucket).toBe("current-portion-ltd");
     expect(parsed.buckets.find((row) => row.label === "Facility Z")?.bucket).toBe("short-term-debt");
+    expect(parsed.buckets.find((row) => row.label === "Facility ABL")?.bucket).toBe("long-term-debt");
   });
 
   it("reads Reporting currency declarations on bare ratio figures and prefers reporting over functional currency", async () => {

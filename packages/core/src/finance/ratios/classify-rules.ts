@@ -209,7 +209,7 @@ export type RatioSectionRule = {
 const DEBT_INSTRUMENT_SECTION_PART =
   "(?:debts?|borrowings?|loans?|bonds?|notes? payable|lease liabilit(?:y|ies))";
 const LENDER_OR_ASSET_SECTION_VETO_PART =
-  "\\breceivable|\\bpiutang\\b|\\binvestment|\\binvestasi\\b|\\basset|\\baset\\b|\\bloans?\\s+(?:to|receivable|granted|advanced|made)\\b|\\badvances?\\s+to\\b|\\bdue\\s+from\\b|\\bpinjaman\\s+kepada\\b";
+  "\\breceivable|\\bpiutang\\b|\\binvestment|\\binvestasi\\b|\\bassets?\\b(?!\\s+(?:based|backed|financing|finance|lending|securiti[sz]ed)\\b)|\\baset\\b(?!\\s+(?:berbasis|dijamin)\\b)|\\bloans?\\s+(?:to|receivable|granted|advanced|made)\\b|\\badvances?\\s+to\\b|\\bdue\\s+from\\b|\\bpinjaman\\s+kepada\\b";
 
 export const RATIO_SECTION_RULES: readonly RatioSectionRule[] = Object.freeze([
   {
@@ -228,7 +228,7 @@ export const RATIO_SECTION_RULES: readonly RatioSectionRule[] = Object.freeze([
   {
     id: "section-current-asset",
     bucket: "other-current-asset",
-    pattern: /aset lancar|aset jangka pendek|current asset|short ?term asset/,
+    pattern: /aset lancar|aset jangka pendek|(?<!\bnon )current asset|short ?term asset/,
   },
   {
     id: "section-long-term-debt",
@@ -241,7 +241,7 @@ export const RATIO_SECTION_RULES: readonly RatioSectionRule[] = Object.freeze([
   {
     id: "section-short-term-debt",
     bucket: "short-term-debt",
-    pattern: /(?:short ?term|current) (?:debt|borrowing)|pinjaman jangka pendek/,
+    pattern: /(?:short ?term|(?<!\bnon )current) (?:debt|borrowing)|pinjaman jangka pendek/,
   },
   {
     id: "section-noncurrent-liability",
@@ -253,7 +253,7 @@ export const RATIO_SECTION_RULES: readonly RatioSectionRule[] = Object.freeze([
     id: "section-current-liability",
     bucket: "current-liability",
     pattern:
-      /liabilitas (?:lancar|jangka pendek)|kewajiban (?:lancar|jangka pendek)|utang jangka pendek|short ?term liabilit|current liabilit/,
+      /liabilitas (?:lancar|jangka pendek)|kewajiban (?:lancar|jangka pendek)|utang jangka pendek|short ?term liabilit|(?<!\bnon )current liabilit/,
   },
   { id: "section-equity", bucket: "equity", pattern: /\bekuitas\b|\bequity\b/ },
   { id: "section-opex", bucket: "opex", pattern: /beban usaha|beban operasi|operating expense/ },

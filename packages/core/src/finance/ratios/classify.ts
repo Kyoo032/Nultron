@@ -106,12 +106,12 @@ function byLabel(label: string): RatioClassification | null {
 }
 
 const CURRENT_MATURITY_SEGMENT_RE = /\b(?:bagian (?:lancar|jangka pendek)|current (?:portion|maturit(?:y|ies)))\b/;
+const MATURITY_QUALIFIER_RE = /\b(?:portion|maturit(?:y|ies)|bagian (?:lancar|jangka pendek))\b/;
 const CURRENT_MATURITY_VETO_RE =
-  /\bnon ?current (?:portion|maturit)|\breceivable|\bpiutang\b|\binvestment|\binvestasi\b|\basset|\baset\b|\bloans?\s+(?:to|receivable|granted|advanced|made)\b|\badvances?\s+to\b|\bdue\s+from\b|\bpinjaman\s+kepada\b/;
+  /\bnon ?current (?:portion|maturit)|\breceivable|\bpiutang\b|\binvestment|\binvestasi\b|\bassets?\b(?!\s+(?:based|backed|financing|finance|lending|securiti[sz]ed)\b)|\baset\b(?!\s+(?:berbasis|dijamin)\b)|\bloans?\s+(?:to|receivable|granted|advanced|made)\b|\badvances?\s+to\b|\bdue\s+from\b|\bpinjaman\s+kepada\b/;
 const DEBT_CONTEXT_RE =
   /\b(?:debts?|borrowings?|loans?|bonds?|utang|hutang|pinjaman|notes? payable|lease liabilit(?:y|ies))\b/;
-const ASSET_ANCESTOR_RE = /\b(?:assets?|aset)\b/;
-const LIABILITY_OR_DEBT_ANCESTOR_RE = /\b(?:liabilit(?:y|ies)|liabilitas|kewajiban|debts?|borrowings?|utang|hutang)\b/;
+const STANDALONE_ASSET_SECTION_RE = /^(?:total )?(?:assets?|aset)$/;
 
 function matchSectionSegment(segment: string): RatioClassification | null {
   const flat = normalizeRatioLabel(segment);
@@ -124,12 +124,22 @@ function matchSectionSegment(segment: string): RatioClassification | null {
     : null;
 }
 
+function isAssetSectionSegment(segment: string): boolean {
+  const flat = normalizeRatioLabel(segment);
+  if (STANDALONE_ASSET_SECTION_RE.test(flat)) {
+    return true;
+  }
+  const matched = matchSectionSegment(segment);
+  return matched?.bucket === "other-current-asset" || matched?.bucket === "other-noncurrent-asset";
+}
+
 /**
  * Resolve section rules from the innermost heading segment outward so an explicit child section
  * (`NON-CURRENT ASSETS / Current Assets`) beats its parent while an unrecognized subheading
  * (`Current Assets / Other balances`) still inherits its parent's bucket. A bare `Current Portion`
  * subheading promotes to `current-portion-ltd` only when an ancestor heading supplies debt context,
- * and a maturity subheading nested beneath an asset parent stays on the asset side.
+ * and maturity subheadings nested beneath an actual asset section (`CURRENT ASSETS`, `NON-CURRENT
+ * ASSETS`) stay on the asset side without blocking borrowing parents like `ASSET FINANCING`.
  */
 function bySection(section: string): RatioClassification | null {
   const trimmed = section.trim();
@@ -144,20 +154,25 @@ function bySection(section: string): RatioClassification | null {
     : [trimmed];
   for (let index = segments.length - 1; index >= 0; index -= 1) {
     const segment = segments[index] ?? "";
-    const ancestors = segments.slice(0, index).map(normalizeRatioLabel);
-    const hasAssetAncestor = ancestors.some(
-      (ancestor) => ASSET_ANCESTOR_RE.test(ancestor) && !LIABILITY_OR_DEBT_ANCESTOR_RE.test(ancestor),
-    );
+    const rawAncestors = segments.slice(0, index);
+    const hasAssetAncestor = rawAncestors.some(isAssetSectionSegment);
+    const flat = normalizeRatioLabel(segment);
     const matched = matchSectionSegment(segment);
-    if (matched && !(hasAssetAncestor && matched.bucket === "current-portion-ltd")) {
+    if (
+      matched &&
+      !(
+        hasAssetAncestor &&
+        (matched.bucket === "current-portion-ltd" ||
+          (matched.bucket === "long-term-debt" && MATURITY_QUALIFIER_RE.test(flat)))
+      )
+    ) {
       return matched;
     }
-    const flat = normalizeRatioLabel(segment);
     if (
       !hasAssetAncestor &&
       CURRENT_MATURITY_SEGMENT_RE.test(flat) &&
       !CURRENT_MATURITY_VETO_RE.test(flat) &&
-      ancestors.some((ancestor) => DEBT_CONTEXT_RE.test(ancestor))
+      rawAncestors.some((ancestor) => DEBT_CONTEXT_RE.test(normalizeRatioLabel(ancestor)))
     ) {
       return {
         bucket: "current-portion-ltd",
