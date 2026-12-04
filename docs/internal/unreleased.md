@@ -29,12 +29,14 @@ Lanes: enterprise, tester
 Lanes: enterprise, tester
 
 - Require a fresh Portal password or authenticator code on each hosted key save, clear, rollback, or tenant erase. Record email and optional webhook/Telegram delivery in Activity without exposing raw keys or credentials. Not deployed.
+- Check the current Portal role for the specific operation before honoring proof, so an old host role cannot authorize a sensitive mutation after demotion.
 
 ### Hosted Portal authenticator (SEC-01, SR-276)
 
 Lanes: enterprise, tester
 
 - Hosted password owners must enroll TOTP by default; policy can also require it for admins. The Portal supports optional enrollment and disablement, sealed seeds, one-time recovery codes, and session revocation on factor changes. Portal audit rows for counted password failures and MFA failures contain request IP and user agent. No deployment performed.
+- Require a persistent signing key for enrollment, reject stale password proof after a reset, and log lockout refusals separately from counted authenticator failures.
 - Verification recipe: `.cursor/skills/verify-agentforge/features/security.md`. Portal-to-desk Activity forwarding and OIDC MFA integration are follow-ups.
 
 **Purpose:** append-only change log of what is on `main` for the hosted web app and OPC desk since the desktop app was retired on 2026-10-14. Every entry names its `Lanes:` and what was verified.

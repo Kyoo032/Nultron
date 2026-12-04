@@ -399,7 +399,7 @@ export type PasswordSignInState =
    */
   | { readonly kind: "busy" };
 
-type VerifyFactor = (user: User) => Promise<FactorResult | "proved" | null>;
+type VerifyFactor = (user: User, currentHash: Buffer) => Promise<FactorResult | "proved" | null>;
 
 export async function signInWithPassword(
   deps: PasswordDeps,
@@ -422,7 +422,7 @@ export async function signInWithPassword(
     if (verified.credential.mustChange) {
       return { kind: "change_required" };
     }
-    const factor = await verifyFactor?.(verified.user);
+    const factor = await verifyFactor?.(verified.user, verified.currentHash);
     if (factor && factor !== "proved") return factor;
     return { kind: "signed_in", tenantId: verified.tenantId, user: verified.user, ...(factor === "proved" ? { mfa: true } : {}) };
   } finally {
@@ -500,7 +500,7 @@ export async function changePasswordAndSignIn(
     if (unacceptable) {
       return { kind: "refused", reason: unacceptable };
     }
-    const factor = await verifyFactor?.(user);
+    const factor = await verifyFactor?.(user, verified.currentHash);
     if (factor && factor !== "proved") return factor;
 
     const fresh = await deps.passwords.hash(input.newPassword);

@@ -36,10 +36,13 @@ async function stepUp(runtime: PortalRuntime, request: PortalRequest): Promise<P
       session.revokedAt !== null || Date.parse(session.absoluteExpiresAt) <= runtime.clock.now().getTime()) return null;
     if (await ops.loginPrecheck({ userId: claims.sub, deviceId: claims.did, sessionId: claims.sid }) !== "ok") return null;
     if ((await ops.credentials.findByUserId(claims.sub))?.mustChange !== false) return null;
-    return ops.users.findById(claims.sub);
+    const user = await ops.users.findById(claims.sub);
+    if (!user || user.orgId !== claims.oid || user.status !== "active") return null;
+    if (user.role !== "owner" && (action === "data_reset" || user.role !== "admin")) return null;
+    return user;
   });
   const user = await liveUser();
-  if (!user || user.status !== "active") return jsonResponse(401, { error: "step_up_refused" });
+  if (!user) return jsonResponse(401, { error: "step_up_refused" });
 
   let verified: boolean;
   if (typeof password === "string") {

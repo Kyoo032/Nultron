@@ -271,7 +271,7 @@ export interface PortalOps {
      */
     setPassword(input: SetPasswordInput): Promise<boolean>;
     /** True when the row still holds exactly this hash; the hash itself is never returned. */
-    matchesStoredHash(userId: string, hash: Buffer): Promise<boolean>;
+    matchesStoredHash(userId: string, hash: Buffer, lock?: boolean): Promise<boolean>;
   };
 
   readonly authCodes: {

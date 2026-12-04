@@ -35,6 +35,7 @@ Product: both · Instance: main :3000
 
 Preconditions:
 
+- For PR #329 review coverage, include `src/config.test.ts` and `src/routes/totp.test.ts`: required MFA refuses an ephemeral signing key; optional enrollment is blocked with one; reset invalidates in-flight password proof; locked requests do not duplicate counted Activity failures; and a live bearer with a stale role cannot authorize owner/admin operations after demotion.
 - Doctor exits 0.
 - Do **not** paste or save a gateway key unless the operator asked.
 - Cloud force stub and have no key.

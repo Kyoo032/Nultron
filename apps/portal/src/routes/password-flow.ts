@@ -277,7 +277,7 @@ export async function handlePasswordStep(
     ip: context.ip,
     userAgent: context.userAgent,
     source: sourceOf(context),
-  }, (user) => checkPasswordFactor(runtime, user, factorInput(context, fields, true)));
+  }, (user, passwordHash) => checkPasswordFactor(runtime, user, { ...factorInput(context, fields, true), passwordHash }));
   switch (state.kind) {
     case "factor_setup":
     case "factor_invalid":
@@ -381,7 +381,7 @@ export async function handleChangeStep(
     ip: context.ip,
     userAgent: context.userAgent,
     source: sourceOf(context),
-  }, (user) => checkPasswordFactor(runtime, user, factorInput(context, fields, false)));
+  }, (user, passwordHash) => checkPasswordFactor(runtime, user, { ...factorInput(context, fields, false), passwordHash }));
   switch (outcome.kind) {
     case "factor_setup":
     case "factor_invalid":

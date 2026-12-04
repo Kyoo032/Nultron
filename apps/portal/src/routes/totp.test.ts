@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { signInWithPassword } from "../flows/password-sign-in";
+import { checkPasswordFactor } from "../flows/totp";
 import { openTotp, totpCode } from "../security/totp";
 import { fixedClock } from "../testing/pg";
 import {
@@ -103,9 +105,47 @@ describe("password sign-in with TOTP over HTTP", () => {
     const freshCode = totpCode(seed, Math.floor(clock.now().getTime() / 30_000));
     expect((await stepUp({ action: "data_reset", totp: freshCode })).status).toBe(200);
     expect((await stepUp({ action: "gateway_key_change", totp: freshCode })).status).toBe(401);
+    await store.tx(tenantId, (ops) => ops.users.setRole(owner.userId, "admin"));
+    expect((await stepUp({ action: "data_reset", password: owner.current })).status).toBe(401);
+    expect((await stepUp({ action: "gateway_key_change", password: owner.current })).status).toBe(200);
+    await store.tx(tenantId, (ops) => ops.users.setRole(owner.userId, "member"));
+    expect((await stepUp({ action: "gateway_key_delete", password: owner.current })).status).toBe(401);
+    await store.tx(tenantId, (ops) => ops.users.setRole(owner.userId, "owner"));
     await store.tx(tenantId, (ops) => ops.sessions.revokeAllForUser(owner.userId, "session_revoked"));
     expect((await stepUp({ action: "data_reset", password: owner.current })).status).toBe(401);
     expect((await agent.get("/auth/activity", { headers })).status).toBe(401);
+  });
+
+  it("refuses to enroll with password proof replaced by an operator reset", async () => {
+    const person = await makePerson(pilot, { role: "member", chosen: "fixture-before-reset-password-42" });
+    const runtime = pilot.portal.runtime;
+    const tenantId = pilot.fixture.tenant.id;
+    const secret = await pilot.hasher.hash("fixture-after-reset-password-42");
+    const result = await signInWithPassword(runtime, {
+      identifier: person.username, password: person.current, requiredTenantId: tenantId,
+      ip: null, source: "reset-test",
+    }, async (user, passwordHash) => {
+      await runtime.store.tx(tenantId, (ops) => ops.credentials.setPassword({
+        userId: user.id, secret, mustChange: true, now: clock.now(),
+      }));
+      return checkPasswordFactor(runtime, user, { passwordHash, action: "enroll", code: "", ip: null, userAgent: null });
+    });
+    expect(result).toEqual({ kind: "factor_invalid" });
+    expect((await runtime.store.tx(tenantId, (ops) => ops.totp.get(person.userId)))?.sealed).toBeNull();
+  });
+
+  it("refuses optional enrollment when the Portal uses an ephemeral signing key", async () => {
+    const temporary = await startPasswordPilot({ clock, config: { signingKey: null, mfaRequired: "off" } });
+    try {
+      const person = await makePerson(temporary, { role: "member", chosen: "fixture-ephemeral-password-42" });
+      const agent = createAgent(temporary.portal.origin);
+      const reply = await send(agent, await agent.get(authorizeUrl("totp")), person, "", "enroll");
+      expect(reply.status).toBe(400);
+      const stored = await temporary.portal.runtime.store.tx(temporary.fixture.tenant.id, (ops) => ops.totp.get(person.userId));
+      expect(stored?.sealed).toBeNull();
+    } finally {
+      await temporary.portal.close();
+    }
   });
 
   it("allows an optional authenticator to be disabled only after fresh proof", async () => {
@@ -120,6 +160,12 @@ describe("password sign-in with TOTP over HTTP", () => {
     const code = totpCode(seed, Math.floor(clock.now().getTime() / 30_000));
     const enrolled = await send(agent, setup, person, code, "enroll");
     expect(enrolled.status).toBe(200);
+    const failuresBefore = (await auditActions(pilot, "mfa.failed")).length;
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      expect((await send(agent, enrolled, person, code)).status).toBe(400);
+    }
+    expect(await auditActions(pilot, "mfa.failed")).toHaveLength(failuresBefore + 5);
+    clock.advance(15 * 60_000);
     expect((await send(agent, enrolled, person, "", "disable")).status).toBe(200);
     expect((await store.tx(tenantId, (ops) => ops.totp.get(person.userId)))?.sealed).not.toBeNull();
     clock.advance(30_000);

@@ -28,8 +28,7 @@ export type FactorInput = {
   readonly action?: "enroll" | "disable";
   readonly ip: string | null;
   readonly userAgent: string | null;
-  readonly stepUp?: true;
-};
+} & ({ readonly stepUp: true } | { readonly stepUp?: never; readonly passwordHash: Buffer });
 
 export function requiresTotp(runtime: PortalRuntime, user: User): boolean {
   const policy = runtime.config.mfaRequired;
@@ -66,6 +65,9 @@ export async function checkPasswordFactor(
   input: FactorInput,
 ): Promise<FactorResult | "proved" | null> {
   return runtime.store.tx(user.tenantId, async (ops) => {
+    if (!input.stepUp && !(await ops.credentials.matchesStoredHash(user.id, input.passwordHash, true))) {
+      return { kind: "factor_invalid" };
+    }
     const current = await ops.totp.get(user.id, true);
     if (!current) return { kind: "factor_invalid" };
     const now = runtime.clock.now().getTime();
@@ -75,10 +77,19 @@ export async function checkPasswordFactor(
     if (input.action === "disable" && required) return { kind: "factor_disable_forbidden" };
     if (!active && !required && input.action !== "enroll") return null;
     if (current.lockedUntil && current.lockedUntil.getTime() > now) {
-      await audit(ops, user, "mfa.failed", input);
+      runtime.log.warn("portal_mfa_auth_refused", {
+        outcome: "locked",
+        ip: input.ip,
+        userAgent: input.userAgent,
+        at: runtime.clock.now().toISOString(),
+      });
       return { kind: "factor_invalid" };
     }
 
+    if (!active && runtime.keys.ephemeral) {
+      runtime.log.warn("portal_mfa_enrollment_requires_signing_key");
+      return { kind: "factor_invalid" };
+    }
     if (!active && (!current.sealed || !current.pendingUntil || current.pendingUntil.getTime() <= now)) {
       const seed = newTotpSecret();
       await ops.totp.put(user.id, {
