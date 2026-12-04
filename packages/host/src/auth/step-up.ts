@@ -52,8 +52,8 @@ async function requestStepUp(
     if (response.status === 429) throw new ApiError("reauth_rate_limited", "Too many attempts.", 429);
     if (response.status >= 500) throw new Error("Portal verification unavailable");
     if (response.status === 403 && "sendCode" in input) {
-      const refusal = await response.json();
-      if (refusal?.error === "step_up_totp_required") {
+      const refusal: unknown = await response.json();
+      if (refusal && typeof refusal === "object" && "error" in refusal && refusal.error === "step_up_totp_required") {
         throw new ApiError("reauth_totp_required", "Use your enrolled authenticator.", 403);
       }
     }
