@@ -945,5 +945,104 @@ describe("section classification edge cases", () => {
         section: "LONG-TERM DEBT INVESTMENTS FROM THE EUROPEAN INVESTMENT BANK",
       }).bucket,
     ).toBe("excluded");
+
+    // Colon-delimited maturity qualifiers after funding-source suffixes stay current-portion-ltd.
+    expect(
+      classifyRatioRow({
+        label: "Facility ColonBank",
+        amount: 100,
+        section: "Long-Term Borrowings from Banks: Current Portion",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility ColonEIB",
+        amount: 100,
+        section: "Long-Term Borrowings from the European Investment Bank: Current Portion",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Tranche ColonG",
+        amount: 100,
+        section: "Long-Term Debt Payable to Global Asset Holdings: Current Portion",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+
+    // Qualified statement headings override all-caps balance-sheet parents while asset/liability
+    // subsections remain on their parent side.
+    expect(
+      classifyRatioRow({
+        label: "Component ParentEq",
+        amount: 200,
+        section: "NON-CURRENT LIABILITIES / Equity Attributable to Owners of the Parent",
+      }).bucket,
+    ).toBe("equity");
+    expect(
+      classifyRatioRow({
+        label: "Komponen IndukEq",
+        amount: 200,
+        section: "LIABILITAS TIDAK LANCAR / Ekuitas yang Dapat Diatribusikan kepada Pemilik Entitas Induk",
+      }).bucket,
+    ).toBe("equity");
+    expect(
+      classifyRatioRow({
+        label: "Item SGNA",
+        amount: 150,
+        section: "NON-CURRENT LIABILITIES / Operating Expenses (Selling and Administrative)",
+      }).bucket,
+    ).toBe("opex");
+    expect(
+      classifyRatioRow({
+        label: "Item OpexPre",
+        amount: 75,
+        section: "CURRENT ASSETS / Operating Expenses (Prepaid)",
+      }).bucket,
+    ).toBe("other-current-asset");
+
+    // Explicit net-revenue qualifiers keep revenue classification while contra-revenue and
+    // deferred-revenue accounts remain vetoed.
+    expect(
+      classifyRatioRow({
+        label: "Product A",
+        amount: 100,
+        section: "Net Revenue (After Returns and Allowances)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Product B",
+        amount: 100,
+        section: "Net Revenue (After Discounts and Sales Returns)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Produk C",
+        amount: 100,
+        section: "Penjualan Bersih (Setelah Retur Penjualan)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Contra A",
+        amount: 100,
+        section: "Revenue Returns",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Contra B",
+        amount: 100,
+        section: "Sales Returns and Allowances",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Item DefRev",
+        amount: 100,
+        section: "Deferred Revenue (After Returns)",
+      }).bucket,
+    ).toBe("excluded");
   });
 });

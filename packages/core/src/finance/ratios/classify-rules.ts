@@ -235,8 +235,11 @@ const EQUITY_SECTION_VETO_RE = new RegExp(
 );
 const OPEX_SECTION_VETO_RE =
   /\b(?:prepaid|prepayments?|deferred|accrued|unpaid|advances?|deposits?|payables?|receivables?|assets?|aset|liabilit(?:y|ies)|liabilitas|utang|hutang|piutang|dibayar di ?muka|tangguhan|masih harus dibayar)\b/;
-const REVENUE_SECTION_VETO_RE =
-  /\b(?:deferred|unearned|unbilled|accrued|prepaid|prepayments?|payables?|receivables?|assets?|aset|liabilit(?:y|ies)|liabilitas|utang|hutang|piutang|beban|biaya|expenses?|costs?|harga pokok|diterima di ?muka|dibayar di ?muka|tangguhan|masih harus diterima|yang ditangguhkan|refunds?|rebates?|returns?)\b/;
+const CONTRA_REVENUE_SECTION_VETO_PART =
+  "^(?!.*\\b(?:(?:net|total)\\s+)?(?:revenues?|sales|pendapatan(?:\\s+bersih)?|penjualan(?:\\s+bersih)?)\\s+(?:after|setelah)\\b).*(?:\\b(?:revenues?|sales|incomes?|customers?)\\s+(?:refunds?|rebates?|returns?)\\b|\\b(?:refunds?|rebates?|returns?)\\s+(?:of|on|for)\\s+(?:revenues?|incomes?|sales)\\b|\\b(?:retur|potongan|pengembalian)\\s+(?:penjualan|pendapatan)\\b)";
+const REVENUE_SECTION_VETO_RE = new RegExp(
+  `\\b(?:deferred|unearned|unbilled|accrued|prepaid|prepayments?|payables?|receivables?|assets?|aset|liabilit(?:y|ies)|liabilitas|utang|hutang|piutang|beban|biaya|expenses?|costs?|harga pokok|diterima di ?muka|dibayar di ?muka|tangguhan|masih harus diterima|yang ditangguhkan)\\b|${CONTRA_REVENUE_SECTION_VETO_PART}`,
+);
 
 export const RATIO_SECTION_RULES: readonly RatioSectionRule[] = Object.freeze([
   {

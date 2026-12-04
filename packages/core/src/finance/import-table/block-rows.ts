@@ -62,7 +62,7 @@ const CASHFLOW_DIRECTION_HEADING_RE =
 const SECTION_BOUNDARY_PART = `(?=$|\\s*[-–—:(]|\\s*[,;]\\s*${MATURITY_QUALIFIER_AFTER_LIST_PART})`;
 const EQUITY_OWNER_PREFIX_PART = "(?:(?:shareholders?|stockholders?|owners?|members?|partners?)(?:['’]s?)?\\s+)?";
 const COMBINED_LIABILITY_SECTION_PART = `(?:liabilit(?:y|ies)(?:\\s+(?:and|&)\\s+${EQUITY_OWNER_PREFIX_PART}(?:equity|deficit|capital))?|liabilitas(?:\\s+(?:lancar|tidak\\s+lancar|jangka\\s+(?:pendek|panjang)))?(?:\\s+(?:dan|&)\\s+(?:ekuitas|modal))?|kewajiban(?:\\s+(?:lancar|tidak\\s+lancar|jangka\\s+(?:pendek|panjang)))?(?:\\s+(?:dan|&)\\s+(?:ekuitas|modal))?)`;
-const STANDALONE_EQUITY_SECTION_PART = `(?:${EQUITY_OWNER_PREFIX_PART}(?:equity|deficit)|ekuitas|modal)`;
+const STANDALONE_EQUITY_SECTION_PART = `(?:(?:${EQUITY_OWNER_PREFIX_PART}(?:equity|deficit)|ekuitas)(?:\\s+(?:(?:and|&)\\s+reserves|(?:attributable\\s+to|yang\\s+dapat\\s+diatribusikan)\\b[^,;:–—()\\n]*))?|modal)`;
 const MAJOR_ASSET_SECTION_PART = `(?:(?:other\\s+)?(?:(?:non[\\s-]?current|current|short[\\s-]?term|long[\\s-]?term)\\s+(?:(?:financial|other|operating|intangible|tangible|contract|loan|lease|biological|deferred|tax)\\s+){0,2}assets?(?:\\s+(?:classified\\s+as\\s+)?held\\s+for\\s+sale)?|fixed\\s+assets?|${HELD_FOR_SALE_ASSET_PART})|assets?|aset(?:\\s+(?:lancar|tidak\\s+lancar|tetap|jangka\\s+(?:pendek|panjang)))?)`;
 
 /**
@@ -89,7 +89,7 @@ const ASSET_ROOT_RE = new RegExp(
 const ASSET_ROOT_DEBT_VETO_RE =
   /\b(?:debts?(?!\s+(?:securities|instruments?|investments?|holdings?)\b)|borrowings?|financing|lending|loans?(?!\s+(?:assets?|receivables?|to|granted|advanced|made|portfolio)\b)|utang|hutang|pinjaman(?!\s+(?:kepada|aset)\b)|liabilit(?:y|ies)|liabilitas|kewajiban|obligations?)\b/i;
 const FUNDING_SOURCE_SUFFIX_PART =
-  "(?:\\s+(?:(?:from|with|dari)\\s+[^,;–—()\\n]+|(?:(?:granted|provided|extended|made|advanced)\\s+by|(?:due|owed|payable|issued)\\s+to|yang\\s+diberikan\\s+oleh|terutang\\s+kepada)\\s+[^,;–—()\\n]+))?";
+  "(?:\\s+(?:(?:from|with|dari)\\s+[^,;:–—()\\n]+|(?:(?:granted|provided|extended|made|advanced)\\s+by|(?:due|owed|payable|issued)\\s+to|yang\\s+diberikan\\s+oleh|terutang\\s+kepada)\\s+[^,;:–—()\\n]+))?";
 const EXPLICIT_LIABILITY_OR_EQUITY_PEER_RE = new RegExp(
   `^(?:(?:total\\s+)?(?:(?:non[\\s-]?current|current|short[\\s-]?term|long[\\s-]?term)\\s+)?${COMBINED_LIABILITY_SECTION_PART}|(?:total\\s+)?(?:non[\\s-]?current|current|short[\\s-]?term|long[\\s-]?term)\\s+(?:debts?(?:\\s+securities\\s+(?:issued(?!\\s+by\\b)|payable))?|borrowings?)${FUNDING_SOURCE_SUFFIX_PART}|(?:utang|hutang|pinjaman)\\s+jangka\\s+(?:pendek|panjang)${FUNDING_SOURCE_SUFFIX_PART}|(?:non[\\s-]?current|current|long[\\s-]?term)\\s+(?:portion|maturit(?:y|ies))(?:\\s+of\\s+|\\s*[-–—:]\\s*|\\s+)(?:(?:long[\\s-]?term|non[\\s-]?current|term|bank|senior|subordinated|lease|finance|asset[\\s-]?backed|receivables?[\\s-]?backed)\\s+)*(?:issued\\s+(?:debt\\s+)?securities|debts?(?:\\s+securities\\s+(?:issued(?!\\s+by\\b)|payable))?|borrowings?|bank\\s+loans?|notes?\\s+payable|lease\\s+liabilit(?:y|ies)|bonds?\\s+(?:payable|issued(?!\\s+by\\b))|loans?\\s+payable|securities\\s+(?:issued(?!\\s+by\\b)|payable))${FUNDING_SOURCE_SUFFIX_PART}|bagian\\s+(?:lancar|jangka\\s+pendek)\\s+(?:utang|hutang|liabilitas|pinjaman\\s+(?:bank|dari\\s+\\S+|jangka\\s+panjang))\\b.*|(?:total\\s+)?${STANDALONE_EQUITY_SECTION_PART})${SECTION_BOUNDARY_PART}`,
   "i",

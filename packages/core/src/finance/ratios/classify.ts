@@ -119,17 +119,13 @@ const DEBT_CONTEXT_RE =
 const STANDALONE_ASSET_SECTION_RE = new RegExp(
   `^(?:total )?(?:(?:(?:financial|other|operating|intangible|tangible|contract)\\s+)?(?:assets?|aset)|${HELD_FOR_SALE_ASSET_PART})$`,
 );
-const EXPLICIT_EQUITY_SECTION_RE =
-  /^(?:total |jumlah )?(?:(?:(?:shareholders?|stockholders?|owners?|members?|partners?)(?: s)? )?(?:equity|deficit)|ekuitas|capital and reserves|shareholders? funds?|modal(?: (?:dan cadangan|saham|disetor|sendiri))?)$/;
-const EXPLICIT_PNL_SECTION_RE =
-  /^(?:total |jumlah )?(?:(?:operating|other|general|admin(?:istrative)?|selling) (?:expenses?|costs?)|beban (?:usaha|operasi(?:onal)?|penjualan|umum dan administrasi)|(?:net |operating |gross |other )?(?:revenues?|sales)|pendapatan(?: (?:usaha|operasi(?:onal)?))?|penjualan(?: bersih)?)$/;
+const EXPLICIT_EQUITY_SECTION_RAW_RE =
+  /^(?:(?:total|jumlah)\s+)?(?:(?:(?:shareholders?|stockholders?|owners?|members?|partners?)(?:['’]s?)?\s+)?(?:equity(?:\s+(?:and|&)\s+reserves)?|deficit)|ekuitas|capital\s+and\s+reserves|shareholders?['’]?\s+funds?|modal(?:\s+(?:dan\s+cadangan|saham|disetor|sendiri))?)(?=$|\s*[:(,–—]|\s+-\s|\s+(?:attributable\s+to|yang\s+dapat\s+diatribusikan)\b)/i;
+const EXPLICIT_PNL_SECTION_RAW_RE =
+  /^(?:(?:total|jumlah)\s+)?(?:(?:operating|other|general|admin(?:istrative)?|selling)(?:\s+(?:and|&)\s+(?:general|admin(?:istrative)?|selling))?\s+(?:expenses?|costs?)|beban\s+(?:usaha|operasi(?:onal)?|penjualan|umum\s+dan\s+administrasi)|(?:(?:net|operating|gross|other)\s+)?(?:revenues?|sales)|pendapatan(?:\s+(?:usaha|operasi(?:onal)?))?|penjualan(?:\s+bersih)?)(?=$|\s*[:(,–—]|\s+-\s|\s+(?:from|dari|after|net\s+of|setelah)\b)/i;
 
 function baseSectionSubject(segment: string): string {
   return stripDeductionClauses(stripCollateralClauses(segment));
-}
-
-function sectionSubject(segment: string): string {
-  return normalizeRatioLabel(baseSectionSubject(segment));
 }
 
 function assetSectionSubject(segment: string): string {
@@ -203,7 +199,8 @@ function bySection(section: string): RatioClassification | null {
     const rawAncestors = segments.slice(0, index);
     const hasAssetAncestor = rawAncestors.some(isAssetSectionSegment);
     const hasBalanceSheetAncestor = hasAssetAncestor || rawAncestors.some(isLiabilitySectionSegment);
-    const subjectFlat = sectionSubject(segment);
+    const baseSubject = baseSectionSubject(segment);
+    const subjectFlat = normalizeRatioLabel(baseSubject);
     const debtFlat = debtSectionSubject(segment);
     const matched = matchSectionSegment(segment);
     if (
@@ -212,10 +209,10 @@ function bySection(section: string): RatioClassification | null {
         (hasAssetAncestor &&
           (matched.bucket === "current-portion-ltd" ||
             (matched.bucket === "long-term-debt" && MATURITY_QUALIFIER_RE.test(subjectFlat)))) ||
-        (hasBalanceSheetAncestor && matched.bucket === "equity" && !EXPLICIT_EQUITY_SECTION_RE.test(subjectFlat)) ||
+        (hasBalanceSheetAncestor && matched.bucket === "equity" && !EXPLICIT_EQUITY_SECTION_RAW_RE.test(baseSubject)) ||
         (hasBalanceSheetAncestor &&
           (matched.bucket === "opex" || matched.bucket === "revenue") &&
-          !EXPLICIT_PNL_SECTION_RE.test(subjectFlat))
+          !EXPLICIT_PNL_SECTION_RAW_RE.test(baseSubject))
       )
     ) {
       return matched;

@@ -212,7 +212,7 @@ export function stripInclusionClauses(segment: string): string {
 const BORROWING_SUBJECT_RE =
   /\b(?:debts?(?!\s+(?:securities|instruments?|investments?|holdings?)\b)|borrowings?|loans?|credit\s+facilit(?:y|ies)|bank\s+facilit(?:y|ies)|notes?\s+payable|bonds?\s+payable|lease\s+liabilit(?:y|ies)|liabilit(?:y|ies)|utang|hutang|pinjaman|liabilitas|kewajiban|obligasi|(?:debt\s+)?securities\s+(?:issued(?!\s+by\b)|payable))\b/i;
 
-const FUNDING_SOURCE_VALUE_PART = "(?:[^,;–—()\\n-]|(?<=\\S)-(?=\\S))+";
+const FUNDING_SOURCE_VALUE_PART = "(?:[^,;:–—()\\n-]|(?<=\\S)-(?=\\S))+";
 const FUNDING_SOURCE_KEEP_KEYWORD_RE = new RegExp(
   `\\b(payable|issued)\\s+to\\s+${FUNDING_SOURCE_VALUE_PART}`,
   "gi",
