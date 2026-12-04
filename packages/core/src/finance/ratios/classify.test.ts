@@ -274,11 +274,11 @@ describe("section classification edge cases", () => {
     ).toBe("short-term-debt");
     expect(
       classifyRatioRow({
-        label: "Facility Dash Current Portion",
+        label: "Facility Dash CP",
         amount: 125,
         section: "Long-Term Borrowings Secured by Receivables — Current Portion of Long-Term Debt",
-      }).bucket,
-    ).toBe("current-portion-ltd");
+      }),
+    ).toMatchObject({ bucket: "current-portion-ltd", source: "section" });
     expect(
       classifyRatioRow({
         label: "Facility Paren Before Collateral",
@@ -363,6 +363,48 @@ describe("section classification edge cases", () => {
         section: "Long-Term Debt Secured by Stock; Net of Current Portion",
       }).bucket,
     ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility NC1",
+        amount: 125,
+        section: "Non-Current Maturities of Long-Term Debt",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility NC2",
+        amount: 125,
+        section: "LONG-TERM DEBT / Non-Current Maturities",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility CN1",
+        amount: 125,
+        section: "LONG-TERM DEBT / Current Portion, Less Current Portion of Leases",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility CN2",
+        amount: 125,
+        section: "Current Portion of Long-Term Debt, Less Current Portion of Leases",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Series HTM Standalone",
+        amount: 125,
+        section: "Current Portion of Debt Secured by Land; Held to Maturity",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Series HTM Asset",
+        amount: 125,
+        section: "CURRENT ASSETS / Current Portion of Debt Secured by Land; Held to Maturity",
+      }).bucket,
+    ).toBe("other-current-asset");
     expect(
       classifyRatioRow({
         label: "Facility NonCurrent Cross",

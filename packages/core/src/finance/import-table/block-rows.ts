@@ -49,8 +49,11 @@ const CASHFLOW_DIRECTION_HEADING_RE =
  * P&L headings (`Revenue`, `Cost of Services`) are deliberately excluded from nesting parents so
  * unrecognized expense headings can never inherit `[Revenue / ...]`.
  */
+const INVESTMENT_CLASS_QUALIFIER_PART =
+  "held\\s+(?:to\\s+maturity|for\\s+trading|as\\s+investments?)|available\\s+for\\s+sale|dimiliki\\s+hingga\\s+jatuh\\s+tempo|tersedia\\s+untuk\\s+dijual";
 const MATURITY_QUALIFIER_AFTER_LIST_PART =
   "(?:(?:(?:net\\s+of|less|exclud(?:ing|ed)|minus|after\\s+deducting|setelah\\s+dikurangi|dikurangi|tidak\\s+termasuk)\\s+(?:(?:the|its|their|any|all)\\s+)?)?(?:(?:non[\\s-]?current|current|long[\\s-]?term|short[\\s-]?term)\\s+(?:portion|maturit)|bagian\\s+(?:lancar|jangka)))";
+const CLAUSE_BOUNDARY_AFTER_LIST_PART = `(?:${MATURITY_QUALIFIER_AFTER_LIST_PART}|${INVESTMENT_CLASS_QUALIFIER_PART})`;
 const SECTION_BOUNDARY_PART = `(?=$|\\s*[-–—:(]|\\s*[,;]\\s*${MATURITY_QUALIFIER_AFTER_LIST_PART})`;
 
 const BALANCE_SHEET_SECTION_RE = new RegExp(
@@ -59,7 +62,7 @@ const BALANCE_SHEET_SECTION_RE = new RegExp(
 );
 
 const COLLATERAL_CLAUSE_RE = new RegExp(
-  `\\b(?:(?:secured|collaterali[sz]ed|backed|pledged|guaranteed)\\s+(?:by|against|with|on)\\b|(?:secured|collaterali[sz]ed|collateral)\\s*:|pledged\\s+(?:as\\s+collateral(?:\\s+for)?|to\\s+secure|for\\b)|dijamin(?:\\s+(?:dengan|oleh))?\\b|dengan\\s+jaminan\\b)(?:[^();,\\n–—-]|(?<=\\S)-(?=\\S)|[,;](?!\\s*${MATURITY_QUALIFIER_AFTER_LIST_PART}))*`,
+  `\\b(?:(?:secured|collaterali[sz]ed|backed|pledged|guaranteed)\\s+(?:by|against|with|on)\\b|(?:secured|collaterali[sz]ed|collateral)\\s*:|pledged\\s+(?:as\\s+collateral(?:\\s+for)?|to\\s+secure|for\\b)|dijamin(?:\\s+(?:dengan|oleh))?\\b|dengan\\s+jaminan\\b)(?:[^();,\\n–—-]|(?<=\\S)-(?=\\S)|[,;](?!\\s*${CLAUSE_BOUNDARY_AFTER_LIST_PART}))*`,
   "gi",
 );
 const EMPTY_PARENS_RE = /\s*\(\s*[,;:\s]*\)\s*/g;
@@ -71,8 +74,10 @@ const EXPLICIT_LIABILITY_OR_EQUITY_PEER_RE = new RegExp(
   `^(?:(?:total\\s+)?(?:(?:non[\\s-]?current|current|short[\\s-]?term|long[\\s-]?term)\\s+)?(?:liabilit(?:y|ies)|liabilitas(?:\\s+(?:lancar|tidak\\s+lancar|jangka\\s+(?:pendek|panjang)))?|kewajiban(?:\\s+(?:lancar|tidak\\s+lancar|jangka\\s+(?:pendek|panjang)))?)|(?:total\\s+)?(?:non[\\s-]?current|current|short[\\s-]?term|long[\\s-]?term)\\s+(?:debts?(?:\\s+securities\\s+(?:issued(?!\\s+by\\b)|payable))?|borrowings?)|(?:utang|hutang|pinjaman)\\s+jangka\\s+(?:pendek|panjang)|(?:non[\\s-]?current|current|long[\\s-]?term)\\s+(?:portion|maturit(?:y|ies))(?:\\s+of\\s+|\\s*[-–—:]\\s*|\\s+)(?:(?:long[\\s-]?term|non[\\s-]?current|term|bank|senior|subordinated|lease|finance|asset[\\s-]?backed|receivables?[\\s-]?backed)\\s+)*(?:issued\\s+(?:debt\\s+)?securities|debts?(?:\\s+securities\\s+(?:issued(?!\\s+by\\b)|payable))?|borrowings?|bank\\s+loans?|notes?\\s+payable|lease\\s+liabilit(?:y|ies)|bonds?\\s+(?:payable|issued(?!\\s+by\\b))|loans?\\s+payable|securities\\s+(?:issued(?!\\s+by\\b)|payable))|bagian\\s+(?:lancar|jangka\\s+pendek)\\s+(?:utang|hutang|liabilitas)\\b.*|(?:(?:shareholders?|stockholders?|owners?|members?|partners?)['’]?\\s+)?(?:equity|deficit)|ekuitas)${SECTION_BOUNDARY_PART}`,
   "i",
 );
-const LIABILITY_PEER_ASSET_VETO_RE =
-  /\breceivables?(?!\s+(?:based|backed|financing|finance|lending|securiti[sz]ed)\b)|\bpiutang\b|\binvestments?\b|\binvestasi\b|\bholdings?\b|\bheld\s+(?:for\s+trading|to\s+maturity|as\s+investments?)\b|(?<!\bissued\s+)(?<!\bissued\s+debt\s+)\bsecurities\b(?!\s+(?:issued(?!\s+by\b)|payable)\b)|\bportfolio\b|\bmarketable\b|\bloans?\s+(?:to|receivable|granted|advanced|made)\b/i;
+const LIABILITY_PEER_ASSET_VETO_RE = new RegExp(
+  `\\breceivables?(?!\\s+(?:based|backed|financing|finance|lending|securiti[sz]ed)\\b)|\\bpiutang\\b|\\binvestments?\\b|\\binvestasi\\b|\\bholdings?\\b|\\b(?:${INVESTMENT_CLASS_QUALIFIER_PART})\\b|(?<!\\bissued\\s+)(?<!\\bissued\\s+debt\\s+)\\bsecurities\\b(?!\\s+(?:issued(?!\\s+by\\b)|payable)\\b)|\\bportfolio\\b|\\bmarketable\\b|\\bloans?\\s+(?:to|receivable|granted|advanced|made)\\b`,
+  "i",
+);
 
 function stripHeadingCollateral(heading: string): string {
   return heading.replace(COLLATERAL_CLAUSE_RE, " ").replace(EMPTY_PARENS_RE, " ").trim();

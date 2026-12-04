@@ -345,6 +345,8 @@ describe("parseRatiosFigures", () => {
         ["Long-Term Debt Secured by Stock, Current Portion", ""],
         ["Facility CommaPeer", "125"],
         ["CURRENT ASSETS", ""],
+        ["Current Portion of Debt Secured by Land; Held to Maturity", ""],
+        ["Series Htm", "125"],
         ["Long-Term Debt Secured by Stock; Current Portion", ""],
         ["Facility SemiPeer", "125"],
         ["Current Financial Assets (Pledged for Borrowings)", ""],
@@ -363,6 +365,13 @@ describe("parseRatiosFigures", () => {
         ["NON-CURRENT LIABILITIES", ""],
         ["Long-Term Debt, Net of Current Portion", ""],
         ["Facility NetOfCur", "125"],
+        ["Non-Current Maturities of Long-Term Debt", ""],
+        ["Facility NonCurNamed", "125"],
+        ["LONG-TERM DEBT", ""],
+        ["Non-Current Maturities", ""],
+        ["Facility NonCurMat", "125"],
+        ["Current Portion, Less Current Portion of Leases", ""],
+        ["Facility NetCurDebt", "125"],
         ["NON-CURRENT LIABILITIES", ""],
         ["Current Liabilities", ""],
         ["Vendor Accruals", "120"],
@@ -403,6 +412,10 @@ describe("parseRatiosFigures", () => {
       bucket: "current-portion-ltd",
       section: "Long-Term Debt Secured by Stock; Current Portion",
     });
+    expect(parsed.buckets.find((row) => row.label === "Series Htm")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "CURRENT ASSETS / Current Portion of Debt Secured by Land; Held to Maturity",
+    });
     expect(parsed.buckets.find((row) => row.label === "Restricted balances")).toMatchObject({
       bucket: "other-current-asset",
       section: "Current Financial Assets (Pledged for Borrowings)",
@@ -430,6 +443,18 @@ describe("parseRatiosFigures", () => {
     expect(parsed.buckets.find((row) => row.label === "Facility NetOfCur")).toMatchObject({
       bucket: "long-term-debt",
       section: "NON-CURRENT LIABILITIES / Long-Term Debt, Net of Current Portion",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Facility NonCurNamed")).toMatchObject({
+      bucket: "long-term-debt",
+      section: "NON-CURRENT LIABILITIES / Non-Current Maturities of Long-Term Debt",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Facility NonCurMat")).toMatchObject({
+      bucket: "long-term-debt",
+      section: "LONG-TERM DEBT / Non-Current Maturities",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Facility NetCurDebt")).toMatchObject({
+      bucket: "current-portion-ltd",
+      section: "LONG-TERM DEBT / Current Portion, Less Current Portion of Leases",
     });
     expect(parsed.buckets.find((row) => row.label === "Vendor Accruals")?.bucket).toBe("current-liability");
     expect(parsed.buckets.find((row) => row.label === "Facility Y")?.bucket).toBe("current-portion-ltd");

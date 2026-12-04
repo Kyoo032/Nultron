@@ -15,13 +15,14 @@ import { DERIVED_TAG } from "../import-table";
 import type { LineItemCategory } from "../types";
 import { isRatioBucket, ratioBucketSchema, type RatioBucket } from "./buckets";
 import {
-  EXCLUDED_CURRENT_MATURITY_RE,
   LENDER_OR_ASSET_SECTION_VETO_RE,
+  NON_CURRENT_MATURITY_RE,
   RATIO_CATEGORY_CONFIDENCE,
   RATIO_LABEL_RULES,
   RATIO_SECTION_CONFIDENCE,
   RATIO_SECTION_RULES,
   RATIO_UNKNOWN_CONFIDENCE,
+  SUBTRACTED_CURRENT_MATURITY_RE,
   stripCollateralClauses,
 } from "./classify-rules";
 
@@ -115,8 +116,15 @@ const DEBT_CONTEXT_RE =
 const STANDALONE_ASSET_SECTION_RE =
   /^(?:total )?(?:(?:financial|other|operating|intangible|tangible|contract)\s+)?(?:assets?|aset)$/;
 
+function sectionSubject(segment: string): string {
+  return normalizeRatioLabel(stripCollateralClauses(segment))
+    .replace(SUBTRACTED_CURRENT_MATURITY_RE, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function matchSectionSegment(segment: string): RatioClassification | null {
-  const subjectFlat = normalizeRatioLabel(stripCollateralClauses(segment));
+  const subjectFlat = sectionSubject(segment);
   if (subjectFlat === "") {
     return null;
   }
@@ -129,7 +137,7 @@ function matchSectionSegment(segment: string): RatioClassification | null {
 }
 
 function isAssetSectionSegment(segment: string): boolean {
-  const subjectFlat = normalizeRatioLabel(stripCollateralClauses(segment));
+  const subjectFlat = sectionSubject(segment);
   if (STANDALONE_ASSET_SECTION_RE.test(subjectFlat)) {
     return true;
   }
@@ -160,7 +168,7 @@ function bySection(section: string): RatioClassification | null {
     const segment = segments[index] ?? "";
     const rawAncestors = segments.slice(0, index);
     const hasAssetAncestor = rawAncestors.some(isAssetSectionSegment);
-    const subjectFlat = normalizeRatioLabel(stripCollateralClauses(segment));
+    const subjectFlat = sectionSubject(segment);
     const matched = matchSectionSegment(segment);
     if (
       matched &&
@@ -175,10 +183,10 @@ function bySection(section: string): RatioClassification | null {
     if (
       !hasAssetAncestor &&
       CURRENT_MATURITY_SEGMENT_RE.test(subjectFlat) &&
-      !EXCLUDED_CURRENT_MATURITY_RE.test(subjectFlat) &&
+      !NON_CURRENT_MATURITY_RE.test(subjectFlat) &&
       !LENDER_OR_ASSET_SECTION_VETO_RE.test(subjectFlat) &&
       rawAncestors.some((ancestor) => {
-        const ancestorSubject = normalizeRatioLabel(stripCollateralClauses(ancestor));
+        const ancestorSubject = sectionSubject(ancestor);
         return DEBT_CONTEXT_RE.test(ancestorSubject) && !LENDER_OR_ASSET_SECTION_VETO_RE.test(ancestorSubject);
       })
     ) {
