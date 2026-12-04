@@ -880,9 +880,28 @@ describe("parseRatiosFigures", () => {
         ["Region AcqAsset", "500"],
         ["Cost of Acquiring Fixed Assets", ""],
         ["Region AcqFixed", "450"],
+        ["Cost of Assets Under Construction", ""],
+        ["Region AucAsset", "500"],
+        ["CURRENT ASSETS", ""],
+        ["Sales Returns and Allowances for Damaged Goods", ""],
+        ["Region DamagedAllow", "500"],
+        ["CURRENT LIABILITIES", ""],
+        ["Allowance for Sales Returns", ""],
+        ["Region AllowRetLiab", "300"],
         ["CURRENT ASSETS", ""],
         ["Revenue from Collection of Receivables", ""],
         ["Region CollRec", "500"],
+        ["INCOME STATEMENT", ""],
+        ["Interest Revenue from Advances to Customers", ""],
+        ["Region AdvCustRev", "500"],
+        ["Revenue from Service Provision", ""],
+        ["Region SvcProvRev", "400"],
+        ["Refunds of Revenue Tax Paid at Source", ""],
+        ["Region PaidAtSource", "500"],
+        ["Operating Expenses (Change in Warranty Provision Balance)", ""],
+        ["Region ChangeProvOpex", "500"],
+        ["Operating Expenses (Warranty Provisions (US))", ""],
+        ["Region NestedParenOpex", "500"],
         ["CURRENT LIABILITIES", ""],
         ["Revenue from Collection of Receivables Payable", ""],
         ["Region CollPay", "450"],
@@ -1142,9 +1161,36 @@ describe("parseRatiosFigures", () => {
       bucket: "other-noncurrent-asset",
       section: "NON-CURRENT ASSETS / Cost of Acquiring Fixed Assets",
     });
+    expect(parsed.buckets.find((row) => row.label === "Region AucAsset")).toMatchObject({
+      bucket: "other-noncurrent-asset",
+      section: "NON-CURRENT ASSETS / Cost of Assets Under Construction",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region DamagedAllow")).toMatchObject({
+      bucket: "excluded",
+      section: "Sales Returns and Allowances for Damaged Goods",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region AllowRetLiab")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Allowance for Sales Returns",
+    });
     expect(parsed.buckets.find((row) => row.label === "Region CollRec")).toMatchObject({
       bucket: "revenue",
       section: "Revenue from Collection of Receivables",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region AdvCustRev")).toMatchObject({
+      bucket: "revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region SvcProvRev")).toMatchObject({
+      bucket: "revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region PaidAtSource")).toMatchObject({
+      bucket: "excluded",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region ChangeProvOpex")).toMatchObject({
+      bucket: "opex",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NestedParenOpex")).toMatchObject({
+      bucket: "opex",
     });
     expect(parsed.buckets.find((row) => row.label === "Region CollPay")).toMatchObject({
       bucket: "current-liability",

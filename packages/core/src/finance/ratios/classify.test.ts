@@ -1702,5 +1702,54 @@ describe("section classification edge cases", () => {
         section: "NON-CURRENT ASSETS / Cost of Acquisition of Assets",
       }).bucket,
     ).toBe("other-noncurrent-asset");
+    expect(
+      classifyRatioRow({
+        label: "Region PaidAtSource",
+        amount: 500,
+        section: "INCOME STATEMENT / Refunds of Revenue Tax Paid at Source",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region DamagedAllow",
+        amount: 500,
+        section: "CURRENT ASSETS / Sales Returns and Allowances for Damaged Goods",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region AucAsset",
+        amount: 500,
+        section: "NON-CURRENT ASSETS / Cost of Assets Under Construction",
+      }).bucket,
+    ).toBe("other-noncurrent-asset");
+    expect(
+      classifyRatioRow({
+        label: "Region AdvCustRev",
+        amount: 500,
+        section: "INCOME STATEMENT / Interest Revenue from Advances to Customers",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region SvcProvRev",
+        amount: 500,
+        section: "INCOME STATEMENT / Revenue from Service Provision",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region ChangeProvOpex",
+        amount: 500,
+        section: "INCOME STATEMENT / Operating Expenses (Change in Warranty Provision Balance)",
+      }).bucket,
+    ).toBe("opex");
+    expect(
+      classifyRatioRow({
+        label: "Region NestedParenOpex",
+        amount: 500,
+        section: "INCOME STATEMENT / Operating Expenses (Warranty Provisions (US))",
+      }).bucket,
+    ).toBe("opex");
   });
 });

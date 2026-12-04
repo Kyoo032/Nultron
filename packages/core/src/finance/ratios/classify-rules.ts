@@ -24,6 +24,7 @@ import {
   STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_PART,
   TAX_REFUND_HEADING_PART,
   hasStrictBalanceSheetAccountModifier,
+  hasValuationOrProvisionModifier,
   isContraRevenueText,
   isTaxRefundText,
   stripCollateralClauses,
@@ -226,6 +227,7 @@ export type RatioSectionRule = {
  */
 export {
   hasStrictBalanceSheetAccountModifier,
+  hasValuationOrProvisionModifier,
   isContraRevenueText,
   isTaxRefundText,
   stripCollateralClauses,
