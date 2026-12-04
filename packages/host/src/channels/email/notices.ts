@@ -48,6 +48,7 @@ export async function sendSecurityNoticeEmail(workspaceId: string, kind: OwnerNo
     const domain = fromDomain(env);
     const to = ownerAddress(sql, workspaceId);
     if (!mailer || !domain || !to) return "unconfigured";
+    if (to.toLowerCase().endsWith("@portal.invalid")) return "unconfigured";
     await mailer.send({
       to,
       subject: NOTICE_SUBJECT[kind],
