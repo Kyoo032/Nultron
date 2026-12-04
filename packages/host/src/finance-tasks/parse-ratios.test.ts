@@ -342,6 +342,10 @@ describe("parseRatiosFigures", () => {
         ["Facility MixedDebt", "155"],
         ["Current Assets", ""],
         ["Escrow balance", "150"],
+        ["Current Financial Assets (Pledged as Collateral for Borrowings)", ""],
+        ["Restricted balances", "100"],
+        ["Current Borrowings Secured by Long-Term Debt Securities", ""],
+        ["Facility CrossMat", "125"],
         ["NON-CURRENT LIABILITIES", ""],
         ["Current Liabilities", ""],
         ["Vendor Accruals", "120"],
@@ -374,6 +378,8 @@ describe("parseRatiosFigures", () => {
     expect(parsed.buckets.find((row) => row.label === "Staff Loan Mixed")?.bucket).toBe("other-current-asset");
     expect(parsed.buckets.find((row) => row.label === "Facility MixedDebt")?.bucket).toBe("current-portion-ltd");
     expect(parsed.buckets.find((row) => row.label === "Escrow balance")?.bucket).toBe("other-current-asset");
+    expect(parsed.buckets.find((row) => row.label === "Restricted balances")?.bucket).toBe("other-current-asset");
+    expect(parsed.buckets.find((row) => row.label === "Facility CrossMat")?.bucket).toBe("short-term-debt");
     expect(parsed.buckets.find((row) => row.label === "Vendor Accruals")?.bucket).toBe("current-liability");
     expect(parsed.buckets.find((row) => row.label === "Facility Y")?.bucket).toBe("current-portion-ltd");
     expect(parsed.buckets.find((row) => row.label === "Facility Y2")?.bucket).toBe("current-portion-ltd");

@@ -116,13 +116,12 @@ const STANDALONE_ASSET_SECTION_RE =
   /^(?:total )?(?:(?:financial|other|operating|intangible|tangible|contract)\s+)?(?:assets?|aset)$/;
 
 function matchSectionSegment(segment: string): RatioClassification | null {
-  const flat = normalizeRatioLabel(segment);
-  if (flat === "") {
+  const subjectFlat = normalizeRatioLabel(stripCollateralClauses(segment));
+  if (subjectFlat === "") {
     return null;
   }
-  const vetoFlat = normalizeRatioLabel(stripCollateralClauses(segment));
   const rule = RATIO_SECTION_RULES.find(
-    (entry) => entry.pattern.test(flat) && !(entry.veto?.test(entry.stripCollateralForVeto ? vetoFlat : flat) ?? false),
+    (entry) => entry.pattern.test(subjectFlat) && !(entry.veto?.test(subjectFlat) ?? false),
   );
   return rule
     ? { bucket: rule.bucket, confidence: RATIO_SECTION_CONFIDENCE, source: "section", reason: rule.id }
@@ -130,8 +129,8 @@ function matchSectionSegment(segment: string): RatioClassification | null {
 }
 
 function isAssetSectionSegment(segment: string): boolean {
-  const flat = normalizeRatioLabel(segment);
-  if (STANDALONE_ASSET_SECTION_RE.test(flat)) {
+  const subjectFlat = normalizeRatioLabel(stripCollateralClauses(segment));
+  if (STANDALONE_ASSET_SECTION_RE.test(subjectFlat)) {
     return true;
   }
   const matched = matchSectionSegment(segment);
@@ -161,28 +160,26 @@ function bySection(section: string): RatioClassification | null {
     const segment = segments[index] ?? "";
     const rawAncestors = segments.slice(0, index);
     const hasAssetAncestor = rawAncestors.some(isAssetSectionSegment);
-    const flat = normalizeRatioLabel(segment);
-    const vetoFlat = normalizeRatioLabel(stripCollateralClauses(segment));
+    const subjectFlat = normalizeRatioLabel(stripCollateralClauses(segment));
     const matched = matchSectionSegment(segment);
     if (
       matched &&
       !(
         hasAssetAncestor &&
         (matched.bucket === "current-portion-ltd" ||
-          (matched.bucket === "long-term-debt" && MATURITY_QUALIFIER_RE.test(flat)))
+          (matched.bucket === "long-term-debt" && MATURITY_QUALIFIER_RE.test(subjectFlat)))
       )
     ) {
       return matched;
     }
     if (
       !hasAssetAncestor &&
-      CURRENT_MATURITY_SEGMENT_RE.test(flat) &&
-      !NON_CURRENT_MATURITY_RE.test(flat) &&
-      !LENDER_OR_ASSET_SECTION_VETO_RE.test(vetoFlat) &&
+      CURRENT_MATURITY_SEGMENT_RE.test(subjectFlat) &&
+      !NON_CURRENT_MATURITY_RE.test(subjectFlat) &&
+      !LENDER_OR_ASSET_SECTION_VETO_RE.test(subjectFlat) &&
       rawAncestors.some((ancestor) => {
-        const ancestorFlat = normalizeRatioLabel(ancestor);
-        const ancestorVetoFlat = normalizeRatioLabel(stripCollateralClauses(ancestor));
-        return DEBT_CONTEXT_RE.test(ancestorFlat) && !LENDER_OR_ASSET_SECTION_VETO_RE.test(ancestorVetoFlat);
+        const ancestorSubject = normalizeRatioLabel(stripCollateralClauses(ancestor));
+        return DEBT_CONTEXT_RE.test(ancestorSubject) && !LENDER_OR_ASSET_SECTION_VETO_RE.test(ancestorSubject);
       })
     ) {
       return {

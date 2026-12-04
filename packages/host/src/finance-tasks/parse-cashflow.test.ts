@@ -847,6 +847,22 @@ describe("a bank export", () => {
     expect(rowAt(parsedRevRefunds.items, "Operating cash in", "Jan")?.amount).toBe(900);
     expect(rowAt(parsedRevRefunds.items, "Operating cash in", "Feb")?.amount).toBe(1_000);
 
+    // Mixed-case `Cash In` preserves its direction across a collateralized borrowing subheading so
+    // unsigned receipts with neutral labels stay cash inflows rather than flipping to outflows.
+    const cashInBorrowingReceiptSheet: FinanceSheet = {
+      name: "Cash Flow",
+      rows: [
+        ["Item", "Jan", "Feb"],
+        ["Cash In"],
+        ["Current Borrowings Secured by Receivables"],
+        ["Facility A", "125", "0"],
+      ],
+    };
+    const guardedBorrowingIn = guardFinanceInput({ sheet: cashInBorrowingReceiptSheet });
+    const parsedBorrowingIn = (await parse(guardedBorrowingIn.figuresText)) as { items: CashflowItem[] };
+    expect(rowAt(parsedBorrowingIn.items, "Operating cash in", "Jan")?.amount).toBe(125);
+    expect(rowAt(parsedBorrowingIn.items, "Operating cash out", "Jan")?.amount).toBe(0);
+
     // `Sales tax collected`, `VAT payments received`, and reporting vs functional currency
     // declarations resolve cleanly in cash-flow parsing regardless of declaration order.
     const taxCollectedAndReportingCurrency = (await parse(

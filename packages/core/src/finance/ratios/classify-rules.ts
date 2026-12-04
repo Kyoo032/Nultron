@@ -199,8 +199,6 @@ export type RatioSectionRule = {
   readonly bucket: RatioBucket;
   readonly pattern: RegExp;
   readonly veto?: RegExp;
-  /** Strip collateral clauses (`(Secured by Receivables)`) before testing `veto`. */
-  readonly stripCollateralForVeto?: boolean;
 };
 
 /**
@@ -209,14 +207,15 @@ export type RatioSectionRule = {
  * even when nothing in the label itself does.
  */
 const PAREN_COLLATERAL_CLAUSE_RE =
-  /\([^)]*\b(?:secured|collaterali[sz]ed|backed|pledged|guaranteed|dijamin|dengan\s+jaminan)\b[^)]*\)/gi;
+  /\([^)]*\b(?:(?:secured|collaterali[sz]ed|backed|pledged|guaranteed)\s+by|pledged\s+(?:as\s+collateral|to\s+secure|for\b)|dijamin(?:\s+(?:dengan|oleh))?|dengan\s+jaminan)\b[^)]*\)/gi;
 const TRAILING_COLLATERAL_CLAUSE_RE =
-  /\b(?:(?:secured|collaterali[sz]ed|backed|pledged|guaranteed)\s+by|dijamin(?:\s+(?:dengan|oleh))?|dengan\s+jaminan)\b.*$/i;
+  /\b(?:(?:secured|collaterali[sz]ed|backed|pledged|guaranteed)\s+by|pledged\s+(?:as\s+collateral(?:\s+for)?|to\s+secure)|dijamin(?:\s+(?:dengan|oleh))?|dengan\s+jaminan)\b.*$/i;
 
 /**
- * Remove collateral clauses (`(Secured by Receivables)`, `Collateralized by Investment Portfolio`,
- * `(Dijamin Piutang Usaha)`) before testing lender/asset vetoes on debt headings, while leaving
- * the heading's subject intact (`Loan Receivables (Secured by Real Estate)` keeps `Loan Receivables`).
+ * Remove collateral/pledge clauses (`(Secured by Receivables)`, `Secured by Long-Term Debt
+ * Securities`, `(Pledged as Collateral for Borrowings)`, `(Dijamin Piutang Usaha)`) to isolate the
+ * heading's primary subject for both pattern and veto matching, while leaving subject qualifiers
+ * (`Loan Receivables (Secured by Real Estate)`, `Asset-Backed Bond Holdings`) intact.
  */
 export function stripCollateralClauses(segment: string): string {
   return segment.replace(PAREN_COLLATERAL_CLAUSE_RE, " ").replace(TRAILING_COLLATERAL_CLAUSE_RE, " ");
@@ -241,7 +240,6 @@ export const RATIO_SECTION_RULES: readonly RatioSectionRule[] = Object.freeze([
       `(?:^|\\b)(?:bagian (?:lancar|jangka pendek)\\s+(?:utang|hutang|pinjaman|liabilitas)|current (?:portion|maturit(?:y|ies))\\s+(?:of\\s+)?(?:[a-z0-9]+\\s+){0,4}${DEBT_INSTRUMENT_SECTION_PART})`,
     ),
     veto: new RegExp(`\\bnon ?current (?:portion|maturit)|${LENDER_OR_ASSET_SECTION_VETO_PART}`),
-    stripCollateralForVeto: true,
   },
   {
     id: "section-noncurrent-asset",
@@ -266,14 +264,12 @@ export const RATIO_SECTION_RULES: readonly RatioSectionRule[] = Object.freeze([
       `long ?term (?:debt|borrowing)|non ?current (?:debt|borrowing)|(?:utang|hutang|pinjaman) jangka panjang|(?:non ?current|long ?term) (?:portion|maturit(?:y|ies))\\s+(?:of\\s+)?(?:[a-z0-9]+\\s+){0,4}${DEBT_INSTRUMENT_SECTION_PART}`,
     ),
     veto: LENDER_OR_ASSET_SECTION_VETO_RE,
-    stripCollateralForVeto: true,
   },
   {
     id: "section-short-term-debt",
     bucket: "short-term-debt",
     pattern: /(?:short ?term|(?<!\bnon )current) (?:debt|borrowing)|pinjaman jangka pendek/,
     veto: LENDER_OR_ASSET_SECTION_VETO_RE,
-    stripCollateralForVeto: true,
   },
   {
     id: "section-noncurrent-liability",

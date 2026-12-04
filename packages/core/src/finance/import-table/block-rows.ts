@@ -53,9 +53,9 @@ const BALANCE_SHEET_SECTION_RE =
   /^(?:(?:total\s+)?(?:(?:other\s+)?(?:(?:non[\s-]?current|current|short[\s-]?term|long[\s-]?term)\s+(?:(?:financial|other|operating|intangible|tangible|contract|loan|lease|biological|deferred|tax)\s+){0,2}assets?|fixed\s+assets?|(?:non[\s-]?current|current|short[\s-]?term|long[\s-]?term)\s+(?:liabilit(?:y|ies)|debts?(?:\s+securities\s+(?:issued(?!\s+by\b)|payable))?|borrowings?))|(?:non[\s-]?current|current|long[\s-]?term)\s+(?:portion|maturit(?:y|ies))(?:\s+of\s+|\s*[-–—:]\s*|\s+)(?:(?:long[\s-]?term|non[\s-]?current|term|bank|senior|subordinated|lease|finance|asset[\s-]?backed|receivables?[\s-]?backed)\s+)*(?:issued\s+(?:debt\s+)?securities|debts?(?:\s+securities\s+(?:issued(?!\s+by\b)|payable))?|borrowings?|loans?|bonds?|notes?\s+payable|lease\s+liabilit(?:y|ies)|securities\s+(?:issued(?!\s+by\b)|payable))|bagian\s+(?:lancar|jangka\s+pendek)\s+(?:utang|hutang|pinjaman|liabilitas)\b.*|assets?|aset(?:\s+(?:lancar|tidak\s+lancar|tetap|jangka\s+(?:pendek|panjang)))?|liabilit(?:y|ies)(?:\s+(?:and|&)\s+(?:(?:shareholders?|stockholders?|owners?|members?|partners?)['’]?\s+)?(?:equity|deficit))?|liabilitas(?:\s+(?:lancar|tidak\s+lancar|jangka\s+(?:pendek|panjang)))?(?:\s+dan\s+ekuitas)?|kewajiban(?:\s+(?:lancar|tidak\s+lancar|jangka\s+(?:pendek|panjang)))?|(?:utang|hutang|pinjaman)\s+jangka\s+(?:pendek|panjang)|(?:(?:shareholders?|stockholders?|owners?|members?|partners?)['’]?\s+)?(?:equity|deficit)|ekuitas|modal))(?=$|\s*[-–—:(])/i;
 
 const COLLATERAL_CLAUSE_PAREN_RE =
-  /\([^)]*\b(?:secured|collaterali[sz]ed|backed|pledged|guaranteed|dijamin|dengan\s+jaminan)\b[^)]*\)/gi;
+  /\([^)]*\b(?:(?:secured|collaterali[sz]ed|backed|pledged|guaranteed)\s+by|pledged\s+(?:as\s+collateral|to\s+secure|for\b)|dijamin(?:\s+(?:dengan|oleh))?|dengan\s+jaminan)\b[^)]*\)/gi;
 const COLLATERAL_CLAUSE_TRAIL_RE =
-  /\b(?:(?:secured|collaterali[sz]ed|backed|pledged|guaranteed)\s+by|dijamin(?:\s+(?:dengan|oleh))?|dengan\s+jaminan)\b.*$/i;
+  /\b(?:(?:secured|collaterali[sz]ed|backed|pledged|guaranteed)\s+by|pledged\s+(?:as\s+collateral(?:\s+for)?|to\s+secure)|dijamin(?:\s+(?:dengan|oleh))?|dengan\s+jaminan)\b.*$/i;
 const ASSET_ROOT_RE =
   /\b(?:assets?(?!\s+(?:based|backed|financing|finance|lending|securiti[sz]ed)\b)|aset(?!\s+(?:berbasis|dijamin)\b))\b/i;
 const ASSET_ROOT_DEBT_VETO_RE =
@@ -74,7 +74,8 @@ function isBalanceSheetSectionHeading(heading: string): boolean {
 }
 
 function isAssetRootHeading(heading: string): boolean {
-  return ASSET_ROOT_RE.test(heading) && !ASSET_ROOT_DEBT_VETO_RE.test(heading);
+  const subject = stripHeadingCollateral(heading);
+  return ASSET_ROOT_RE.test(subject) && !ASSET_ROOT_DEBT_VETO_RE.test(subject);
 }
 
 function isExplicitLiabilityOrEquityPeer(heading: string): boolean {
@@ -206,7 +207,7 @@ function nextHeadingPath(path: ReadonlyArray<string>, label: string): string[] {
   if (
     (rootDir.explicit === "inflow" || rootDir.explicit === "outflow") &&
     !segmentIsDirectionPeer &&
-    !isBalanceSheetSectionHeading(segment) &&
+    !BALANCE_SHEET_SECTION_RE.test(segment) &&
     !PNL_SECTION_RE.test(segment)
   ) {
     return pushHeading(path, segment);

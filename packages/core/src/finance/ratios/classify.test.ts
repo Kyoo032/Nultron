@@ -246,6 +246,48 @@ describe("section classification edge cases", () => {
     ).toBe("short-term-debt");
     expect(
       classifyRatioRow({
+        label: "Facility Cross Maturity",
+        amount: 125,
+        section: "CURRENT BORROWINGS SECURED BY LONG-TERM DEBT SECURITIES",
+      }).bucket,
+    ).toBe("short-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility NonCurrent Cross",
+        amount: 210,
+        section: "NON-CURRENT BORROWINGS SECURED BY CURRENT DEBT SECURITIES",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility AssetCollateral Maturity",
+        amount: 75,
+        section: "LONG-TERM BORROWINGS SECURED BY CURRENT ASSETS / Current Portion",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Restricted Deposit",
+        amount: 100,
+        section: "CURRENT FINANCIAL ASSETS (PLEDGED AS COLLATERAL FOR BORROWINGS)",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Restricted Deposit Plain",
+        amount: 100,
+        section: "CURRENT FINANCIAL ASSETS PLEDGED AS COLLATERAL FOR BORROWINGS",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Staff Loan Pledged",
+        amount: 85,
+        section: "CURRENT ASSETS PLEDGED AS COLLATERAL FOR LONG-TERM DEBT / Current Portion of Employee Loans",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
         label: "Term Facility Collateralized",
         amount: 250,
         section: "LONG-TERM DEBT (COLLATERALIZED BY INVESTMENT PORTFOLIO)",
