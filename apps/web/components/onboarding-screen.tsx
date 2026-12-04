@@ -188,7 +188,7 @@ export function OnboardingScreen({ onDone, gateway, onLater }: Props) {
     setError(null);
     setBusy(true);
     try {
-      const proof = sessions ? await stepUp.ask() : {};
+      const proof = sessions ? await stepUp.ask("gateway_key_change") : {};
       if (!proof) return;
       const res = await apiFetch("/api/v1/settings", {
         method: "POST",

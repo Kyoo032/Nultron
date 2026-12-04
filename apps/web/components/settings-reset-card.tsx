@@ -136,7 +136,7 @@ export function SettingsResetCard({ resetPending = false }: SettingsResetCardPro
     setError(null);
     setBusy(true);
     try {
-      const proof = capabilities.sessions ? await stepUp.ask() : {};
+      const proof = capabilities.sessions ? await stepUp.ask("gateway_key_delete") : {};
       if (!proof) return;
       const res = await apiFetch("/api/v1/settings/reset", {
         method: "POST",

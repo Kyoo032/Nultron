@@ -227,7 +227,7 @@ export function SettingsEraseAccount() {
     // What the owner actually typed, trimmed as the box's enable check trims it: the host compares it,
     // and sending a constant would let a mismatched box through on the renderer's say-so.
     const typed = typedPhrase(state).trim();
-    const proof = await stepUp.ask();
+    const proof = await stepUp.ask("data_reset");
     if (!proof) return;
     dispatch({ type: "submit" });
     try {

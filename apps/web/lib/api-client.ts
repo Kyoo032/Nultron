@@ -14,6 +14,7 @@ import { localizeRunLimitRefusal } from "./run-limit-copy";
 import { noteApiResponse } from "./session-signal";
 
 export type { CancelResetResult, ResetResult, ResetScope } from "./reset-app";
+export type ActionProof = { password: string } | { totp: string } | { emailCode: string };
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 /**
@@ -378,7 +379,7 @@ export async function checkGateway(signal?: AbortSignal): Promise<GatewayGatePay
  * `400 invalid_request`. The wipe lands on the next boot, so the caller has to
  * restart the app when `relaunch` comes back true.
  */
-export async function resetApp(scope: ResetScope, confirm?: string, proof?: { password: string } | { totp: string }): Promise<ResetResult> {
+export async function resetApp(scope: ResetScope, confirm?: string, proof?: ActionProof): Promise<ResetResult> {
   const res = await apiFetch("/api/v1/settings/reset", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

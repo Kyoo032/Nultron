@@ -265,6 +265,7 @@ import {
   handlePostSettings,
   handlePutSettingsPolicy,
   handleResetApp,
+  handleSendActionStepUpCode,
 } from "./handlers/settings";
 import {
   handleDeleteThread,
@@ -377,6 +378,7 @@ const routes: Route[] = [
   compile("POST", "/api/v1/edit/projects/:projectId/parity", handlePostEditParity),
   compile("GET", "/api/v1/settings", handleGetSettings),
   compile("POST", "/api/v1/settings", handlePostSettings),
+  compile("POST", "/api/v1/settings/step-up/send", handleSendActionStepUpCode),
   // SEC-03: dedicated owner-only security & spend policy endpoint (refuses apikey-*).
   compile("PUT", "/api/v1/settings/policy", handlePutSettingsPolicy),
   // F5a: desk API-key management. Owner/Admin only — see role-policy.ts ADMINISTER_ROUTES.

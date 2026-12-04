@@ -372,7 +372,7 @@ export function SettingsPage() {
       let latestPayload: SettingsPayload | null = null;
 
       if (wantsKeyWrite) {
-        const proof = sessions ? await stepUp.ask() : {};
+        const proof = sessions ? await stepUp.ask("gateway_key_change") : {};
         if (!proof) return;
         const answer = await readSettingsAnswer(
           () =>
@@ -466,7 +466,7 @@ export function SettingsPage() {
     setMessage(null);
     setRollbackBusy(true);
     try {
-      const proof = sessions ? await stepUp.ask() : {};
+      const proof = sessions ? await stepUp.ask("gateway_key_change") : {};
       if (!proof) return;
       const answer = await readSettingsAnswer(
         () => apiFetch("/api/v1/settings/gateway/rollback", {

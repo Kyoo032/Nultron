@@ -1,5 +1,7 @@
 # Map — Settings, the gateway gate, and Start over
 
+Last verified for SR-277 code sign-in (topic branch only): the hosted step-up dialog can send an action-specific email code via `POST /api/v1/settings/step-up/send` when no authenticator is enrolled. Initial gateway setup still submits proof to `POST /api/v1/settings` even without a previous key; code issuance alone is never proof.
+
 Last verified on the SEC-02 topic branch (SR-277): the renderer asks for fresh password or TOTP for hosted key save/rollback/clear and tenant erase. The host obtains the Portal bearer from its refresh path and validates the action before gateway preflight or reset. Key mutations record a fingerprint transition and the independent email/webhook/Telegram delivery results in Activity.
 
 Product: both · Instance: main :3000

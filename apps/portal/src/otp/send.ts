@@ -66,6 +66,7 @@ export interface DeliverOtpInput {
   readonly cooldownMs?: number;
   /** Overrides the name in the subject line; unset, the tenant's own name is read from the store. */
   readonly productName?: string;
+  readonly action?: import("../store/entities").StepUpAction;
 }
 
 export type DeliverOtpResult =
@@ -95,6 +96,7 @@ export async function deliverLoginOtp(
   const { tenantId, member } = input;
   const email = member.email;
   const code = randomOtpCode();
+  const expiresInMinutes = input.action ? 5 : OTP_TTL_MINUTES;
 
   const prepared = await deps.store.tx(tenantId, async (ops) => {
     // Before anything is minted: a code for an address whose twenty guesses are spent could not be
@@ -129,6 +131,7 @@ export async function deliverLoginOtp(
       code,
       purpose: input.purpose,
       createdIp: input.ip ?? null,
+      ttlMs: expiresInMinutes * 60_000,
       dedupeWithinMs: OTP_DUPLICATE_WINDOW_MS,
     });
     if (!sent.ok && sent.reason === "duplicate") {
@@ -168,7 +171,8 @@ export async function deliverLoginOtp(
       otpMessage({
         to: email,
         code,
-        expiresInMinutes: OTP_TTL_MINUTES,
+        expiresInMinutes,
+        action: input.action,
         locale: input.locale === "id" ? "id" : "en",
         productName: input.productName ?? prepared.productName ?? undefined,
       }),

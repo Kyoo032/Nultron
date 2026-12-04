@@ -28,7 +28,7 @@ Lanes: enterprise, tester
 
 Lanes: enterprise, tester
 
-- Require a fresh Portal password or authenticator code on each hosted key save, clear, rollback, or tenant erase. Record email and optional webhook/Telegram delivery in Activity without exposing raw keys or credentials. Not deployed.
+- Require fresh Portal proof on each hosted key save (including the first), clear, rollback, or tenant erase. In code sign-in mode, require an enrolled authenticator or, if none, a five-minute, single-use action email code. Record email and optional webhook/Telegram notice delivery in Activity without exposing raw keys or credentials. Not deployed.
 - Check the current Portal role for the specific operation before honoring proof, so an old host role cannot authorize a sensitive mutation after demotion.
 
 ### Hosted Portal authenticator (SEC-01, SR-276)

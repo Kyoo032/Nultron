@@ -30,7 +30,7 @@ import { createHmac } from "node:crypto";
 import { rmSync } from "node:fs";
 import { clearThisKeyCache, loadAccountUsage } from "../account-usage";
 import { auditRefKey } from "../audit/ref-key";
-import { type StepUpAction, verifyActionStepUp } from "../auth/step-up";
+import { isStepUpAction, sendActionStepUpCode, type StepUpAction, verifyActionStepUp } from "../auth/step-up";
 import { notifySecurityOwner } from "../channels/security-notices";
 import { killTrackedChildren } from "../child-processes";
 import { RUN_CODE_TOOL_KEY } from "../code-runner/enabled";
@@ -446,14 +446,35 @@ async function requireActionProof(
     return;
   }
   assertNotApiKey(request, tenant);
-  const { password, totp } = (request.body ?? {}) as Record<string, unknown>;
-  const proof = typeof password === "string" && password.length > 0 && password.length <= 800 && totp === undefined
+  const { password, totp, emailCode } = (request.body ?? {}) as Record<string, unknown>;
+  const supplied = [password, totp, emailCode].filter((value) => value !== undefined).length;
+  const proof = typeof password === "string" && password.length > 0 && password.length <= 800
     ? { password }
-    : typeof totp === "string" && /^\d{6}$/.test(totp) && password === undefined
+    : typeof totp === "string" && /^\d{6}$/.test(totp)
       ? { totp }
-      : null;
-  if (!proof || !(await verify(request, action, proof))) {
-    throw new ApiError(REAUTH_REQUIRED_CODE, "Enter your password or a fresh authenticator code to confirm this action.", 403);
+      : typeof emailCode === "string" && /^\d{6}$/.test(emailCode) ? { emailCode } : null;
+  if (supplied !== 1 || !proof || !(await verify(request, action, proof))) {
+    throw new ApiError(REAUTH_REQUIRED_CODE, "Enter a fresh verification credential to confirm this action.", 403);
+  }
+}
+
+export async function handleSendActionStepUpCode(request: HostRequest): Promise<HostResult> {
+  try {
+    if (!isServerMode()) throw new ApiError("not_found", "Not found.", 404);
+    const tenant = await getTenant(request);
+    const { action } = (request.body ?? {}) as Record<string, unknown>;
+    if (!isStepUpAction(action)) throw new ApiError("invalid_request", "An action is required.", 400);
+    assertNotApiKey(request, tenant);
+    assertMayChangeCompanyKey(tenant);
+    if (action === "data_reset" && tenant.role !== "owner") {
+      throw new ApiError("forbidden", "Only an owner can erase the account.", 403);
+    }
+    if (!(await sendActionStepUpCode(request, action))) {
+      throw new ApiError(REAUTH_REQUIRED_CODE, "Could not send a verification code for this action.", 403);
+    }
+    return jsonOk({ sent: true });
+  } catch (error) {
+    return jsonError(error);
   }
 }
 
