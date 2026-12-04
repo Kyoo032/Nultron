@@ -1191,5 +1191,54 @@ describe("section classification edge cases", () => {
         section: "Asset Management Revenue (After Returns and Allowances)",
       }).bucket,
     ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetAdj",
+        amount: 500,
+        section: "Net Revenue (Adjusted for Refunds on Online Sales)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region OnlineRef",
+        amount: 100,
+        section: "Refunds on Online Sales",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region DepFee",
+        amount: 500,
+        section: "INCOME STATEMENT / Deposit Account Fee Revenue",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region CustDep",
+        amount: 500,
+        section: "Current Liabilities / Customer Deposits",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region VatRef",
+        amount: 500,
+        section: "CURRENT ASSETS / VAT Refunds on Export Sales",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Wilayah PPN",
+        amount: 500,
+        section: "ASET LANCAR / Pengembalian PPN atas Penjualan Ekspor",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Region ExportRef",
+        amount: 500,
+        section: "CURRENT ASSETS / Customer Refunds on Export Sales",
+      }).bucket,
+    ).toBe("excluded");
   });
 });

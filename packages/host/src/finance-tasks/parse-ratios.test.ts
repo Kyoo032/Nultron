@@ -791,6 +791,21 @@ describe("parseRatiosFigures", () => {
         ["Fee Line A", "300"],
         ["Refunds of Asset Management Revenue", ""],
         ["Refund Line B", "40"],
+        ["Net Revenue (Adjusted for Refunds on Online Sales)", ""],
+        ["NetAdj Line", "500"],
+        ["Refunds on Online Sales", ""],
+        ["OnlineRef Line", "30"],
+        ["INCOME STATEMENT", ""],
+        ["Deposit Account Fee Revenue", ""],
+        ["DepFee Line", "450"],
+        ["Current Liabilities", ""],
+        ["Customer Deposits", ""],
+        ["CustDep Line", "600"],
+        ["CURRENT ASSETS", ""],
+        ["VAT Refunds on Export Sales", ""],
+        ["VatRef Line", "500"],
+        ["Customer Refunds on Export Sales", ""],
+        ["ExportRef Line", "90"],
       ],
     };
     const guarded = guardFinanceInput({ sheet });
@@ -866,6 +881,30 @@ describe("parseRatiosFigures", () => {
     expect(parsed.buckets.find((row) => row.label === "Refund Line B")).toMatchObject({
       bucket: "excluded",
       section: "Refunds of Asset Management Revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "NetAdj Line")).toMatchObject({
+      bucket: "revenue",
+      section: "Net Revenue (Adjusted for Refunds on Online Sales)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "OnlineRef Line")).toMatchObject({
+      bucket: "excluded",
+      section: "Refunds on Online Sales",
+    });
+    expect(parsed.buckets.find((row) => row.label === "DepFee Line")).toMatchObject({
+      bucket: "revenue",
+      section: "INCOME STATEMENT / Deposit Account Fee Revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "CustDep Line")).toMatchObject({
+      bucket: "current-liability",
+      section: "Current Liabilities / Customer Deposits",
+    });
+    expect(parsed.buckets.find((row) => row.label === "VatRef Line")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "CURRENT ASSETS / VAT Refunds on Export Sales",
+    });
+    expect(parsed.buckets.find((row) => row.label === "ExportRef Line")).toMatchObject({
+      bucket: "excluded",
+      section: "Customer Refunds on Export Sales",
     });
   });
 

@@ -275,6 +275,9 @@ function nextHeadingPath(path: ReadonlyArray<string>, label: string): string[] {
     ) {
       return [segment];
     }
+    if (isPnlSectionHeading(root) && isMajorBalanceSheetSectionHeading(segment)) {
+      return [segment];
+    }
     return pushHeading(path, segment);
   }
   // Mixed-case parent/child nesting:

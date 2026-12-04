@@ -20,6 +20,7 @@ import {
   CONTRA_REVENUE_SECTION_PART,
   INVESTMENT_CLASS_QUALIFIER_PART,
   LENDER_LOAN_VETO_PART,
+  TAX_REFUND_HEADING_PART,
   stripCollateralClauses,
   stripDeductionClauses,
   stripFundingSourceSuffix,
@@ -246,7 +247,7 @@ export const BALANCE_SHEET_ACCOUNT_MODIFIER_RE = new RegExp(BALANCE_SHEET_ACCOUN
 const OPEX_SECTION_VETO_RE = BALANCE_SHEET_ACCOUNT_MODIFIER_RE;
 export const CONTRA_REVENUE_SECTION_RE = new RegExp(CONTRA_REVENUE_SECTION_PART);
 const REVENUE_SECTION_VETO_RE = new RegExp(
-  `${BALANCE_SHEET_ACCOUNT_MODIFIER_PART}|\\b(?:beban|biaya|expenses?|costs?|harga pokok)\\b|${CONTRA_REVENUE_SECTION_PART}`,
+  `${BALANCE_SHEET_ACCOUNT_MODIFIER_PART}|\\b(?:beban|biaya|expenses?|costs?|harga pokok)\\b|${TAX_REFUND_HEADING_PART}|${CONTRA_REVENUE_SECTION_PART}`,
 );
 
 export const RATIO_SECTION_RULES: readonly RatioSectionRule[] = Object.freeze([

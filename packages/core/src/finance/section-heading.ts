@@ -261,10 +261,16 @@ export function stripFundingSourceSuffix(segment: string): string {
  * `Pendapatan (Tangguhan)`) stay on their balance-sheet parent rather than resetting as P&L.
  */
 export const BALANCE_SHEET_ACCOUNT_MODIFIER_PART =
-  "\\b(?:prepaid|prepayments?|deferred|unearned|unbilled|accrued|unpaid|advances?|deposits?|payables?|receivables?|assets?(?!\\s+management\\b)|aset(?!\\s+kelolaan\\b)|liabilit(?:y|ies)|liabilitas|kewajiban|utang|hutang|piutang|dibayar\\s+di\\s?muka|diterima\\s+di\\s?muka|tangguhan|yang\\s+ditangguhkan|masih\\s+harus\\s+(?:dibayar|diterima))\\b";
+  "\\b(?:prepaid|prepayments?|deferred|unearned|unbilled|accrued|unpaid|advances?(?!\\s+(?:fees?|services?|products?|commissions?)\\b)|deposits?(?!\\s+(?:accounts?|fees?|services?|products?|commissions?|banking)\\b)|payables?|receivables?|assets?(?!\\s+management\\b)|aset(?!\\s+kelolaan\\b)|liabilit(?:y|ies)|liabilitas|kewajiban|utang|hutang|piutang|dibayar\\s+di\\s?muka|diterima\\s+di\\s?muka|tangguhan|yang\\s+ditangguhkan|masih\\s+harus\\s+(?:dibayar|diterima))\\b";
+
+export const TAX_REFUND_HEADING_PART =
+  "^(?:(?:total|jumlah)\\s+)?(?:vat|gst|ppn|pph|tax(?:es)?|pajak|customs?|dut(?:y|ies)|excise|withholding|income\\s+tax|sales\\s+tax|value[\\s-]+added\\s+tax)\\s+(?:refunds?|rebates?|returns?|credits?|claims?)\\b";
+
+const TAX_REFUND_PREFIX_PART =
+  "(?:vat|gst|ppn|pph|tax(?:es)?|pajak|customs?|dut(?:y|ies)|excise|withholding|income\\s+tax|sales\\s+tax|value[\\s-]+added\\s+tax)\\s+";
 
 export const CONTRA_REVENUE_SECTION_PART =
-  "^(?!.*\\b(?:(?:net|total)\\s+)?(?:revenues?|sales|pendapatan(?:\\s+bersih)?|penjualan(?:\\s+bersih)?)\\s+(?:after|setelah)\\b).*(?:\\b(?:revenues?|sales|incomes?|customers?)\\s+(?:refunds?|rebates?|returns?)\\b|\\b(?:refunds?|rebates?|returns?)\\s+(?:of|on|for|from)\\s+(?:[a-z0-9-]+\\s+){0,4}(?:revenues?|incomes?|sales)\\b|\\b(?:retur|potongan|pengembalian)\\s+(?:(?:atas|dari)\\s+)?(?:[a-z0-9-]+\\s+){0,3}(?:penjualan|pendapatan)\\b)";
+  `^(?:(?:total|jumlah)\\s+)?(?!${TAX_REFUND_PREFIX_PART})(?:(?:(?:[a-z0-9-]+\\s+){0,3}(?:revenues?|sales|incomes?|customers?)\\s+(?:refunds?|rebates?|returns?))|(?:(?:customer\\s+)?(?:refunds?|rebates?|returns?)\\s+(?:of|on|for|from)\\s+(?:[a-z0-9-]+\\s+){0,4}(?:revenues?|incomes?|sales))|(?:(?:retur|potongan|pengembalian)\\s+(?!${TAX_REFUND_PREFIX_PART})(?:(?:atas|dari)\\s+)?(?:[a-z0-9-]+\\s+){0,3}(?:penjualan|pendapatan)))\\b`;
 
 const REVENUE_HEAD_RE = /\b(?:revenues?|sales|pendapatan|penjualan)\b/i;
 const REVENUE_SOURCE_VALUE_PART = "(?:[^,;:–—()\\n-]|(?<=\\S)-(?=\\S))+";
