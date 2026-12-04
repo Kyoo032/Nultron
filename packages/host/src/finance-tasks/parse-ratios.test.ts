@@ -636,6 +636,8 @@ describe("parseRatiosFigures", () => {
         ["Current Assets", ""],
         ["Current Portion of Bank Loans Granted by the Group", ""],
         ["Facility GroupLend", "125"],
+        ["Current Portion of Bank Loans Granted by the Entity", ""],
+        ["Facility EntityLend", "125"],
         ["CURRENT LIABILITIES", ""],
         ["Current Portion of Loans Granted by the Parent Company", ""],
         ["Facility ParentCo", "125"],
@@ -648,6 +650,10 @@ describe("parseRatiosFigures", () => {
     expect(parsed.buckets.find((row) => row.label === "Facility GroupLend")).toMatchObject({
       bucket: "other-current-asset",
       section: "Current Assets / Current Portion of Bank Loans Granted by the Group",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Facility EntityLend")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "Current Assets / Current Portion of Bank Loans Granted by the Entity",
     });
     expect(parsed.buckets.find((row) => row.label === "Facility ParentCo")).toMatchObject({
       bucket: "current-portion-ltd",
