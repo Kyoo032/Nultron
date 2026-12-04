@@ -1115,6 +1115,8 @@ describe("amount-looking PII regressions", () => {
       "Team Name",
       "Location Name",
       "Role Name",
+      "Contractor Expense Name",
+      "Nama Beban Kontraktor",
     ]) {
       expect(classifyFinanceHeader(nonPersonHeader)).toBeNull();
     }
@@ -1129,8 +1131,10 @@ describe("amount-looking PII regressions", () => {
       "Branch Manager Name",
       "Department Manager Name",
       "Project Manager Name",
+      "Project Contractor Name",
       "Team Lead Name",
       "Account Contact Name",
+      "Nama Manajer Cabang",
     ]) {
       expect(classifyFinanceHeader(qualifiedPersonHeader)).toBe("name");
     }

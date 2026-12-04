@@ -37,9 +37,18 @@ const PHONE_HEADER_RE = /\b(?:telp|telepon|telephone|phone|hp|handphone|wa|whats
 const EXPLICIT_PHONE_NUMBER_RE =
   /\b(?:no\.?|nomor|number|#)\s*(?:hp|telp|telepon|telephone|phone|wa|whatsapp|mobile|seluler)\b|\b(?:phone|telephone|hp|telp|telepon|mobile|seluler)\s*(?:no\.?|nomor|number|#)\b/i;
 const PERSON_NOUN_RE = /\b(?:karyawan|employee|pegawai|penerima|payee|staff)\b/i;
-/** Person-role titles that identify an individual when paired with an explicit `Name`/`Nama` word. */
-const PERSON_ROLE_NAME_RE =
-  /\b(?:manager|manajer|director|direktur|supervisor|lead|leader|chief|head|officer|coordinator|pic|contact|person|recipient|beneficiary|owner|accountant|cashier|clerk|engineer|analyst|specialist|consultant|contractor|freelancer|representative|agent|assistant|kepala|ketua|pimpinan|pemilik)\b/i;
+/**
+ * Role-holder name columns where the role word directly modifies `Name` / `Nama` (`Branch Manager
+ * Name`, `Project Contractor Name`, `Team Lead Name`, `Nama Manajer Cabang`), distinguishing
+ * person-name headers from ledger-line labels where a role only modifies an expense/account noun
+ * (`Contractor Expense Name`, `Nama Beban Kontraktor`).
+ */
+const PERSON_ROLE_WORD_PART =
+  "(?:manager|manajer|director|direktur|supervisor|lead|leader|chief|head|officer|coordinator|pic|contact|person|recipient|beneficiary|owner|accountant|cashier|clerk|engineer|analyst|specialist|consultant|konsultan|contractor|kontraktor|freelancer|representative|agent|assistant|kepala|ketua|pimpinan|pemilik)";
+const PERSON_ROLE_HOLDER_NAME_RE = new RegExp(
+  `\\b${PERSON_ROLE_WORD_PART}(?:['’]s|s['’])?\\s+(?:(?:full|first|last|given|family|legal|complete)\\s+)?name\\b|\\bnama\\s+(?:lengkap\\s+)?${PERSON_ROLE_WORD_PART}\\b`,
+  "i",
+);
 const NAME_HEADER_RE = /\b(?:nama|name|karyawan|employee|pegawai|penerima|payee|staff)\b/i;
 const EXPLICIT_NAME_WORD_RE = /\b(?:nama|name)\b/i;
 // Parenthetical spelling instructions on a name heading (`Account Holder Name (as on ID)`,
@@ -321,7 +330,8 @@ export function classifyFinanceHeader(header: string): FinanceColumnKind | null 
   // downstream readers from stripping `[account]` as a section tag.
   if (
     !EXPLICIT_NUMBER_OR_ID_RE.test(text) &&
-    (((PERSON_NOUN_RE.test(text) || PERSON_ROLE_NAME_RE.test(text)) && EXPLICIT_NAME_WORD_RE.test(text)) ||
+    ((PERSON_NOUN_RE.test(text) && EXPLICIT_NAME_WORD_RE.test(text)) ||
+      PERSON_ROLE_HOLDER_NAME_RE.test(text) ||
       ACCOUNT_HOLDER_NAME_RE.test(text))
   ) {
     return "name";
