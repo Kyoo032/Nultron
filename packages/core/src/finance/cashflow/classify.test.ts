@@ -99,6 +99,11 @@ describe("a bank export with no sections", () => {
     expect(classifyCashflowLabel("Sales tax collected")).toMatchObject({ kind: "inflow" });
     expect(classifyCashflowLabel("VAT collected")).toMatchObject({ kind: "inflow" });
     expect(classifyCashflowLabel("PPN collected")).toMatchObject({ kind: "inflow" });
+    expect(classifyCashflowLabel("VAT payments received")).toMatchObject({ kind: "inflow" });
+    expect(classifyCashflowLabel("GST payments collected")).toMatchObject({ kind: "inflow" });
+    expect(classifyCashflowLabel("Tax payments received")).toMatchObject({ kind: "inflow" });
+    expect(classifyCashflowLabel("VAT payments")).toMatchObject({ kind: "outflow" });
+    expect(classifyCashflowLabel("VAT payments paid")).toMatchObject({ kind: "outflow" });
     expect(classifyCashflowLabel("Sales tax paid")).toMatchObject({ kind: "outflow" });
     expect(classifyCashflowLabel("Sales VAT paid")).toMatchObject({ kind: "outflow" });
     expect(classifyCashflowLabel("Sales tax")).toMatchObject({ kind: "outflow" });

@@ -847,13 +847,42 @@ describe("a bank export", () => {
     expect(rowAt(parsedRevRefunds.items, "Operating cash in", "Jan")?.amount).toBe(900);
     expect(rowAt(parsedRevRefunds.items, "Operating cash in", "Feb")?.amount).toBe(1_000);
 
-    // `Sales tax collected` and `Reporting currency: EUR` resolve cleanly in cash-flow parsing.
+    // `Sales tax collected`, `VAT payments received`, and reporting vs functional currency
+    // declarations resolve cleanly in cash-flow parsing regardless of declaration order.
     const taxCollectedAndReportingCurrency = (await parse(
-      "Reporting currency: EUR\nSales tax collected (Jan): 300\nSales tax paid (Jan): 100",
+      "Functional currency: EUR\nReporting currency: USD\nSales tax collected (Jan): 300\nVAT payments received (Jan): 200\nGST payments collected (Jan): 150\nSales tax paid (Jan): 100\nVAT payments (Jan): 50",
     )) as { currency: string; items: CashflowItem[] };
-    expect(taxCollectedAndReportingCurrency.currency).toBe("EUR");
-    expect(rowAt(taxCollectedAndReportingCurrency.items, "Operating cash in", "Jan")?.amount).toBe(300);
-    expect(rowAt(taxCollectedAndReportingCurrency.items, "Operating cash out", "Jan")?.amount).toBe(100);
+    expect(taxCollectedAndReportingCurrency.currency).toBe("USD");
+    expect(rowAt(taxCollectedAndReportingCurrency.items, "Operating cash in", "Jan")?.amount).toBe(650);
+    expect(rowAt(taxCollectedAndReportingCurrency.items, "Operating cash out", "Jan")?.amount).toBe(150);
+
+    const loneFunctionalCurrency = (await parse("Functional currency: EUR\nSales (Jan): 500\nRent (Jan): 100")) as {
+      currency: string;
+    };
+    expect(loneFunctionalCurrency.currency).toBe("EUR");
+
+    const pastedFunctionalSgdWithDollar = (await parse(
+      "Functional currency: SGD\nSales (Jan): $500\nRent (Jan): $100",
+    )) as { currency: string };
+    expect(pastedFunctionalSgdWithDollar.currency).toBe("SGD");
+
+    const pastedFunctionalEurWithDollar = (await parse(
+      "Functional currency: EUR\nSales (Jan): $500\nRent (Jan): $100",
+    )) as { currency: string };
+    expect(pastedFunctionalEurWithDollar.currency).toBe("USD");
+
+    const functionalSgdReportingUsdSheet: FinanceSheet = {
+      name: "Cash Flow",
+      rows: [
+        ["Item", "Period", "Amount ($)"],
+        ["Sales", "Jan", "500"],
+        ["Functional currency: SGD"],
+        ["Reporting currency: USD"],
+      ],
+    };
+    const guardedFuncSgdRepUsd = guardFinanceInput({ sheet: functionalSgdReportingUsdSheet });
+    const parsedFuncSgdRepUsd = (await parse(guardedFuncSgdRepUsd.figuresText)) as { currency: string };
+    expect(parsedFuncSgdRepUsd.currency).toBe("USD");
 
     const signedReversalCancelsDebit = (await parse(
       "Consulting services (2026-01-05): +500\nRent (2026-01-08): -100\nRent (2026-01-09): +100",

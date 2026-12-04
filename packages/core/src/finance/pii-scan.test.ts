@@ -1111,6 +1111,13 @@ describe("amount-looking PII regressions", () => {
       "Employee Role",
       "Jabatan Karyawan",
       "Employee Branch",
+      "Branch Name",
+      "Team Name",
+      "Location Name",
+      "Role Name",
+      "Contractor Expense Name",
+      "Name of Contractor Expense",
+      "Nama Beban Kontraktor",
     ]) {
       expect(classifyFinanceHeader(nonPersonHeader)).toBeNull();
     }
@@ -1122,19 +1129,36 @@ describe("amount-looking PII regressions", () => {
       "Account Payee",
       "Karyawan Proyek",
       "Pegawai Departemen",
+      "Branch Manager Name",
+      "Name of Branch Manager",
+      "Branch Manager (Full Name)",
+      "Department Manager Name",
+      "Project Manager Name",
+      "Project Contractor Name",
+      "Team Lead Name",
+      "Account Contact Name",
+      "Nama Manajer Cabang",
     ]) {
       expect(classifyFinanceHeader(qualifiedPersonHeader)).toBe("name");
     }
     expect(
       scanFinanceTablePii({
+        figuresText: [
+          "Name of Branch Manager: Budi Santoso",
+          "Branch Manager (Full Name): Siti Aminah",
+        ].join("\n"),
+      }).redacted,
+    ).toBe(["Name of Branch Manager: [name]", "Branch Manager (Full Name): [name]"].join("\n"));
+    expect(
+      scanFinanceTablePii({
         rows: [
-          ["Project Staff", "Employee Department", "Net Pay"],
-          ["Budi Santoso", "Engineering", "9000000"],
+          ["Project Staff", "Branch Manager Name", "Employee Department", "Net Pay"],
+          ["Budi Santoso", "SITI AMINAH", "Engineering", "9000000"],
         ],
       }).redacted,
     ).toEqual([
-      ["Project Staff", "Employee Department", "Net Pay"],
-      ["Karyawan 1", "Engineering", "9000000"],
+      ["Project Staff", "Branch Manager Name", "Employee Department", "Net Pay"],
+      ["Karyawan 1", "Karyawan 2", "Engineering", "9000000"],
     ]);
 
     const phoneBillsAndExplicitNumbers = scanFinanceTablePii({

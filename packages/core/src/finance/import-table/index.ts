@@ -39,6 +39,8 @@ export {
   isMonthWord,
   isScopedCurrencyNote,
   parseDenominationStatement,
+  parseFunctionalCurrencyStatement,
+  selectDeclaredCurrency,
 } from "./currency";
 export { cellValue, magnitudeText, normalizeAmount, sheetNumberStyle, sheetPointStyle } from "./numbers";
 export type { NumberStyle, PointStyle } from "./numbers";

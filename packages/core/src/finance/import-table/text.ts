@@ -25,7 +25,7 @@ import {
   type FinanceImportWarning,
   type FinanceSheet,
 } from "./limits";
-import { NON_USD_DOLLAR_CODES, parseDenominationStatement } from "./currency";
+import { NON_USD_DOLLAR_CODES, selectDeclaredCurrency } from "./currency";
 import { findHeaderIndex, isNoteRow, sheetFacts, splitBlocks, type SheetBlock } from "./layout";
 import { aggregateLedger, ledgerColumns } from "./long-format";
 import { type NumberStyle, normalizeAmount, sheetNumberStyle } from "./numbers";
@@ -339,14 +339,12 @@ export function financeFiguresFromSheet(sheet: FinanceSheet): FinanceFiguresText
   const facts = [...(sheet.facts ?? []), ...sheetFacts(rows.slice(0, headerAt), amount)];
   const blocks = splitBlocks(header, rows.slice(headerAt + 1));
   const sheetContext = [sheet.name, ...facts.map((fact) => `${fact.label}: ${fact.value}`)].join("\n");
-  const hasNonUsdDollarNote = rows.slice(headerAt + 1).some((row) => {
-    if (!isNoteRow(row)) {
-      return false;
-    }
-    const text = row.find((cell) => cell.trim() !== "") ?? "";
-    const declared = parseDenominationStatement(text);
-    return declared !== null && NON_USD_DOLLAR_CODES.has(declared);
-  });
+  const noteTexts = rows
+    .slice(headerAt + 1)
+    .filter((row) => isNoteRow(row))
+    .map((row) => row.find((cell) => cell.trim() !== "") ?? "");
+  const declaredNoteCurrency = selectDeclaredCurrency(noteTexts);
+  const hasNonUsdDollarNote = declaredNoteCurrency !== null && NON_USD_DOLLAR_CODES.has(declaredNoteCurrency);
   const allowBareDollarHeader = !NON_USD_DOLLAR_CODE_RE.test(sheetContext) && !hasNonUsdDollarNote;
   const oneBlock = (block: SheetBlock) => blockLines(block, style, amount, { allowBareDollarHeader });
   // A register sheet is read whole: a second block about the same people belongs to the first one's

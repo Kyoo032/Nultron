@@ -214,6 +214,16 @@ export const RATIO_SECTION_RULES: readonly RatioSectionRule[] = Object.freeze([
     pattern: /liabilitas jangka pendek|utang jangka pendek|current liabilit/,
   },
   {
+    id: "section-short-term-debt",
+    bucket: "short-term-debt",
+    pattern: /short ?term debt|short ?term borrowing|pinjaman jangka pendek/,
+  },
+  {
+    id: "section-long-term-debt",
+    bucket: "long-term-debt",
+    pattern: /long ?term debt|long ?term borrowing|non ?current debt|utang jangka panjang|hutang jangka panjang|pinjaman jangka panjang/,
+  },
+  {
     id: "section-noncurrent-liability",
     bucket: "other-noncurrent-liability",
     pattern: /liabilitas jangka panjang|non ?current liabilit|long ?term liabilit/,

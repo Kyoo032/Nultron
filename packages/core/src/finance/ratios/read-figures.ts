@@ -18,6 +18,7 @@ import {
   isPeriodLabel,
   isScopedCurrencyNote,
   parseDenominationStatement,
+  parseFunctionalCurrencyStatement,
 } from "../import-table";
 import { labeledAmountLines } from "../plain-sentences";
 import { readImportedLabel, type RatioRowInput } from "./classify";
@@ -339,6 +340,12 @@ export function readRatioCurrency(text: string): string {
     const fromTitle = ratioTitleCurrency(title);
     if (fromTitle) {
       return fromTitle;
+    }
+  }
+  for (const line of lines) {
+    const functional = parseFunctionalCurrencyStatement(line);
+    if (functional && RATIO_CURRENCY_CODES.has(functional)) {
+      return functional;
     }
   }
   const noteLines = lines.filter((line) => NOTE_LINE.test(line));
