@@ -97,6 +97,7 @@ export * from "./inputs";
 // ---------------------------------------------------------------------------
 
 export interface PortalOps {
+  readonly totp: ReturnType<typeof import("./postgres/totp").totpOps>;
   readonly tenants: {
     create(input: CreateTenantInput): Promise<Tenant>;
     findById(id: string): Promise<Tenant | null>;

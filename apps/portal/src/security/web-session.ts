@@ -43,6 +43,7 @@ export interface WebSession {
    * is behind the stored one has been revoked and is refused on its next use.
    */
   readonly ver: number;
+  readonly mfa?: boolean;
   /** Epoch milliseconds. */
   readonly issuedAt: number;
   readonly expiresAt: number;
@@ -122,6 +123,7 @@ export function readWebSession(
     orgId: payload.orgId,
     installId: payload.installId,
     ver: payload.ver,
+    ...(payload.mfa === true ? { mfa: true } : {}),
     issuedAt: payload.issuedAt,
     expiresAt: payload.expiresAt,
   });

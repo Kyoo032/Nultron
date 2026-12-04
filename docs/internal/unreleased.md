@@ -1,5 +1,12 @@
 # Unreleased changes (web / OPC desk)
 
+### Hosted Portal authenticator (SEC-01, SR-276)
+
+Lanes: enterprise, tester
+
+- Hosted password owners must enroll TOTP by default; policy can also require it for admins. The Portal supports optional enrollment and disablement, sealed seeds, one-time recovery codes, and session revocation on factor changes. Portal audit rows for counted password failures and MFA failures contain request IP and user agent. No deployment performed.
+- Verification recipe: `.cursor/skills/verify-agentforge/features/security.md`. Portal-to-desk Activity forwarding and OIDC MFA integration are follow-ups.
+
 **Purpose:** append-only change log of what is on `main` for the hosted web app and OPC desk since the desktop app was retired on 2026-10-14. Every entry names its `Lanes:` and what was verified.
 
 **History (desktop installer era, retired 2026-10-14):** This file started over at the unpublished `0.16.0` desktop cut (2026-10-06, `4dd33fa` / `e7a17c2`, recorded in [`0.16.0-changelog.md`](0.16.0-changelog.md)). Earlier logs are at `de95267` (`git show de95267:docs/internal/unreleased.md`) and `e2e477e`. The desktop app was retired on 2026-10-14 (`Kyoo032/Nultron-Desktop` archived) and its code tree (`apps/desktop/**`) was removed on 2026-11-24 (DFIND-139).

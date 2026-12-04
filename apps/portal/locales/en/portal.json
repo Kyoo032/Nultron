@@ -19,6 +19,17 @@
     "busy": "Sign-in is busy right now. Wait a moment, then try again.",
     "ssoRequired": "Your organization requires single sign-on. Use the sign-in button above."
   },
+  "mfa": {
+    "action": "Authenticator settings",
+    "signIn": "Sign in without changing settings",
+    "enroll": "Set up an authenticator",
+    "disable": "Disable authenticator",
+    "code": "Authenticator or recovery code",
+    "setup": "Add this setup key to your authenticator app (time-based, six digits), then enter its code and your password.",
+    "recovery": "Save these one-time recovery codes somewhere safe. They will only be shown once. Use one of them or wait for a new authenticator code to complete sign-in.",
+    "invalid": "The authenticator code could not be verified. Try a new code or a recovery code.",
+    "required": "Your account policy requires an authenticator and does not allow you to disable it."
+  },
   "change": {
     "title": "Choose a new password",
     "lead": "The password you were given is temporary. Choose your own to continue.",

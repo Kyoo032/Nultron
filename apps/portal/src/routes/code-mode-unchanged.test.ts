@@ -91,6 +91,7 @@ const PASSWORD_MODE_ROUTES = [
   "POST /auth/device/code",
   "POST /auth/device/token",
   "POST /auth/logout",
+  "POST /auth/step-up",
   "POST /auth/token",
   "POST /authorize/password",
   "POST /authorize/password/change",

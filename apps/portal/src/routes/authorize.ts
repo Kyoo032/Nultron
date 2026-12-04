@@ -35,6 +35,7 @@ import {
   ssoStandsInForChange,
   versionIsLive,
   webSessionCookieFor,
+  needsTotpProof,
 } from "../flows/web-session";
 import { boundedField, stringField } from "../security/body";
 import { redirectResponse } from "../security/headers";
@@ -292,6 +293,7 @@ async function endPasswordSignIn(
   step: Extract<PasswordStepResult, { readonly kind: "signed_in" }>,
 ): Promise<PortalResponse> {
   const done = await completeSignIn(runtime, flow.context, flow.params, step.tenantId, step.user.id, {
+    mfa: step.mfa,
     ifChangeRequired: () => changeRequiredResponse(runtime, flow.context, flow.password, flow.fields),
   });
   return done ?? htmlError(flow.context, "error.generic", { status: 500 });
@@ -366,6 +368,7 @@ export async function completeSignIn(
   userId: string,
   options: {
     readonly resume?: WebSession;
+    readonly mfa?: true;
     readonly ifChangeRequired?: () => PortalResponse;
     /**
      * The person was proved by this OIDC provider. That alone exempts nothing: in the transaction
@@ -389,6 +392,10 @@ export async function completeSignIn(
     }
     const user = await ops.users.findById(userId);
     if (!user) {
+      return { kind: "unknown_user" as const };
+    }
+    const mfa = options.mfa ?? options.resume?.mfa;
+    if (!mfa && (await needsTotpProof(runtime, ops, user))) {
       return { kind: "unknown_user" as const };
     }
     if (options.viaSso && (await ssoProviderRefused(ops, tenantId, user, options.viaSso.provider))) {
@@ -442,6 +449,7 @@ export async function completeSignIn(
       userId: user.id,
       orgId: user.orgId,
       installId,
+      mfa,
     });
     return { kind: "ok" as const, code, cookie };
   });

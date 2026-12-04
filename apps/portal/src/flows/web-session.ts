@@ -14,12 +14,14 @@ import { serialiseCookie } from "../security/cookies";
 import { WEB_SESSION_TTL_MS, mintWebSession, type WebSession } from "../security/web-session";
 import type { PortalOps, User } from "../store/types";
 import type { PortalRuntime } from "./context";
+import { requiresTotp } from "./totp";
 
 export interface NewWebSession {
   readonly tenantId: string;
   readonly userId: string;
   readonly orgId: string;
   readonly installId: string;
+  readonly mfa?: boolean;
 }
 
 /** `Set-Cookie` for a fresh session, stamped with the version it was minted under. */
@@ -95,6 +97,13 @@ export async function mustChangePasswordFirst(
   return (await ops.credentials.findByUserId(userId))?.mustChange === true;
 }
 
+export async function needsTotpProof(runtime: PortalRuntime, ops: PortalOps, user: User): Promise<boolean> {
+  if (runtime.config.signInMode !== "password") return false;
+  if (requiresTotp(runtime, user)) return true;
+  const factor = await ops.totp.get(user.id);
+  return !!factor?.sealed && factor.pendingUntil === null;
+}
+
 /**
  * `orgs.sso_required` and not an owner: this person has no password door on which a pending
  * forced change could be satisfied, so the provider's verified sign-in stands in for it.
@@ -155,6 +164,9 @@ export async function liveWebSessionUser(
       }
       const user = await ops.users.findById(session.userId);
       if (user?.status !== "active") {
+        return null;
+      }
+      if (!session.mfa && (await needsTotpProof(runtime, ops, user))) {
         return null;
       }
       // The OIDC callback mints a cookie past a pending forced change only under

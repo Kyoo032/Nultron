@@ -63,6 +63,7 @@ import type { PasswordAttempts } from "../security/password-attempts";
 import { PASSWORD_GRACE_ATTEMPTS, PASSWORD_LOCK_MS, PASSWORD_MAX_FAILED_ATTEMPTS } from "../store/postgres/credentials";
 import type { Account, Clock, Credential, PortalOps, PortalStore, User } from "../store/types";
 import { revokeWebSessions } from "./web-session";
+import type { FactorResult } from "./totp";
 
 /** What the steps need. `PortalRuntime` has all of it, so a route passes the runtime itself. */
 export interface PasswordDeps {
@@ -167,7 +168,7 @@ function personRow(ops: PortalOps, user: User, action: string, reasonCode: strin
  * (as these rows first did) made an audit trail say that a named person had acted when somebody else
  * had acted on them.
  */
-function outsiderRow(ops: PortalOps, user: User, action: string, reasonCode: string | null, ip: string | null) {
+function outsiderRow(ops: PortalOps, user: User, action: string, reasonCode: string | null, ip: string | null, userAgent?: string | null) {
   return ops.audit.append({
     tenantId: user.tenantId,
     orgId: user.orgId,
@@ -177,6 +178,7 @@ function outsiderRow(ops: PortalOps, user: User, action: string, reasonCode: str
     targetId: user.id,
     reasonCode,
     ip,
+    userAgent,
   });
 }
 
@@ -192,6 +194,7 @@ async function refuseInactive(
   user: User,
   password: string,
   ip: string | null,
+  userAgent?: string | null,
 ): Promise<VerifyOutcome> {
   await deps.store.tx(tenantId, async (ops) => {
     const reserved = await ops.credentials.reserveAttempt({
@@ -207,6 +210,7 @@ async function refuseInactive(
         "password.withheld",
         user.status === "disabled" ? "user_disabled" : "user_not_active",
         ip,
+        userAgent,
       );
     }
   });
@@ -228,6 +232,7 @@ export async function verifyPasswordStep(
   password: string,
   ip: string | null,
   source: string,
+  userAgent?: string | null,
 ): Promise<VerifyOutcome> {
   // The ceiling is on the password as it will be compared: NFKC first, as `checkPasswordShape` and the
   // hash both do, so one that is valid typed in decomposed form is compared and not turned away for
@@ -242,7 +247,7 @@ export async function verifyPasswordStep(
   const { tenantId, account } = found;
   const { user } = account;
   if (user.status !== "active") {
-    return refuseInactive(deps, tenantId, user, password, ip);
+    return refuseInactive(deps, tenantId, user, password, ip, userAgent);
   }
 
   // The org's Owner may require SSO for non-owners (0017). Before the lock and before the
@@ -291,6 +296,7 @@ export async function verifyPasswordStep(
         "password.failed",
         reserved.graceUsed > 0 ? "wrong_password_while_locked" : "wrong_password",
         ip,
+        userAgent,
       );
       if (reserved.lockedNow) {
         // Counted before this lock's own row is written, so "locked before" never counts itself.
@@ -300,10 +306,10 @@ export async function verifyPasswordStep(
           since: new Date(now.getTime() - LOCK_REPEAT_WINDOW_MS),
           targetId: user.id,
         });
-        await outsiderRow(ops, user, "password.locked", "too_many_failures", ip);
+        await outsiderRow(ops, user, "password.locked", "too_many_failures", ip, userAgent);
         if ((earlier.get(user.id) ?? 0) > 0) {
           // Somebody is at this account again: the one row an operator reads to see it.
-          await outsiderRow(ops, user, "password.lock_repeated", "locked_again_within_an_hour", ip);
+          await outsiderRow(ops, user, "password.lock_repeated", "locked_again_within_an_hour", ip, userAgent);
         }
       }
     });
@@ -330,7 +336,7 @@ export async function verifyPasswordStep(
       // under the current cost first, the password is still right, and there is nothing left to write.
       const now = await ops.credentials.findByUserId(user.id);
       if (now === null || now.passwordChangedAt !== account.credential.passwordChangedAt) {
-        await outsiderRow(ops, user, "password.failed", "changed_during_sign_in", ip);
+        await outsiderRow(ops, user, "password.failed", "changed_during_sign_in", ip, userAgent);
         return false;
       }
       await personRow(ops, user, "password.verified", reserved.graceUsed > 0 ? "while_locked" : null, ip);
@@ -374,11 +380,13 @@ export interface PasswordSignInInput {
   readonly ip: string | null;
   /** The bucket the request counts against (`sourceBucket`): what the lock tells a person from an attacker by. */
   readonly source: string;
+  readonly userAgent?: string | null;
 }
 
 export type PasswordSignInState =
+  | FactorResult
   /** The password was right and nothing else is owed: issue the session. */
-  | { readonly kind: "signed_in"; readonly tenantId: string; readonly user: User }
+  | { readonly kind: "signed_in"; readonly tenantId: string; readonly user: User; readonly mfa?: true }
   /** Right, but it is an operator-issued password: ask for a new one before a session exists. */
   | { readonly kind: "change_required" }
   /** Wrong, unknown, locked or disabled. The route cannot tell which, and neither can the person. */
@@ -391,31 +399,39 @@ export type PasswordSignInState =
    */
   | { readonly kind: "busy" };
 
-export async function signInWithPassword(deps: PasswordDeps, input: PasswordSignInInput): Promise<PasswordSignInState> {
+type VerifyFactor = (user: User) => Promise<FactorResult | "proved" | null>;
+
+export async function signInWithPassword(
+  deps: PasswordDeps,
+  input: PasswordSignInInput,
+  verifyFactor?: VerifyFactor,
+): Promise<PasswordSignInState> {
   const permit = deps.passwords.admit();
   if (permit === null) {
     return { kind: "busy" };
   }
   try {
     const found = await identifyAccount(deps, input);
-    const verified = await verifyPasswordStep(deps, found, input.password, input.ip, input.source);
+    const verified = await verifyPasswordStep(deps, found, input.password, input.ip, input.source, input.userAgent);
     if (verified.kind === "refused") {
       return { kind: "refused" };
     }
     if (verified.kind === "sso_required") {
       return { kind: "sso_required" };
     }
-    // A second factor, when one exists, is checked here (see the header).
     if (verified.credential.mustChange) {
       return { kind: "change_required" };
     }
-    return { kind: "signed_in", tenantId: verified.tenantId, user: verified.user };
+    const factor = await verifyFactor?.(verified.user);
+    if (factor && factor !== "proved") return factor;
+    return { kind: "signed_in", tenantId: verified.tenantId, user: verified.user, ...(factor === "proved" ? { mfa: true } : {}) };
   } finally {
     permit.release();
   }
 }
 
 export interface ChangePasswordInput {
+  readonly userAgent?: string | null;
   readonly identifier: string;
   readonly currentPassword: string;
   readonly newPassword: string;
@@ -426,7 +442,8 @@ export interface ChangePasswordInput {
 }
 
 export type ChangePasswordOutcome =
-  | { readonly kind: "signed_in"; readonly tenantId: string; readonly user: User }
+  | FactorResult
+  | { readonly kind: "signed_in"; readonly tenantId: string; readonly user: User; readonly mfa?: true }
   /** The new password is not acceptable. Said only after the current one proved, or about its shape alone. */
   | { readonly kind: "refused"; readonly reason: PasswordRefusal }
   /** The current password did not check out: the same single refusal as a wrong sign-in. */
@@ -453,6 +470,7 @@ export type ChangePasswordOutcome =
 export async function changePasswordAndSignIn(
   deps: PasswordDeps,
   input: ChangePasswordInput,
+  verifyFactor?: VerifyFactor,
 ): Promise<ChangePasswordOutcome> {
   if (normalisePassword(input.newPassword) !== normalisePassword(input.confirmPassword)) {
     return { kind: "refused", reason: "mismatch" };
@@ -469,12 +487,10 @@ export async function changePasswordAndSignIn(
   }
   try {
     const found = await identifyAccount(deps, input);
-    const verified = await verifyPasswordStep(deps, found, input.currentPassword, input.ip, input.source);
+    const verified = await verifyPasswordStep(deps, found, input.currentPassword, input.ip, input.source, input.userAgent);
     if (verified.kind === "refused" || verified.kind === "sso_required") {
       return { kind: "invalid" };
     }
-    // A second factor, when one exists, is checked here too (see the header).
-
     const { tenantId, user, credential } = verified;
     const unacceptable = checkPasswordAgainstAccount(input.newPassword, {
       username: credential.username,
@@ -484,6 +500,8 @@ export async function changePasswordAndSignIn(
     if (unacceptable) {
       return { kind: "refused", reason: unacceptable };
     }
+    const factor = await verifyFactor?.(user);
+    if (factor && factor !== "proved") return factor;
 
     const fresh = await deps.passwords.hash(input.newPassword);
     const applied = await deps.store.tx(tenantId, async (ops) => {
@@ -503,7 +521,7 @@ export async function changePasswordAndSignIn(
       await personRow(ops, user, "password.changed", credential.mustChange ? "forced" : "voluntary", input.ip);
       return true;
     });
-    return applied ? { kind: "signed_in", tenantId, user } : { kind: "invalid" };
+    return applied ? { kind: "signed_in", tenantId, user, ...(factor === "proved" ? { mfa: true } : {}) } : { kind: "invalid" };
   } finally {
     permit.release();
   }
