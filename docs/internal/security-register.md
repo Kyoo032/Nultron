@@ -8549,3 +8549,13 @@ Gate: `packages/host/src/handlers/settings.test.ts`, `packages/host/src/channels
 - `apps/portal/src/routes/password-flow.ts:226`: unresolved refusals stay in Portal application logs with time, IP and user agent, without the submitted identifier. Rate-limited, uncounted, and malformed password refusals likewise remain operator-log-only rather than letting unauthenticated callers grow the tenant audit table without bound.
 
 Gate: `pnpm --filter @agentforge/portal test src/routes/totp.test.ts src/routes/code-mode-unchanged.test.ts src/routes/password-sign-in.test.ts`; `pnpm --filter @agentforge/host test src/handlers/audit.test.ts`; `pnpm --filter @agentforge/web test lib/activity-log-page.test.ts lib/settings-locales.test.ts`.
+
+### SR-279 {#sr-279}
+
+**SEC-05: pooled spend caps did not isolate desks or gateway credentials.** High. Status: implemented on the `nultron-enterprise` topic branch; not deployed.
+
+- `packages/host/src/spend-guard.ts:445` reserves estimated spend in each enabled organization, desk and gateway-key UTC day/month scope. Operators can set `AGENTFORGE_{DESK,KEY}_{DAILY,MONTHLY}_SPEND_CAP_USD` separately from the existing organization settings. In hosted production each defaults to the existing $25/day and $250/month policy until specified.
+- `packages/db/drizzle/0033_usage_spend_scope.sql:1` adds gateway-key attribution; `packages/host/src/spend-identity.ts` derives a full-length HMAC for the current organization, never exposing the credential or identifier to the renderer. Pre-migration usage contributes only to organization and desk totals; an operator wrap-key rotation starts a new key attribution window.
+- `packages/host/src/spend-guard.ts` compares the latest hour with the median of the previous 24 hourly buckets. Spikes above 3× produce an Activity entry and use the same email/webhook/Telegram notice path as gateway changes. An operator may set a nonzero noise floor.
+
+Gate: `pnpm verify:paid-gate` and `pnpm --filter @agentforge/host test src/spend-guard.test.ts src/tenant-usage.test.ts src/finance-egress.test.ts`.

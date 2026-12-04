@@ -1,5 +1,11 @@
 # Unreleased changes (web / OPC desk)
 
+### Independent spend caps and hourly spike warnings (SEC-05, SR-279)
+
+Lanes: enterprise, tester
+
+- Check both desk and gateway-key UTC day/month limits in addition to the existing organization pool. Report unusual hourly spend in Activity and the configured security notification channels.
+
 ### Owner Portal sign-in Activity (SEC-01, SR-278)
 
 Lanes: enterprise, tester

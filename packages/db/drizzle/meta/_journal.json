@@ -232,6 +232,13 @@
       "when": 1788820000025,
       "tag": "0032_data_sources_org_scope",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1788820000026,
+      "tag": "0033_usage_spend_scope",
+      "breakpoints": true
     }
   ]
 }

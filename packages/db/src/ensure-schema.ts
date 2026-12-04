@@ -583,6 +583,13 @@ function ensureTenantUsageTable(sqlite: Database.Database): void {
     sqlite.exec("ALTER TABLE `tenant_usage` ADD `billing_period_start` integer");
   }
   sqlite.exec("CREATE INDEX IF NOT EXISTS tenant_usage_period_idx ON tenant_usage (tenant_id, billing_period_start)");
+  if (!usage.has("gateway_key_scope")) {
+    sqlite.exec("ALTER TABLE tenant_usage ADD COLUMN gateway_key_scope text");
+  }
+  sqlite.exec(`
+    CREATE INDEX IF NOT EXISTS tenant_usage_desk_at_idx ON tenant_usage (tenant_id, organization_id, workspace_id, at);
+    CREATE INDEX IF NOT EXISTS tenant_usage_gateway_key_at_idx ON tenant_usage (tenant_id, organization_id, gateway_key_scope, at);
+  `);
 }
 
 /**
