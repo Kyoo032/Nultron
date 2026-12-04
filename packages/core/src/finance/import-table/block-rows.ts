@@ -7,13 +7,13 @@
  * Nothing here writes a figures line; it only reads the block.
  */
 import {
-  BALANCE_SHEET_ACCOUNT_MODIFIER_PART,
   CONTRA_REVENUE_SECTION_PART,
   FUNDING_SOURCE_VALUE_PART,
   HELD_FOR_SALE_ASSET_PART,
   INVESTMENT_CLASS_QUALIFIER_PART,
   LENDER_LOAN_VETO_PART,
   MATURITY_QUALIFIER_AFTER_LIST_PART,
+  STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_PART,
   stripCollateralClauses,
   stripDeductionClauses,
   stripFundingSourceSuffix,
@@ -150,7 +150,9 @@ function isCombinedLiabilitiesAndEquityHeading(heading: string): boolean {
  */
 const PNL_SECTION_RE =
   /^(?:(?:total\s+)?(?:(?:operating|net|gross|other)\s+(?:revenues?|sales|incomes?|profits?|loss(?:es)?|margins?)|(?:[a-z0-9&'-]+\s+){0,3}revenues?|sales|pendapatan(?:\s+(?:usaha|operasi(?:onal)?|lain(?:[\s-]+lain)?))?|penjualan(?:\s+bersih)?|cost\s+of\s+\S.*|direct\s+costs?|cogs|harga\s+pokok(?:\s+(?:penjualan|produksi))?|beban\s+pokok(?:\s+(?:penjualan|pendapatan))?|hpp|(?:(?:operating|other|general|admin(?:istrative)?|selling|sg&a|non[\s-]?operating|finance|financial|interest)(?:\s+(?:and|&)\s+(?:general|admin(?:istrative)?|selling))?\s+)?(?:expenses?|costs?)|beban(?:\s+(?:usaha|operasi(?:onal)?|keuangan|bunga|pajak|lain(?:[\s-]+lain)?))?|biaya(?:\s+(?:usaha|operasi(?:onal)?))?|income\s+statement|profit\s+(?:and|&)\s+loss|laba\s+(?:kotor|usaha|bersih|rugi)))(?=$|\s*[-–—:(]|\s+(?:from|dari|after|setelah)\b)/i;
-const PNL_BALANCE_SHEET_MODIFIER_RE = new RegExp(BALANCE_SHEET_ACCOUNT_MODIFIER_PART, "i");
+const PNL_STATEMENT_TITLE_RE =
+  /^(?:income\s+statement|statement\s+of\s+(?:profit\s+(?:and|&)\s+loss|operations|comprehensive\s+income|income)|profit\s+(?:and|&)\s+loss|laporan\s+laba\s+rugi)(?=$|\s*[-–—:(])/i;
+const PNL_BALANCE_SHEET_MODIFIER_RE = new RegExp(STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_PART, "i");
 const CONTRA_REVENUE_SECTION_RE = new RegExp(CONTRA_REVENUE_SECTION_PART, "i");
 
 function isPnlSectionHeading(heading: string): boolean {
@@ -275,7 +277,7 @@ function nextHeadingPath(path: ReadonlyArray<string>, label: string): string[] {
     ) {
       return [segment];
     }
-    if (isPnlSectionHeading(root) && isMajorBalanceSheetSectionHeading(segment)) {
+    if (PNL_STATEMENT_TITLE_RE.test(headingSubject(root)) && isMajorBalanceSheetSectionHeading(segment)) {
       return [segment];
     }
     return pushHeading(path, segment);

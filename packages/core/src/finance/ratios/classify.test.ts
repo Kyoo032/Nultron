@@ -1240,5 +1240,33 @@ describe("section classification edge cases", () => {
         section: "CURRENT ASSETS / Customer Refunds on Export Sales",
       }).bucket,
     ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region CoordRef",
+        amount: 500,
+        section: "CURRENT ASSETS / Refunds and Rebates on Online Sales",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region StoreRef",
+        amount: 200,
+        section: "CURRENT ASSETS / Online Store Refunds on Sales",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region ExportVat",
+        amount: 300,
+        section: "CURRENT ASSETS / Export VAT Refunds on Sales",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Region AdvFee",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Revenue - Advance Fees",
+      }).bucket,
+    ).toBe("current-liability");
   });
 });

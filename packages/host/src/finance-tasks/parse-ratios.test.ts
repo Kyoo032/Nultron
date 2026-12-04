@@ -804,8 +804,19 @@ describe("parseRatiosFigures", () => {
         ["CURRENT ASSETS", ""],
         ["VAT Refunds on Export Sales", ""],
         ["VatRef Line", "500"],
+        ["Export VAT Refunds on Sales", ""],
+        ["ExportVat Line", "300"],
         ["Customer Refunds on Export Sales", ""],
         ["ExportRef Line", "90"],
+        ["CURRENT ASSETS", ""],
+        ["Refunds and Rebates on Online Sales", ""],
+        ["Region West", "500"],
+        ["CURRENT ASSETS", ""],
+        ["Online Store Refunds on Sales", ""],
+        ["Region East", "200"],
+        ["CURRENT LIABILITIES", ""],
+        ["Revenue - Advance Fees", ""],
+        ["Region Adv", "500"],
       ],
     };
     const guarded = guardFinanceInput({ sheet });
@@ -902,9 +913,25 @@ describe("parseRatiosFigures", () => {
       bucket: "other-current-asset",
       section: "CURRENT ASSETS / VAT Refunds on Export Sales",
     });
+    expect(parsed.buckets.find((row) => row.label === "ExportVat Line")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "CURRENT ASSETS / Export VAT Refunds on Sales",
+    });
     expect(parsed.buckets.find((row) => row.label === "ExportRef Line")).toMatchObject({
       bucket: "excluded",
       section: "Customer Refunds on Export Sales",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region West")).toMatchObject({
+      bucket: "excluded",
+      section: "Refunds and Rebates on Online Sales",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region East")).toMatchObject({
+      bucket: "excluded",
+      section: "Online Store Refunds on Sales",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region Adv")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Revenue - Advance Fees",
     });
   });
 

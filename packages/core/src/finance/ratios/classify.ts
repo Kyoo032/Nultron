@@ -16,7 +16,6 @@ import { HELD_FOR_SALE_ASSET_PART } from "../section-heading";
 import type { LineItemCategory } from "../types";
 import { isRatioBucket, ratioBucketSchema, type RatioBucket } from "./buckets";
 import {
-  BALANCE_SHEET_ACCOUNT_MODIFIER_RE,
   CONTRA_REVENUE_SECTION_RE,
   LENDER_OR_ASSET_SECTION_VETO_RE,
   NON_CURRENT_MATURITY_RE,
@@ -25,6 +24,7 @@ import {
   RATIO_SECTION_CONFIDENCE,
   RATIO_SECTION_RULES,
   RATIO_UNKNOWN_CONFIDENCE,
+  STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_RE,
   stripCollateralClauses,
   stripDeductionClauses,
   stripFundingSourceSuffix,
@@ -224,7 +224,8 @@ function bySection(section: string): RatioClassification | null {
         (hasBalanceSheetAncestor && matched.bucket === "equity" && !EXPLICIT_EQUITY_SECTION_RAW_RE.test(baseSubject)) ||
         (hasBalanceSheetAncestor &&
           (matched.bucket === "opex" || matched.bucket === "revenue") &&
-          !EXPLICIT_PNL_SECTION_RAW_RE.test(baseSubject))
+          (!EXPLICIT_PNL_SECTION_RAW_RE.test(baseSubject) ||
+            STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_RE.test(revenueFlat)))
       )
     ) {
       return matched;
@@ -232,7 +233,7 @@ function bySection(section: string): RatioClassification | null {
     if (
       hasBalanceSheetAncestor &&
       CONTRA_REVENUE_SECTION_RE.test(revenueFlat) &&
-      !BALANCE_SHEET_ACCOUNT_MODIFIER_RE.test(revenueFlat)
+      !STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_RE.test(revenueFlat)
     ) {
       return null;
     }
