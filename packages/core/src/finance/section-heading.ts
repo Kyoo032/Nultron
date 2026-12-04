@@ -277,7 +277,7 @@ const EXPLICIT_EXPENSE_HEAD_WITH_DETAIL_RE =
   /^(?:(?:total|jumlah)\s+)?(?:(?:operating|other|general|admin(?:istrative)?|selling|sg&a|non[\s-]?operating|finance|financial|interest)(?:\s+(?:and|&)\s+(?:general|admin(?:istrative)?|selling))?\s+(?:expenses?|costs?)|expenses?|cost\s+of(?:\s+[^():–—-]+)?|beban(?:\s+(?:usaha|operasi(?:onal)?|penjualan|umum\s+dan\s+administrasi|keuangan|bunga|lain(?:[\s-]+lain)?))?|biaya(?:\s+(?:usaha|operasi(?:onal)?))?)(?=\s*(?:\(|[:–—]|-\s))/i;
 const EXPENSE_DETAIL_CLAUSE_RE = /\s*(?:\([^()]*\)|[:–—].*|\s-\s.*)/g;
 const BALANCE_SHEET_DETAIL_BALANCE_RE =
-  /\b(?:balances?|carried[\s-]+forward|carry[\s-]?forward|carrying\s+(?:amount|value)|saldo|(?:closing|opening|ending|beginning)\s+(?:[a-z]+\s+){0,2}(?:provisions?|reserves?|allowances?|provisi|cadangan|penyisihan))\b/i;
+  /\b(?:balances?|carried[\s-]+forward|carry[\s-]?forward|carrying\s+(?:amount|value)|saldo)\b|(?<!\b(?:year|period|quarter|month|half|week|fiscal|fy)\s+)\b(?:closing|opening|ending|beginning)\s+(?:(?!\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|q[1-4]|fy\d*|(?:19|20)\d{2})\b)[a-z0-9'’&]+(?:[-‐‑][a-z0-9'’&]+)*\s+){0,3}(?:provisions?|reserves?|allowances?|provisi|cadangan|penyisihan)\b/i;
 
 /**
  * Check whether a heading carries a balance-sheet account modifier (`Payable`, `Accrued`,

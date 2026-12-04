@@ -894,6 +894,10 @@ describe("parseRatiosFigures", () => {
         ["CURRENT LIABILITIES", ""],
         ["Operating Expenses (Closing Provision Balance)", ""],
         ["Region ClosingProvBal", "500"],
+        ["NON-CURRENT LIABILITIES", ""],
+        ["Operating Expenses (Closing Long-Term Warranty Provisions)", ""],
+        ["Region ClosingLtProv", "500"],
+        ["CURRENT LIABILITIES", ""],
         ["Cost of Custody of Assets Payable", ""],
         ["Region CustPay", "350"],
         ["Operating Expenses (Accrued)", ""],
@@ -1135,6 +1139,10 @@ describe("parseRatiosFigures", () => {
     expect(parsed.buckets.find((row) => row.label === "Region ClosingProvBal")).toMatchObject({
       bucket: "current-liability",
       section: "CURRENT LIABILITIES / Operating Expenses (Closing Provision Balance)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region ClosingLtProv")).toMatchObject({
+      bucket: "other-noncurrent-liability",
+      section: "NON-CURRENT LIABILITIES / Operating Expenses (Closing Long-Term Warranty Provisions)",
     });
     expect(parsed.buckets.find((row) => row.label === "Region CustPay")).toMatchObject({
       bucket: "current-liability",
