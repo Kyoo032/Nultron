@@ -253,8 +253,18 @@ export function stripFundingSourceSuffix(segment: string): string {
     .trim();
 }
 
+/**
+ * Balance-sheet account modifiers shared between workbook P&L/contra-revenue boundary detection
+ * (`block-rows.ts`) and ratio section vetoes (`classify-rules.ts` / `classify.ts`) so refund
+ * payables/liabilities (`Revenue Refunds Payable`, `Refund Liabilities for Sales Returns`) and
+ * contract/deferred revenue headings (`Revenue from Services (Contract Liability)`,
+ * `Pendapatan (Tangguhan)`) stay on their balance-sheet parent rather than resetting as P&L.
+ */
+export const BALANCE_SHEET_ACCOUNT_MODIFIER_PART =
+  "\\b(?:prepaid|prepayments?|deferred|unearned|unbilled|accrued|unpaid|advances?|deposits?|payables?|receivables?|assets?(?!\\s+management\\b)|aset(?!\\s+kelolaan\\b)|liabilit(?:y|ies)|liabilitas|kewajiban|utang|hutang|piutang|dibayar\\s+di\\s?muka|diterima\\s+di\\s?muka|tangguhan|yang\\s+ditangguhkan|masih\\s+harus\\s+(?:dibayar|diterima))\\b";
+
 export const CONTRA_REVENUE_SECTION_PART =
-  "^(?!.*\\b(?:(?:net|total)\\s+)?(?:revenues?|sales|pendapatan(?:\\s+bersih)?|penjualan(?:\\s+bersih)?)\\s+(?:after|setelah)\\b).*(?:\\b(?:revenues?|sales|incomes?|customers?)\\s+(?:refunds?|rebates?|returns?)\\b|\\b(?:refunds?|rebates?|returns?)\\s+(?:of|on|for|from)\\s+(?:revenues?|incomes?|sales)\\b|\\b(?:retur|potongan|pengembalian)\\s+(?:penjualan|pendapatan)\\b)";
+  "^(?!.*\\b(?:(?:net|total)\\s+)?(?:revenues?|sales|pendapatan(?:\\s+bersih)?|penjualan(?:\\s+bersih)?)\\s+(?:after|setelah)\\b).*(?:\\b(?:revenues?|sales|incomes?|customers?)\\s+(?:refunds?|rebates?|returns?)\\b|\\b(?:refunds?|rebates?|returns?)\\s+(?:of|on|for|from)\\s+(?:[a-z0-9-]+\\s+){0,4}(?:revenues?|incomes?|sales)\\b|\\b(?:retur|potongan|pengembalian)\\s+(?:(?:atas|dari)\\s+)?(?:[a-z0-9-]+\\s+){0,3}(?:penjualan|pendapatan)\\b)";
 
 const REVENUE_HEAD_RE = /\b(?:revenues?|sales|pendapatan|penjualan)\b/i;
 const REVENUE_SOURCE_VALUE_PART = "(?:[^,;:–—()\\n-]|(?<=\\S)-(?=\\S))+";

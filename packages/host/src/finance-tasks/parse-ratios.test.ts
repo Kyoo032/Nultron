@@ -777,6 +777,20 @@ describe("parseRatiosFigures", () => {
         ["Current Liabilities", ""],
         ["Deferred Revenue", ""],
         ["Item DefRev", "65"],
+        ["Revenue Refunds Payable", ""],
+        ["European Region", "100"],
+        ["Refund Liabilities for Sales Returns", ""],
+        ["Americas Region", "85"],
+        ["CURRENT LIABILITIES", ""],
+        ["Revenue from Services (Contract Liability)", ""],
+        ["APAC Region", "120"],
+        ["LIABILITAS LANCAR", ""],
+        ["Pendapatan (Tangguhan)", ""],
+        ["Wilayah A", "75"],
+        ["Asset Management Revenue", ""],
+        ["Fee Line A", "300"],
+        ["Refunds of Asset Management Revenue", ""],
+        ["Refund Line B", "40"],
       ],
     };
     const guarded = guardFinanceInput({ sheet });
@@ -828,6 +842,30 @@ describe("parseRatiosFigures", () => {
     expect(parsed.buckets.find((row) => row.label === "Item DefRev")).toMatchObject({
       bucket: "current-liability",
       section: "Current Liabilities / Deferred Revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "European Region")).toMatchObject({
+      bucket: "current-liability",
+      section: "Current Liabilities / Revenue Refunds Payable",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Americas Region")).toMatchObject({
+      bucket: "current-liability",
+      section: "Current Liabilities / Refund Liabilities for Sales Returns",
+    });
+    expect(parsed.buckets.find((row) => row.label === "APAC Region")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Revenue from Services (Contract Liability)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Wilayah A")).toMatchObject({
+      bucket: "current-liability",
+      section: "LIABILITAS LANCAR / Pendapatan (Tangguhan)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Fee Line A")).toMatchObject({
+      bucket: "revenue",
+      section: "Asset Management Revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Refund Line B")).toMatchObject({
+      bucket: "excluded",
+      section: "Refunds of Asset Management Revenue",
     });
   });
 

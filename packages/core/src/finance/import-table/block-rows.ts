@@ -7,6 +7,7 @@
  * Nothing here writes a figures line; it only reads the block.
  */
 import {
+  BALANCE_SHEET_ACCOUNT_MODIFIER_PART,
   CONTRA_REVENUE_SECTION_PART,
   FUNDING_SOURCE_VALUE_PART,
   HELD_FOR_SALE_ASSET_PART,
@@ -44,7 +45,7 @@ const EXPLICIT_OUTFLOW_SECTION_RE =
 const GENERIC_INFLOW_SECTION_RE =
   /\bpendapatan\b|\bincomes?\b(?!\s+(?:tax(?:es|ation)?|statement|refunds?|rebates?|returns?|adjustments?|shar(?:e|ing)|fees?|payouts?)\b)|\brevenues?\b(?!\s+(?:tax(?:es)?|shar(?:e|ing)|refunds?|rebates?|returns?|discounts?|chargebacks?|clawbacks?|reversals?|adjustments?|credits?|allowances?|deductions?|payouts?|fees?|costs?|expenses?)\b)/i;
 const CONTRA_REVENUE_HEADING_RE =
-  /\b(?:refunds?|rebates?|returns?|chargebacks?|clawbacks?|reversals?)\s+(?:of|on|for)\s+(?:revenues?|incomes?|sales)\b/i;
+  /\b(?:refunds?|rebates?|returns?|chargebacks?|clawbacks?|reversals?)\s+(?:of|on|for)\s+(?:[a-z0-9-]+\s+){0,4}(?:revenues?|incomes?|sales)\b/i;
 const GENERIC_OUTFLOW_SECTION_RE = /\b(?:expenses?|beban|biaya)\b/i;
 /** Shorthand headings that name both sides without repeating the prefix ("Cash In and Out", "Kas Masuk dan Keluar"). */
 const DUAL_DIRECTION_SECTION_RE =
@@ -148,14 +149,17 @@ function isCombinedLiabilitiesAndEquityHeading(heading: string): boolean {
  * balance-sheet or cash-flow parent rather than nesting beneath it.
  */
 const PNL_SECTION_RE =
-  /^(?:(?:total\s+)?(?:(?:operating|net|gross|other)\s+(?:revenues?|sales|incomes?|profits?|loss(?:es)?|margins?)|revenues?|sales|pendapatan(?:\s+(?:usaha|operasi(?:onal)?|lain(?:[\s-]+lain)?))?|penjualan(?:\s+bersih)?|cost\s+of\s+\S.*|direct\s+costs?|cogs|harga\s+pokok(?:\s+(?:penjualan|produksi))?|beban\s+pokok(?:\s+(?:penjualan|pendapatan))?|hpp|(?:(?:operating|other|general|admin(?:istrative)?|selling|sg&a|non[\s-]?operating|finance|financial|interest)(?:\s+(?:and|&)\s+(?:general|admin(?:istrative)?|selling))?\s+)?(?:expenses?|costs?)|beban(?:\s+(?:usaha|operasi(?:onal)?|keuangan|bunga|pajak|lain(?:[\s-]+lain)?))?|biaya(?:\s+(?:usaha|operasi(?:onal)?))?|income\s+statement|profit\s+(?:and|&)\s+loss|laba\s+(?:kotor|usaha|bersih|rugi)))(?=$|\s*[-–—:(]|\s+(?:from|dari|after|setelah)\b)/i;
-const PNL_BALANCE_SHEET_MODIFIER_RE =
-  /\b(?:prepaid|prepayments?|deferred|unearned|unbilled|accrued|payables?|receivables?|dibayar\s+di\s?muka|diterima\s+di\s?muka|masih\s+harus\s+(?:dibayar|diterima))\b/i;
+  /^(?:(?:total\s+)?(?:(?:operating|net|gross|other)\s+(?:revenues?|sales|incomes?|profits?|loss(?:es)?|margins?)|(?:[a-z0-9&'-]+\s+){0,3}revenues?|sales|pendapatan(?:\s+(?:usaha|operasi(?:onal)?|lain(?:[\s-]+lain)?))?|penjualan(?:\s+bersih)?|cost\s+of\s+\S.*|direct\s+costs?|cogs|harga\s+pokok(?:\s+(?:penjualan|produksi))?|beban\s+pokok(?:\s+(?:penjualan|pendapatan))?|hpp|(?:(?:operating|other|general|admin(?:istrative)?|selling|sg&a|non[\s-]?operating|finance|financial|interest)(?:\s+(?:and|&)\s+(?:general|admin(?:istrative)?|selling))?\s+)?(?:expenses?|costs?)|beban(?:\s+(?:usaha|operasi(?:onal)?|keuangan|bunga|pajak|lain(?:[\s-]+lain)?))?|biaya(?:\s+(?:usaha|operasi(?:onal)?))?|income\s+statement|profit\s+(?:and|&)\s+loss|laba\s+(?:kotor|usaha|bersih|rugi)))(?=$|\s*[-–—:(]|\s+(?:from|dari|after|setelah)\b)/i;
+const PNL_BALANCE_SHEET_MODIFIER_RE = new RegExp(BALANCE_SHEET_ACCOUNT_MODIFIER_PART, "i");
 const CONTRA_REVENUE_SECTION_RE = new RegExp(CONTRA_REVENUE_SECTION_PART, "i");
 
 function isPnlSectionHeading(heading: string): boolean {
   const cleaned = stripRevenueSourceSuffix(headingSubject(heading));
-  return PNL_SECTION_RE.test(cleaned) && !PNL_BALANCE_SHEET_MODIFIER_RE.test(cleaned);
+  return (
+    PNL_SECTION_RE.test(cleaned) &&
+    !PNL_BALANCE_SHEET_MODIFIER_RE.test(cleaned) &&
+    !CONTRA_REVENUE_SECTION_RE.test(cleaned)
+  );
 }
 
 function isContraRevenueSectionHeading(heading: string): boolean {

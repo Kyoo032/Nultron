@@ -1149,5 +1149,47 @@ describe("section classification edge cases", () => {
         section: "CURRENT ASSETS / Sales Returns and Allowances",
       }).bucket,
     ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region RefundPay",
+        amount: 100,
+        section: "Current Liabilities / Revenue Refunds Payable",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region RefundLiab",
+        amount: 100,
+        section: "Current Liabilities / Refund Liabilities for Sales Returns",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region ContractLiab",
+        amount: 100,
+        section: "CURRENT LIABILITIES / Revenue from Services (Contract Liability)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Wilayah Tangguh",
+        amount: 100,
+        section: "LIABILITAS LANCAR / Pendapatan (Tangguhan)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region RefundAM",
+        amount: 100,
+        section: "Refunds of Asset Management Revenue",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region NetAM",
+        amount: 100,
+        section: "Asset Management Revenue (After Returns and Allowances)",
+      }).bucket,
+    ).toBe("revenue");
   });
 });
