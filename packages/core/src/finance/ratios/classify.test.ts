@@ -2101,5 +2101,47 @@ describe("section classification edge cases", () => {
         section: "CURRENT LIABILITIES / Net Revenue (After Fees for Collection of Receivables)",
       }).bucket,
     ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevArMgmt",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees for Accounts Receivable Management)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevArPnl",
+        amount: 500,
+        section: "INCOME STATEMENT / Net Revenue (After Fees for Accounts Receivable Management)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevApProc",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees for Accounts Payable Processing)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevAcqRec",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees for Acquiring Receivables)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevArDue",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees for Receivables Management Payable)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevArDef",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees for Receivable Management Deferred)",
+      }).bucket,
+    ).toBe("current-liability");
   });
 });

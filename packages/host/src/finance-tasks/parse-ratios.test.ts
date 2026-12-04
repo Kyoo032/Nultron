@@ -1004,6 +1004,23 @@ describe("parseRatiosFigures", () => {
         ["Net Revenue (After Fees for Collection of Receivables)", ""],
         ["Region NetRevColRec", "500"],
         ["CURRENT LIABILITIES", ""],
+        ["Net Revenue (After Fees for Accounts Receivable Management)", ""],
+        ["Region NetRevArMgmt", "500"],
+        ["INCOME STATEMENT", ""],
+        ["Net Revenue (After Fees for Accounts Receivable Management)", ""],
+        ["Region NetRevArPnl", "500"],
+        ["CURRENT LIABILITIES", ""],
+        ["Net Revenue (After Fees for Accounts Payable Processing)", ""],
+        ["Region NetRevApProc", "500"],
+        ["CURRENT LIABILITIES", ""],
+        ["Net Revenue (After Fees for Acquiring Receivables)", ""],
+        ["Region NetRevAcqRec", "500"],
+        ["CURRENT LIABILITIES", ""],
+        ["Net Revenue (After Fees for Receivables Management Payable)", ""],
+        ["Region NetRevArDue", "448"],
+        ["Net Revenue (After Fees for Receivable Management Deferred)", ""],
+        ["Region NetRevArDef", "447"],
+        ["CURRENT LIABILITIES", ""],
         ["Net Revenue (After Fees on Rent Paid Monthly in Advance)", ""],
         ["Region NetRevMoAdv", "445"],
         ["Net Revenue (After Fees on Rent Paid a Month in Advance)", ""],
@@ -1465,6 +1482,30 @@ describe("parseRatiosFigures", () => {
     expect(parsed.buckets.find((row) => row.label === "Region NetRevColRec")).toMatchObject({
       bucket: "revenue",
       section: "Net Revenue (After Fees for Collection of Receivables)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevArMgmt")).toMatchObject({
+      bucket: "revenue",
+      section: "Net Revenue (After Fees for Accounts Receivable Management)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevArPnl")).toMatchObject({
+      bucket: "revenue",
+      section: "INCOME STATEMENT / Net Revenue (After Fees for Accounts Receivable Management)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevApProc")).toMatchObject({
+      bucket: "revenue",
+      section: "Net Revenue (After Fees for Accounts Payable Processing)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevAcqRec")).toMatchObject({
+      bucket: "revenue",
+      section: "Net Revenue (After Fees for Acquiring Receivables)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevArDue")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Net Revenue (After Fees for Receivables Management Payable)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevArDef")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Net Revenue (After Fees for Receivable Management Deferred)",
     });
     expect(parsed.buckets.find((row) => row.label === "Region NetRevMoAdv")).toMatchObject({
       bucket: "current-liability",

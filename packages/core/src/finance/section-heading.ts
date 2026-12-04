@@ -440,6 +440,9 @@ const REVENUE_SOURCE_STOP_PART = `(?:received\\s+in\\s+advance|paid\\s+in\\s+adv
 const REVENUE_ACTIVITY_OBJECT_PHRASE_PART = `(?:advances?\\s+to\\s+(?:(?:the|our|its|their)\\s+)?${CLAUSE_WORD_PART}|(?:${ACTIVITY_GERUND_HEAD_PART}|(?!${REVENUE_SOURCE_STOP_PART}|(?:balances?|portions?|amounts?|values?|totals?|saldo|jumlah)\\b)${CLAUSE_WORD_PART}\\s+of)\\s+(?:atas\\s+)?${ACTIVITY_OBJECT_MODIFIER_PART}${ACTIVITY_OBJECT_NOUN_PART}${ACTIVITY_OBJECT_COORDINATED_PART})`;
 const REVENUE_SOURCE_TOKEN_PART = `(?:${REVENUE_ACTIVITY_OBJECT_PHRASE_PART}\\b|(?!${REVENUE_SOURCE_STOP_PART})${CLAUSE_WORD_PART})`;
 const OPERATING_ACTIVITY_OBJECT_PHRASE_PART = `(?:(?:${COST_OF_OPERATING_ACTIVITY_HEAD_PART}|${COST_OF_OPERATING_ACTIVITY_OF_HEAD_PART}\\s+of)\\s+(?:atas\\s+)?${ACTIVITY_OBJECT_MODIFIER_PART}${ACTIVITY_OBJECT_NOUN_PART}${ACTIVITY_OBJECT_COORDINATED_PART})`;
+const DEDUCTION_OPERATING_ACTIVITY_HEAD_PART = `(?:${COST_OF_OPERATING_ACTIVITY_HEAD_PART}|acquiring|holding)`;
+const DEDUCTION_OPERATING_ACTIVITY_NOUN_PART = `(?:${COST_OF_OPERATING_ACTIVITY_OF_HEAD_PART}|acquisition|acquiring|holding|services|advisory|consulting|outsourcing|automation)`;
+const DEDUCTION_ACTIVITY_OBJECT_PHRASE_PART = `(?:(?:${DEDUCTION_OPERATING_ACTIVITY_HEAD_PART}|${DEDUCTION_OPERATING_ACTIVITY_NOUN_PART}\\s+of)\\s+(?:atas\\s+)?${ACTIVITY_OBJECT_MODIFIER_PART}${ACTIVITY_OBJECT_NOUN_PART}${ACTIVITY_OBJECT_COORDINATED_PART}|${ACTIVITY_OBJECT_MODIFIER_PART}${ACTIVITY_OBJECT_NOUN_PART}\\s+${DEDUCTION_OPERATING_ACTIVITY_NOUN_PART})`;
 const REVENUE_HEAD_RE = /\b(?:revenues?|sales|pendapatan|penjualan)\b/i;
 const NET_OR_GROSS_REVENUE_HEAD_RE =
   /^(?:(?:total|jumlah)\s+)?(?:net|gross)\s+(?:revenues?|sales|pendapatan|penjualan)\b/i;
@@ -454,7 +457,7 @@ const TRAILING_DEDUCTION_WITH_MODIFIER_RE = new RegExp(
   `\\S+\\s+(?:\\S+\\s+)*${NET_REVENUE_DEDUCTION_NOUN_PART}\\b`,
   "i",
 );
-const DEDUCTION_ACTIVITY_OBJECT_PHRASE_RE = new RegExp(`\\b${OPERATING_ACTIVITY_OBJECT_PHRASE_PART}\\b`, "gi");
+const DEDUCTION_ACTIVITY_OBJECT_PHRASE_RE = new RegExp(`\\b${DEDUCTION_ACTIVITY_OBJECT_PHRASE_PART}\\b`, "gi");
 const ADVANCE_PAYMENT_IN_ADVANCE_PART =
   "(?:received|paid|billed|invoiced|collected|settled|charged|remitted|funded|due|payable)\\s+(?:(?!(?:placed|booked|reserved|ordered|scheduled|purchased)\\b)[a-z0-9'’-]+\\s+){0,4}in\\s+advance";
 const OBJECT_ACCOUNT_BS_STATUS_RE = new RegExp(
