@@ -30,7 +30,8 @@ import { createHmac } from "node:crypto";
 import { rmSync } from "node:fs";
 import { clearThisKeyCache, loadAccountUsage } from "../account-usage";
 import { auditRefKey } from "../audit/ref-key";
-import { notifyWorkspaceOwner } from "../channels/email/notices";
+import { type StepUpAction, verifyActionStepUp } from "../auth/step-up";
+import { notifySecurityOwner } from "../channels/security-notices";
 import { killTrackedChildren } from "../child-processes";
 import { RUN_CODE_TOOL_KEY } from "../code-runner/enabled";
 import { jsonError, jsonOk } from "../errors";
@@ -236,7 +237,6 @@ const POLICY_ONLY_MESSAGE =
 
 export const REAUTH_REQUIRED_CODE = "reauth_required";
 export const CONFIRMATION_REQUIRED_CODE = "confirmation_required";
-export const SERVER_REAUTH_WINDOW_MS = 15 * 60_000;
 export const PREVIEW_REAUTH_WINDOW_MS = 5 * 60_000;
 
 const POLICY_ONLY_FIELDS = ["disabledTools", "editTurnCapUsd", "modelAllowlist", "toolKeys", "toolBackends"] as const;
@@ -289,6 +289,8 @@ export function requestsKeyWrite(body: Record<string, unknown>, serverMode: bool
 export const KNOWN_SETTINGS_FIELDS: ReadonlySet<string> = new Set<string>([
   "locale",
   "confirmKeyReplace",
+  "password",
+  "totp",
   ...PROVIDER_KEY_FIELDS,
   "imageGenModel",
   "videoGenModel",
@@ -314,7 +316,7 @@ export function unknownSettingsFields(body: unknown): string[] {
 
 export function requestsSharedSettingsWrite(body: Record<string, unknown>): boolean {
   for (const field of Object.keys(body)) {
-    if (field === "locale" || field === "confirmKeyReplace" || !KNOWN_SETTINGS_FIELDS.has(field)) {
+    if (field === "locale" || field === "confirmKeyReplace" || field === "password" || field === "totp" || !KNOWN_SETTINGS_FIELDS.has(field)) {
       continue;
     }
     if ((PROVIDER_KEY_FIELDS as readonly string[]).includes(field)) {
@@ -340,28 +342,8 @@ function assertNotApiKey(request: HostRequest, tenant: TenantContext): void {
   }
 }
 
-/**
- * SEC-02 step-up / freshness verification for destructive key operations (replace, clear, reset):
- * - Always refuses `apikey-*` service identities.
- * - In `serverMode`: requires `session.createdAt` within 15 minutes (`reauth_required`).
- * - Off `serverMode` when PreviewGate is mounted (`previewReauthAt !== undefined`): requires
- *   `previewReauthAt` within 5 minutes (`reauth_required`).
- */
-function assertRecentAuth(request: HostRequest, tenant: TenantContext, serverMode: boolean): void {
+function assertRecentPreviewAuth(request: HostRequest, tenant: TenantContext): void {
   assertNotApiKey(request, tenant);
-  if (serverMode) {
-    const sessionMeta = request.session as { createdAt?: number; verifiedAt?: number } | undefined;
-    const createdAt = sessionMeta?.createdAt;
-    const now = typeof sessionMeta?.verifiedAt === "number" ? sessionMeta.verifiedAt : Date.now();
-    if (
-      typeof createdAt !== "number" ||
-      !Number.isFinite(createdAt) ||
-      Math.max(0, now - createdAt) > SERVER_REAUTH_WINDOW_MS
-    ) {
-      throw new ApiError(REAUTH_REQUIRED_CODE, "Please sign in again to confirm this gateway key change.", 403);
-    }
-    return;
-  }
   const previewReauthAt = (request as { previewReauthAt?: number | null }).previewReauthAt;
   if (previewReauthAt !== undefined) {
     const now = Date.now();
@@ -419,23 +401,18 @@ async function probeCandidateGatewayKey(
 
 function notifyGatewayKeyChange(input: {
   tenant: TenantContext;
-  action: "replaced" | "cleared" | "rolled_back";
+  action: "set" | "replaced" | "cleared" | "rolled_back";
   beforeFp: string | null;
   afterFp: string | null;
-}): void {
-  const actor = input.tenant.userId || "owner";
+}): Promise<void> {
   const at = new Date().toISOString();
   const handleChange = `${input.beforeFp ?? "none"} -> ${input.afterFp ?? "none"}`;
   const rollbackNote =
     input.action === "rolled_back"
       ? "The previous key was restored."
-      : "If this was unexpected, restore the previous key from Settings within 7 days.";
-  const detail = `Gateway API key ${input.action} (${handleChange}) by ${actor} at ${at}. ${rollbackNote}`;
-  void notifyWorkspaceOwner({
-    workspaceId: input.tenant.workspaceId,
-    kind: "gateway_key_changed",
-    detail,
-  });
+      : input.action === "set" ? "" : "If this was unexpected, restore the previous key from Settings within 7 days.";
+  const detail = `Gateway API key ${input.action} (${handleChange}) at ${at}. ${rollbackNote}`;
+  return notifySecurityOwner(input.tenant, "gateway_key_changed", detail);
 }
 
 async function mirrorKeysToCompanyDesks(patch: SecretPatch, tenant: TenantContext): Promise<void> {
@@ -455,7 +432,30 @@ async function mirrorKeysToCompanyDesks(patch: SecretPatch, tenant: TenantContex
 }
 
 /** Injected like `ResetDeps` below, so a test can exercise hosted behaviour without the env flag. */
-export type ServerModeDeps = { isServerMode?: () => boolean };
+export type ServerModeDeps = { isServerMode?: () => boolean; verifyStepUp?: typeof verifyActionStepUp };
+
+async function requireActionProof(
+  request: HostRequest,
+  tenant: TenantContext,
+  serverMode: boolean,
+  action: StepUpAction,
+  verify: typeof verifyActionStepUp = verifyActionStepUp,
+): Promise<void> {
+  if (!serverMode) {
+    assertRecentPreviewAuth(request, tenant);
+    return;
+  }
+  assertNotApiKey(request, tenant);
+  const { password, totp } = (request.body ?? {}) as Record<string, unknown>;
+  const proof = typeof password === "string" && password.length > 0 && password.length <= 800 && totp === undefined
+    ? { password }
+    : typeof totp === "string" && /^\d{6}$/.test(totp) && password === undefined
+      ? { totp }
+      : null;
+  if (!proof || !(await verify(request, action, proof))) {
+    throw new ApiError(REAUTH_REQUIRED_CODE, "Enter your password or a fresh authenticator code to confirm this action.", 403);
+  }
+}
 
 export async function handlePostSettings(request: HostRequest, deps: ServerModeDeps = {}): Promise<HostResult> {
   try {
@@ -494,8 +494,7 @@ export async function handlePostSettings(request: HostRequest, deps: ServerModeD
     const existingOpenaiKey = settingsBefore.openaiApiKey?.trim();
     const isReplacingExistingKey = candidateOpenaiKey !== undefined && Boolean(existingOpenaiKey);
 
-    // SEC-02: replacing an existing key requires explicit confirmation + recent auth.
-    // First-time onboarding (`!existingOpenaiKey`) skips confirmation & re-auth.
+    // Replacing a key also requires explicit confirmation.
     if (isReplacingExistingKey) {
       if (body.confirmKeyReplace !== true) {
         throw new ApiError(
@@ -504,7 +503,9 @@ export async function handlePostSettings(request: HostRequest, deps: ServerModeD
           400,
         );
       }
-      assertRecentAuth(request, tenant, serverMode);
+    }
+    if (candidateOpenaiKey !== undefined && (serverMode || isReplacingExistingKey)) {
+      await requireActionProof(request, tenant, serverMode, "gateway_key_change", deps.verifyStepUp);
     }
 
     // SEC-02: live-probe the candidate key BEFORE writing anything to disk/DB.
@@ -593,10 +594,10 @@ export async function handlePostSettings(request: HostRequest, deps: ServerModeD
       );
     }
 
-    if (isReplacingExistingKey) {
-      notifyGatewayKeyChange({
+    if (candidateOpenaiKey !== undefined) {
+      await notifyGatewayKeyChange({
         tenant,
-        action: "replaced",
+        action: isReplacingExistingKey ? "replaced" : "set",
         beforeFp: wireKeyFingerprint(existingOpenaiKey, tenant.organizationId),
         afterFp: wireKeyFingerprint(saved.openaiApiKey, tenant.organizationId),
       });
@@ -845,7 +846,7 @@ export async function handleGatewayRollback(request: HostRequest, deps: ServerMo
     }
 
     // SEC-02: restoring a retained gateway key is a credential swap and requires fresh auth.
-    assertRecentAuth(request, tenant, serverMode);
+    await requireActionProof(request, tenant, serverMode, "gateway_key_change", deps.verifyStepUp);
 
     const previousKey = settingsBefore.previousOpenaiApiKey!.trim();
     const currentKey = settingsBefore.openaiApiKey?.trim();
@@ -905,7 +906,7 @@ export async function handleGatewayRollback(request: HostRequest, deps: ServerMo
       refHash: `${auditDigest(currentKey ?? null)}/${auditDigest(previousKey)}`,
     });
 
-    notifyGatewayKeyChange({
+    await notifyGatewayKeyChange({
       tenant,
       action: "rolled_back",
       beforeFp: wireKeyFingerprint(currentKey, tenant.organizationId),
@@ -1043,7 +1044,7 @@ async function resetGatewayKey(tenant: TenantContext, serverMode: boolean): Prom
     outcome: "ok",
   });
   if (beforeFp) {
-    notifyGatewayKeyChange({
+    await notifyGatewayKeyChange({
       tenant,
       action: "cleared",
       beforeFp,
@@ -1071,7 +1072,7 @@ function resetEverything(
   if (confirm !== RESET_CONFIRM_WORD) {
     throw new ApiError("invalid_request", `confirm must be "${RESET_CONFIRM_WORD}" to erase everything`, 400);
   }
-  assertRecentAuth(request, tenant, serverMode);
+  assertRecentPreviewAuth(request, tenant);
   requestDataReset(localDataDir(), [...HOST_RESET_ENTRIES]);
   killTrackedChildren();
   reportAuditEvent({
@@ -1098,10 +1099,11 @@ async function resetThisTenant(
   tenant: TenantContext,
   confirm: string | undefined,
   serverMode: boolean,
+  verifyStepUp?: typeof verifyActionStepUp,
 ): Promise<HostResult> {
   // Emit audit row pre-erase once basic pre-checks and fresh-auth step-up pass.
   if (serverMode && tenant.role === "owner" && confirm === TENANT_ERASE_CONFIRM_WORD) {
-    assertRecentAuth(request, tenant, serverMode);
+    await requireActionProof(request, tenant, serverMode, "data_reset", verifyStepUp);
     reportAuditEvent({
       tenantId: tenant.tenantId,
       orgId: tenant.organizationId,
@@ -1128,7 +1130,7 @@ async function resetThisTenant(
 }
 
 /** Injectable so a test can ask for hosted behaviour without touching the process environment. */
-export type ResetDeps = { isServerMode?: () => boolean };
+export type ResetDeps = ServerModeDeps;
 
 export async function handleResetApp(request: HostRequest, deps: ResetDeps = {}): Promise<HostResult> {
   try {
@@ -1151,14 +1153,14 @@ export async function handleResetApp(request: HostRequest, deps: ResetDeps = {})
           400,
         );
       }
-      assertRecentAuth(request, tenant, serverMode);
+      await requireActionProof(request, tenant, serverMode, "gateway_key_delete", deps.verifyStepUp);
       return await resetGatewayKey(tenant, serverMode);
     }
     if (scope === "all") {
       return resetEverything(request, tenant, readOptionalString(body.confirm), serverMode);
     }
     if (scope === "tenant") {
-      return await resetThisTenant(request, tenant, readOptionalString(body.confirm), serverMode);
+      return await resetThisTenant(request, tenant, readOptionalString(body.confirm), serverMode, deps.verifyStepUp);
     }
     throw new ApiError("invalid_request", 'scope must be "key", "all" or "tenant"', 400);
   } catch (error) {

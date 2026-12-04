@@ -378,11 +378,11 @@ export async function checkGateway(signal?: AbortSignal): Promise<GatewayGatePay
  * `400 invalid_request`. The wipe lands on the next boot, so the caller has to
  * restart the app when `relaunch` comes back true.
  */
-export async function resetApp(scope: ResetScope, confirm?: string): Promise<ResetResult> {
+export async function resetApp(scope: ResetScope, confirm?: string, proof?: { password: string } | { totp: string }): Promise<ResetResult> {
   const res = await apiFetch("/api/v1/settings/reset", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(confirm ? { scope, confirm } : { scope }),
+    body: JSON.stringify({ scope, confirm, ...proof }),
   });
   const body = await res.json().catch(() => null);
   return parseResetResult(res.status, body, scope);

@@ -14,6 +14,7 @@ import {
 } from "@/lib/erase-account-flow";
 import { t } from "@/lib/i18n";
 import { ERASE_ACCOUNT_CONFIRM_WORD, eraseAccountPhraseMatches } from "@/lib/reset-app";
+import { useActionStepUp } from "./action-step-up";
 
 /**
  * Erase company account — the hosted account erase, behind two deliberate clicks and a typed phrase.
@@ -192,6 +193,7 @@ export function EraseAccountPanel({
 }
 
 export function SettingsEraseAccount() {
+  const stepUp = useActionStepUp();
   const [state, dispatch] = useReducer(eraseAccountReducer, ERASE_ACCOUNT_IDLE);
   const base = useId();
   const ids: EraseAccountPanelIds = {
@@ -225,9 +227,11 @@ export function SettingsEraseAccount() {
     // What the owner actually typed, trimmed as the box's enable check trims it: the host compares it,
     // and sending a constant would let a mismatched box through on the renderer's say-so.
     const typed = typedPhrase(state).trim();
+    const proof = await stepUp.ask();
+    if (!proof) return;
     dispatch({ type: "submit" });
     try {
-      const result = await resetApp("tenant", typed);
+      const result = await resetApp("tenant", typed, proof);
       if (!result.ok) {
         dispatch({
           type: "failed",
@@ -247,6 +251,7 @@ export function SettingsEraseAccount() {
 
   return (
     <div className={zoneClass} data-testid="settings-reset-tenant-zone">
+      {stepUp.dialog}
       <div className="space-y-1">
         <p className="text-sm font-medium text-[var(--text)]">{t("settings.reset.eraseAccount")}</p>
         <p className="text-xs text-[var(--text-3)]">{t("settings.reset.eraseAccountHelp")}</p>

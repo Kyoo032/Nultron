@@ -32,6 +32,7 @@ export const EVENT_OPTIONS = [
   "channel.disconnect",
   "settings.change",
   "settings.reset",
+  "security.notice",
   "gateway.key_rollback",
   "thread.delete",
   "knowledge.delete",

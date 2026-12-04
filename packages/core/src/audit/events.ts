@@ -26,6 +26,7 @@ export const AUDIT_EVENTS = [
   "channel.disconnect",
   "settings.change",
   "settings.reset",
+  "security.notice",
   "gateway.key_rollback",
   "thread.delete",
   "knowledge.delete",

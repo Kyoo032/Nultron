@@ -12,6 +12,7 @@ import { useSession } from "@/lib/session";
 // The host owns the word (`@agentforge/core` once it exports it); this copy is the same literal.
 import { parseResetResult, RESET_CONFIRM_WORD } from "@/lib/reset-app";
 import { SettingsEraseAccount } from "./settings-erase-account";
+import { useActionStepUp } from "./action-step-up";
 
 /**
  * Start over — the two destructive doors out of a configured install.
@@ -40,6 +41,7 @@ const cancelButtonClass = "rounded-md px-3 py-2 text-sm text-[var(--text-2)] und
 const rowButtonClass = "rounded-md px-2 py-1 text-sm text-[var(--danger)] underline disabled:opacity-50";
 
 export function SettingsResetCard({ resetPending = false }: SettingsResetCardProps = {}) {
+  const stepUp = useActionStepUp();
   const navigate = useNavigate();
   const { productName } = useProductBrand();
   /*
@@ -134,10 +136,12 @@ export function SettingsResetCard({ resetPending = false }: SettingsResetCardPro
     setError(null);
     setBusy(true);
     try {
+      const proof = capabilities.sessions ? await stepUp.ask() : {};
+      if (!proof) return;
       const res = await apiFetch("/api/v1/settings/reset", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scope: "key", confirmKeyReplace: true }),
+        body: JSON.stringify({ scope: "key", confirmKeyReplace: true, ...proof }),
       });
       const body = await res.json().catch(() => null);
       if (res.status === 403 && isReauthCode(body)) {
@@ -245,6 +249,7 @@ export function SettingsResetCard({ resetPending = false }: SettingsResetCardPro
       className="mt-6 space-y-4 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4"
       data-testid="settings-reset"
     >
+      {stepUp.dialog}
       <div>
         <h2 className="font-medium text-[var(--text)]">{t("settings.reset.heading")}</h2>
         <p className="mt-1 text-xs text-[var(--text-3)]">{t("settings.reset.help")}</p>

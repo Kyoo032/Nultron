@@ -1,5 +1,11 @@
 # Unreleased changes (web / OPC desk)
 
+### Hosted sensitive settings proof and security notices (SEC-02, SR-277)
+
+Lanes: enterprise, tester
+
+- Require a fresh Portal password or authenticator code on each hosted key save, clear, rollback, or tenant erase. Record email and optional webhook/Telegram delivery in Activity without exposing raw keys or credentials. Not deployed.
+
 ### Hosted Portal authenticator (SEC-01, SR-276)
 
 Lanes: enterprise, tester

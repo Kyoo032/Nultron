@@ -8529,3 +8529,13 @@ Gate: `packages/core/src/finance/pii-scan.test.ts` and `packages/host/src/financ
 - `apps/portal/src/routes/step-up.ts:14`: Portal validates a fresh password or TOTP against the authenticated session in the same HTTP call and returns the specific action name. The host must invoke this synchronously during the mutation, never cache the response or expose it as a browser assertion. Host enforcement is a separate SEC-02 change.
 
 Gate: `pnpm --filter @agentforge/portal test src/routes/totp.test.ts src/security/totp.property.test.ts src/routes/password-sign-in.test.ts src/routes/api.test.ts`. Follow-up: integrate OIDC SSO with MFA policy; existing OIDC must not bypass a required or enrolled authenticator.
+
+### SR-277 {#sr-277}
+
+**SEC-02: hosted key mutations and tenant erase accepted recent sessions without fresh credentials.** High. Status: implemented on the `nultron-enterprise` topic branch; not deployed.
+
+- `packages/host/src/auth/step-up.ts:10` and `packages/host/src/handlers/settings.ts`: require same-request fresh proof for key save, rollback, clear and tenant erase. The host refreshes serially and sends only the server-side Portal bearer and proof to the action verifier. Confirmation, preflight, retention and rollback still apply.
+- `apps/web/components/action-step-up.tsx:8`: shared localized credential dialog for hosted Settings, Onboarding and Erase Account. The form clears its fields after submit or cancel.
+- `packages/host/src/channels/security-notices.ts` and `channels/email/notices.ts`: send the owner a fingerprint transition and timestamp over configured SMTP. Optional operator-configured HTTPS webhook or Telegram also receive the sanitized notice. Activity records separate delivery statuses even without email. Set `AGENTFORGE_SECURITY_NOTICE_WEBHOOK_URL` and/or the `AGENTFORGE_SECURITY_NOTICE_TELEGRAM_TOKEN` and `AGENTFORGE_SECURITY_NOTICE_TELEGRAM_CHAT_ID` pair only when the destination is authorized to receive all this deployment's security notices.
+
+Gate: `packages/host/src/handlers/settings.test.ts`, `packages/host/src/channels/security-notices.test.ts`, `apps/web/lib/settings-locales.test.ts`.
