@@ -1116,6 +1116,7 @@ describe("amount-looking PII regressions", () => {
       "Location Name",
       "Role Name",
       "Contractor Expense Name",
+      "Name of Contractor Expense",
       "Nama Beban Kontraktor",
     ]) {
       expect(classifyFinanceHeader(nonPersonHeader)).toBeNull();
@@ -1129,6 +1130,8 @@ describe("amount-looking PII regressions", () => {
       "Karyawan Proyek",
       "Pegawai Departemen",
       "Branch Manager Name",
+      "Name of Branch Manager",
+      "Branch Manager (Full Name)",
       "Department Manager Name",
       "Project Manager Name",
       "Project Contractor Name",
@@ -1138,6 +1141,14 @@ describe("amount-looking PII regressions", () => {
     ]) {
       expect(classifyFinanceHeader(qualifiedPersonHeader)).toBe("name");
     }
+    expect(
+      scanFinanceTablePii({
+        figuresText: [
+          "Name of Branch Manager: Budi Santoso",
+          "Branch Manager (Full Name): Siti Aminah",
+        ].join("\n"),
+      }).redacted,
+    ).toBe(["Name of Branch Manager: [name]", "Branch Manager (Full Name): [name]"].join("\n"));
     expect(
       scanFinanceTablePii({
         rows: [

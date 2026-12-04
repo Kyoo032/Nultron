@@ -38,17 +38,14 @@ const EXPLICIT_PHONE_NUMBER_RE =
   /\b(?:no\.?|nomor|number|#)\s*(?:hp|telp|telepon|telephone|phone|wa|whatsapp|mobile|seluler)\b|\b(?:phone|telephone|hp|telp|telepon|mobile|seluler)\s*(?:no\.?|nomor|number|#)\b/i;
 const PERSON_NOUN_RE = /\b(?:karyawan|employee|pegawai|penerima|payee|staff)\b/i;
 /**
- * Role-holder name columns where the role word directly modifies `Name` / `Nama` (`Branch Manager
- * Name`, `Project Contractor Name`, `Team Lead Name`, `Nama Manajer Cabang`), distinguishing
- * person-name headers from ledger-line labels where a role only modifies an expense/account noun
- * (`Contractor Expense Name`, `Nama Beban Kontraktor`).
+ * Role-holder nouns (`manager`, `director`, `lead`, `contractor`, `contact`, etc.). When paired
+ * with `Name` / `Nama` in any phrasing (`Branch Manager Name`, `Name of Branch Manager`,
+ * `Branch Manager (Full Name)`, `Nama Manajer Cabang`), the column fails closed as `"name"` unless
+ * a non-person head noun directly modifies `Name` / `Nama` (`Contractor Expense Name`,
+ * `Name of Contractor Expense`, `Nama Beban Kontraktor`).
  */
-const PERSON_ROLE_WORD_PART =
-  "(?:manager|manajer|director|direktur|supervisor|lead|leader|chief|head|officer|coordinator|pic|contact|person|recipient|beneficiary|owner|accountant|cashier|clerk|engineer|analyst|specialist|consultant|konsultan|contractor|kontraktor|freelancer|representative|agent|assistant|kepala|ketua|pimpinan|pemilik)";
-const PERSON_ROLE_HOLDER_NAME_RE = new RegExp(
-  `\\b${PERSON_ROLE_WORD_PART}(?:['’]s|s['’])?\\s+(?:(?:full|first|last|given|family|legal|complete)\\s+)?name\\b|\\bnama\\s+(?:lengkap\\s+)?${PERSON_ROLE_WORD_PART}\\b`,
-  "i",
-);
+const PERSON_ROLE_WORD_RE =
+  /\b(?:manager|manajer|director|direktur|supervisor|lead|leader|chief|head|officer|coordinator|pic|contact|person|recipient|beneficiary|owner|accountant|cashier|clerk|engineer|analyst|specialist|consultant|konsultan|contractor|kontraktor|freelancer|representative|agent|assistant|kepala|ketua|pimpinan|pemilik)\b/i;
 const NAME_HEADER_RE = /\b(?:nama|name|karyawan|employee|pegawai|penerima|payee|staff)\b/i;
 const EXPLICIT_NAME_WORD_RE = /\b(?:nama|name)\b/i;
 // Parenthetical spelling instructions on a name heading (`Account Holder Name (as on ID)`,
@@ -86,8 +83,14 @@ const PERSON_ATTRIBUTE_HEADER_RE = new RegExp(
  * not a person. Deliberately excludes `sales` / `penjualan` so person-name columns such as
  * `Sales Name` still pseudonymize people.
  */
-const NAME_HEADER_VETO_RE =
-  /\b(?:akun|account|perkiraan|barang|item|produk|product|jasa|service|proyek|project|bank|pos|kategori|category|sheet|kolom|column|file|berkas|dokumen|document|periode|period|mata\s*uang|currency|beban|biaya|expense|cost|pendapatan|revenue|aset|asset|liabilitas|liability|ekuitas|equity|modal|anggaran|budget|laba|profit|rugi|loss|komponen|component|line|gl|ledger|coa|departemen|department|divisi|division|cost\s*center|role|jabatan|posisi|position|title|branch|cabang|lokasi|location|team|tim)\b/i;
+const NON_PERSON_NAME_MODIFIER_PART =
+  "(?:akun|account|perkiraan|barang|item|produk|product|jasa|service|proyek|project|bank|pos|kategori|category|sheet|kolom|column|file|berkas|dokumen|document|periode|period|mata\\s*uang|currency|beban|biaya|expense|cost|pendapatan|revenue|aset|asset|liabilitas|liability|ekuitas|equity|modal|anggaran|budget|laba|profit|rugi|loss|komponen|component|line|gl|ledger|coa|departemen|department|divisi|division|cost\\s*center|role|jabatan|posisi|position|title|branch|cabang|lokasi|location|team|tim)";
+const NAME_HEADER_VETO_RE = new RegExp(`\\b${NON_PERSON_NAME_MODIFIER_PART}\\b`, "i");
+/** Non-person head noun directly paired with `Name` / `Nama` (`Contractor Expense Name`, `Nama Beban Kontraktor`). */
+const NON_PERSON_HEAD_NAME_RE = new RegExp(
+  `\\b${NON_PERSON_NAME_MODIFIER_PART}\\s+name\\b|\\bname\\s+of\\s+(?:the\\s+)?(?:[a-z]+\\s+){0,3}${NON_PERSON_NAME_MODIFIER_PART}$|\\bnama\\s+${NON_PERSON_NAME_MODIFIER_PART}\\b`,
+  "i",
+);
 
 /**
  * An account NUMBER, never a bank's name. "Bank" on its own titles the column that says where the
@@ -331,7 +334,7 @@ export function classifyFinanceHeader(header: string): FinanceColumnKind | null 
   if (
     !EXPLICIT_NUMBER_OR_ID_RE.test(text) &&
     ((PERSON_NOUN_RE.test(text) && EXPLICIT_NAME_WORD_RE.test(text)) ||
-      PERSON_ROLE_HOLDER_NAME_RE.test(text) ||
+      (PERSON_ROLE_WORD_RE.test(text) && EXPLICIT_NAME_WORD_RE.test(text) && !NON_PERSON_HEAD_NAME_RE.test(text)) ||
       ACCOUNT_HOLDER_NAME_RE.test(text))
   ) {
     return "name";
