@@ -276,13 +276,15 @@ const VALUATION_OR_PROVISION_MODIFIER_RE = new RegExp(VALUATION_OR_PROVISION_MOD
 const EXPLICIT_EXPENSE_HEAD_WITH_DETAIL_RE =
   /^(?:(?:total|jumlah)\s+)?(?:(?:operating|other|general|admin(?:istrative)?|selling|sg&a|non[\s-]?operating|finance|financial|interest)(?:\s+(?:and|&)\s+(?:general|admin(?:istrative)?|selling))?\s+(?:expenses?|costs?)|expenses?|cost\s+of(?:\s+[^():–—-]+)?|beban(?:\s+(?:usaha|operasi(?:onal)?|penjualan|umum\s+dan\s+administrasi|keuangan|bunga|lain(?:[\s-]+lain)?))?|biaya(?:\s+(?:usaha|operasi(?:onal)?))?)(?=\s*(?:\(|[:–—]|-\s))/i;
 const EXPENSE_DETAIL_CLAUSE_RE = /\s*(?:\([^()]*\)|[:–—].*|\s-\s.*)/g;
+const BALANCE_SHEET_DETAIL_BALANCE_RE =
+  /\b(?:balances?|ending|closing|opening|beginning|carried[\s-]+forward|carry[\s-]?forward|carrying\s+(?:amount|value)|saldo)\b/i;
 
 /**
  * Check whether a heading carries a balance-sheet account modifier (`Payable`, `Accrued`,
  * `Prepaid`, `Deferred`, `Contract Liability`, `Provision for Sales Returns`, `Operating Expense
- * Provisions`), while allowing provision/reserve expense descriptions inside explicitly named
- * expense sections (`Operating Expenses (Warranty Provisions)`, `Operating Expenses: Credit Loss
- * Reserves`).
+ * Provisions`, `Operating Expenses (Closing Provision Balance)`), while allowing provision/reserve
+ * expense descriptions inside explicitly named expense sections (`Operating Expenses (Warranty
+ * Provisions)`, `Operating Expenses: Credit Loss Reserves`).
  */
 export function hasStrictBalanceSheetAccountModifier(segment: string): boolean {
   if (CORE_STRICT_BALANCE_SHEET_MODIFIER_RE.test(segment)) {
@@ -291,7 +293,7 @@ export function hasStrictBalanceSheetAccountModifier(segment: string): boolean {
   if (!VALUATION_OR_PROVISION_MODIFIER_RE.test(segment)) {
     return false;
   }
-  if (EXPLICIT_EXPENSE_HEAD_WITH_DETAIL_RE.test(segment)) {
+  if (EXPLICIT_EXPENSE_HEAD_WITH_DETAIL_RE.test(segment) && !BALANCE_SHEET_DETAIL_BALANCE_RE.test(segment)) {
     const headOnly = segment.replace(EXPENSE_DETAIL_CLAUSE_RE, " ");
     return VALUATION_OR_PROVISION_MODIFIER_RE.test(headOnly);
   }
@@ -361,15 +363,17 @@ const ACTIVITY_OBJECT_NOUN_PART =
 const ACTIVITY_OBJECT_COORDINATED_PART = `(?:\\s+(?:and|&|or)\\s+${ACTIVITY_OBJECT_MODIFIER_PART}${ACTIVITY_OBJECT_NOUN_PART})?`;
 const ACTIVITY_GERUND_HEAD_PART =
   "(?:servicing|managing|collecting|processing|financing|administering|maintaining|funding|acquiring|holding|operating|originating|monitoring|handling|insuring|securiti[sz]ing|hedging|auditing|reconciling|recovering|settling|clearing|pengelolaan|penagihan|pemrosesan|pembiayaan|administrasi)";
+const COST_OF_OPERATING_ACTIVITY_HEAD_PART =
+  "(?:servicing|managing|collecting|processing|financing|administering|maintaining|funding|operating|originating|monitoring|handling|insuring|securiti[sz]ing|hedging|auditing|reconciling|recovering|settling|clearing|factoring|distributing|pengelolaan|penagihan|pemrosesan|pembiayaan|administrasi)";
+const COST_OF_OPERATING_ACTIVITY_OF_HEAD_PART =
+  "(?:servicing|service|collection|collecting|management|managing|processing|administration|administering|maintenance|maintaining|operation|operations|operating|origination|originating|monitoring|handling|recovery|recovering|settlement|settling|clearing|factoring|securiti[sz]ation|securiti[sz]ing|financing|funding|hedging|insuring|auditing|reconciliation|reconciling|distribution|distributing|fulfillment|delivery|support)";
 const REVENUE_ACCOUNT_MODIFIER_END_PART =
   "(?=$|\\s*[,;:–—()]|\\s+(?:to|from|for|of|by|on|in|atas|kepada|dari|balances?|portions?|amounts?|accounts?|revenues?|incomes?|liabilit(?:y|ies)|assets?|payables?|receivables?|provisions?|reserves?|obligations?|pendapatan|liabilitas|kewajiban|aset|saldo)\\b)";
 const REVENUE_PREPAID_MODIFIER_END_PART =
   "(?=$|\\s*[,;:–—()]|\\s+(?:to|from|for|of|by|on|atas|dari|balances?|portions?|amounts?|liabilit(?:y|ies)|assets?|payables?|receivables?|provisions?|reserves?|obligations?)\\b)";
 const REVENUE_SOURCE_STOP_PART = `(?:received\\s+in\\s+advance|paid\\s+in\\s+advance|in\\s+advance|diterima[\\s-]+di[\\s-]?muka|dibayar[\\s-]+di[\\s-]?muka|tangguhan|yang\\s+ditangguhkan|belum\\s+ditagih|masih\\s+harus\\s+(?:dibayar|diterima)|contract\\s+(?:liabilit(?:y|ies)|assets?)|refund\\s+(?:liabilit(?:y|ies)|payables?|obligations?)|provisions?\\s+for\\b|allowances?\\s+for\\b|reserves?\\s+(?:for|against|on)\\b|provisi\\s+(?:untuk|atas|retur|pengembalian|garansi|jangka\\s+(?:pendek|panjang)|liabilitas|kewajiban)\\b|(?:cadangan|penyisihan)\\s+(?:untuk|atas|retur|pengembalian|kerugian|piutang|garansi)\\b|(?:deferred|unearned|unbilled|accrued|accruals?|unpaid|payables?|receivables?|prepayments?|liabilit(?:y|ies)|liabilitas|kewajiban|utang|hutang|piutang|obligations?)${REVENUE_ACCOUNT_MODIFIER_END_PART}|(?:prepaid|advances?)${REVENUE_PREPAID_MODIFIER_END_PART}|provisions?(?!\\s+of\\b)${REVENUE_PREPAID_MODIFIER_END_PART}|reserves?(?!\\s+(?:bank|management|servicing|services?|operations?|advisory|consulting)\\b)${REVENUE_PREPAID_MODIFIER_END_PART})`;
-function activityObjectPhrasePart(stopPart: string): string {
-  return `(?:(?:${ACTIVITY_GERUND_HEAD_PART}|(?!${stopPart})${CLAUSE_WORD_PART}\\s+of)\\s+(?:atas\\s+)?${ACTIVITY_OBJECT_MODIFIER_PART}${ACTIVITY_OBJECT_NOUN_PART}${ACTIVITY_OBJECT_COORDINATED_PART})`;
-}
-const REVENUE_SOURCE_TOKEN_PART = `(?:${activityObjectPhrasePart(REVENUE_SOURCE_STOP_PART)}\\b|(?!${REVENUE_SOURCE_STOP_PART})${CLAUSE_WORD_PART})`;
+const REVENUE_ACTIVITY_OBJECT_PHRASE_PART = `(?:(?:${ACTIVITY_GERUND_HEAD_PART}|(?!${REVENUE_SOURCE_STOP_PART})${CLAUSE_WORD_PART}\\s+of)\\s+(?:atas\\s+)?${ACTIVITY_OBJECT_MODIFIER_PART}${ACTIVITY_OBJECT_NOUN_PART}${ACTIVITY_OBJECT_COORDINATED_PART})`;
+const REVENUE_SOURCE_TOKEN_PART = `(?:${REVENUE_ACTIVITY_OBJECT_PHRASE_PART}\\b|(?!${REVENUE_SOURCE_STOP_PART})${CLAUSE_WORD_PART})`;
 const REVENUE_HEAD_RE = /\b(?:revenues?|sales|pendapatan|penjualan)\b/i;
 const REVENUE_SOURCE_STRIP_RE = new RegExp(
   `\\b(?:from|dari)\\s+${REVENUE_SOURCE_TOKEN_PART}(?:\\s+${REVENUE_SOURCE_TOKEN_PART})*`,
@@ -377,7 +381,8 @@ const REVENUE_SOURCE_STRIP_RE = new RegExp(
 );
 
 const COST_OF_ACCOUNT_MODIFIER_STOP_PART = `(?:${REVENUE_SOURCE_STOP_PART}|(?:assets?|aset)${REVENUE_PREPAID_MODIFIER_END_PART})`;
-const COST_OF_OBJECT_TOKEN_PART = `(?:${activityObjectPhrasePart(COST_OF_ACCOUNT_MODIFIER_STOP_PART)}\\b|(?!${COST_OF_ACCOUNT_MODIFIER_STOP_PART})${CLAUSE_WORD_PART})`;
+const COST_OF_ACTIVITY_OBJECT_PHRASE_PART = `(?:(?:${COST_OF_OPERATING_ACTIVITY_HEAD_PART}|${COST_OF_OPERATING_ACTIVITY_OF_HEAD_PART}\\s+of)\\s+(?:atas\\s+)?${ACTIVITY_OBJECT_MODIFIER_PART}${ACTIVITY_OBJECT_NOUN_PART}${ACTIVITY_OBJECT_COORDINATED_PART})`;
+const COST_OF_OBJECT_TOKEN_PART = `(?:${COST_OF_ACTIVITY_OBJECT_PHRASE_PART}\\b|(?!${COST_OF_ACCOUNT_MODIFIER_STOP_PART})${CLAUSE_WORD_PART})`;
 const COST_OF_OBJECT_STRIP_RE = new RegExp(
   `^((?:total\\s+)?cost\\s+of\\s+)${COST_OF_OBJECT_TOKEN_PART}(?:\\s+${COST_OF_OBJECT_TOKEN_PART})*`,
   "i",

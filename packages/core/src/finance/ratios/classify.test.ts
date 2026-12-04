@@ -1611,5 +1611,19 @@ describe("section classification edge cases", () => {
         section: "CURRENT LIABILITIES / Provision for Operating Expenses",
       }).bucket,
     ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region ClosingProvBal",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Operating Expenses (Closing Provision Balance)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region AcqAsset",
+        amount: 500,
+        section: "NON-CURRENT ASSETS / Cost of Acquisition of Assets",
+      }).bucket,
+    ).toBe("other-noncurrent-asset");
   });
 });

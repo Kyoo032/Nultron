@@ -876,6 +876,10 @@ describe("parseRatiosFigures", () => {
         ["NON-CURRENT ASSETS", ""],
         ["Cost of Fixed Assets", ""],
         ["Region CapCost", "600"],
+        ["Cost of Acquisition of Assets", ""],
+        ["Region AcqAsset", "500"],
+        ["Cost of Acquiring Fixed Assets", ""],
+        ["Region AcqFixed", "450"],
         ["CURRENT ASSETS", ""],
         ["Revenue from Collection of Receivables", ""],
         ["Region CollRec", "500"],
@@ -885,6 +889,8 @@ describe("parseRatiosFigures", () => {
         ["Operating Expenses (Warranty Provisions)", ""],
         ["Region WarOpex", "500"],
         ["CURRENT LIABILITIES", ""],
+        ["Operating Expenses (Closing Provision Balance)", ""],
+        ["Region ClosingProvBal", "500"],
         ["Operating Expenses (Accrued)", ""],
         ["Region AccOpex", "320"],
         ["Operating Expense Provisions", ""],
@@ -1097,6 +1103,14 @@ describe("parseRatiosFigures", () => {
       bucket: "other-noncurrent-asset",
       section: "NON-CURRENT ASSETS / Cost of Fixed Assets",
     });
+    expect(parsed.buckets.find((row) => row.label === "Region AcqAsset")).toMatchObject({
+      bucket: "other-noncurrent-asset",
+      section: "NON-CURRENT ASSETS / Cost of Acquisition of Assets",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region AcqFixed")).toMatchObject({
+      bucket: "other-noncurrent-asset",
+      section: "NON-CURRENT ASSETS / Cost of Acquiring Fixed Assets",
+    });
     expect(parsed.buckets.find((row) => row.label === "Region CollRec")).toMatchObject({
       bucket: "revenue",
       section: "Revenue from Collection of Receivables",
@@ -1108,6 +1122,10 @@ describe("parseRatiosFigures", () => {
     expect(parsed.buckets.find((row) => row.label === "Region WarOpex")).toMatchObject({
       bucket: "opex",
       section: "Operating Expenses (Warranty Provisions)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region ClosingProvBal")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Operating Expenses (Closing Provision Balance)",
     });
     expect(parsed.buckets.find((row) => row.label === "Region AccOpex")).toMatchObject({
       bucket: "current-liability",
