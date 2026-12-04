@@ -83,6 +83,19 @@ describe("password sign-in with TOTP over HTTP", () => {
     const stepUp = (body: unknown) => agent.postJson("/auth/step-up", body, { headers });
     expect((await stepUp({ action: "unsupported", password: owner.current })).status).toBe(400);
     expect((await stepUp({ action: "data_reset", password: "fixture-incorrect-password" })).status).toBe(401);
+    expect((await agent.get("/auth/activity")).status).toBe(401);
+    const activity = await agent.get("/auth/activity", { headers });
+    expect(activity.status).toBe(200);
+    expect(activity.headers.get("cache-control")).toBe("no-store");
+    expect(JSON.parse(activity.text)).toEqual({ events: expect.arrayContaining([
+      expect.objectContaining({
+        event: "password.failed", targetId: owner.userId,
+        at: expect.any(String), ip: "192.0.2.81", userAgent: "Nultron MFA test",
+      }),
+      expect.objectContaining({ event: "mfa.failed", targetId: owner.userId }),
+    ]) });
+    expect(activity.text).not.toContain(owner.current);
+    expect(activity.text).not.toContain("mfa.enrolled");
     const proof = await stepUp({ action: "gateway_key_delete", password: owner.current });
     expect(proof.status).toBe(200);
     expect(JSON.parse(proof.text)).toEqual({ action: "gateway_key_delete" });
@@ -92,6 +105,7 @@ describe("password sign-in with TOTP over HTTP", () => {
     expect((await stepUp({ action: "gateway_key_change", totp: freshCode })).status).toBe(401);
     await store.tx(tenantId, (ops) => ops.sessions.revokeAllForUser(owner.userId, "session_revoked"));
     expect((await stepUp({ action: "data_reset", password: owner.current })).status).toBe(401);
+    expect((await agent.get("/auth/activity", { headers })).status).toBe(401);
   });
 
   it("allows an optional authenticator to be disabled only after fresh proof", async () => {
@@ -110,7 +124,13 @@ describe("password sign-in with TOTP over HTTP", () => {
     expect((await store.tx(tenantId, (ops) => ops.totp.get(person.userId)))?.sealed).not.toBeNull();
     clock.advance(30_000);
     const nextCode = totpCode(seed, Math.floor(clock.now().getTime() / 30_000));
-    expect((await send(agent, enrolled, person, nextCode, "disable")).status).toBe(302);
+    const disabled = await send(agent, enrolled, person, nextCode, "disable");
+    expect(disabled.status).toBe(302);
+    const codeAfterDisable = new URL(disabled.location!).searchParams.get("code")!;
+    const exchanged = await exchangeCode(pilot.portal, pilot.fixture.clientSecret, codeAfterDisable);
+    expect(exchanged.status).toBe(200);
+    const { access_token: accessToken } = JSON.parse(exchanged.text) as { access_token: string };
+    expect((await agent.get("/auth/activity", { headers: { authorization: `Bearer ${accessToken}` } })).status).toBe(403);
     expect((await store.tx(tenantId, (ops) => ops.totp.get(person.userId)))?.sealed).toBeNull();
     expect(await auditActions(pilot, "mfa.disabled")).toEqual(expect.arrayContaining([
       expect.objectContaining({ targetId: person.userId }),

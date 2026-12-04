@@ -1,4 +1,7 @@
-import { ApiError, reportAuditEvent } from "@agentforge/core";
+import { ApiError, isServerMode, reportAuditEvent } from "@agentforge/core";
+import { hostPortalCheck, hostSessionStore, hostTokenVault } from "../auth";
+import { PORTAL_TIMEOUT_MS, portalBaseUrl } from "../auth/portal-client";
+import { verifySession } from "../auth/session";
 import { sql } from "@agentforge/db";
 import type { HostRequest, HostResult } from "../types";
 import { jsonError, jsonOk } from "../errors";
@@ -14,6 +17,40 @@ import { exportAuditEvents } from "../audit/export";
  */
 
 const MAX_PAGE = 500;
+
+export async function handleGetPortalAuthActivity(request: HostRequest): Promise<HostResult> {
+  try {
+    if (!isServerMode()) throw new ApiError("not_found", "Not found.", 404);
+    const tenant = await getTenant(request);
+    if (tenant.role !== "owner" || !request.session || request.session.userId.startsWith("apikey-")) {
+      throw new ApiError("forbidden", "Only owners can view sign-in failures.", 403);
+    }
+    const store = hostSessionStore();
+    const local = verifySession(await store.find(request.session.id));
+    if (!local.ok || local.session.userId !== request.session.userId ||
+      local.session.tenantId !== request.session.tenantId || local.session.orgId !== request.session.orgId) {
+      throw new ApiError("session_required", "Sign in again.", 401);
+    }
+    const read = (accessToken: string) => fetch(`${portalBaseUrl()}/auth/activity`, {
+      headers: { authorization: `Bearer ${accessToken}` },
+      redirect: "error",
+      signal: AbortSignal.timeout(PORTAL_TIMEOUT_MS),
+    });
+    const held = await hostTokenVault().get(local.session.id);
+    let response = held?.accessToken ? await read(held.accessToken) : null;
+    if (!response || response.status === 401) {
+      const refreshed = await hostPortalCheck().refresh(local.session, { store });
+      if (refreshed.kind === "rotated") response = await read(refreshed.tokens.accessToken);
+      else if (refreshed.kind !== "unanswered") throw new ApiError("session_required", "Sign in again.", 401);
+    }
+    if (response?.status === 401) throw new ApiError("session_required", "Sign in again.", 401);
+    if (response?.status === 403) throw new ApiError("forbidden", "Only owners can view sign-in failures.", 403);
+    if (!response?.ok) throw new ApiError("portal_unavailable", "Could not load sign-in failures.", 503);
+    return jsonOk(await response.json(), 200, undefined, { "cache-control": "no-store" });
+  } catch (error) {
+    return jsonError(error instanceof ApiError ? error : new ApiError("portal_unavailable", "Could not load sign-in failures.", 503));
+  }
+}
 
 function readInt(value: string | undefined, name: string): number | undefined {
   if (value === undefined) {

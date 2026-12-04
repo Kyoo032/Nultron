@@ -255,7 +255,7 @@ import { handleGetModels, handlePostModels } from "./handlers/models";
 import { handleRun } from "./handlers/runs";
 import { handlePostGuide } from "./handlers/guide";
 import { handlePostKeyLater } from "./handlers/key-later";
-import { handleGetAuditEvents, handleGetAuditExport, handlePostAuditVerify } from "./handlers/audit";
+import { handleGetAuditEvents, handleGetAuditExport, handleGetPortalAuthActivity, handlePostAuditVerify } from "./handlers/audit";
 import {
   handleApplyLocale,
   handleCancelReset,
@@ -397,6 +397,7 @@ const routes: Route[] = [
   // F2 Activity Log: metadata only, `canAudit` in role-policy (owner or auditor). There is no edit
   // or delete route and never will be — the SQLite triggers refuse both at the storage layer.
   compile("GET", "/api/v1/audit/events", handleGetAuditEvents),
+  compile("GET", "/api/v1/audit/portal-auth", handleGetPortalAuthActivity),
   compile("POST", "/api/v1/audit/verify", handlePostAuditVerify),
   compile("GET", "/api/v1/audit/export", handleGetAuditExport),
   // Phase 6: what this tenant is holding and what it is allowed to hold.

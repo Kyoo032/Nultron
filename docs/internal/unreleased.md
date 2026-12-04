@@ -1,5 +1,11 @@
 # Unreleased changes (web / OPC desk)
 
+### Owner Portal sign-in Activity (SEC-01, SR-278)
+
+Lanes: enterprise, tester
+
+- Show recent audited password and authenticator failures for resolved accounts to owners in hosted Activity. Unresolved failures remain in Portal operator logs.
+
 ### Hosted sensitive settings proof and security notices (SEC-02, SR-277)
 
 Lanes: enterprise, tester

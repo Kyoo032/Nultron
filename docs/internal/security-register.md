@@ -8539,3 +8539,13 @@ Gate: `pnpm --filter @agentforge/portal test src/routes/totp.test.ts src/securit
 - `packages/host/src/channels/security-notices.ts` and `channels/email/notices.ts`: send the owner a fingerprint transition and timestamp over configured SMTP. Optional operator-configured HTTPS webhook or Telegram also receive the sanitized notice. Activity records separate delivery statuses even without email. Set `AGENTFORGE_SECURITY_NOTICE_WEBHOOK_URL` and/or the `AGENTFORGE_SECURITY_NOTICE_TELEGRAM_TOKEN` and `AGENTFORGE_SECURITY_NOTICE_TELEGRAM_CHAT_ID` pair only when the destination is authorized to receive all this deployment's security notices.
 
 Gate: `packages/host/src/handlers/settings.test.ts`, `packages/host/src/channels/security-notices.test.ts`, `apps/web/lib/settings-locales.test.ts`.
+
+### SR-278 {#sr-278}
+
+**SEC-01: owners could not see Portal authentication failures in desk Activity.** Medium. Status: implemented on the `nultron-enterprise` topic branch; not deployed.
+
+- `apps/portal/src/routes/auth-activity.ts:11` reads the latest 50 password/MFA failure and lockout audit entries for the owner's current tenant and organization. It requires a live session and the current owner role.
+- `packages/host/src/handlers/audit.ts:21` proxies the read without revealing the Portal bearer. The owner Activity panel in `apps/web/components/activity-log-page.tsx` is separate from the desk's audit export and hash chain.
+- `apps/portal/src/routes/password-flow.ts:226`: unresolved refusals stay in Portal application logs with time, IP and user agent, without the submitted identifier. Rate-limited, uncounted, and malformed password refusals likewise remain operator-log-only rather than letting unauthenticated callers grow the tenant audit table without bound.
+
+Gate: `pnpm --filter @agentforge/portal test src/routes/totp.test.ts src/routes/code-mode-unchanged.test.ts src/routes/password-sign-in.test.ts`; `pnpm --filter @agentforge/host test src/handlers/audit.test.ts`; `pnpm --filter @agentforge/web test lib/activity-log-page.test.ts lib/settings-locales.test.ts`.

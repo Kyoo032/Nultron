@@ -4,12 +4,15 @@ import { useCallback, useEffect, useState } from "react";
 import {
   auditExportUrl,
   loadAuditEvents,
+  loadPortalAuthActivity,
   verifyAuditIntegrity,
   type AuditEvent,
   type AuditFilter,
   type AuditVerification,
+  type PortalAuthActivity,
 } from "@/lib/audit-client";
 import { t } from "@/lib/i18n";
+import { useSession } from "@/lib/session";
 import { ModeHeader } from "@/components/mode-header";
 
 export const EVENT_OPTIONS = [
@@ -57,12 +60,49 @@ function formatAt(at: number): string {
   return new Date(at).toLocaleString();
 }
 
+function PortalAuthFailures({ version }: { version: number }) {
+  const [rows, setRows] = useState<PortalAuthActivity[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let current = true;
+    void loadPortalAuthActivity().then(
+      (events) => { if (current) { setRows(events); setFailed(false); } },
+      () => { if (current) { setRows(null); setFailed(true); } },
+    );
+    return () => { current = false; };
+  }, [version]);
+  return (
+    <section className="mt-6 overflow-x-auto" aria-labelledby="portal-auth-failures-title">
+      <h2 id="portal-auth-failures-title" className="mb-2 text-sm font-medium">{t("settings.activity.portalAuth.title")}</h2>
+      {failed ? <p role="status">{t("settings.activity.portalAuth.unavailable")}</p> : null}
+      {rows?.length === 0 ? <p>{t("settings.activity.portalAuth.empty")}</p> : null}
+      {rows?.length ? (
+        <table className="w-full text-left text-xs">
+          <thead><tr>{["at", "event", "target", "ip", "userAgent"].map((column) => (
+            <th key={column} className="px-3 py-2">{t(`settings.activity.columns.${column}`)}</th>
+          ))}</tr></thead>
+          <tbody>{rows.map((row) => (
+            <tr key={row.id} className="border-b border-[var(--line)]">
+              <td className="px-3 py-2">{formatAt(Date.parse(row.at))}</td>
+              <td className="px-3 py-2">{t(`settings.activity.portalAuth.events.${row.event}`)}</td>
+              <td className="px-3 py-2">{row.targetId ?? "-"}</td>
+              <td className="px-3 py-2">{row.ip ?? "-"}</td>
+              <td className="px-3 py-2">{row.userAgent ?? "-"}</td>
+            </tr>
+          ))}</tbody>
+        </table>
+      ) : null}
+    </section>
+  );
+}
+
 /**
  * F2 — the Activity Log: one page of the desk's audit trail, metadata only. The filters mirror the
  * API's (time, actor, agent, event type, outcome); "Verify integrity" re-walks the hash chain, and
  * the exports carry their SHA-256 manifest in a header beside the file.
  */
 export function ActivityLogPage() {
+  const session = useSession();
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [cursor, setCursor] = useState<number | null>(null);
   const [filters, setFilters] = useState<AuditFilter>({});
@@ -312,6 +352,7 @@ export function ActivityLogPage() {
           {t("settings.activity.more")}
         </button>
       ) : null}
+      {session.signInMode === "password" && session.identity?.role === "owner" ? <PortalAuthFailures version={version} /> : null}
     </main>
   );
 }

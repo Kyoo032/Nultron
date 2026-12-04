@@ -346,6 +346,8 @@ export interface PortalOps {
     list(filter?: {
       readonly tenantId?: string;
       readonly action?: string;
+      readonly actions?: readonly string[];
+      readonly orgId?: string;
       readonly limit?: number;
     }): Promise<readonly AuditEntry[]>;
     /**

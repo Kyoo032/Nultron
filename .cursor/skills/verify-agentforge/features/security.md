@@ -27,6 +27,8 @@ Product: both · Instance: main :3000
 
 ## Driving it with the Nultron harness
 
+**Portal sign-in failures (SEC-01, SR-278):** submit a wrong password for a fixture member and open Activity as that tenant's owner. The Portal panel shows the failure, time, IP, and user agent. A member bearer and a revoked bearer must receive no rows. Unresolved identifiers stay in Portal operator logs and do not appear in the panel.
+
 **Portal password MFA (SEC-01, SR-276):** run `pnpm --filter @agentforge/portal test src/routes/totp.test.ts src/security/totp.property.test.ts src/routes/password-sign-in.test.ts src/routes/api.test.ts` against isolated PostgreSQL. On a password-mode Portal with `PORTAL_TOTP_REQUIRED=owners`, a fixture owner must see setup before any session, confirm a current code, and see recovery codes once. Replayed TOTP and recovery credentials must fail, required MFA must not be disabled, and optional MFA disablement must require fresh proof. The HTTP suite also verifies Portal step-up against a live access bearer and refusal after session revocation. Do not capture fixture passwords, recovery codes, tokens, or setup keys in transcripts.
 
 Preconditions:

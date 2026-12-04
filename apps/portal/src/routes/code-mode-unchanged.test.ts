@@ -80,6 +80,7 @@ const PASSWORD_MODE_ROUTES = [
   "GET /activate",
   "GET /assets/dm-sans.woff2",
   "GET /assets/logo.png",
+  "GET /auth/activity",
   "GET /auth/session",
   "GET /auth/signin-mode",
   "GET /authorize",

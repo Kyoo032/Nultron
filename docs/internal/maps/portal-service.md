@@ -1,5 +1,7 @@
 # Map — Portal service (`apps/portal`)
 
+Last verified for SR-278 (topic branch only): password-mode `GET /auth/activity` reads the 50 latest counted password/MFA failure and lockout rows for the live owner's tenant and organization. The host proxies to the configured Portal with a server-side bearer; this panel is separate from desk hash-chain verification and exports. Unresolved identifiers never enter the tenant database: refusal metadata remains in the Portal application audit log without the typed identifier.
+
 Product: both · Instance: hosted (review :3443 for live proof; no :3000 drive)
 
 Last verified for SR-276 (topic branch only): the localized password forms on both browser doors confirm TOTP enrollment, verify one-time codes and recovery codes, and allow disable only when not required by policy. `migrations/0020_totp.sql` extends the tenant-scoped credential row; `src/store/postgres/totp.ts` locks it through each factor change. `src/routes/step-up.ts` is a server-to-server password-mode endpoint: POST `/auth/step-up` with a live Portal access bearer and JSON containing `action` (`gateway_key_change`, `gateway_key_delete`, or `data_reset`) plus exactly one of `password` or six-digit `totp`. A 200 returns exactly the verified action; consume the response only within the active mutation. Recovery codes are for sign-in, not step-up.
