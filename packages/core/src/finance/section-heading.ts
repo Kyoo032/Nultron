@@ -277,7 +277,7 @@ const EXPLICIT_EXPENSE_HEAD_WITH_DETAIL_RE =
   /^(?:(?:total|jumlah)\s+)?(?:(?:operating|other|general|admin(?:istrative)?|selling|sg&a|non[\s-]?operating|finance|financial|interest)(?:\s+(?:and|&)\s+(?:general|admin(?:istrative)?|selling))?\s+(?:expenses?|costs?)|expenses?|cost\s+of(?:\s+[^():–—-]+)?|beban(?:\s+(?:usaha|operasi(?:onal)?|penjualan|umum\s+dan\s+administrasi|keuangan|bunga|lain(?:[\s-]+lain)?))?|biaya(?:\s+(?:usaha|operasi(?:onal)?))?)(?=\s*(?:\(|[:–—]|-\s))/i;
 const EXPENSE_DETAIL_CLAUSE_RE = /\s*(?:\([^()]*\)|[:–—].*|\s-\s.*)/g;
 const BALANCE_SHEET_DETAIL_BALANCE_RE =
-  /\b(?:balances?|ending|closing|opening|beginning|carried[\s-]+forward|carry[\s-]?forward|carrying\s+(?:amount|value)|saldo)\b/i;
+  /\b(?:balances?|carried[\s-]+forward|carry[\s-]?forward|carrying\s+(?:amount|value)|saldo|(?:closing|opening|ending|beginning)\s+(?:[a-z]+\s+){0,2}(?:provisions?|reserves?|allowances?|provisi|cadangan|penyisihan))\b/i;
 
 /**
  * Check whether a heading carries a balance-sheet account modifier (`Payable`, `Accrued`,
@@ -366,7 +366,7 @@ const ACTIVITY_GERUND_HEAD_PART =
 const COST_OF_OPERATING_ACTIVITY_HEAD_PART =
   "(?:servicing|managing|collecting|processing|financing|administering|maintaining|funding|operating|originating|monitoring|handling|insuring|securiti[sz]ing|hedging|auditing|reconciling|recovering|settling|clearing|factoring|distributing|pengelolaan|penagihan|pemrosesan|pembiayaan|administrasi)";
 const COST_OF_OPERATING_ACTIVITY_OF_HEAD_PART =
-  "(?:servicing|service|collection|collecting|management|managing|processing|administration|administering|maintenance|maintaining|operation|operations|operating|origination|originating|monitoring|handling|recovery|recovering|settlement|settling|clearing|factoring|securiti[sz]ation|securiti[sz]ing|financing|funding|hedging|insuring|auditing|reconciliation|reconciling|distribution|distributing|fulfillment|delivery|support)";
+  "(?:custody|safekeeping|storage|warehousing|transport(?:ation)?|shipping|logistics|insurance|insuring|valuation|appraisal|inspection|protection|security|stewardship|servicing|service|collection|collecting|management|managing|processing|administration|administering|maintenance|maintaining|repairs?|operation|operations|operating|origination|originating|monitoring|handling|recovery|recovering|settlement|settling|clearing|factoring|securiti[sz]ation|securiti[sz]ing|financing|funding|hedging|auditing|audit|verification|reconciliation|reconciling|distribution|distributing|fulfillment|delivery|support|disposal|liquidation|leasing|rental|licensing|registration|brokerage|underwriting|compliance|reporting|governance|restructuring|transfers?)";
 const REVENUE_ACCOUNT_MODIFIER_END_PART =
   "(?=$|\\s*[,;:–—()]|\\s+(?:to|from|for|of|by|on|in|atas|kepada|dari|balances?|portions?|amounts?|accounts?|revenues?|incomes?|liabilit(?:y|ies)|assets?|payables?|receivables?|provisions?|reserves?|obligations?|pendapatan|liabilitas|kewajiban|aset|saldo)\\b)";
 const REVENUE_PREPAID_MODIFIER_END_PART =

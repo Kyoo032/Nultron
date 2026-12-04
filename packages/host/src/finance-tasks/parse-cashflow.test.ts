@@ -893,13 +893,15 @@ describe("a bank export", () => {
     expect(rowAt(parsedExpensesFixedAssets.items, "Operating cash in", "Jan")?.amount).toBe(0);
 
     // Explicit `Cost of Deposit Services`, `Cost of Receivables Servicing`, `Cost of Servicing
-    // Receivables`, and `Cost of Collection of Receivables` after `Cash In` close the inflow section
-    // so vendor servicing costs do not inherit cash-in direction.
+    // Receivables`, `Cost of Collection of Receivables`, and `Cost of Custody of Assets` after
+    // `Cash In` close the inflow section so vendor servicing costs do not inherit cash-in
+    // direction.
     for (const costHeading of [
       "Cost of Deposit Services",
       "Cost of Receivables Servicing",
       "Cost of Servicing Receivables",
       "Cost of Collection of Receivables",
+      "Cost of Custody of Assets",
     ]) {
       const cashInServicingCostSheet: FinanceSheet = {
         name: "Cash Flow",

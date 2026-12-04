@@ -889,8 +889,13 @@ describe("parseRatiosFigures", () => {
         ["Operating Expenses (Warranty Provisions)", ""],
         ["Region WarOpex", "500"],
         ["CURRENT LIABILITIES", ""],
+        ["Operating Expenses (Warranty Provisions, Year Ending Jun)", ""],
+        ["Region WarPeriod", "500"],
+        ["CURRENT LIABILITIES", ""],
         ["Operating Expenses (Closing Provision Balance)", ""],
         ["Region ClosingProvBal", "500"],
+        ["Cost of Custody of Assets Payable", ""],
+        ["Region CustPay", "350"],
         ["Operating Expenses (Accrued)", ""],
         ["Region AccOpex", "320"],
         ["Operating Expense Provisions", ""],
@@ -1123,9 +1128,17 @@ describe("parseRatiosFigures", () => {
       bucket: "opex",
       section: "Operating Expenses (Warranty Provisions)",
     });
+    expect(parsed.buckets.find((row) => row.label === "Region WarPeriod")).toMatchObject({
+      bucket: "opex",
+      section: "Operating Expenses (Warranty Provisions, Year Ending Jun)",
+    });
     expect(parsed.buckets.find((row) => row.label === "Region ClosingProvBal")).toMatchObject({
       bucket: "current-liability",
       section: "CURRENT LIABILITIES / Operating Expenses (Closing Provision Balance)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region CustPay")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Cost of Custody of Assets Payable",
     });
     expect(parsed.buckets.find((row) => row.label === "Region AccOpex")).toMatchObject({
       bucket: "current-liability",
