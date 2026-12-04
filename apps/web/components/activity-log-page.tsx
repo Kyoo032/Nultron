@@ -103,7 +103,7 @@ function PortalAuthFailures({ version }: { version: number }) {
  */
 export function ActivityLogPage() {
   const session = useSession();
-  const showRequestMetadata = session.identity?.role === "owner" || session.status === "signed-out";
+  const showRequestMetadata = session.identity?.role === "owner" || session.status === "unavailable";
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [cursor, setCursor] = useState<number | null>(null);
   const [filters, setFilters] = useState<AuditFilter>({});
