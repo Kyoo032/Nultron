@@ -853,8 +853,29 @@ describe("parseRatiosFigures", () => {
         ["CURRENT LIABILITIES", ""],
         ["Cost of Services Payable", ""],
         ["Region CostPay", "500"],
+        ["Cost of Servicing Receivables Payable", ""],
+        ["Region SvcPay", "400"],
         ["Revenue - Advance Fees", ""],
         ["Region Adv", "500"],
+        ["Provision for Sales Returns", ""],
+        ["Region ProvRet", "500"],
+        ["Sales Returns", ""],
+        ["Region PlainRet", "250"],
+        ["LIABILITAS LANCAR", ""],
+        ["Pendapatan dari Jasa Diterima di Muka", ""],
+        ["Wilayah Utara", "500"],
+        ["Pendapatan dari Jasa Pengelolaan Aset", ""],
+        ["Wilayah Jasa", "500"],
+        ["CURRENT ASSETS", ""],
+        ["VAT Refunds on Revenue", ""],
+        ["Export Region", "500"],
+        ["Refunds of VAT Collected on Revenue", ""],
+        ["Export VatCol", "300"],
+        ["Sales Returns and Allowances", ""],
+        ["Region RetAllow", "200"],
+        ["NON-CURRENT ASSETS", ""],
+        ["Cost of Fixed Assets", ""],
+        ["Region CapCost", "600"],
       ],
     };
     const guarded = guardFinanceInput({ sheet });
@@ -1018,9 +1039,45 @@ describe("parseRatiosFigures", () => {
       bucket: "current-liability",
       section: "CURRENT LIABILITIES / Cost of Services Payable",
     });
+    expect(parsed.buckets.find((row) => row.label === "Region SvcPay")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Cost of Servicing Receivables Payable",
+    });
     expect(parsed.buckets.find((row) => row.label === "Region Adv")).toMatchObject({
       bucket: "current-liability",
       section: "CURRENT LIABILITIES / Revenue - Advance Fees",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region ProvRet")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Provision for Sales Returns",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region PlainRet")).toMatchObject({
+      bucket: "excluded",
+      section: "Sales Returns",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Wilayah Utara")).toMatchObject({
+      bucket: "current-liability",
+      section: "LIABILITAS LANCAR / Pendapatan dari Jasa Diterima di Muka",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Wilayah Jasa")).toMatchObject({
+      bucket: "revenue",
+      section: "Pendapatan dari Jasa Pengelolaan Aset",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Export Region")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "CURRENT ASSETS / VAT Refunds on Revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Export VatCol")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "CURRENT ASSETS / Refunds of VAT Collected on Revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region RetAllow")).toMatchObject({
+      bucket: "excluded",
+      section: "Sales Returns and Allowances",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region CapCost")).toMatchObject({
+      bucket: "other-noncurrent-asset",
+      section: "NON-CURRENT ASSETS / Cost of Fixed Assets",
     });
   });
 

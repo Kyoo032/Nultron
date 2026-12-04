@@ -247,6 +247,7 @@ function bySection(section: string): RatioClassification | null {
     }
     if (
       hasBalanceSheetAncestor &&
+      !(isTaxRefundText(revenueRaw) || isTaxRefundText(revenueFlat)) &&
       (isContraRevenueText(revenueRaw) || isContraRevenueText(revenueFlat)) &&
       !STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_RE.test(revenueFlat)
     ) {

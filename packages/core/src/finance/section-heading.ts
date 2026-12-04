@@ -262,10 +262,10 @@ export function stripFundingSourceSuffix(segment: string): string {
  * `Pendapatan (Tangguhan)`) stay on their balance-sheet parent rather than resetting as P&L.
  */
 export const STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_PART =
-  "\\b(?:prepaid|prepayments?|deferred|unearned|unbilled|accrued|unpaid|advances?|deposits?|payables?|receivables?|assets?(?!\\s+management\\b)|aset(?!\\s+kelolaan\\b)|liabilit(?:y|ies)|liabilitas|kewajiban|utang|hutang|piutang|dibayar\\s+di\\s?muka|diterima\\s+di\\s?muka|tangguhan|yang\\s+ditangguhkan|masih\\s+harus\\s+(?:dibayar|diterima))\\b";
+  "\\b(?:prepaid|prepayments?|deferred|unearned|unbilled|accrued|accruals?|unpaid|advances?|deposits?|payables?|receivables?|assets?(?!\\s+management\\b)|aset(?!\\s+kelolaan\\b)|liabilit(?:y|ies)|liabilitas|kewajiban|utang|hutang|piutang|obligations?|provisions?(?!\\s+of\\b)|reserves?(?!\\s+(?:bank|management|servicing|services?|operations?|advisory|consulting)\\b)|allowances?\\s+for|provisi\\s+(?:untuk|atas|retur|pengembalian|garansi|jangka\\s+(?:pendek|panjang)|liabilitas|kewajiban)|(?:cadangan|penyisihan)\\s+(?:untuk|atas|retur|pengembalian|kerugian|piutang|garansi)|dibayar\\s+di\\s?muka|diterima\\s+di\\s?muka|tangguhan|yang\\s+ditangguhkan|belum\\s+ditagih|masih\\s+harus\\s+(?:dibayar|diterima))\\b";
 
 export const BALANCE_SHEET_ACCOUNT_MODIFIER_PART =
-  "\\b(?:prepaid|prepayments?|deferred|unearned|unbilled|accrued|unpaid|advances?|deposits?(?!\\s+(?:accounts?|banking|services?)\\s+(?:(?:fee|service)\\s+)?revenues?\\b)|payables?|receivables?|assets?(?!\\s+management\\b)|aset(?!\\s+kelolaan\\b)|liabilit(?:y|ies)|liabilitas|kewajiban|utang|hutang|piutang|dibayar\\s+di\\s?muka|diterima\\s+di\\s?muka|tangguhan|yang\\s+ditangguhkan|masih\\s+harus\\s+(?:dibayar|diterima))\\b";
+  "\\b(?:prepaid|prepayments?|deferred|unearned|unbilled|accrued|accruals?|unpaid|advances?|deposits?(?!\\s+(?:accounts?|banking|services?)\\s+(?:(?:fee|service)\\s+)?revenues?\\b)|payables?|receivables?|assets?(?!\\s+management\\b)|aset(?!\\s+kelolaan\\b)|liabilit(?:y|ies)|liabilitas|kewajiban|utang|hutang|piutang|obligations?|provisions?(?!\\s+of\\b)|reserves?(?!\\s+(?:bank|management|servicing|services?|operations?|advisory|consulting)\\b)|allowances?\\s+for|provisi\\s+(?:untuk|atas|retur|pengembalian|garansi|jangka\\s+(?:pendek|panjang)|liabilitas|kewajiban)|(?:cadangan|penyisihan)\\s+(?:untuk|atas|retur|pengembalian|kerugian|piutang|garansi)|dibayar\\s+di\\s?muka|diterima\\s+di\\s?muka|tangguhan|yang\\s+ditangguhkan|belum\\s+ditagih|masih\\s+harus\\s+(?:dibayar|diterima))\\b";
 
 const TAX_REFUND_WORD_PART =
   "(?:vat|gst|ppn|pph|tax(?:es|ation)?|pajak|customs?|dut(?:y|ies)|excise|withholding|income\\s+tax|sales\\s+tax|value[\\s-]+added\\s+tax)";
@@ -275,15 +275,17 @@ const HEADING_TOKEN_PART = "[a-z0-9'’-]+";
 
 const CONTRA_ITEM_PART = "(?:refunds?|rebates?|returns?|allowances?|discounts?|chargebacks?)";
 const COORDINATED_CONTRA_PART = `(?:refunds?|rebates?|returns?)(?:(?:\\s*,\\s*(?:(?:and|&|or)\\s+)?|\\s+(?:and|&|or)\\s+)${CONTRA_ITEM_PART}){0,2}`;
-const COORDINATED_REFUND_OR_REBATE_PART = `(?:refunds?|rebates?)(?:(?:\\s*,\\s*(?:(?:and|&|or)\\s+)?|\\s+(?:and|&|or)\\s+)${CONTRA_ITEM_PART}){0,2}`;
 const NON_REV_OR_TAX_PREFIX_PART = `(?:(?!(?:revenues?|sales|pendapatan|penjualan|${TAX_REFUND_WORD_PART})\\b)${HEADING_TOKEN_PART}\\s+){0,3}`;
 const CONTRA_OBJECT_MODIFIER_PART = `(?:(?!${TAX_REFUND_WORD_PART}\\s+(?:of|on|for|from|atas)\\b)${HEADING_TOKEN_PART}\\s+)`;
+const TAX_REFUND_NOUN_PART = "(?:refunds?|rebates?|returns?|credits?|claims?)";
+const COORDINATED_TAX_REFUND_NOUN_PART = `${TAX_REFUND_NOUN_PART}(?:(?:\\s*,\\s*(?:(?:and|&|or)\\s+)?|\\s+(?:and|&|or)\\s+)${TAX_REFUND_NOUN_PART}){0,2}`;
 const TAX_REFUND_NOUN_END_PART =
   "(?=$|\\s*[,;:–—()]|\\s+(?:of|on|for|from|atas|over|upon|receivables?|recoverables?|payables?|balances?|carryforwards?|claims?)\\b)";
 const TAX_OBJECT_END_PART =
-  "(?=$|\\s*[,;:–—()]|\\s+(?:of|on|for|from|atas|over|upon|penalt(?:y|ies)|interest|fines?|surcharges?|assessments?|overpayments?|payments?|balances?|liabilit(?:y|ies)|credits?|claims?)\\b|\\s+(?:paid|collected|withheld|remitted|assessed|charged|incurred|levied|imposed)\\s+(?:of|on|for|from|atas|over|upon)\\b|\\s+(?:filing|late|underpayment|assessment|withholding)\\s+(?:penalt(?:y|ies)|interest|fines?|surcharges?|assessments?|overpayments?|payments?)\\b)";
+  "(?=$|\\s*[,;:–—()]|\\s+(?:of|on|for|from|atas|over|upon|penalt(?:y|ies)|interest|fines?|surcharges?|assessments?|overpayments?|payments?|balances?|liabilit(?:y|ies)|credits?|claims?)\\b|\\s+(?:paid|collected|withheld|remitted|assessed|charged|incurred|levied|imposed|overpaid|underpaid|prepaid|borne|payable|recoverable|refundable|receivable)(?=$|\\s*[,;:–—()]|\\s+(?:of|on|for|from|atas|over|upon|in|by|to|during|under)\\b)|\\s+(?:filing|late|underpayment|assessment|withholding)\\s+(?:penalt(?:y|ies)|interest|fines?|surcharges?|assessments?|overpayments?|payments?)\\b)";
+const INDONESIAN_TAX_REFUND_PART = `(?:(?:pengembalian|restitusi|klaim|kredit)\\s+(?:(?:atas|dari)\\s+)?(?:${HEADING_TOKEN_PART}\\s+){0,2}${TAX_OBJECT_FOLLOW_PART}\\b|(?:ppn|pph|pajak)\\s+(?:lebih\\s+bayar|restitusi|pengembalian)\\b)`;
 
-export const TAX_REFUND_HEADING_PART = `^(?:(?:total|jumlah)\\s+)?(?:(?:${HEADING_TOKEN_PART}\\s+){0,2}${TAX_REFUND_PREFIX_PART}(?:refunds?|rebates?|returns?|credits?|claims?)${TAX_REFUND_NOUN_END_PART}|${NON_REV_OR_TAX_PREFIX_PART}${COORDINATED_REFUND_OR_REBATE_PART}\\s+(?:of|on|for|from)\\s+(?:${HEADING_TOKEN_PART}\\s+){0,3}(?:(?:sales|income|revenue)\\s+)?${TAX_OBJECT_FOLLOW_PART}\\b|${NON_REV_OR_TAX_PREFIX_PART}${COORDINATED_CONTRA_PART}\\s+(?:of|on|for|from)\\s+(?:${HEADING_TOKEN_PART}\\s+){0,3}(?:(?:sales|income|revenue)\\s+)?${TAX_OBJECT_FOLLOW_PART}${TAX_OBJECT_END_PART})`;
+export const TAX_REFUND_HEADING_PART = `^(?:(?:total|jumlah)\\s+)?(?:(?:${HEADING_TOKEN_PART}\\s+){0,2}${TAX_REFUND_PREFIX_PART}${COORDINATED_TAX_REFUND_NOUN_PART}${TAX_REFUND_NOUN_END_PART}|${NON_REV_OR_TAX_PREFIX_PART}${COORDINATED_CONTRA_PART}\\s+(?:of|on|for|from)\\s+(?:${HEADING_TOKEN_PART}\\s+){0,3}(?:(?:sales|income|revenue)\\s+)?${TAX_OBJECT_FOLLOW_PART}${TAX_OBJECT_END_PART}|${INDONESIAN_TAX_REFUND_PART})`;
 
 export const CONTRA_REVENUE_SECTION_PART = `^(?:(?:total|jumlah)\\s+)?(?!${TAX_REFUND_PREFIX_PART})(?:(?:(?:${HEADING_TOKEN_PART}\\s+){0,3}(?:revenues?|sales|incomes?|customers?(?:['’]s?)?)\\s+${COORDINATED_CONTRA_PART})|(?:${NON_REV_OR_TAX_PREFIX_PART}${COORDINATED_CONTRA_PART}\\s+(?:of|on|for|from)\\s+${CONTRA_OBJECT_MODIFIER_PART}{0,4}(?:revenues?|incomes?|sales)(?!\\s+${TAX_OBJECT_FOLLOW_PART}\\b))|(?:(?:retur|potongan|pengembalian)\\s+(?!${TAX_REFUND_PREFIX_PART})(?:(?:atas|dari)\\s+)?${CONTRA_OBJECT_MODIFIER_PART}{0,3}(?:penjualan|pendapatan)(?!\\s+${TAX_OBJECT_FOLLOW_PART}\\b)))\\b`;
 
@@ -304,6 +306,9 @@ function normalizeContraRevenueText(segment: string): string {
 }
 
 export function isContraRevenueText(segment: string): boolean {
+  if (isTaxRefundText(segment)) {
+    return false;
+  }
   return (
     CONTRA_REVENUE_SECTION_RE_SHARED.test(segment) ||
     CONTRA_REVENUE_SECTION_RE_SHARED.test(normalizeContraRevenueText(segment))
@@ -317,16 +322,35 @@ export function isTaxRefundText(segment: string): boolean {
   );
 }
 
+const CLAUSE_WORD_PART = "(?:[^\\s,;:–—()\\n-]|(?<=\\S)-(?=\\S))+";
+const ACTIVITY_GERUND_OBJECT_PART =
+  "(?:(?:servicing|managing|collecting|processing|financing|administering|maintaining|funding|acquiring|holding|operating|originating|monitoring|handling|insuring|securiti[sz]ing|hedging|auditing|reconciling|recovering|settling|clearing|pengelolaan|penagihan|pemrosesan|pembiayaan|administrasi)\\s+(?:(?:the|our|its|their|customer|client|trade|fixed|current|non[\\s-]?current|short[\\s-]?term|long[\\s-]?term|accounts?)\\s+){0,2}(?:receivables?|payables?|deposits?|advances?|prepayments?|assets?|liabilit(?:y|ies)|piutang|utang|hutang|aset|liabilitas))";
+const REVENUE_ACCOUNT_MODIFIER_END_PART =
+  "(?=$|\\s*[,;:–—()]|\\s+(?:to|from|for|of|by|on|in|atas|kepada|dari|balances?|portions?|amounts?|accounts?|revenues?|incomes?|liabilit(?:y|ies)|assets?|payables?|receivables?|provisions?|reserves?|obligations?|pendapatan|liabilitas|kewajiban|aset|saldo)\\b)";
+const REVENUE_PREPAID_MODIFIER_END_PART =
+  "(?=$|\\s*[,;:–—()]|\\s+(?:to|from|for|of|by|on|atas|dari|balances?|portions?|amounts?|liabilit(?:y|ies)|assets?|payables?|receivables?|provisions?|reserves?|obligations?)\\b)";
+const REVENUE_SOURCE_STOP_PART = `(?:received\\s+in\\s+advance|paid\\s+in\\s+advance|in\\s+advance|diterima\\s+di\\s?muka|dibayar\\s+di\\s?muka|tangguhan|yang\\s+ditangguhkan|belum\\s+ditagih|masih\\s+harus\\s+(?:dibayar|diterima)|contract\\s+(?:liabilit(?:y|ies)|assets?)|refund\\s+(?:liabilit(?:y|ies)|payables?|obligations?)|provisions?\\s+for\\b|allowances?\\s+for\\b|reserves?\\s+(?:for|against|on)\\b|provisi\\s+(?:untuk|atas|retur|pengembalian|garansi|jangka\\s+(?:pendek|panjang)|liabilitas|kewajiban)\\b|(?:cadangan|penyisihan)\\s+(?:untuk|atas|retur|pengembalian|kerugian|piutang|garansi)\\b|(?:deferred|unearned|unbilled|accrued|accruals?|unpaid|payables?|receivables?|prepayments?|liabilit(?:y|ies)|liabilitas|kewajiban|utang|hutang|piutang|obligations?)${REVENUE_ACCOUNT_MODIFIER_END_PART}|(?:prepaid|advances?)${REVENUE_PREPAID_MODIFIER_END_PART}|provisions?(?!\\s+of\\b)${REVENUE_PREPAID_MODIFIER_END_PART}|reserves?(?!\\s+(?:bank|management|servicing|services?|operations?|advisory|consulting)\\b)${REVENUE_PREPAID_MODIFIER_END_PART})`;
+const REVENUE_SOURCE_TOKEN_PART = `(?:${ACTIVITY_GERUND_OBJECT_PART}\\b|(?!${REVENUE_SOURCE_STOP_PART})${CLAUSE_WORD_PART})`;
 const REVENUE_HEAD_RE = /\b(?:revenues?|sales|pendapatan|penjualan)\b/i;
-const REVENUE_SOURCE_VALUE_PART = "(?:[^,;:–—()\\n-]|(?<=\\S)-(?=\\S))+";
-const REVENUE_SOURCE_STRIP_RE = new RegExp(`\\b(?:from|dari)\\s+${REVENUE_SOURCE_VALUE_PART}`, "gi");
+const REVENUE_SOURCE_STRIP_RE = new RegExp(
+  `\\b(?:from|dari)\\s+${REVENUE_SOURCE_TOKEN_PART}(?:\\s+${REVENUE_SOURCE_TOKEN_PART})*`,
+  "gi",
+);
+
+const COST_OF_ACCOUNT_MODIFIER_STOP_PART = `(?:${REVENUE_SOURCE_STOP_PART}|(?:assets?|aset)${REVENUE_PREPAID_MODIFIER_END_PART})`;
+const COST_OF_OBJECT_TOKEN_PART = `(?:${ACTIVITY_GERUND_OBJECT_PART}\\b|(?!${COST_OF_ACCOUNT_MODIFIER_STOP_PART})${CLAUSE_WORD_PART})`;
+const COST_OF_OBJECT_STRIP_RE = new RegExp(
+  `^((?:total\\s+)?cost\\s+of\\s+)${COST_OF_OBJECT_TOKEN_PART}(?:\\s+${COST_OF_OBJECT_TOKEN_PART})*`,
+  "i",
+);
 
 /**
  * Separate a revenue activity/fee-source suffix (`from Asset Management Fees`, `from Prepaid Card
- * Services`, `dari Jasa Pengelolaan Aset`) from a revenue heading so activity nouns (`Asset`,
- * `Prepaid`, `Expense`, `Liability`) do not trigger balance-sheet vetoes while preserving
- * balance-sheet modifiers on the revenue account itself (`Deferred Revenue`, `Revenue Receivables`,
- * `Revenue from Asset Management Fees (Deferred)`).
+ * Services`, `from Servicing Receivables`, `dari Jasa Pengelolaan Aset`) from a revenue heading so
+ * activity nouns (`Asset`, `Prepaid`, `Receivables`, `Liability`) do not trigger balance-sheet
+ * vetoes while preserving account-level modifiers on the revenue account itself (`Deferred
+ * Revenue`, `Revenue Receivables`, `Revenue from Asset Management Fees (Deferred)`, `Pendapatan
+ * dari Jasa Diterima di Muka`, `Revenue from Services Payable`).
  */
 export function stripRevenueSourceSuffix(segment: string): string {
   const headMatch = REVENUE_HEAD_RE.exec(segment);
@@ -340,4 +364,14 @@ export function stripRevenueSourceSuffix(segment: string): string {
     .replace(/,\s*(?=[);–—]|$)/g, "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/**
+ * Strip the operating activity object of a `Cost of ...` heading (`Cost of Deposit Services`,
+ * `Cost of Receivables Servicing`, `Cost of Servicing Receivables`, `Cost of Prepaid Cards`) when
+ * checking for balance-sheet modifiers, while preserving trailing or punctuated account qualifiers
+ * (`Cost of Services Payable`, `Cost of Services (Accrued)`, `Cost of Fixed Assets`).
+ */
+export function stripCostOfActivityObject(segment: string): string {
+  return segment.replace(COST_OF_OBJECT_STRIP_RE, "$1");
 }

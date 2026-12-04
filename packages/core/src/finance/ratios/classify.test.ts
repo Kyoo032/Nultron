@@ -1408,5 +1408,124 @@ describe("section classification edge cases", () => {
         section: "Tax Credit Consulting Revenue",
       }).bucket,
     ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Wilayah Utara",
+        amount: 500,
+        section: "LIABILITAS LANCAR / Pendapatan dari Jasa Diterima di Muka",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Wilayah Jasa",
+        amount: 500,
+        section: "LIABILITAS LANCAR / Pendapatan dari Jasa Pengelolaan Aset",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region AdvRev",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Revenue from Services Received in Advance",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region PayRev",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Revenue from Services Payable",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region SvcRecRev",
+        amount: 500,
+        section: "INCOME STATEMENT / Revenue from Servicing Receivables",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region ProvSvcRev",
+        amount: 500,
+        section: "INCOME STATEMENT / Revenue from Provision of Services",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Export Region",
+        amount: 500,
+        section: "CURRENT ASSETS / VAT Refunds on Revenue",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Export VatCred",
+        amount: 500,
+        section: "CURRENT ASSETS / VAT Refunds and Credits on Revenue",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Export VatCol",
+        amount: 500,
+        section: "CURRENT ASSETS / Refunds of VAT Collected on Revenue",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Wilayah PpnSolo",
+        amount: 500,
+        section: "INCOME STATEMENT / Pengembalian PPN atas Penjualan Ekspor",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region ProvRet",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Provision for Sales Returns",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region ResRet",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Reserve for Sales Returns",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region AllowRet",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Allowance for Sales Returns",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region PlainRet",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Sales Returns",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region RetAllow",
+        amount: 500,
+        section: "CURRENT ASSETS / Sales Returns and Allowances",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Wilayah ProvId",
+        amount: 500,
+        section: "LIABILITAS LANCAR / Provisi Retur Penjualan",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Wilayah Komisi",
+        amount: 500,
+        section: "INCOME STATEMENT / Pendapatan Provisi dan Komisi",
+      }).bucket,
+    ).toBe("revenue");
   });
 });
