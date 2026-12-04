@@ -270,15 +270,16 @@ export const BALANCE_SHEET_ACCOUNT_MODIFIER_PART =
 const TAX_REFUND_WORD_PART =
   "(?:vat|gst|ppn|pph|tax(?:es|ation)?|pajak|customs?|dut(?:y|ies)|excise|withholding|income\\s+tax|sales\\s+tax|value[\\s-]+added\\s+tax)";
 const TAX_REFUND_PREFIX_PART = `${TAX_REFUND_WORD_PART}\\s+`;
-const TAX_OBJECT_FOLLOW_PART = "(?:tax(?:es|ation)?|dut(?:y|ies)|lev(?:y|ies)|pajak|ppn|pph)";
+const TAX_OBJECT_FOLLOW_PART = "(?:tax(?:es|ation)?|vat|gst|dut(?:y|ies)|lev(?:y|ies)|pajak|ppn|pph)";
 const HEADING_TOKEN_PART = "[a-z0-9'’-]+";
 
 const CONTRA_ITEM_PART = "(?:refunds?|rebates?|returns?|allowances?|discounts?|chargebacks?)";
 const COORDINATED_CONTRA_PART = `(?:refunds?|rebates?|returns?)(?:(?:\\s*,\\s*(?:(?:and|&|or)\\s+)?|\\s+(?:and|&|or)\\s+)${CONTRA_ITEM_PART}){0,2}`;
 const NON_REV_OR_TAX_PREFIX_PART = `(?:(?!(?:revenues?|sales|pendapatan|penjualan|${TAX_REFUND_WORD_PART})\\b)${HEADING_TOKEN_PART}\\s+){0,3}`;
 const CONTRA_OBJECT_MODIFIER_PART = `(?:(?!${TAX_REFUND_WORD_PART}\\s+(?:of|on|for|from|atas)\\b)${HEADING_TOKEN_PART}\\s+)`;
+const TAX_SERVICE_MODIFIER_PART = `(?:(?!(?:of|on|for|from|atas|over|upon)\\b)${HEADING_TOKEN_PART}\\s+){0,2}(?:revenues?|sales|services?|fees?|advisory|consulting|preparation|compliance|filing|planning)`;
 
-export const TAX_REFUND_HEADING_PART = `^(?:(?:total|jumlah)\\s+)?(?:(?:${HEADING_TOKEN_PART}\\s+){0,2}${TAX_REFUND_PREFIX_PART}(?:refunds?|rebates?|returns?|credits?|claims?)|${NON_REV_OR_TAX_PREFIX_PART}${COORDINATED_CONTRA_PART}\\s+(?:of|on|for|from)\\s+(?:${HEADING_TOKEN_PART}\\s+){0,3}(?:(?:sales|income|revenue)\\s+)?${TAX_OBJECT_FOLLOW_PART}(?!\\s+(?:${HEADING_TOKEN_PART}\\s+){0,2}(?:revenues?|sales|services?|fees?|advisory|consulting|preparation)\\b))\\b`;
+export const TAX_REFUND_HEADING_PART = `^(?:(?:total|jumlah)\\s+)?(?:(?:${HEADING_TOKEN_PART}\\s+){0,2}${TAX_REFUND_PREFIX_PART}(?:refunds?|rebates?|returns?|credits?|claims?)|${NON_REV_OR_TAX_PREFIX_PART}${COORDINATED_CONTRA_PART}\\s+(?:of|on|for|from)\\s+(?:${HEADING_TOKEN_PART}\\s+){0,3}(?:(?:sales|income|revenue)\\s+)?${TAX_OBJECT_FOLLOW_PART}(?!\\s+${TAX_SERVICE_MODIFIER_PART}\\b))\\b`;
 
 export const CONTRA_REVENUE_SECTION_PART = `^(?:(?:total|jumlah)\\s+)?(?!${TAX_REFUND_PREFIX_PART})(?:(?:(?:${HEADING_TOKEN_PART}\\s+){0,3}(?:revenues?|sales|incomes?|customers?(?:['’]s?)?)\\s+${COORDINATED_CONTRA_PART})|(?:${NON_REV_OR_TAX_PREFIX_PART}${COORDINATED_CONTRA_PART}\\s+(?:of|on|for|from)\\s+${CONTRA_OBJECT_MODIFIER_PART}{0,4}(?:revenues?|incomes?|sales)(?!\\s+${TAX_OBJECT_FOLLOW_PART}\\b))|(?:(?:retur|potongan|pengembalian)\\s+(?!${TAX_REFUND_PREFIX_PART})(?:(?:atas|dari)\\s+)?${CONTRA_OBJECT_MODIFIER_PART}{0,3}(?:penjualan|pendapatan)(?!\\s+${TAX_OBJECT_FOLLOW_PART}\\b)))\\b`;
 

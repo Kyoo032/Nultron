@@ -1331,5 +1331,26 @@ describe("section classification edge cases", () => {
         section: "CURRENT LIABILITIES / Cost of Services Payable",
       }).bucket,
     ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region IncTaxRef",
+        amount: 500,
+        section: "Refunds of Income Tax on Revenue",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region IncTaxAsset",
+        amount: 500,
+        section: "CURRENT ASSETS / Refunds of Income Tax on Revenue",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Region VatRevRef",
+        amount: 500,
+        section: "Refunds of VAT on Export Revenue",
+      }).bucket,
+    ).toBe("excluded");
   });
 });

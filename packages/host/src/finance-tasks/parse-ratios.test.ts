@@ -820,6 +820,13 @@ describe("parseRatiosFigures", () => {
         ["CURRENT ASSETS", ""],
         ["Refunds and Rebates on Sales Tax", ""],
         ["Region SalesTax", "500"],
+        ["Refunds of Income Tax on Revenue", ""],
+        ["Region IncTaxAsset", "250"],
+        ["INCOME STATEMENT", ""],
+        ["Net Revenue (After Returns and Allowances)", ""],
+        ["Product TaxCheck", "800"],
+        ["Refunds of Income Tax on Revenue", ""],
+        ["Region IncTaxStandalone", "500"],
         ["CURRENT ASSETS", ""],
         ["Refunds on Retail/Wholesale Revenue", ""],
         ["Region Slash", "500"],
@@ -956,6 +963,13 @@ describe("parseRatiosFigures", () => {
     expect(parsed.buckets.find((row) => row.label === "Region SalesTax")).toMatchObject({
       bucket: "other-current-asset",
       section: "CURRENT ASSETS / Refunds and Rebates on Sales Tax",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region IncTaxAsset")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "CURRENT ASSETS / Refunds of Income Tax on Revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region IncTaxStandalone")).toMatchObject({
+      bucket: "excluded",
     });
     expect(parsed.buckets.find((row) => row.label === "Region Slash")).toMatchObject({
       bucket: "excluded",
