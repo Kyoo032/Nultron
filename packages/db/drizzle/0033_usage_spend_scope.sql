@@ -1,7 +1,2 @@
-ALTER TABLE tenant_usage ADD COLUMN gateway_key_scope text;
---> statement-breakpoint
-CREATE INDEX IF NOT EXISTS tenant_usage_desk_at_idx
-  ON tenant_usage (tenant_id, organization_id, workspace_id, at);
---> statement-breakpoint
-CREATE INDEX IF NOT EXISTS tenant_usage_gateway_key_at_idx
-  ON tenant_usage (tenant_id, organization_id, gateway_key_scope, at);
+-- ensureTenantUsageTable adds gateway_key_scope and its indexes after the journal runs.
+-- SQLite cannot replay ADD COLUMN on a database whose journal was rewound.
