@@ -917,6 +917,9 @@ describe("parseRatiosFigures", () => {
         ["Operating Expenses (Year Ending 31-Dec-2025 Provisions)", ""],
         ["Region DayFirstDateOpex", "500"],
         ["CURRENT LIABILITIES", ""],
+        ["Operating Expenses (Year Closing 31-Dec-2025 Provisions)", ""],
+        ["Region YearClosingOpex", "500"],
+        ["CURRENT LIABILITIES", ""],
         ["Cost of Custody of Assets Payable", ""],
         ["Region CustPay", "350"],
         ["Operating Expenses (Accrued)", ""],
@@ -1193,6 +1196,10 @@ describe("parseRatiosFigures", () => {
     });
     expect(parsed.buckets.find((row) => row.label === "Region DayFirstDateOpex")).toMatchObject({
       bucket: "opex",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region YearClosingOpex")).toMatchObject({
+      bucket: "opex",
+      section: "Operating Expenses (Year Closing 31-Dec-2025 Provisions)",
     });
     expect(parsed.buckets.find((row) => row.label === "Region CustPay")).toMatchObject({
       bucket: "current-liability",

@@ -286,6 +286,10 @@ const ENDING_OR_BEGINNING_MODIFIER_PART = `(?:(?!(?:${NON_PROVISION_MODIFIER_TOK
 const PROVISION_BALANCE_NOUN_PART = "(?:provisions?|reserves?|allowances?|provisi|cadangan|penyisihan)";
 const CLOSING_CLOSURE_PREFIX_LOOKBEHIND =
   "(?<!\\b(?:store|plant|branch|office|facility|factory|site|shop|location|warehouse|deal|loan|transaction|project|contract|account)\\s+)";
+const REPORTING_PERIOD_PHRASE_RE = new RegExp(
+  `\\b(?:year|period|quarter|month|half|week|fiscal)\\s+(?:closing|opening|ending|beginning)\\s+(?:on\\s+)?${DATE_OR_PERIOD_TOKEN_PART}(?:,?\\s+${DATE_OR_PERIOD_TOKEN_PART}){0,2}\\b`,
+  "gi",
+);
 const BALANCE_SHEET_DETAIL_BALANCE_RE = new RegExp(
   `\\b(?:balances?|carried[\\s-]+forward|carry[\\s-]?forward|carrying\\s+(?:amount|value)|saldo)\\b|${CLOSING_CLOSURE_PREFIX_LOOKBEHIND}\\b(?:closing|opening)\\s+${CLOSING_OR_OPENING_AT_PART}${CLOSING_OR_OPENING_MODIFIER_PART}${PROVISION_BALANCE_NOUN_PART}\\b|\\b(?:ending|beginning)\\s+${ENDING_OR_BEGINNING_MODIFIER_PART}${PROVISION_BALANCE_NOUN_PART}\\b`,
   "i",
@@ -305,7 +309,8 @@ export function hasStrictBalanceSheetAccountModifier(segment: string): boolean {
   if (!VALUATION_OR_PROVISION_MODIFIER_RE.test(segment)) {
     return false;
   }
-  if (EXPLICIT_EXPENSE_HEAD_WITH_DETAIL_RE.test(segment) && !BALANCE_SHEET_DETAIL_BALANCE_RE.test(segment)) {
+  const withoutReportingPeriod = segment.replace(REPORTING_PERIOD_PHRASE_RE, " ");
+  if (EXPLICIT_EXPENSE_HEAD_WITH_DETAIL_RE.test(segment) && !BALANCE_SHEET_DETAIL_BALANCE_RE.test(withoutReportingPeriod)) {
     const headOnly = segment.replace(EXPENSE_DETAIL_CLAUSE_RE, " ");
     return VALUATION_OR_PROVISION_MODIFIER_RE.test(headOnly);
   }

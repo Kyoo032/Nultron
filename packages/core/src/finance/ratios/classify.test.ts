@@ -1683,6 +1683,13 @@ describe("section classification edge cases", () => {
     ).toBe("opex");
     expect(
       classifyRatioRow({
+        label: "Region YearClosingOpex",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Operating Expenses (Year Closing 31-Dec-2025 Provisions)",
+      }).bucket,
+    ).toBe("opex");
+    expect(
+      classifyRatioRow({
         label: "Region WarPeriod",
         amount: 500,
         section: "CURRENT LIABILITIES / Operating Expenses (Warranty Provisions, Year Ending Jun)",
