@@ -1814,5 +1814,33 @@ describe("section classification edge cases", () => {
         section: "INCOME STATEMENT / Revenue from Water Provision",
       }).bucket,
     ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region LeaveProvLiab",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Revenue from Long-Service Leave Provision",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region SelfInsProvLiab",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Revenue from Self-Insurance Provision",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevMixedAdv",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Sales Discounts; Received in Advance)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevCommaDed",
+        amount: 500,
+        section: "CURRENT ASSETS / Net Revenue (After Sales Discounts, Returns and Allowances)",
+      }).bucket,
+    ).toBe("revenue");
   });
 });

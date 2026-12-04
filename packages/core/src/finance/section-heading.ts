@@ -434,7 +434,7 @@ const REVENUE_ACCOUNT_MODIFIER_END_PART =
 const REVENUE_PREPAID_MODIFIER_END_PART =
   "(?=$|\\s*[,;:–—()]|\\s+(?:to|from|for|of|by|on|atas|dari|balances?|portions?|amounts?|liabilit(?:y|ies)|assets?|payables?|receivables?|provisions?|reserves?|obligations?)\\b)";
 const LIABILITY_PROVISION_MODIFIER_PART =
-  "(?:onerous(?:\\s+contract)?|contract|returns?|refunds?|warrant(?:y|ies)|loss(?:es)?|credit\\s+loss|impairment|bad\\s+debt|tax(?:es)?|liabilit(?:y|ies)|restructuring|decommissioning|remediation|restoration|rehabilitation|environmental|litigation|legal|claims?|rebates?|discounts?|severance|pension|benefit|bonus|contingenc(?:y|ies)|contingent|guarantee|indemnit(?:y|ies)|penalt(?:y|ies)|fines?|cost\\s+overrun|overrun)";
+  "(?:onerous(?:\\s+contract)?|contract|returns?|refunds?|warrant(?:y|ies)|loss(?:es)?|credit\\s+loss|impairment|bad\\s+debt|tax(?:es)?|liabilit(?:y|ies)|restructuring|decommissioning|remediation|restoration|rehabilitation|environmental|litigation|legal|claims?|rebates?|discounts?|severance|pension|benefit|bonus|(?:long[\\s-]?service|annual|sick|paid|unpaid)?\\s*leave|vacation|holiday|self[\\s-]?insurance|gratuity|retrenchment|redundancy|dilapidation|make[\\s-]?good|retirement|recall|defect|dispute|arbitration|settlement|employee(?:\\s+benefits?)?|contingenc(?:y|ies)|contingent|guarantee|indemnit(?:y|ies)|penalt(?:y|ies)|fines?|cost\\s+overrun|overrun)";
 const REVENUE_PROVISION_STOP_PART = `(?:provisions?\\s+(?:for|balances?|liabilit(?:y|ies)|accounts?|reserves?|obligations?)\\b|provisions${REVENUE_PREPAID_MODIFIER_END_PART}|${LIABILITY_PROVISION_MODIFIER_PART}\\s+provision${REVENUE_PREPAID_MODIFIER_END_PART})`;
 const REVENUE_SOURCE_STOP_PART = `(?:received\\s+in\\s+advance|paid\\s+in\\s+advance|in\\s+advance|diterima[\\s-]+di[\\s-]?muka|dibayar[\\s-]+di[\\s-]?muka|tangguhan|yang\\s+ditangguhkan|belum\\s+ditagih|masih\\s+harus\\s+(?:dibayar|diterima)|contract\\s+(?:liabilit(?:y|ies)|assets?)|refund\\s+(?:liabilit(?:y|ies)|payables?|obligations?)|${REVENUE_PROVISION_STOP_PART}|${COORDINATED_CONTRA_ALLOWANCE_LOOKBEHIND}allowances?\\s+for\\b|reserves?\\s+(?:for|against|on)\\b|provisi\\s+(?:untuk|atas|retur|pengembalian|garansi|jangka\\s+(?:pendek|panjang)|liabilitas|kewajiban)\\b|(?:cadangan|penyisihan)\\s+(?:untuk|atas|retur|pengembalian|kerugian|piutang|garansi)\\b|(?:deferred|unearned|unbilled|accrued|accruals?|unpaid|payables?|receivables?|prepayments?|liabilit(?:y|ies)|liabilitas|kewajiban|utang|hutang|piutang|obligations?)${REVENUE_ACCOUNT_MODIFIER_END_PART}|(?:prepaid|advances?)${REVENUE_PREPAID_MODIFIER_END_PART}|reserves?(?!\\s+(?:bank|management|servicing|services?|operations?|advisory|consulting)\\b)${REVENUE_PREPAID_MODIFIER_END_PART})`;
 const REVENUE_ACTIVITY_OBJECT_PHRASE_PART = `(?:advances?\\s+to\\s+(?:(?:the|our|its|their)\\s+)?${CLAUSE_WORD_PART}|(?:${ACTIVITY_GERUND_HEAD_PART}|(?!${REVENUE_SOURCE_STOP_PART})${CLAUSE_WORD_PART}\\s+of)\\s+(?:atas\\s+)?${ACTIVITY_OBJECT_MODIFIER_PART}${ACTIVITY_OBJECT_NOUN_PART}${ACTIVITY_OBJECT_COORDINATED_PART})`;
@@ -442,7 +442,10 @@ const REVENUE_SOURCE_TOKEN_PART = `(?:${REVENUE_ACTIVITY_OBJECT_PHRASE_PART}\\b|
 const REVENUE_HEAD_RE = /\b(?:revenues?|sales|pendapatan|penjualan)\b/i;
 const NET_OR_GROSS_REVENUE_HEAD_RE =
   /^(?:(?:total|jumlah)\s+)?(?:net|gross)\s+(?:revenues?|sales|pendapatan|penjualan)\b/i;
-const NET_REVENUE_DEDUCTION_PAREN_RE = /\(\s*(?:after|adjusted\s+for|setelah)\b[^()]*\)/gi;
+const NET_REVENUE_DEDUCTION_CLAUSE_RE = new RegExp(
+  `\\b(?:after|adjusted\\s+for|setelah)\\b(?:[^();:–—\\n,-]|(?<=\\S)-(?=\\S)|,(?!\\s*(?:${CORE_STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_PART}|received\\s+in\\s+advance\\b|paid\\s+in\\s+advance\\b|in\\s+advance\\b|contract\\s+(?:liabilit(?:y|ies)|assets?)\\b|refund\\s+(?:liabilit(?:y|ies)|payables?)\\b)))*`,
+  "gi",
+);
 const REVENUE_SOURCE_STRIP_RE = new RegExp(
   `\\b(?:from|dari)\\s+${REVENUE_SOURCE_TOKEN_PART}(?:\\s+${REVENUE_SOURCE_TOKEN_PART})*`,
   "gi",
@@ -476,7 +479,13 @@ export function stripRevenueSourceSuffix(segment: string): string {
     offset >= headEnd ? " " : full,
   );
   const withoutNetDeduction = NET_OR_GROSS_REVENUE_HEAD_RE.test(withoutSource)
-    ? withoutSource.replace(NET_REVENUE_DEDUCTION_PAREN_RE, " ")
+    ? withoutSource.replace(PAREN_GROUP_RE, (_full, inner: string) => {
+        const cleanedInner = inner
+          .replace(NET_REVENUE_DEDUCTION_CLAUSE_RE, " ")
+          .replace(/^[\s,;]+|[\s,;]+$/g, "")
+          .trim();
+        return cleanedInner === "" ? " " : `(${cleanedInner})`;
+      })
     : withoutSource;
   return withoutNetDeduction
     .replace(EMPTY_PARENS_RE, " ")
