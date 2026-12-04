@@ -1373,5 +1373,12 @@ describe("section classification edge cases", () => {
         section: "CURRENT ASSETS / Refunds on Tax Filing Service Revenue",
       }).bucket,
     ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region North",
+        amount: 500,
+        section: "Returns on Tax Filing Software Licenses (Royalty Revenue)",
+      }).bucket,
+    ).toBe("revenue");
   });
 });

@@ -829,6 +829,8 @@ describe("parseRatiosFigures", () => {
         ["Region IncTaxStandalone", "500"],
         ["Refunds of Gross Revenue Tax Filing Penalties", ""],
         ["Region South", "500"],
+        ["Returns on Tax Filing Software Licenses (Royalty Revenue)", ""],
+        ["Region North", "500"],
         ["CURRENT ASSETS", ""],
         ["Refunds on Tax Filing Service Revenue", ""],
         ["Region FilingSvc", "225"],
@@ -978,6 +980,9 @@ describe("parseRatiosFigures", () => {
     });
     expect(parsed.buckets.find((row) => row.label === "Region South")).toMatchObject({
       bucket: "excluded",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region North")).toMatchObject({
+      bucket: "revenue",
     });
     expect(parsed.buckets.find((row) => row.label === "Region FilingSvc")).toMatchObject({
       bucket: "excluded",
