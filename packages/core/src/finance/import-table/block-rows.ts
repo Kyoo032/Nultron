@@ -13,6 +13,8 @@ import {
   MATURITY_QUALIFIER_AFTER_LIST_PART,
   stripCollateralClauses,
   stripDeductionClauses,
+  stripFundingSourceSuffix,
+  stripInclusionClauses,
 } from "../section-heading";
 import { markDerivedRows } from "./derived";
 import { headingDepth, isNoteRow, isSectionHeading, pushHeading } from "./layout";
@@ -58,9 +60,25 @@ const CASHFLOW_DIRECTION_HEADING_RE =
  * unrecognized expense headings can never inherit `[Revenue / ...]`.
  */
 const SECTION_BOUNDARY_PART = `(?=$|\\s*[-–—:(]|\\s*[,;]\\s*${MATURITY_QUALIFIER_AFTER_LIST_PART})`;
+const EQUITY_OWNER_PREFIX_PART = "(?:(?:shareholders?|stockholders?|owners?|members?|partners?)(?:['’]s?)?\\s+)?";
+const COMBINED_LIABILITY_SECTION_PART = `(?:liabilit(?:y|ies)(?:\\s+(?:and|&)\\s+${EQUITY_OWNER_PREFIX_PART}(?:equity|deficit|capital))?|liabilitas(?:\\s+(?:lancar|tidak\\s+lancar|jangka\\s+(?:pendek|panjang)))?(?:\\s+(?:dan|&)\\s+(?:ekuitas|modal))?|kewajiban(?:\\s+(?:lancar|tidak\\s+lancar|jangka\\s+(?:pendek|panjang)))?(?:\\s+(?:dan|&)\\s+(?:ekuitas|modal))?)`;
+const STANDALONE_EQUITY_SECTION_PART = `(?:${EQUITY_OWNER_PREFIX_PART}(?:equity|deficit)|ekuitas|modal)`;
+const MAJOR_ASSET_SECTION_PART = `(?:(?:other\\s+)?(?:(?:non[\\s-]?current|current|short[\\s-]?term|long[\\s-]?term)\\s+(?:(?:financial|other|operating|intangible|tangible|contract|loan|lease|biological|deferred|tax)\\s+){0,2}assets?(?:\\s+(?:classified\\s+as\\s+)?held\\s+for\\s+sale)?|fixed\\s+assets?|${HELD_FOR_SALE_ASSET_PART})|assets?|aset(?:\\s+(?:lancar|tidak\\s+lancar|tetap|jangka\\s+(?:pendek|panjang)))?)`;
+
+/**
+ * Broad balance-sheet statement divisions (`Current Assets`, `Non-Current Assets`,
+ * `Current Liabilities`, `Liabilities and Shareholders' Equity`, `Equity`) that close an active
+ * cash-flow direction section (`Cash In`, `Cash Out`) on multi-statement workbooks, without
+ * closing cash-flow direction on financing/borrowing subheadings (`Current Debt Securities
+ * Issued`, `Long-Term Borrowings`, `Current Portion of Long-Term Debt`).
+ */
+const MAJOR_BALANCE_SHEET_SECTION_RE = new RegExp(
+  `^(?:(?:total\\s+)?(?:${MAJOR_ASSET_SECTION_PART}|(?:(?:non[\\s-]?current|current|short[\\s-]?term|long[\\s-]?term)\\s+)?${COMBINED_LIABILITY_SECTION_PART}|${STANDALONE_EQUITY_SECTION_PART}))${SECTION_BOUNDARY_PART}`,
+  "i",
+);
 
 const BALANCE_SHEET_SECTION_RE = new RegExp(
-  `^(?:(?:total\\s+)?(?:(?:other\\s+)?(?:(?:non[\\s-]?current|current|short[\\s-]?term|long[\\s-]?term)\\s+(?:(?:financial|other|operating|intangible|tangible|contract|loan|lease|biological|deferred|tax)\\s+){0,2}assets?(?:\\s+(?:classified\\s+as\\s+)?held\\s+for\\s+sale)?|fixed\\s+assets?|${HELD_FOR_SALE_ASSET_PART}|(?:non[\\s-]?current|current|short[\\s-]?term|long[\\s-]?term)\\s+(?:liabilit(?:y|ies)|debts?(?:\\s+securities\\s+(?:issued(?!\\s+by\\b)|payable))?|borrowings?))|(?:non[\\s-]?current|current|long[\\s-]?term)\\s+(?:portion|maturit(?:y|ies))(?:\\s+of\\s+|\\s*[-–—:]\\s*|\\s+)(?:(?:long[\\s-]?term|non[\\s-]?current|term|bank|senior|subordinated|lease|finance|asset[\\s-]?backed|receivables?[\\s-]?backed)\\s+)*(?:issued\\s+(?:debt\\s+)?securities|debts?(?:\\s+securities\\s+(?:issued(?!\\s+by\\b)|payable))?|borrowings?|loans?|bonds?|notes?\\s+payable|lease\\s+liabilit(?:y|ies)|securities\\s+(?:issued(?!\\s+by\\b)|payable))|bagian\\s+(?:lancar|jangka\\s+pendek)\\s+(?:utang|hutang|pinjaman|liabilitas)\\b.*|assets?|aset(?:\\s+(?:lancar|tidak\\s+lancar|tetap|jangka\\s+(?:pendek|panjang)))?|liabilit(?:y|ies)(?:\\s+(?:and|&)\\s+(?:(?:shareholders?|stockholders?|owners?|members?|partners?)['’]?\\s+)?(?:equity|deficit))?|liabilitas(?:\\s+(?:lancar|tidak\\s+lancar|jangka\\s+(?:pendek|panjang)))?(?:\\s+dan\\s+ekuitas)?|kewajiban(?:\\s+(?:lancar|tidak\\s+lancar|jangka\\s+(?:pendek|panjang)))?|(?:utang|hutang|pinjaman)\\s+jangka\\s+(?:pendek|panjang)|(?:(?:shareholders?|stockholders?|owners?|members?|partners?)['’]?\\s+)?(?:equity|deficit)|ekuitas|modal))${SECTION_BOUNDARY_PART}`,
+  `^(?:(?:total\\s+)?(?:${MAJOR_ASSET_SECTION_PART}|(?:(?:non[\\s-]?current|current|short[\\s-]?term|long[\\s-]?term)\\s+)?${COMBINED_LIABILITY_SECTION_PART}|(?:non[\\s-]?current|current|short[\\s-]?term|long[\\s-]?term)\\s+(?:debts?(?:\\s+securities\\s+(?:issued(?!\\s+by\\b)|payable))?|borrowings?)|${STANDALONE_EQUITY_SECTION_PART})|(?:non[\\s-]?current|current|long[\\s-]?term)\\s+(?:portion|maturit(?:y|ies))(?:\\s+of\\s+|\\s*[-–—:]\\s*|\\s+)(?:(?:long[\\s-]?term|non[\\s-]?current|term|bank|senior|subordinated|lease|finance|asset[\\s-]?backed|receivables?[\\s-]?backed)\\s+)*(?:issued\\s+(?:debt\\s+)?securities|debts?(?:\\s+securities\\s+(?:issued(?!\\s+by\\b)|payable))?|borrowings?|loans?|bonds?|notes?\\s+payable|lease\\s+liabilit(?:y|ies)|securities\\s+(?:issued(?!\\s+by\\b)|payable))|bagian\\s+(?:lancar|jangka\\s+pendek)\\s+(?:utang|hutang|pinjaman|liabilitas)\\b.*|(?:utang|hutang|pinjaman)\\s+jangka\\s+(?:pendek|panjang))${SECTION_BOUNDARY_PART}`,
   "i",
 );
 
@@ -71,9 +89,9 @@ const ASSET_ROOT_RE = new RegExp(
 const ASSET_ROOT_DEBT_VETO_RE =
   /\b(?:debts?(?!\s+(?:securities|instruments?|investments?|holdings?)\b)|borrowings?|financing|lending|loans?(?!\s+(?:assets?|receivables?|to|granted|advanced|made|portfolio)\b)|utang|hutang|pinjaman(?!\s+(?:kepada|aset)\b)|liabilit(?:y|ies)|liabilitas|kewajiban|obligations?)\b/i;
 const FUNDING_SOURCE_SUFFIX_PART =
-  "(?:\\s+(?:(?:from|with|dari)\\s+[^,;–—()\\n]+|(?:(?:granted|provided|extended|made|advanced|issued)\\s+by|(?:due|owed|payable)\\s+to|yang\\s+diberikan\\s+oleh)\\s+[^,;–—()\\n]+))?";
+  "(?:\\s+(?:(?:from|with|dari)\\s+[^,;–—()\\n]+|(?:(?:granted|provided|extended|made|advanced)\\s+by|(?:due|owed|payable|issued)\\s+to|yang\\s+diberikan\\s+oleh|terutang\\s+kepada)\\s+[^,;–—()\\n]+))?";
 const EXPLICIT_LIABILITY_OR_EQUITY_PEER_RE = new RegExp(
-  `^(?:(?:total\\s+)?(?:(?:non[\\s-]?current|current|short[\\s-]?term|long[\\s-]?term)\\s+)?(?:liabilit(?:y|ies)|liabilitas(?:\\s+(?:lancar|tidak\\s+lancar|jangka\\s+(?:pendek|panjang)))?|kewajiban(?:\\s+(?:lancar|tidak\\s+lancar|jangka\\s+(?:pendek|panjang)))?)|(?:total\\s+)?(?:non[\\s-]?current|current|short[\\s-]?term|long[\\s-]?term)\\s+(?:debts?(?:\\s+securities\\s+(?:issued(?!\\s+by\\b)|payable))?|borrowings?)${FUNDING_SOURCE_SUFFIX_PART}|(?:utang|hutang|pinjaman)\\s+jangka\\s+(?:pendek|panjang)${FUNDING_SOURCE_SUFFIX_PART}|(?:non[\\s-]?current|current|long[\\s-]?term)\\s+(?:portion|maturit(?:y|ies))(?:\\s+of\\s+|\\s*[-–—:]\\s*|\\s+)(?:(?:long[\\s-]?term|non[\\s-]?current|term|bank|senior|subordinated|lease|finance|asset[\\s-]?backed|receivables?[\\s-]?backed)\\s+)*(?:issued\\s+(?:debt\\s+)?securities|debts?(?:\\s+securities\\s+(?:issued(?!\\s+by\\b)|payable))?|borrowings?|bank\\s+loans?|notes?\\s+payable|lease\\s+liabilit(?:y|ies)|bonds?\\s+(?:payable|issued(?!\\s+by\\b))|loans?\\s+payable|securities\\s+(?:issued(?!\\s+by\\b)|payable))${FUNDING_SOURCE_SUFFIX_PART}|bagian\\s+(?:lancar|jangka\\s+pendek)\\s+(?:utang|hutang|liabilitas|pinjaman\\s+(?:bank|dari\\s+\\S+|jangka\\s+panjang))\\b.*|(?:(?:shareholders?|stockholders?|owners?|members?|partners?)['’]?\\s+)?(?:equity|deficit)|ekuitas)${SECTION_BOUNDARY_PART}`,
+  `^(?:(?:total\\s+)?(?:(?:non[\\s-]?current|current|short[\\s-]?term|long[\\s-]?term)\\s+)?${COMBINED_LIABILITY_SECTION_PART}|(?:total\\s+)?(?:non[\\s-]?current|current|short[\\s-]?term|long[\\s-]?term)\\s+(?:debts?(?:\\s+securities\\s+(?:issued(?!\\s+by\\b)|payable))?|borrowings?)${FUNDING_SOURCE_SUFFIX_PART}|(?:utang|hutang|pinjaman)\\s+jangka\\s+(?:pendek|panjang)${FUNDING_SOURCE_SUFFIX_PART}|(?:non[\\s-]?current|current|long[\\s-]?term)\\s+(?:portion|maturit(?:y|ies))(?:\\s+of\\s+|\\s*[-–—:]\\s*|\\s+)(?:(?:long[\\s-]?term|non[\\s-]?current|term|bank|senior|subordinated|lease|finance|asset[\\s-]?backed|receivables?[\\s-]?backed)\\s+)*(?:issued\\s+(?:debt\\s+)?securities|debts?(?:\\s+securities\\s+(?:issued(?!\\s+by\\b)|payable))?|borrowings?|bank\\s+loans?|notes?\\s+payable|lease\\s+liabilit(?:y|ies)|bonds?\\s+(?:payable|issued(?!\\s+by\\b))|loans?\\s+payable|securities\\s+(?:issued(?!\\s+by\\b)|payable))${FUNDING_SOURCE_SUFFIX_PART}|bagian\\s+(?:lancar|jangka\\s+pendek)\\s+(?:utang|hutang|liabilitas|pinjaman\\s+(?:bank|dari\\s+\\S+|jangka\\s+panjang))\\b.*|(?:total\\s+)?${STANDALONE_EQUITY_SECTION_PART})${SECTION_BOUNDARY_PART}`,
   "i",
 );
 const LIABILITY_PEER_ASSET_VETO_RE = new RegExp(
@@ -85,18 +103,27 @@ function headingSubject(heading: string): string {
   return stripDeductionClauses(stripCollateralClauses(heading));
 }
 
+function isMajorBalanceSheetSectionHeading(heading: string): boolean {
+  const subject = headingSubject(heading);
+  return MAJOR_BALANCE_SHEET_SECTION_RE.test(subject) || MAJOR_BALANCE_SHEET_SECTION_RE.test(stripInclusionClauses(subject));
+}
+
 function isBalanceSheetSectionHeading(heading: string): boolean {
-  return BALANCE_SHEET_SECTION_RE.test(headingSubject(heading));
+  const subject = headingSubject(heading);
+  return BALANCE_SHEET_SECTION_RE.test(subject) || BALANCE_SHEET_SECTION_RE.test(stripInclusionClauses(subject));
 }
 
 function isAssetRootHeading(heading: string): boolean {
-  const subject = headingSubject(heading);
+  const subject = stripInclusionClauses(headingSubject(heading));
   return ASSET_ROOT_RE.test(subject) && !ASSET_ROOT_DEBT_VETO_RE.test(subject);
 }
 
 function isExplicitLiabilityOrEquityPeer(heading: string): boolean {
   const subject = headingSubject(heading);
-  return EXPLICIT_LIABILITY_OR_EQUITY_PEER_RE.test(subject) && !LIABILITY_PEER_ASSET_VETO_RE.test(subject);
+  return (
+    EXPLICIT_LIABILITY_OR_EQUITY_PEER_RE.test(subject) &&
+    !LIABILITY_PEER_ASSET_VETO_RE.test(stripFundingSourceSuffix(subject))
+  );
 }
 
 /**
@@ -220,7 +247,7 @@ function nextHeadingPath(path: ReadonlyArray<string>, label: string): string[] {
   if (
     (rootDir.explicit === "inflow" || rootDir.explicit === "outflow") &&
     !segmentIsDirectionPeer &&
-    !BALANCE_SHEET_SECTION_RE.test(segment) &&
+    !isMajorBalanceSheetSectionHeading(segment) &&
     !PNL_SECTION_RE.test(segment)
   ) {
     return pushHeading(path, segment);

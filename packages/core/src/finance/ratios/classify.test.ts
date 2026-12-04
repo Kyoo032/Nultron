@@ -665,4 +665,285 @@ describe("section classification edge cases", () => {
       }).bucket,
     ).toBe("excluded");
   });
+
+  it("handles equity/opex asset subsections, parenthesized deductions, asset inclusions, and institutional lender names", () => {
+    // Asset and liability subsections must not leak into equity or P&L buckets while explicit
+    // maturity overrides and standalone side changes keep working.
+    expect(
+      classifyRatioRow({ label: "Fund A", amount: 125, section: "Current Assets / Equity Investments" }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({ label: "Instrument A", amount: 125, section: "Current Assets / Equity Instruments" }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({ label: "Associate A", amount: 250, section: "Non-Current Assets / Equity Method Investments" })
+        .bucket,
+    ).toBe("other-noncurrent-asset");
+    expect(
+      classifyRatioRow({ label: "Policy A", amount: 75, section: "Current Assets / Prepaid Operating Expenses" })
+        .bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({ label: "Project A", amount: 80, section: "Current Assets / Unbilled Revenue" }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({ label: "Customer A", amount: 90, section: "Current Liabilities / Deferred Revenue" }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({ label: "Vendor A", amount: 40, section: "Current Liabilities / Accrued Operating Expenses" })
+        .bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({ label: "Asset Override", amount: 50, section: "NON-CURRENT ASSETS / Current Assets" }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({ label: "NonCurrent Override", amount: 50, section: "CURRENT ASSETS / Non-Current Assets" })
+        .bucket,
+    ).toBe("other-noncurrent-asset");
+    expect(
+      classifyRatioRow({
+        label: "Component A",
+        amount: 200,
+        section: "Liabilities and Shareholders' Equity / Capital and Reserves",
+      }).bucket,
+    ).toBe("equity");
+    expect(
+      classifyRatioRow({
+        label: "Komponen A",
+        amount: 200,
+        section: "Liabilitas dan Ekuitas / Modal dan Cadangan",
+      }).bucket,
+    ).toBe("equity");
+    expect(
+      classifyRatioRow({
+        label: "Vendor Unknown",
+        amount: 100,
+        section: "Liabilities and Shareholders' Equity / Other Liabilities",
+      }).bucket,
+    ).toBe("excluded");
+
+    // Directly parenthesized deduction operands are stripped while separate positive qualifiers stay.
+    expect(
+      classifyRatioRow({ label: "Facility A", amount: 125, section: "LONG-TERM DEBT, LESS: (CURRENT PORTION)" }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({ label: "Facility B", amount: 125, section: "LONG-TERM DEBT, LESS (CURRENT PORTION)" }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility C",
+        amount: 125,
+        section: "LONG-TERM DEBT, LESS: DISCOUNT, (CURRENT PORTION)",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility D",
+        amount: 125,
+        section: "LONG-TERM DEBT, LESS DISCOUNT AND (CURRENT PORTION)",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility E",
+        amount: 125,
+        section: "LONG-TERM DEBT, LESS (DISCOUNT, CURRENT PORTION)",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Fasilitas F",
+        amount: 125,
+        section: "UTANG JANGKA PANJANG, DIKURANGI: (BAGIAN LANCAR)",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility PosParen",
+        amount: 125,
+        section: "LONG-TERM DEBT, NET OF DISCOUNT (CURRENT PORTION)",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility PosCommaParen",
+        amount: 125,
+        section: "LONG-TERM DEBT, NET OF DISCOUNT, (CURRENT PORTION)",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+
+    // Asset inclusion phrases do not trigger the debt veto, while debt/financing headings mentioning
+    // assets still fail the asset rules.
+    expect(
+      classifyRatioRow({
+        label: "Component A",
+        amount: 150,
+        section: "CURRENT ASSETS (INCLUDING EMPLOYEE LOANS)",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Component B",
+        amount: 150,
+        section: "Current Assets, Including Employee Loans",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Komponen C",
+        amount: 150,
+        section: "ASET LANCAR (TERMASUK PINJAMAN KARYAWAN)",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Component D",
+        amount: 150,
+        section: "CURRENT ASSETS (INCLUDING EMPLOYEE LOANS) / Current Portion of Employee Loans",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Facility Fin",
+        amount: 200,
+        section: "CURRENT ASSET FINANCING",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Facility FixLoan",
+        amount: 200,
+        section: "FIXED ASSET LOAN",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Component Dual",
+        amount: 200,
+        section: "CURRENT ASSETS AND LIABILITIES",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Series HTM",
+        amount: 200,
+        section: "CURRENT MATURITIES OF LONG-TERM BONDS (INCLUDING HELD-TO-MATURITY BONDS)",
+      }).bucket,
+    ).toBe("excluded");
+
+    // Institutional lender names in funding-source suffixes do not trigger investment/asset vetoes,
+    // while real investment holdings and lender-side loans remain vetoed.
+    expect(
+      classifyRatioRow({
+        label: "Facility EIB",
+        amount: 400,
+        section: "LONG-TERM BORROWINGS FROM THE EUROPEAN INVESTMENT BANK",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility EIB Cur",
+        amount: 100,
+        section: "LONG-TERM BORROWINGS FROM THE EUROPEAN INVESTMENT BANK / Current Portion",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility EIB InlineCur",
+        amount: 100,
+        section: "LONG-TERM BORROWINGS FROM THE EUROPEAN INVESTMENT BANK, CURRENT PORTION",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility GSAM",
+        amount: 150,
+        section: "SHORT-TERM BORROWINGS FROM GOLDMAN SACHS ASSET MANAGEMENT",
+      }).bucket,
+    ).toBe("short-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility GrantedEIB",
+        amount: 120,
+        section: "CURRENT PORTION OF BANK LOANS GRANTED BY THE EUROPEAN INVESTMENT BANK",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Series IssuedToEIB",
+        amount: 130,
+        section: "CURRENT PORTION OF DEBT SECURITIES ISSUED TO THE EUROPEAN INVESTMENT BANK",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Tranche GlobalA",
+        amount: 140,
+        section: "CURRENT PORTION OF NOTES PAYABLE TO GLOBAL ASSET HOLDINGS",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Fasilitas BIE",
+        amount: 200,
+        section: "PINJAMAN JANGKA PANJANG DARI BANK INVESTASI EROPA",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Fasilitas BIE Lancar",
+        amount: 80,
+        section: "BAGIAN LANCAR PINJAMAN BANK YANG DIBERIKAN OLEH BANK INVESTASI EROPA",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Series IssuedByEIB",
+        amount: 90,
+        section: "CURRENT PORTION OF DEBT SECURITIES ISSUED BY THE EUROPEAN INVESTMENT BANK",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Series HoldingsEIB",
+        amount: 90,
+        section: "CURRENT PORTION OF BOND HOLDINGS FROM THE EUROPEAN INVESTMENT BANK",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Counterparty RecEIB",
+        amount: 90,
+        section: "CURRENT PORTION OF LOAN RECEIVABLES FROM THE EUROPEAN INVESTMENT BANK",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Counterparty DueFromEIB",
+        amount: 90,
+        section: "CURRENT PORTION OF LOANS DUE FROM THE EUROPEAN INVESTMENT BANK",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Counterparty ToEIB",
+        amount: 90,
+        section: "CURRENT PORTION OF LOANS EXTENDED TO THE EUROPEAN INVESTMENT BANK",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Counterparty Group",
+        amount: 90,
+        section: "CURRENT PORTION OF BANK LOANS GRANTED BY THE GROUP",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Series DebtInvEIB",
+        amount: 90,
+        section: "LONG-TERM DEBT INVESTMENTS FROM THE EUROPEAN INVESTMENT BANK",
+      }).bucket,
+    ).toBe("excluded");
+  });
 });

@@ -19,7 +19,7 @@ export const HELD_FOR_SALE_ASSET_PART =
 const SELF_ENTITY_PART =
   "(?:the\\s+)?(?:group|company|reporting\\s+entity|entity(?!\\s+(?:parent|holding|affiliate|related|associate)\\b)|perseroan|perusahaan(?!\\s+(?:induk|afiliasi|berelasi|asosiasi|terkait|lain)\\b)|grup(?!\\s+induk\\b)|entitas(?!\\s+(?:induk|afiliasi|berelasi|asosiasi|terkait|lain)\\b))";
 
-export const LENDER_LOAN_VETO_PART = `\\bloans?\\s+(?:(?:(?:extended|granted|advanced|made)\\s+)?(?:\\(\\s*)?(?:to|receivable)\\b|(?:extended|granted|advanced|made)\\s+by\\s+${SELF_ENTITY_PART}\\b|(?:granted|advanced|made)\\b(?!\\s+(?:by|under|pursuant)\\b))|\\bpinjaman(?:\\s+(?:bank|jangka\\s+(?:pendek|panjang)|usaha|komersial|sindikasi))?\\s+(?:(?:yang\\s+diberikan\\s+)?(?:\\(\\s*)?kepada\\b|yang\\s+diberikan\\s+oleh\\s+${SELF_ENTITY_PART}\\b|yang\\s+diberikan\\b(?!\\s+oleh\\b))|\\badvances?\\s+to\\b|\\bdue\\s+from\\b`;
+export const LENDER_LOAN_VETO_PART = `\\bloans?\\s+(?:(?:\\(\\s*)?(?:(?:extended|granted|advanced|made)\\s+)?(?:\\(\\s*)?(?:to|receivable)\\b|(?:\\(\\s*)?(?:extended|granted|advanced|made)\\s+by\\s+${SELF_ENTITY_PART}\\b|(?:granted|advanced|made)\\b(?!\\s+(?:by|under|pursuant)\\b))|\\bpinjaman(?:\\s+(?:bank|jangka\\s+(?:pendek|panjang)|usaha|komersial|sindikasi))?\\s+(?:(?:\\(\\s*)?(?:yang\\s+diberikan\\s+)?(?:\\(\\s*)?kepada\\b|(?:\\(\\s*)?yang\\s+diberikan\\s+oleh\\s+${SELF_ENTITY_PART}\\b|yang\\s+diberikan\\b(?!\\s+oleh\\b))|\\badvances?\\s+to\\b|\\bdue\\s+from\\b`;
 
 export const MATURITY_QUALIFIER_AFTER_LIST_PART = `(?:(?:${DEDUCTION_INTRO_PART}\\s+(?:(?:the|its|their|any|all)\\s+)?)?(?:(?:non[\\s-]?current|current|long[\\s-]?term|short[\\s-]?term)\\s+(?:portion|maturit)|bagian\\s+(?:lancar|jangka)))`;
 
@@ -72,13 +72,15 @@ export function stripCollateralClauses(segment: string): string {
 /**
  * Match a deduction clause (`Net of Current Portion`, `Net-of Current Portion`,
  * `After-Deducting Current Portion`, `Less Current Portion and Current Maturities`,
- * `Less Current Portion of Leases`, `Excluding Current Portion`) before punctuation is flattened so
- * coordinated deductions are removed together while standalone investment qualifiers (`Held to
- * Maturity`) and positive maturity qualifiers before or after an unrelated deduction (`Current
- * Portion, Less Current Portion of Leases`, `Net of Discount, Current Portion`) remain intact.
+ * `Less: (Current Portion)`, `Less Current Portion of Leases`, `Excluding Current Portion`) before
+ * punctuation is flattened so coordinated and directly parenthesized deductions are removed
+ * together while standalone investment qualifiers (`Held to Maturity`) and positive maturity
+ * qualifiers before or after an unrelated deduction (`Current Portion, Less Current Portion of
+ * Leases`, `Net of Discount (Current Portion)`, `Net of Discount, Current Portion`) remain intact.
  */
+const DEDUCTION_BODY_PART = "(?:[^();–—\\n-]|(?<=\\S)-(?=\\S))";
 const DEDUCTION_CLAUSE_RE = new RegExp(
-  `\\b${DEDUCTION_INTRO_PART}(?:[^();–—\\n-]|(?<=\\S)-(?=\\S))*`,
+  `\\b${DEDUCTION_INTRO_PART}(?:\\s*\\([^()]*\\))?(?:(?:\\b(?:and|dan)\\b|&|,)\\s*\\([^()]*\\)|${DEDUCTION_BODY_PART})*`,
   "gi",
 );
 const STANDALONE_INVESTMENT_CLAUSE_RE = new RegExp(`^\\s*(?:${INVESTMENT_CLASS_QUALIFIER_PART})\\b`, "i");
@@ -88,10 +90,34 @@ const COLON_DEDUCTION_RE =
   /^\s*(?:net[\s-]+of|less|exclud(?:ing|ed)|minus|after[\s-]+deducting|setelah[\s-]+dikurangi|dikurangi|tidak[\s-]+termasuk)\s*:/i;
 const HAS_MATURITY_WORD_RE = /\b(?:portion|maturit(?:y|ies)|bagian\s+(?:lancar|jangka))\b/i;
 
+function splitTopLevelCommas(text: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === "(") {
+      depth += 1;
+    } else if (ch === ")" && depth > 0) {
+      depth -= 1;
+    } else if (ch === "," && depth === 0) {
+      parts.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
+function unwrapOuterParens(text: string): string {
+  const trimmed = text.trim();
+  return trimmed.startsWith("(") && trimmed.endsWith(")") ? trimmed.slice(1, -1).trim() : trimmed;
+}
+
 export function stripDeductionClauses(segment: string): string {
   return segment
     .replace(DEDUCTION_CLAUSE_RE, (match) => {
-      const parts = match.split(",");
+      const parts = splitTopLevelCommas(match);
       const kept: string[] = [];
       let inDeduction = true;
       const isColonList = COLON_DEDUCTION_RE.test(parts[0] ?? "");
@@ -105,23 +131,25 @@ export function stripDeductionClauses(segment: string): string {
           kept.push(part);
           continue;
         }
-        if (STANDALONE_INVESTMENT_CLAUSE_RE.test(part)) {
+        const unwrapped = unwrapOuterParens(part);
+        if (STANDALONE_INVESTMENT_CLAUSE_RE.test(unwrapped)) {
           inDeduction = false;
           kept.push(part);
           continue;
         }
         const nextPart = parts.slice(i + 1).find((entry) => entry.trim() !== "") ?? "";
+        const nextUnwrapped = unwrapOuterParens(nextPart);
         const isPositiveMaturity =
           !isColonList &&
-          STANDALONE_MATURITY_CLAUSE_RE.test(part) &&
+          STANDALONE_MATURITY_CLAUSE_RE.test(unwrapped) &&
           !deductionMentionsMaturity &&
-          (nextPart === "" || STANDALONE_INVESTMENT_CLAUSE_RE.test(nextPart));
+          (nextUnwrapped === "" || STANDALONE_INVESTMENT_CLAUSE_RE.test(nextUnwrapped));
         if (isPositiveMaturity) {
           inDeduction = false;
           kept.push(part);
           continue;
         }
-        if (HAS_MATURITY_WORD_RE.test(part)) {
+        if (HAS_MATURITY_WORD_RE.test(unwrapped)) {
           deductionMentionsMaturity = true;
         }
       }
@@ -129,6 +157,95 @@ export function stripDeductionClauses(segment: string): string {
     })
     .replace(EMPTY_PARENS_RE, " ")
     .replace(/,\s*,+/g, ",")
+    .replace(/,\s*(?=[);–—]|$)/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const INCLUSION_INTRO_PART =
+  "(?:includ(?:ing|es?)\\b|incl\\.(?=\\s|$)|incl\\b|comprising\\b|consisting\\s+of\\b|termasuk\\b|meliputi\\b|terdiri\\s+(?:atas|dari)\\b)";
+const PAREN_INCLUSION_RE = new RegExp(`\\b${INCLUSION_INTRO_PART}[^()]*`, "gi");
+const OUTER_INCLUSION_RE = new RegExp(`\\b${INCLUSION_INTRO_PART}(?:[^();–—\\n-]|(?<=\\S)-(?=\\S))*`, "gi");
+
+/**
+ * Remove inclusion clauses (`Current Assets (Including Employee Loans)`, `Current Assets,
+ * Including Staff Loans`, `Aset Lancar (Termasuk Pinjaman Karyawan)`) so asset headings keep their
+ * heading subject without embedded included balances falsely triggering debt vetoes.
+ */
+export function stripInclusionClauses(segment: string): string {
+  const parensCleaned = segment.replace(PAREN_GROUP_RE, (_full, inner: string) => {
+    const cleanedInner = inner
+      .replace(PAREN_INCLUSION_RE, " ")
+      .replace(/^[\s,;]+|[\s,;]+$/g, "")
+      .trim();
+    return cleanedInner === "" ? " " : `(${cleanedInner})`;
+  });
+  return parensCleaned
+    .replace(OUTER_INCLUSION_RE, (match) => {
+      const parts = splitTopLevelCommas(match);
+      const kept: string[] = [];
+      let inInclusion = true;
+      for (let i = 1; i < parts.length; i += 1) {
+        const part = (parts[i] ?? "").trim();
+        if (part === "") {
+          continue;
+        }
+        if (!inInclusion) {
+          kept.push(part);
+          continue;
+        }
+        const unwrapped = unwrapOuterParens(part);
+        if (STANDALONE_INVESTMENT_CLAUSE_RE.test(unwrapped) || STANDALONE_MATURITY_CLAUSE_RE.test(unwrapped)) {
+          inInclusion = false;
+          kept.push(part);
+        }
+      }
+      return kept.length > 0 ? `, ${kept.join(", ")}` : " ";
+    })
+    .replace(EMPTY_PARENS_RE, " ")
+    .replace(/,\s*,+/g, ",")
+    .replace(/,\s*(?=[);–—]|$)/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const BORROWING_SUBJECT_RE =
+  /\b(?:debts?(?!\s+(?:securities|instruments?|investments?|holdings?)\b)|borrowings?|loans?|credit\s+facilit(?:y|ies)|bank\s+facilit(?:y|ies)|notes?\s+payable|bonds?\s+payable|lease\s+liabilit(?:y|ies)|liabilit(?:y|ies)|utang|hutang|pinjaman|liabilitas|kewajiban|obligasi|(?:debt\s+)?securities\s+(?:issued(?!\s+by\b)|payable))\b/i;
+
+const FUNDING_SOURCE_VALUE_PART = "(?:[^,;–—()\\n-]|(?<=\\S)-(?=\\S))+";
+const FUNDING_SOURCE_KEEP_KEYWORD_RE = new RegExp(
+  `\\b(payable|issued)\\s+to\\s+${FUNDING_SOURCE_VALUE_PART}`,
+  "gi",
+);
+const FUNDING_SOURCE_STRIP_RE = new RegExp(
+  `(?:(?<!\\b(?:due|purchased|acquired|bought|receivables?|advances?|piutang|proceeds)\\s+)\\b(?:from|with|dari)\\s+${FUNDING_SOURCE_VALUE_PART}|\\b(?:(?:granted|provided|extended|made|advanced)\\s+by|yang\\s+diberikan\\s+oleh)\\s+(?!${SELF_ENTITY_PART}\\b)${FUNDING_SOURCE_VALUE_PART}|\\b(?:(?:due|owed)\\s+to|terutang\\s+kepada)\\s+${FUNDING_SOURCE_VALUE_PART})`,
+  "gi",
+);
+
+/**
+ * Separate an external lender/funding-source suffix (`from the European Investment Bank`,
+ * `granted by Asian Investment Bank`, `dari Bank Investasi Eropa`, `payable to Global Asset
+ * Holdings`) from a borrowing/debt heading so institutional lender names containing words like
+ * `Investment`, `Asset`, or `Holdings` never suppress debt classification, while preserving
+ * lender-side loan vetoes (`Loans Granted by the Group`, `Loans Extended to Employees`,
+ * `Due from ...`) and investment holdings (`Debt Securities Issued by ...`, `Bond Holdings ...`).
+ */
+export function stripFundingSourceSuffix(segment: string): string {
+  const initialMatch = BORROWING_SUBJECT_RE.exec(segment);
+  if (!initialMatch) {
+    return segment;
+  }
+  const afterKeep = segment.replace(FUNDING_SOURCE_KEEP_KEYWORD_RE, (full, keyword: string, offset: number) =>
+    offset >= initialMatch.index ? keyword : full,
+  );
+  const subjectMatch = BORROWING_SUBJECT_RE.exec(afterKeep);
+  if (!subjectMatch) {
+    return afterKeep;
+  }
+  const subjectEnd = subjectMatch.index + subjectMatch[0].length;
+  return afterKeep
+    .replace(FUNDING_SOURCE_STRIP_RE, (full, offset: number) => (offset >= subjectEnd ? " " : full))
+    .replace(EMPTY_PARENS_RE, " ")
     .replace(/,\s*(?=[);–—]|$)/g, "")
     .replace(/\s+/g, " ")
     .trim();

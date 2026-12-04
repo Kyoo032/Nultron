@@ -847,8 +847,10 @@ describe("a bank export", () => {
     expect(rowAt(parsedRevRefunds.items, "Operating cash in", "Jan")?.amount).toBe(900);
     expect(rowAt(parsedRevRefunds.items, "Operating cash in", "Feb")?.amount).toBe(1_000);
 
-    // Mixed-case `Cash In` preserves its direction across a collateralized borrowing subheading so
-    // unsigned receipts with neutral labels stay cash inflows rather than flipping to outflows.
+    // Mixed-case `Cash In` preserves its direction across borrowing/issuance subheadings — both
+    // collateralized ones and ones that match the balance-sheet regex directly (`Current Debt
+    // Securities Issued`, `Long-Term Borrowings`) — while `Cash Out` keeps `Current Portion of
+    // Long-Term Debt` on outflows.
     const cashInBorrowingReceiptSheet: FinanceSheet = {
       name: "Cash Flow",
       rows: [
@@ -856,12 +858,21 @@ describe("a bank export", () => {
         ["Cash In"],
         ["Current Borrowings Secured by Receivables"],
         ["Facility A", "125", "0"],
+        ["Current Debt Securities Issued"],
+        ["Series A", "125", "140"],
+        ["Long-Term Borrowings"],
+        ["Facility B", "200", "0"],
+        ["Cash Out"],
+        ["Current Portion of Long-Term Debt"],
+        ["Facility C", "75", "50"],
       ],
     };
     const guardedBorrowingIn = guardFinanceInput({ sheet: cashInBorrowingReceiptSheet });
     const parsedBorrowingIn = (await parse(guardedBorrowingIn.figuresText)) as { items: CashflowItem[] };
-    expect(rowAt(parsedBorrowingIn.items, "Operating cash in", "Jan")?.amount).toBe(125);
-    expect(rowAt(parsedBorrowingIn.items, "Operating cash out", "Jan")?.amount).toBe(0);
+    expect(rowAt(parsedBorrowingIn.items, "Operating cash in", "Jan")?.amount).toBe(450);
+    expect(rowAt(parsedBorrowingIn.items, "Operating cash in", "Feb")?.amount).toBe(140);
+    expect(rowAt(parsedBorrowingIn.items, "Operating cash out", "Jan")?.amount).toBe(75);
+    expect(rowAt(parsedBorrowingIn.items, "Operating cash out", "Feb")?.amount).toBe(50);
 
     // `Sales tax collected`, `VAT payments received`, and reporting vs functional currency
     // declarations resolve cleanly in cash-flow parsing regardless of declaration order.
