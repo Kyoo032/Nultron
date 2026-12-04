@@ -443,11 +443,12 @@ const REVENUE_HEAD_RE = /\b(?:revenues?|sales|pendapatan|penjualan)\b/i;
 const NET_OR_GROSS_REVENUE_HEAD_RE =
   /^(?:(?:total|jumlah)\s+)?(?:net|gross)\s+(?:revenues?|sales|pendapatan|penjualan)\b/i;
 const NET_REVENUE_DEDUCTION_NOUN_RE =
-  /\b(?:discounts?|returns?|refunds?|rebates?|allowances?|chargebacks?|deductions?|credits?|potongan|retur|diskon|pengembalian)\b/i;
-const NET_REVENUE_DEDUCTION_CLAUSE_RE = new RegExp(
-  `\\b(?:after|adjusted\\s+for|setelah)\\b(?:[^();:–—\\n,-]|(?<=\\S)-(?=\\S)|,(?!\\s*(?:${CORE_STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_PART}|received\\s+in\\s+advance\\b|paid\\s+in\\s+advance\\b|in\\s+advance\\b|contract\\s+(?:liabilit(?:y|ies)|assets?)\\b|refund\\s+(?:liabilit(?:y|ies)|payables?)\\b)))*`,
-  "gi",
-);
+  /\b(?:discounts?|returns?|refunds?|rebates?|allowances?|chargebacks?|deductions?|credits?|fees?|commissions?|charges?|potongan|retur|diskon|pengembalian|biaya|komisi)\b/i;
+const INDEPENDENT_BS_QUALIFIER_IN_DEDUCTION_RE =
+  /\b(?:deferred|unearned|unbilled|accrued|accruals?|unpaid|payables?|receivables?|liabilit(?:y|ies)|liabilitas|kewajiban|utang|hutang|piutang|obligations?|prepayments?|prepaid(?=$|\s+(?:expenses?|costs?|balances?|accounts?|assets?|liabilit(?:y|ies)|amounts?|revenues?)\b)|advances?(?!\s+(?:payment\s+)?(?:discounts?|rebates?|allowances?|fees?|commissions?|charges?)\b)|received\s+in\s+advance|paid\s+in\s+advance|in\s+advance|dibayar[\s-]+di[\s-]?muka|diterima[\s-]+di[\s-]?muka|tangguhan|yang\s+ditangguhkan|belum\s+ditagih|masih\s+harus\s+(?:dibayar|diterima))\b/i;
+const NET_REVENUE_DEDUCTION_CLAUSE_RE =
+  /\b(?:after|adjusted\s+for|setelah)\s+((?:[^();:–—\n-]|(?<=\S)-(?=\S))+)/gi;
+const NET_REVENUE_DEDUCTION_ITEM_SPLIT_RE = /\s*,\s*(?:(?:and|&|dan)\s+)?|\s+(?:and|&|dan)\s+/i;
 const REVENUE_SOURCE_STRIP_RE = new RegExp(
   `\\b(?:from|dari)\\s+${REVENUE_SOURCE_TOKEN_PART}(?:\\s+${REVENUE_SOURCE_TOKEN_PART})*`,
   "gi",
@@ -483,9 +484,17 @@ export function stripRevenueSourceSuffix(segment: string): string {
   const withoutNetDeduction = NET_OR_GROSS_REVENUE_HEAD_RE.test(withoutSource)
     ? withoutSource.replace(PAREN_GROUP_RE, (_full, inner: string) => {
         const cleanedInner = inner
-          .replace(NET_REVENUE_DEDUCTION_CLAUSE_RE, (match) =>
-            NET_REVENUE_DEDUCTION_NOUN_RE.test(match) ? " " : match,
-          )
+          .replace(NET_REVENUE_DEDUCTION_CLAUSE_RE, (_clause, body: string) => {
+            const kept = body
+              .split(NET_REVENUE_DEDUCTION_ITEM_SPLIT_RE)
+              .map((item) => item.trim())
+              .filter(
+                (item) =>
+                  item !== "" &&
+                  (!NET_REVENUE_DEDUCTION_NOUN_RE.test(item) || INDEPENDENT_BS_QUALIFIER_IN_DEDUCTION_RE.test(item)),
+              );
+            return kept.length > 0 ? kept.join(", ") : " ";
+          })
           .replace(/^[\s,;]+|[\s,;]+$/g, "")
           .trim();
         return cleanedInner === "" ? " " : `(${cleanedInner})`;

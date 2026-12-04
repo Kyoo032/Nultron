@@ -1884,5 +1884,26 @@ describe("section classification edge cases", () => {
         section: "CURRENT LIABILITIES / Revenue from Services Pension Benefit Provision",
       }).bucket,
     ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevMixedDef",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (Adjusted for Deferred Revenue and Refunds)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevCardFee",
+        amount: 500,
+        section: "CURRENT ASSETS / Net Revenue (After Fees on Prepaid Card Sales)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevFeeMix",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Discounts and Fees Payable)",
+      }).bucket,
+    ).toBe("current-liability");
   });
 });

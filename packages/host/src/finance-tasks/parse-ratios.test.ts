@@ -947,6 +947,13 @@ describe("parseRatiosFigures", () => {
         ["Region WarrantyToBePaid", "500"],
         ["Revenue from Services Pension Benefit Provision", ""],
         ["Region PensionBenProv", "500"],
+        ["Net Revenue (Adjusted for Deferred Revenue and Refunds)", ""],
+        ["Region NetRevMixedDef", "500"],
+        ["Net Revenue (After Discounts and Fees Payable)", ""],
+        ["Region NetRevFeeMix", "450"],
+        ["CURRENT ASSETS", ""],
+        ["Net Revenue (After Fees on Prepaid Card Sales)", ""],
+        ["Region NetRevCardFee", "500"],
         ["CURRENT LIABILITIES", ""],
         ["Revenue from Collection of Receivables Payable", ""],
         ["Region CollPay", "450"],
@@ -1303,6 +1310,18 @@ describe("parseRatiosFigures", () => {
     expect(parsed.buckets.find((row) => row.label === "Region PensionBenProv")).toMatchObject({
       bucket: "current-liability",
       section: "CURRENT LIABILITIES / Revenue from Services Pension Benefit Provision",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevMixedDef")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Net Revenue (Adjusted for Deferred Revenue and Refunds)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevFeeMix")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Net Revenue (After Discounts and Fees Payable)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevCardFee")).toMatchObject({
+      bucket: "revenue",
+      section: "Net Revenue (After Fees on Prepaid Card Sales)",
     });
     expect(parsed.buckets.find((row) => row.label === "Region CollPay")).toMatchObject({
       bucket: "current-liability",
