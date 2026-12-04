@@ -929,9 +929,14 @@ describe("parseRatiosFigures", () => {
         ["Region LeaveProvLiab", "500"],
         ["Net Revenue (After Sales Discounts; Received in Advance)", ""],
         ["Region NetRevMixedAdv", "500"],
+        ["Net Revenue (To Be Earned After Advance Billing)", ""],
+        ["Region NetRevAdvBilling", "500"],
         ["CURRENT ASSETS", ""],
         ["Net Revenue (After Sales Discounts, Returns and Allowances)", ""],
         ["Region NetRevCommaDed", "450"],
+        ["INCOME STATEMENT", ""],
+        ["Revenue from School Holiday Provision to Families", ""],
+        ["Region HolidayProvRev", "400"],
         ["CURRENT LIABILITIES", ""],
         ["Revenue from Collection of Receivables Payable", ""],
         ["Region CollPay", "450"],
@@ -1263,9 +1268,16 @@ describe("parseRatiosFigures", () => {
       bucket: "current-liability",
       section: "CURRENT LIABILITIES / Net Revenue (After Sales Discounts; Received in Advance)",
     });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevAdvBilling")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Net Revenue (To Be Earned After Advance Billing)",
+    });
     expect(parsed.buckets.find((row) => row.label === "Region NetRevCommaDed")).toMatchObject({
       bucket: "revenue",
       section: "Net Revenue (After Sales Discounts, Returns and Allowances)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region HolidayProvRev")).toMatchObject({
+      bucket: "revenue",
     });
     expect(parsed.buckets.find((row) => row.label === "Region CollPay")).toMatchObject({
       bucket: "current-liability",

@@ -1842,5 +1842,19 @@ describe("section classification edge cases", () => {
         section: "CURRENT ASSETS / Net Revenue (After Sales Discounts, Returns and Allowances)",
       }).bucket,
     ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevAdvBilling",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (To Be Earned After Advance Billing)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region HolidayProvRev",
+        amount: 500,
+        section: "INCOME STATEMENT / Revenue from School Holiday Provision to Families",
+      }).bucket,
+    ).toBe("revenue");
   });
 });
