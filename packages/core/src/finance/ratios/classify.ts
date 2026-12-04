@@ -24,6 +24,7 @@ import {
   RATIO_SECTION_RULES,
   RATIO_UNKNOWN_CONFIDENCE,
   hasStrictBalanceSheetAccountModifier,
+  hasValuationOrProvisionModifier,
   isContraRevenueText,
   isTaxRefundText,
   stripCollateralClauses,
@@ -167,7 +168,8 @@ function matchSectionSegment(segment: string): RatioClassification | null {
     }
     if (
       entry.subjectKind === "revenue" &&
-      (isContraRevenueText(revenueRaw) ||
+      (hasValuationOrProvisionModifier(revenueRaw) ||
+        isContraRevenueText(revenueRaw) ||
         isContraRevenueText(revenueFlat) ||
         isTaxRefundText(revenueRaw) ||
         isTaxRefundText(revenueFlat))

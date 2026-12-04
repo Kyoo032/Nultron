@@ -1702,5 +1702,446 @@ describe("section classification edge cases", () => {
         section: "NON-CURRENT ASSETS / Cost of Acquisition of Assets",
       }).bucket,
     ).toBe("other-noncurrent-asset");
+    expect(
+      classifyRatioRow({
+        label: "Region PaidAtSource",
+        amount: 500,
+        section: "INCOME STATEMENT / Refunds of Revenue Tax Paid at Source",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region DamagedAllow",
+        amount: 500,
+        section: "CURRENT ASSETS / Sales Returns and Allowances for Damaged Goods",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region AucAsset",
+        amount: 500,
+        section: "NON-CURRENT ASSETS / Cost of Assets Under Construction",
+      }).bucket,
+    ).toBe("other-noncurrent-asset");
+    expect(
+      classifyRatioRow({
+        label: "Region AdvCustRev",
+        amount: 500,
+        section: "INCOME STATEMENT / Interest Revenue from Advances to Customers",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region SvcProvRev",
+        amount: 500,
+        section: "INCOME STATEMENT / Revenue from Service Provision",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region ChangeProvOpex",
+        amount: 500,
+        section: "INCOME STATEMENT / Operating Expenses (Change in Warranty Provision Balance)",
+      }).bucket,
+    ).toBe("opex");
+    expect(
+      classifyRatioRow({
+        label: "Region NestedParenOpex",
+        amount: 500,
+        section: "INCOME STATEMENT / Operating Expenses (Warranty Provisions (US))",
+      }).bucket,
+    ).toBe("opex");
+    expect(
+      classifyRatioRow({
+        label: "Region OnerousProvBal",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Revenue from Services Onerous Contract Provision Balance",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region CostProvBal",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Cost of Services Provision Balance",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region RevSalesAllow",
+        amount: 500,
+        section: "Revenue - Sales Allowances for Damaged Goods",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region ClosingAllowClaims",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Operating Expenses (Closing Allowance for Claims)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region OpeningProvAdj",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Operating Expenses (Changes to Opening Provision Balance)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevAfterAllow",
+        amount: 500,
+        section: "CURRENT ASSETS / Net Revenue (After Sales Allowances for Returns)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region OxfordAllow",
+        amount: 500,
+        section: "CURRENT ASSETS / Sales Returns, Refunds, and Allowances for Damaged Goods",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region InsProvRev",
+        amount: 500,
+        section: "INCOME STATEMENT / Revenue from Insurance Provision to Policyholders",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region WaterProvRev",
+        amount: 500,
+        section: "INCOME STATEMENT / Revenue from Water Provision",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region LeaveProvLiab",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Revenue from Long-Service Leave Provision",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region SelfInsProvLiab",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Revenue from Self-Insurance Provision",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevMixedAdv",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Sales Discounts; Received in Advance)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevCommaDed",
+        amount: 500,
+        section: "CURRENT ASSETS / Net Revenue (After Sales Discounts, Returns and Allowances)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevAdvBilling",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (To Be Earned After Advance Billing)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region HolidayProvRev",
+        amount: 500,
+        section: "INCOME STATEMENT / Revenue from School Holiday Provision to Families",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevAdvDisc",
+        amount: 500,
+        section: "CURRENT ASSETS / Net Revenue (After Advance Payment Discounts)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevRetailAdvDisc",
+        amount: 500,
+        section: "INCOME STATEMENT / Net Revenue (Retail Sales After Advance Payment Discounts)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region WarrantyToBePaid",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Revenue from Sales Warranty Provision to Be Paid",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region PensionBenProv",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Revenue from Services Pension Benefit Provision",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevMixedDef",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (Adjusted for Deferred Revenue and Refunds)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevCardFee",
+        amount: 500,
+        section: "CURRENT ASSETS / Net Revenue (After Fees on Prepaid Card Sales)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevFeeMix",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Discounts and Fees Payable)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevGiftCard",
+        amount: 500,
+        section: "CURRENT ASSETS / Net Revenue (After Discounts on Gift and Prepaid Cards)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevBookDisc",
+        amount: 500,
+        section: "CURRENT ASSETS / Net Revenue (After Discounts for Advance Bookings)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevCustAdv",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Discounts and Customer Advances)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevCardPair",
+        amount: 500,
+        section: "CURRENT ASSETS / Net Revenue (After Prepaid and Gift Card Discounts)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevEarlyPay",
+        amount: 500,
+        section: "CURRENT ASSETS / Net Revenue (After Discounts for Advance Payments)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevSalesProv",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Discounts on Sales and Warranty Provisions)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevSalesDep",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Discounts on Sales and Customer Deposits)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevSpaceMix",
+        amount: 500,
+        section: "CURRENT ASSETS / Net Revenue (After Discounts on Sales and Prepaid Rent)",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevDepFee",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees on Deposit Withdrawals)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevAumFee",
+        amount: 500,
+        section: "CURRENT ASSETS / Net Revenue (After Custody Fees on Assets Under Management)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevChkDepFee",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees on Checking and Deposit Withdrawals)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevDepFeeLiab",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees Payable on Deposit Withdrawals)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevSvcDef",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees for Services Deferred)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevSvcUnrn",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees for Services Unearned)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevSvcDue",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees for Services Payable Next Month)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevSrvRec",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees for Servicing Receivables)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevOrdAdv",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Discounts on Orders Placed in Advance)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevSvcRcv",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees for Services Received in Advance)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevSrvDue",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees for Servicing Receivables Payable)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevMoAdv",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees on Rent Paid Monthly in Advance)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevLeadAdv",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees on Rent Paid a Month in Advance)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevRefBkt",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Deductions for Customer Refund Payables)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevDuesBkt",
+        amount: 500,
+        section: "CURRENT ASSETS / Net Revenue (After Deductions for Tax Receivables)",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevIdUtg",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (Setelah Potongan atas Utang Usaha)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevIdPiu",
+        amount: 500,
+        section: "CURRENT ASSETS / Net Revenue (Setelah Potongan atas Piutang Usaha)",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevBalA",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees on Balance of Liabilities)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevBalB",
+        amount: 500,
+        section: "CURRENT ASSETS / Net Revenue (After Fees on Balance of Receivables)",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevColRec",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees for Collection of Receivables)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevArMgmt",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees for Accounts Receivable Management)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevArPnl",
+        amount: 500,
+        section: "INCOME STATEMENT / Net Revenue (After Fees for Accounts Receivable Management)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevApProc",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees for Accounts Payable Processing)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevAcqRec",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees for Acquiring Receivables)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevArDue",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees for Receivables Management Payable)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevArDef",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees for Receivable Management Deferred)",
+      }).bucket,
+    ).toBe("current-liability");
   });
 });
