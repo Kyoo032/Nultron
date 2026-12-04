@@ -17,7 +17,7 @@ export const HELD_FOR_SALE_ASSET_PART =
   "(?:assets?\\s+(?:classified\\s+as\\s+)?held\\s+for\\s+sale|disposal\\s+groups?\\s+(?:classified\\s+as\\s+)?held\\s+for\\s+sale|aset\\s+(?:yang\\s+diklasifikasikan\\s+sebagai\\s+)?dimiliki\\s+untuk\\s+dijual)";
 
 const SELF_ENTITY_PART =
-  "(?:the\\s+)?(?:group|company|entity|parent|reporting\\s+entity|perseroan|perusahaan|grup|entitas)";
+  "(?:the\\s+)?(?:group|company|reporting\\s+entity|perseroan|perusahaan(?!\\s+(?:induk|afiliasi|berelasi|asosiasi|terkait|lain)\\b)|grup(?!\\s+induk\\b)|entitas(?!\\s+(?:induk|afiliasi|berelasi|asosiasi|terkait|lain)\\b))";
 
 export const LENDER_LOAN_VETO_PART = `\\bloans?\\s+(?:(?:(?:extended|granted|advanced|made)\\s+)?(?:\\(\\s*)?(?:to|receivable)\\b|(?:extended|granted|advanced|made)\\s+by\\s+${SELF_ENTITY_PART}\\b|(?:granted|advanced|made)\\b(?!\\s+(?:by|under|pursuant)\\b))|\\bpinjaman(?:\\s+(?:bank|jangka\\s+(?:pendek|panjang)|usaha|komersial|sindikasi))?\\s+(?:(?:yang\\s+diberikan\\s+)?(?:\\(\\s*)?kepada\\b|yang\\s+diberikan\\s+oleh\\s+${SELF_ENTITY_PART}\\b|yang\\s+diberikan\\b(?!\\s+oleh\\b))|\\badvances?\\s+to\\b|\\bdue\\s+from\\b`;
 

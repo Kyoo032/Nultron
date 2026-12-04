@@ -628,6 +628,37 @@ describe("parseRatiosFigures", () => {
     expect(parsed.buckets.find((row) => row.label === "Facility ABL")?.bucket).toBe("long-term-debt");
   });
 
+  it("keeps parent-company borrowings in current-portion-ltd while keeping reporting-group loans under assets", async () => {
+    const sheet: FinanceSheet = {
+      name: "Balance Sheet",
+      rows: [
+        ["Account", "2024"],
+        ["Current Assets", ""],
+        ["Current Portion of Bank Loans Granted by the Group", ""],
+        ["Facility GroupLend", "125"],
+        ["CURRENT LIABILITIES", ""],
+        ["Current Portion of Loans Granted by the Parent Company", ""],
+        ["Facility ParentCo", "125"],
+        ["Bagian Lancar Pinjaman yang Diberikan oleh entitas induk", ""],
+        ["Fasilitas Induk", "125"],
+      ],
+    };
+    const guarded = guardFinanceInput({ sheet });
+    const parsed = await parseRatiosFigures(tenant, { figures: guarded.figuresText });
+    expect(parsed.buckets.find((row) => row.label === "Facility GroupLend")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "Current Assets / Current Portion of Bank Loans Granted by the Group",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Facility ParentCo")).toMatchObject({
+      bucket: "current-portion-ltd",
+      section: "CURRENT LIABILITIES / Current Portion of Loans Granted by the Parent Company",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Fasilitas Induk")).toMatchObject({
+      bucket: "current-portion-ltd",
+      section: "CURRENT LIABILITIES / Bagian Lancar Pinjaman yang Diberikan oleh entitas induk",
+    });
+  });
+
   it("reads Reporting currency declarations on bare ratio figures and prefers reporting over functional currency", async () => {
     const parsed = await parseRatiosFigures(tenant, {
       figures: "Reporting currency: EUR\nCurrent assets (Jan): 300\nCurrent liabilities (Jan): 100",
