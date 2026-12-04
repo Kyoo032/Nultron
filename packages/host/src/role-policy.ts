@@ -152,6 +152,7 @@ export const ADMINISTER_ROUTES: ReadonlySet<string> = new Set([
  */
 export const AUDIT_ROUTES: ReadonlySet<string> = new Set([
   "GET /api/v1/audit/events",
+  "GET /api/v1/audit/portal-auth",
   "POST /api/v1/audit/verify",
   "GET /api/v1/audit/export",
 ]);

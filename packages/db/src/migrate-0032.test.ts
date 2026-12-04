@@ -15,10 +15,10 @@ const columnsOf = (sqlite: Database.Database, table: string): Set<string> =>
   );
 
 describe("0032_data_sources_org_scope", () => {
-  it("is the last journal entry and strictly forward-only", () => {
-    const entry = journal.entries.at(-1);
+  it("keeps its journal slot in strictly forward-only order", () => {
+    const entry = journal.entries[32];
     expect(entry?.tag).toBe("0032_data_sources_org_scope");
-    for (const previous of journal.entries.slice(0, -1)) {
+    for (const previous of journal.entries.slice(0, 32)) {
       expect(entry?.when).toBeGreaterThan(previous.when);
     }
   });

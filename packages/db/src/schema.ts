@@ -58,6 +58,7 @@ export const tenantUsage = sqliteTable(
     workspaceId: text("workspace_id"),
     /** Null where no user is behind the call (a scheduled regen, a desktop with no session). */
     userId: text("user_id"),
+    gatewayKeyScope: text("gateway_key_scope"),
     /** `UsageMode` from @agentforge/core: chat, documents, images, videos, edit, … */
     mode: text("mode").notNull(),
     model: text("model").notNull(),
@@ -89,6 +90,8 @@ export const tenantUsage = sqliteTable(
     index("tenant_usage_unpriced_idx").on(table.unpricedReason, table.at),
     index("tenant_usage_period_idx").on(table.tenantId, table.billingPeriodStart),
     index("tenant_usage_tenant_org_at_idx").on(table.tenantId, table.organizationId, table.at),
+    index("tenant_usage_desk_at_idx").on(table.tenantId, table.organizationId, table.workspaceId, table.at),
+    index("tenant_usage_gateway_key_at_idx").on(table.tenantId, table.organizationId, table.gatewayKeyScope, table.at),
   ],
 );
 

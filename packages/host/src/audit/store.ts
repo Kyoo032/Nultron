@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import type { AuditEventInput } from "@agentforge/core";
+import { requestMetadataFor } from "./request-metadata";
 
 /**
  * The F2 append path. Every row carries `prev_hash` = the previous row's `row_hash`, where
@@ -30,6 +31,8 @@ export type AuditRow = {
   ref_hash: string | null;
   channel: string | null;
   rule: string | null;
+  client_ip?: string | null;
+  user_agent?: string | null;
   prev_hash: string;
   row_hash: string;
 };
@@ -53,6 +56,8 @@ export const COLUMNS_FOR_TEST = [
   "ref_hash",
   "channel",
   "rule",
+  "client_ip",
+  "user_agent",
   "prev_hash",
   "row_hash",
 ] as const;
@@ -84,6 +89,9 @@ export function auditRowHash(row: Omit<AuditRow, "row_hash">): string {
     row.ref_hash,
     row.channel,
     row.rule,
+    ...(row.client_ip == null && row.user_agent == null
+      ? []
+      : ["request-metadata-v1", JSON.stringify([row.client_ip ?? null, row.user_agent ?? null])]),
     row.prev_hash,
   ];
   return createHash("sha256")
@@ -95,8 +103,8 @@ const LAST_ROW = "SELECT seq, row_hash FROM audit_events ORDER BY seq DESC LIMIT
 
 const INSERT_ROW = `INSERT INTO audit_events
   (id, tenant_id, org_id, at, actor_kind, actor_id, agent_id, event, target_kind, target_id,
-   outcome, duration_ms, item_count, ref_hash, channel, rule, prev_hash, row_hash)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+   outcome, duration_ms, item_count, ref_hash, channel, rule, client_ip, user_agent, prev_hash, row_hash)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
 /**
  * Append one already-validated event; returns the new row's `seq`. The event is trusted to have
@@ -104,6 +112,7 @@ const INSERT_ROW = `INSERT INTO audit_events
  * this statement — only the named metadata columns.
  */
 export function appendAuditEvent(db: Database.Database, event: AuditEventInput): number {
+  const request = requestMetadataFor(event);
   return db.transaction((): number => {
     const last = db.prepare(LAST_ROW).get() as { seq: number; row_hash: string } | undefined;
     // A full retention purge leaves no tail to chain from: the next row continues above the
@@ -132,6 +141,8 @@ export function appendAuditEvent(db: Database.Database, event: AuditEventInput):
       ref_hash: event.refHash ?? null,
       channel: event.channel ?? null,
       rule: event.rule ?? null,
+      client_ip: request?.clientIp ?? null,
+      user_agent: request?.userAgent ?? null,
       prev_hash: anchor?.row_hash ?? AUDIT_GENESIS_HASH,
     };
     const row_hash = auditRowHash(base);
@@ -152,11 +163,17 @@ export function appendAuditEvent(db: Database.Database, event: AuditEventInput):
       base.ref_hash,
       base.channel,
       base.rule,
+      base.client_ip,
+      base.user_agent,
       base.prev_hash,
       row_hash,
     );
     return seq;
   })();
+}
+
+export function omitAuditRequestMetadata({ client_ip: _ip, user_agent: _agent, ...row }: AuditRow) {
+  return row;
 }
 
 export type AuditEventFilter = {

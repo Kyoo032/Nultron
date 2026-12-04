@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
-import { listAuditEvents, type AuditEventFilter, type AuditRow } from "./store";
+import { listAuditEvents, omitAuditRequestMetadata, type AuditEventFilter } from "./store";
 
 export type AuditExport = {
   /** The export file's bytes: CSV or JSONL, row order newest-first like the API view. */
@@ -46,7 +46,7 @@ export function exportAuditEvents(
   filter: Omit<AuditEventFilter, "cursor" | "limit">,
   format: "csv" | "jsonl",
 ): AuditExport {
-  const rows = listAuditEvents(db, { ...filter, limit: 500_000 });
+  const rows = listAuditEvents(db, { ...filter, limit: 500_000 }).map(omitAuditRequestMetadata);
   const content =
     format === "csv"
       ? [COLUMNS.join(","), ...rows.map((row) => COLUMNS.map((column) => csvCell(row[column])).join(","))].join("\n") +

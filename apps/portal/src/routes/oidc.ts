@@ -17,6 +17,7 @@ import {
   ssoProviderRefused,
   ssoStandsInForChange,
   webSessionCookieFor,
+  needsTotpProof,
 } from "../flows/web-session";
 import { hashEquals, normaliseUserCode, sha256 } from "../crypto";
 import { createDiscovery, type OidcDiscovery } from "../oidc/discovery";
@@ -418,6 +419,9 @@ export async function mintActivateCookie(
     const current = await ops.users.findById(userId);
     if (!current) {
       return { kind: "ok" as const, cookie: null };
+    }
+    if (await needsTotpProof(runtime, ops, current)) {
+      return { kind: "refused" as const };
     }
     if (await ssoProviderRefused(ops, tenantId, current, providerId)) {
       await denyOps(ops, tenantId, current, "oidc_wrong_provider", ip);

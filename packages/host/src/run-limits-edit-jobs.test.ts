@@ -13,6 +13,8 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ROUTER_IMPORT_BUDGET_MS } from "./__fixtures__/test-budgets";
 
+vi.mock("./auth/step-up", () => ({ verifyActionStepUp: async () => true }));
+
 const dataDir = mkdtempSync(join(tmpdir(), "agentforge-run-limits-edit-"));
 process.env.AGENTFORGE_DATA_DIR = dataDir;
 process.env.MEDIA_ROOT = join(dataDir, "media");
@@ -86,7 +88,7 @@ beforeAll(async () => {
   tenant = resolved.tenant;
   session = createSession({ ...IDENTITY, now: T0 });
   await sessionStore.create(session);
-  const saved = await post("/api/v1/settings", { openaiApiKey: "sk-edit-jobs-test-aaaaaaaaaaaaaaaa" });
+  const saved = await post("/api/v1/settings", { openaiApiKey: "sk-edit-jobs-test-aaaaaaaaaaaaaaaa", password: "test proof" });
   expect((saved as HostJsonResult).body, "the gate did not open").toMatchObject({ gateway: { allowed: true } });
   const { createEditProject } = await import("./edit/projects");
   projectId = (await createEditProject(tenant, { name: "slots", aspect: "16:9", fps: 30 })).id;

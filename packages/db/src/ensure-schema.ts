@@ -583,6 +583,13 @@ function ensureTenantUsageTable(sqlite: Database.Database): void {
     sqlite.exec("ALTER TABLE `tenant_usage` ADD `billing_period_start` integer");
   }
   sqlite.exec("CREATE INDEX IF NOT EXISTS tenant_usage_period_idx ON tenant_usage (tenant_id, billing_period_start)");
+  if (!usage.has("gateway_key_scope")) {
+    sqlite.exec("ALTER TABLE tenant_usage ADD COLUMN gateway_key_scope text");
+  }
+  sqlite.exec(`
+    CREATE INDEX IF NOT EXISTS tenant_usage_desk_at_idx ON tenant_usage (tenant_id, organization_id, workspace_id, at);
+    CREATE INDEX IF NOT EXISTS tenant_usage_gateway_key_at_idx ON tenant_usage (tenant_id, organization_id, gateway_key_scope, at);
+  `);
 }
 
 /**
@@ -1171,6 +1178,12 @@ function ensureAuditTables(sqlite: Database.Database): void {
   const columns = sqlite.prepare("PRAGMA table_info(audit_events)").all() as Array<{ name: string }>;
   if (!columns.some((column) => column.name === "org_id")) {
     sqlite.exec("ALTER TABLE audit_events ADD COLUMN org_id text");
+  }
+  if (!columns.some((column) => column.name === "client_ip")) {
+    sqlite.exec("ALTER TABLE audit_events ADD COLUMN client_ip text");
+  }
+  if (!columns.some((column) => column.name === "user_agent")) {
+    sqlite.exec("ALTER TABLE audit_events ADD COLUMN user_agent text");
   }
   sqlite.exec(`
     CREATE INDEX IF NOT EXISTS audit_events_tenant_at_idx ON audit_events (tenant_id, at);

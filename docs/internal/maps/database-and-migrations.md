@@ -1,5 +1,9 @@
 # Map — Database and migrations
 
+Last verified for SR-281 (topic branch): `packages/db/src/vault-key.ts:163-174,209-213` reads, validates, and derives the file-backed key on every call; only environment-backed keys are memoized. `vault-key.property.test.ts` covers same-size rewrites with constant stat results.
+
+Last verified for SR-279/SR-280 (topic branch): migration `0033_usage_spend_scope.sql` adds private gateway-key attribution; `0034_audit_request_metadata.sql` adds nullable request metadata to retained audit rows without updating them. `ensure-schema.ts` heals both shapes for baseline-stamped installs, and existing hashes remain valid when metadata is null.
+
 Product: both · Instance: main :3000
 
 Last verified: 2026-12-03 on `fix/security-audit-and-perf` (`SR-273` + perf wins): `packages/db/src/client.ts` enables SQLite performance pragmas (`synchronous = NORMAL` in WAL mode — crash-safe against DB corruption and Node process crashes, with the documented WAL trade-off that commits not yet checkpointed can roll back on sudden OS power loss — plus `cache_size = -65536`, `mmap_size = 268435456`, `temp_store = MEMORY`); `packages/db/src/schema.ts` and `packages/db/src/ensure-schema.ts` declare and idempotently create 7 hot-path indexes (`HOT_PATH_INDEXES`, including `threads_org_user_agent_created_idx`, `knowledge_retrievals_ws_thread_idx`, and `knowledge_graph_edges_ws_to_idx`) without adding a `0033` journal entry; `packages/db/src/vault-key.ts` memoizes `getLocalVaultKey` keyed by `(dataDir, envSecret, mode)` using `fstatSync` on the opened descriptor; `packages/db/src/tenant-purge.ts` purges `agent_tool_allowlist` rows for removed tenant agents so desk resets leave zero orphaned allowlist entries. Earlier: 2026-12-01 on `fix/audit-e2e-hardening-2026-12-01` (F1 cross-org data-source isolation): migration `0032_data_sources_org_scope.sql` (`packages/db/drizzle/meta/_journal.json` idx `32`, `when: 1788820000025`) and `packages/db/src/schema.ts` declare `data_sources` (with `organization_id`, `workspace_id`, `data_sources_tenant_org_idx`) and `data_source_sync_runs` (with `organization_id`); `ensureDataSourceTables` (`packages/db/src/ensure-schema.ts`) idempotently adds `organization_id`/`workspace_id` on upgrade, backfills single-org tenants, and leaves ambiguous multi-org legacy rows `NULL` to fail closed (`packages/db/src/migrate-0032.test.ts`). Earlier: 2026-11-27 on `fix/pr291-f6-hardening` (F6, SR-235): migration `0031_agent_tool_allowlist.sql` journal timestamp fixed to `when: 1788820000024` (after `0026_audit_events` `1788820000018`, preserving slots for `0027..0030`), adding `agent_tool_allowlist(agent_id, tool_key, PRIMARY KEY(agent_id, tool_key))` applied idempotently by `ensureSchema`. Before that: 2026-11-26 on `devin/1795703645-injection-layer2` (F6): migration `0031_agent_tool_allowlist.sql` adds `agent_tool_allowlist(agent_id, tool_key, PRIMARY KEY(agent_id, tool_key))` — composite key, no tenant column, applied idempotently by `ensureSchema`. Before that: 2026-11-26 on `devin/1795694018-audit-log` (F2, branch head `5fd2adfe`): migration `0026_audit_events.sql` adds the append-only audit trail — `audit_events` (SHA-256 `prev_hash`/`row_hash` chain, UPDATE always refused, DELETE refused above `audit_purge_window.max_seq`), `audit_checkpoints`, and `audit_purge_window` — all `IF NOT EXISTS`/`OR IGNORE` replay-safe and mirrored by the `ensureAuditTables` healer in `ensure-schema.ts` for baseline-stamped DBs; `tenant-purge.ts` classifies `audit_events` under `KEPT_TENANT_TABLES` (a reset must not hide the trail) and `audit_checkpoints`/`audit_purge_window`/`sqlite_sequence` under `SHARED_TABLES`.
@@ -66,18 +70,18 @@ empty (`:7`, `:14`).
 
 ### The wrap key
 
-`getLocalVaultKey(env)` (`packages/db/src/vault-key.ts:189-207`) returns the AES-256 wrapping key for
+`getLocalVaultKey(env)` (`packages/db/src/vault-key.ts:209-242`) returns the AES-256 wrapping key for
 every sealed envelope on the install. Its behaviour splits on `isServerMode(env)`, which is
 `AGENTFORGE_SERVER` being `1` or `true` (`packages/core/src/server-mode.ts:12-15`):
 
-- **On a desk** (not server mode, `:189-192`): `AGENTFORGE_SECRETS_KEY` when set, else the
+- **On a desk** (not server mode, `:209-223`): `AGENTFORGE_SECRETS_KEY` when set, else the
   `.master-key` file. A set key under 32 bytes is derived all the same and warned about once, by `warnWeakDeskVaultKey`
   (`:178-187`, SR-203). `readOrCreateMasterKeyFile` (`:163-174`) creates the data dir, and on first use
-  writes 32 random bytes as hex with mode `0o600` (`:168`), then reads it back trimmed (`:170`). A
-  desk measures the floor for the warning and nothing else.
-- **In server mode** (`:193-204`): the env key is mandatory (`:193-195`, message at `:46-49`), and it
-  must measure at least `MIN_VAULT_KEY_BYTES` = 32 (`:40`, checked at `:196-198`), then pass the
-  variety check (`:201-203`). The `.master-key` fallback is never reached, because a file invented on a
+  writes 32 random bytes as hex with mode `0o600` (`:167`). It reads and validates the current
+  contents every time (`:169-172`), including after same-size rewrites with unchanged stat metadata (SR-281).
+- **In server mode** (`:224-241`): the env key is mandatory (`:224-226`, message at `:46-49`), and it
+  must measure at least `MIN_VAULT_KEY_BYTES` = 32 (`:40`, checked at `:231-233`), then pass the
+  variety check (`:234-238`). The `.master-key` fallback is never reached, because a file invented on a
   container layer disappears with the container and takes every sealed envelope with it.
 
 `vaultKeyEntropyBytes(secret)` (`:122-124`, over `decodeVaultKey`, `:132-147`) is the measurement: hex

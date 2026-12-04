@@ -25,6 +25,8 @@ Product: both · Instance: main :3000
 
 ## Driving it with the Nultron harness
 
+**Hosted step-up (SEC-02, SR-277):** sign in, then attempt a key write or clear with only the existing session and confirmation. Expect `403 reauth_required` and no change. Repeat with a fixture password or fresh TOTP for that request. Verify candidate preflight, old/new fingerprints, rollback, and the Activity security notice showing each delivery result. Neither Portal bearer nor fresh proof should be echoed in any response.
+
 Preconditions:
 
 - Doctor exits 0.

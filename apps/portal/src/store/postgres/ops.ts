@@ -11,6 +11,7 @@ import { invitesOps } from "./invites";
 import { oidcOps } from "./oidc";
 import { loginOtpsOps } from "./otps";
 import { loginPrecheck, refreshTokensOps } from "./tokens";
+import { totpOps } from "./totp";
 import { webSessionsOps } from "./web-sessions";
 
 export function createOps(client: PoolClient, clock: Clock): PortalOps {
@@ -26,6 +27,7 @@ export function createOps(client: PoolClient, clock: Clock): PortalOps {
     loginOtps: loginOtpsOps(client, clock),
     invites: invitesOps(client, clock),
     credentials: credentialsOps(client),
+    totp: totpOps(client),
     authCodes: authCodesOps(client, clock),
     oauthClients: oauthClientsOps(client),
     webSessions: webSessionsOps(client),

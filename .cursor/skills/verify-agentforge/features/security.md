@@ -27,8 +27,19 @@ Product: both · Instance: main :3000
 
 ## Driving it with the Nultron harness
 
+**Owner-only mutation metadata (SEC-10, SR-280):** perform a fixture key change/clear, tenant reset, thread and source deletion, and channel connect/disconnect including WhatsApp. Fetch desk Activity as owner: the mutation rows contain the edge-provided IP and test user agent, and integrity verification succeeds. Read as auditor and export CSV/JSONL: neither metadata field nor value is present.
+
+**Portal sign-in failures (SEC-01, SR-278):** submit a wrong password for a fixture member and open Activity as that tenant's owner. The Portal panel shows the failure, time, IP, and user agent. A member bearer and a revoked bearer must receive no rows. Unresolved identifiers stay in Portal operator logs and do not appear in the panel.
+
+**Hosted notice delivery (SEC-02, SR-277):** run `pnpm --filter @agentforge/host test src/channels/email/notices.test.ts src/channels/security-notices.test.ts`. A newly provisioned Portal owner's placeholder must not reach SMTP. Verify delivery to an authoritative owner mailbox separately; an Activity fallback is not evidence of email delivery.
+
+**Code-mode step-up (SEC-02, SR-277):** run `pnpm --filter @agentforge/portal test src/routes/step-up.test.ts` and `pnpm --filter @agentforge/host test src/handlers/settings.test.ts`. Sign in using a fixture mailbox, ask for an action code, and submit it with the first key save. Verify that issuance alone, login codes, another action or user, expiry, replay, and email proof for an enrolled authenticator cannot authorize the change.
+
+**Portal password MFA (SEC-01, SR-276):** run `pnpm --filter @agentforge/portal test src/routes/totp.test.ts src/security/totp.property.test.ts src/routes/password-sign-in.test.ts src/routes/api.test.ts` against isolated PostgreSQL. On a password-mode Portal with `PORTAL_TOTP_REQUIRED=owners`, a fixture owner must see setup before any session, confirm a current code, and see recovery codes once. Replayed TOTP and recovery credentials must fail, required MFA must not be disabled, and optional MFA disablement must require fresh proof. The HTTP suite also verifies Portal step-up against a live access bearer and refusal after session revocation. Do not capture fixture passwords, recovery codes, tokens, or setup keys in transcripts.
+
 Preconditions:
 
+- For PR #329 review coverage, include `src/config.test.ts` and `src/routes/totp.test.ts`: required MFA refuses an ephemeral signing key; optional enrollment is blocked with one; reset invalidates in-flight password proof; locked requests do not duplicate counted Activity failures; and a live bearer with a stale role cannot authorize owner/admin operations after demotion.
 - Doctor exits 0.
 - Do **not** paste or save a gateway key unless the operator asked.
 - Cloud force stub and have no key.
@@ -47,6 +58,7 @@ Preconditions:
 - Hashing is server-side (`maskSecrets` → `openaiKeyFingerprint`). The Settings client must not import `keyFingerprint` or hash in the browser.
 - `privacy-note` already covers TLS. A fingerprint change does not add or rewrite the at-rest envelope.
 - Doctor must not exit 1 when `keyFingerprint` is `false`. That is the Cloud stub default.
+- **Desk wrap-key freshness (SR-281).** Run `pnpm --filter @agentforge/db exec vitest run src/vault-key.test.ts src/vault-key.property.test.ts`. Tests use isolated files: same-size rewrites return the current key even when metadata is unchanged, deletion mints a new key, and corrupt contents are refused. Never run the rewrite against a real desk.
 - **Anchor a raw-key scan.** A loose pattern such as `sk-[A-Za-z0-9_-]{8,}` matches the CSS ids `desk-buddy-dock`, `desk-buddy-tap`, `desk-buddy-chip`, `desk-buddy-minimise` and `desk-backdrop` (`de` plus `sk-buddy…`), so a page-HTML scan fails on a clean page (hit 2026-10-05). Use `(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}`, and also scan `localStorage` and `sessionStorage`.
 - Driven read-only on `:3000` 2026-10-05 (`evidence/security/2026-10-05-maintain/`, two drivers, same result): `key-fingerprint` read `sha256:d647ad8d7b0e` and equalled `openaiKeyFingerprint` from `GET /api/v1/settings`, `privacy-note` named `api.tokotokenai.com`, `openai-key` was empty, the settings JSON carried no raw-key pattern, and the endpoint testids counted 0. The first driver's top-level files were overwritten by the second; see `action-a-reconstructed.md` there.
 - At-rest inventory (existing AES-256-GCM envelope: `v` / `alg` / `n` / `ct` / `tag` + vault key). **Sealed:** (also desk file bodies, `desk-files/body.ts:8`; artifact bodies, `artifacts.ts:100`; folder proposals, `folder-root/proposal-store.ts:101`; hosted `auth_sessions.refresh_sealed`, `auth/session-secrets.ts:57-65`) `settings.enc` (gateway, extras, tool keys) through `encryptJson` / `decryptJson`; `agent_versions.system_prompt`; `messages.content`; `tool_invocations.input` / `output` through the `sealPayload` / `openPayload` wrappers of the same envelope (`packages/host/src/threads.ts:21`, `:29`; `packages/db/src/repos/drizzle-agent-repository.ts:17`, `:28`). Legacy plaintext still opens for those rows (`openPayload` returns the value when it is not an envelope).

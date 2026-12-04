@@ -42,7 +42,7 @@ export function requestContext(runtime: PortalRuntime, request: PortalRequest): 
     t: translator(locale, { passwordMode: runtime.config.signInMode === "password" }),
     ip,
     ipKey: rateLimitKey(ip),
-    userAgent: (Array.isArray(agent) ? agent[0] : agent) ?? null,
+    userAgent: (Array.isArray(agent) ? agent[0] : agent)?.slice(0, 256).replace(/\p{Cc}/gu, " ") ?? null,
     cookies,
     webSession: readWebSession(
       runtime.webSecret,

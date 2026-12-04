@@ -1,5 +1,7 @@
 # Map — Portal browser session (hosted server)
 
+Last verified for SR-276 (topic branch only): password-mode browser cookies carry MFA proof under the existing signature. `apps/portal/src/routes/authorize.ts` and `apps/portal/src/flows/web-session.ts` reject resumed cookies missing that proof when the current account requires an authenticator. Enrollment and disable revoke browser versions and per-user API sessions (`apps/portal/src/flows/totp.ts`); existing browser expiry and API refresh rotation remain in force. Existing API sessions can live until their normal expiry unless revoked; the sensitive mutation gate must always verify fresh credentials.
+
 Product: both · Instance: hosted (review :3443 for live proof; no :3000 drive)
 
 Re-checked 2026-11-30 on `feat/native-login-and-env-hardening`, for the renderer handoff only: `/sign-in` is the Nultron-branded elevated card, a fresh arrival with no `?reason=` starts the portal handoff once on mount, a reasoned return never auto-fires, and a failed start leaves the reason banner with a retry (`apps/web/components/sign-in-screen.tsx`, `apps/web/lib/sign-in-screen.test.tsx`). The next paragraph is as verified below.

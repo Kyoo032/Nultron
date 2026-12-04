@@ -19,6 +19,17 @@
     "busy": "Layanan masuk sedang sibuk. Tunggu sebentar, lalu coba lagi.",
     "ssoRequired": "Organisasi Anda mewajibkan single sign-on. Gunakan tombol masuk di atas."
   },
+  "mfa": {
+    "action": "Pengaturan autentikator",
+    "signIn": "Masuk tanpa mengubah pengaturan",
+    "enroll": "Siapkan autentikator",
+    "disable": "Nonaktifkan autentikator",
+    "code": "Kode autentikator atau pemulihan",
+    "setup": "Tambahkan kunci penyiapan ini ke aplikasi autentikator Anda (berbasis waktu, enam digit), lalu masukkan kode dan kata sandi Anda.",
+    "recovery": "Simpan kode pemulihan sekali pakai ini di tempat aman. Kode hanya ditampilkan sekali. Gunakan salah satunya atau tunggu kode autentikator baru untuk menyelesaikan proses masuk.",
+    "invalid": "Kode autentikator tidak dapat diverifikasi. Coba kode baru atau kode pemulihan.",
+    "required": "Kebijakan akun Anda mewajibkan autentikator dan tidak mengizinkan Anda menonaktifkannya."
+  },
   "change": {
     "title": "Pilih kata sandi baru",
     "lead": "Kata sandi yang Anda terima hanya sementara. Buat kata sandi Anda sendiri untuk melanjutkan.",

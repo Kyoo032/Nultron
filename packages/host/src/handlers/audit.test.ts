@@ -30,6 +30,17 @@ afterAll(async () => {
 });
 
 describe("SEC-10 audit handler actorId fallback", () => {
+  it("does not proxy Portal sign-in activity on a standalone desk", async () => {
+    const response = await dispatch({
+      method: "GET",
+      path: "/api/v1/audit/portal-auth",
+      query: {},
+      params: {},
+      headers: {},
+    });
+    expect(response.status).toBe(404);
+  });
+
   it("falls back to tenant.userId on audit.read and audit.export when request.session is absent", async () => {
     const readRes = await dispatch({
       method: "GET",
