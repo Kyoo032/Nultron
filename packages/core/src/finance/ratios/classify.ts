@@ -25,6 +25,8 @@ import {
   RATIO_UNKNOWN_CONFIDENCE,
   stripCollateralClauses,
   stripDeductionClauses,
+  stripFundingSourceSuffix,
+  stripInclusionClauses,
 } from "./classify-rules";
 
 export const RATIO_CLASSIFY_SOURCES = [
@@ -117,31 +119,57 @@ const DEBT_CONTEXT_RE =
 const STANDALONE_ASSET_SECTION_RE = new RegExp(
   `^(?:total )?(?:(?:(?:financial|other|operating|intangible|tangible|contract)\\s+)?(?:assets?|aset)|${HELD_FOR_SALE_ASSET_PART})$`,
 );
+const EXPLICIT_EQUITY_SECTION_RAW_RE =
+  /^(?:(?:total|jumlah)\s+)?(?:(?:(?:shareholders?|stockholders?|owners?|members?|partners?)(?:['’]s?)?\s+)?(?:equity(?:\s+(?:and|&)\s+reserves)?|deficit)|ekuitas|capital\s+and\s+reserves|shareholders?['’]?\s+funds?|modal(?:\s+(?:dan\s+cadangan|saham|disetor|sendiri))?)(?=$|\s*[:(,–—]|\s+-\s|\s+(?:attributable\s+to|yang\s+dapat\s+diatribusikan)\b)/i;
+const EXPLICIT_PNL_SECTION_RAW_RE =
+  /^(?:(?:total|jumlah)\s+)?(?:(?:operating|other|general|admin(?:istrative)?|selling)(?:\s+(?:and|&)\s+(?:general|admin(?:istrative)?|selling))?\s+(?:expenses?|costs?)|beban\s+(?:usaha|operasi(?:onal)?|penjualan|umum\s+dan\s+administrasi)|(?:(?:net|operating|gross|other)\s+)?(?:revenues?|sales)|pendapatan(?:\s+(?:usaha|operasi(?:onal)?))?|penjualan(?:\s+bersih)?)(?=$|\s*[:(,–—]|\s+-\s|\s+(?:from|dari|after|net\s+of|setelah)\b)/i;
 
-function sectionSubject(segment: string): string {
-  return normalizeRatioLabel(stripDeductionClauses(stripCollateralClauses(segment)));
+function baseSectionSubject(segment: string): string {
+  return stripDeductionClauses(stripCollateralClauses(segment));
+}
+
+function assetSectionSubject(segment: string): string {
+  return normalizeRatioLabel(stripInclusionClauses(baseSectionSubject(segment)));
+}
+
+function debtSectionSubject(segment: string): string {
+  return normalizeRatioLabel(stripFundingSourceSuffix(baseSectionSubject(segment)));
 }
 
 function matchSectionSegment(segment: string): RatioClassification | null {
-  const subjectFlat = sectionSubject(segment);
-  if (subjectFlat === "") {
+  const base = baseSectionSubject(segment);
+  const defaultFlat = normalizeRatioLabel(base);
+  if (defaultFlat === "") {
     return null;
   }
-  const rule = RATIO_SECTION_RULES.find(
-    (entry) => entry.pattern.test(subjectFlat) && !(entry.veto?.test(subjectFlat) ?? false),
-  );
+  const assetFlat = normalizeRatioLabel(stripInclusionClauses(base));
+  const debtFlat = normalizeRatioLabel(stripFundingSourceSuffix(base));
+  const rule = RATIO_SECTION_RULES.find((entry) => {
+    const flat = entry.subjectKind === "asset" ? assetFlat : entry.subjectKind === "debt" ? debtFlat : defaultFlat;
+    return flat !== "" && entry.pattern.test(flat) && !(entry.veto?.test(flat) ?? false);
+  });
   return rule
     ? { bucket: rule.bucket, confidence: RATIO_SECTION_CONFIDENCE, source: "section", reason: rule.id }
     : null;
 }
 
 function isAssetSectionSegment(segment: string): boolean {
-  const subjectFlat = sectionSubject(segment);
-  if (STANDALONE_ASSET_SECTION_RE.test(subjectFlat)) {
+  if (STANDALONE_ASSET_SECTION_RE.test(assetSectionSubject(segment))) {
     return true;
   }
   const matched = matchSectionSegment(segment);
   return matched?.bucket === "other-current-asset" || matched?.bucket === "other-noncurrent-asset";
+}
+
+function isLiabilitySectionSegment(segment: string): boolean {
+  const matched = matchSectionSegment(segment);
+  return (
+    matched?.bucket === "current-liability" ||
+    matched?.bucket === "other-noncurrent-liability" ||
+    matched?.bucket === "short-term-debt" ||
+    matched?.bucket === "long-term-debt" ||
+    matched?.bucket === "current-portion-ltd"
+  );
 }
 
 /**
@@ -149,8 +177,11 @@ function isAssetSectionSegment(segment: string): boolean {
  * (`NON-CURRENT ASSETS / Current Assets`) beats its parent while an unrecognized subheading
  * (`Current Assets / Other balances`) still inherits its parent's bucket. A bare `Current Portion`
  * subheading promotes to `current-portion-ltd` only when an ancestor heading supplies debt context,
- * and maturity subheadings nested beneath an actual asset section (`CURRENT ASSETS`, `NON-CURRENT
- * ASSETS`) stay on the asset side without blocking borrowing parents like `ASSET FINANCING`.
+ * maturity subheadings nested beneath an actual asset section (`CURRENT ASSETS`, `NON-CURRENT
+ * ASSETS`) stay on the asset side without blocking borrowing parents like `ASSET FINANCING`, and
+ * equity/P&L rules only override a balance-sheet ancestor when the child is an explicit standalone
+ * section heading rather than an asset/liability subsection (`Equity Investments`, `Prepaid
+ * Operating Expenses`, `Deferred Revenue`).
  */
 function bySection(section: string): RatioClassification | null {
   const trimmed = section.trim();
@@ -167,26 +198,33 @@ function bySection(section: string): RatioClassification | null {
     const segment = segments[index] ?? "";
     const rawAncestors = segments.slice(0, index);
     const hasAssetAncestor = rawAncestors.some(isAssetSectionSegment);
-    const subjectFlat = sectionSubject(segment);
+    const hasBalanceSheetAncestor = hasAssetAncestor || rawAncestors.some(isLiabilitySectionSegment);
+    const baseSubject = baseSectionSubject(segment);
+    const subjectFlat = normalizeRatioLabel(baseSubject);
+    const debtFlat = debtSectionSubject(segment);
     const matched = matchSectionSegment(segment);
     if (
       matched &&
       !(
-        hasAssetAncestor &&
-        (matched.bucket === "current-portion-ltd" ||
-          (matched.bucket === "long-term-debt" && MATURITY_QUALIFIER_RE.test(subjectFlat)))
+        (hasAssetAncestor &&
+          (matched.bucket === "current-portion-ltd" ||
+            (matched.bucket === "long-term-debt" && MATURITY_QUALIFIER_RE.test(subjectFlat)))) ||
+        (hasBalanceSheetAncestor && matched.bucket === "equity" && !EXPLICIT_EQUITY_SECTION_RAW_RE.test(baseSubject)) ||
+        (hasBalanceSheetAncestor &&
+          (matched.bucket === "opex" || matched.bucket === "revenue") &&
+          !EXPLICIT_PNL_SECTION_RAW_RE.test(baseSubject))
       )
     ) {
       return matched;
     }
     if (
       !hasAssetAncestor &&
-      CURRENT_MATURITY_SEGMENT_RE.test(subjectFlat) &&
-      !NON_CURRENT_MATURITY_RE.test(subjectFlat) &&
-      !LENDER_OR_ASSET_SECTION_VETO_RE.test(subjectFlat) &&
+      CURRENT_MATURITY_SEGMENT_RE.test(debtFlat) &&
+      !NON_CURRENT_MATURITY_RE.test(debtFlat) &&
+      !LENDER_OR_ASSET_SECTION_VETO_RE.test(debtFlat) &&
       rawAncestors.some((ancestor) => {
-        const ancestorSubject = sectionSubject(ancestor);
-        return DEBT_CONTEXT_RE.test(ancestorSubject) && !LENDER_OR_ASSET_SECTION_VETO_RE.test(ancestorSubject);
+        const ancestorDebt = debtSectionSubject(ancestor);
+        return DEBT_CONTEXT_RE.test(ancestorDebt) && !LENDER_OR_ASSET_SECTION_VETO_RE.test(ancestorDebt);
       })
     ) {
       return {

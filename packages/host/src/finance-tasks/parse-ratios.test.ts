@@ -665,6 +665,130 @@ describe("parseRatiosFigures", () => {
     });
   });
 
+  it("handles asset equity/prepaid subsections, combined equity headers, parenthesized deductions, asset inclusions, and lender names in workbooks", async () => {
+    const sheet: FinanceSheet = {
+      name: "Balance Sheet",
+      rows: [
+        ["Account", "2024"],
+        ["Current Assets", ""],
+        ["Equity Investments", ""],
+        ["Fund A", "125"],
+        ["Prepaid Operating Expenses", ""],
+        ["Policy A", "75"],
+        ["Current Portion of Bond Holdings from EIB", ""],
+        ["Series Hold", "60"],
+        ["Current Assets (Including Employee Loans)", ""],
+        ["Component Incl", "150"],
+        ["Non-Current Assets", ""],
+        ["Current Assets", ""],
+        ["Asset MaturityOverride", "50"],
+        ["Liabilities and Shareholders’ Equity", ""],
+        ["Capital and Reserves", ""],
+        ["Component A", "200"],
+        ["Aset Lancar", ""],
+        ["Liabilitas dan Ekuitas", ""],
+        ["Modal dan Cadangan", ""],
+        ["Komponen B", "300"],
+        ["Current Assets", ""],
+        ["Long-Term Borrowings from the European Investment Bank", ""],
+        ["Facility EIB", "400"],
+        ["NON-CURRENT LIABILITIES", ""],
+        ["Long-Term Debt, Less: (Current Portion)", ""],
+        ["Facility ParenDeduct", "125"],
+        ["Long-Term Debt, Net of Discount (Current Portion)", ""],
+        ["Facility ParenPos", "80"],
+      ],
+    };
+    const guarded = guardFinanceInput({ sheet });
+    const parsed = await parseRatiosFigures(tenant, { figures: guarded.figuresText });
+    expect(parsed.buckets.find((row) => row.label === "Fund A")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "Current Assets / Equity Investments",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Policy A")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "Current Assets / Prepaid Operating Expenses",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Series Hold")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "Current Assets / Current Portion of Bond Holdings from EIB",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Component Incl")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "Current Assets (Including Employee Loans)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Asset MaturityOverride")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "Current Assets",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Component A")).toMatchObject({
+      bucket: "equity",
+      section: "Liabilities and Shareholders’ Equity / Capital and Reserves",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Komponen B")).toMatchObject({
+      bucket: "equity",
+      section: "Liabilitas dan Ekuitas / Modal dan Cadangan",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Facility EIB")).toMatchObject({
+      bucket: "long-term-debt",
+      section: "Long-Term Borrowings from the European Investment Bank",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Facility ParenDeduct")).toMatchObject({
+      bucket: "long-term-debt",
+      section: "NON-CURRENT LIABILITIES / Long-Term Debt, Less: (Current Portion)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Facility ParenPos")).toMatchObject({
+      bucket: "current-portion-ltd",
+      section: "NON-CURRENT LIABILITIES / Long-Term Debt, Net of Discount (Current Portion)",
+    });
+  });
+
+  it("classifies colon maturity debt, qualified equity/opex under all-caps liabilities, and net revenue headings in workbooks", async () => {
+    const sheet: FinanceSheet = {
+      name: "Statements",
+      rows: [
+        ["Account", "2024"],
+        ["Current Assets", ""],
+        ["Long-Term Borrowings from Banks: Current Portion", ""],
+        ["Facility ColonBank", "100"],
+        ["Long-Term Debt Payable to Asset Holdings: Current Portion", ""],
+        ["Tranche ColonPay", "110"],
+        ["NON-CURRENT LIABILITIES", ""],
+        ["Equity Attributable to Owners of the Parent", ""],
+        ["Component ParentEq", "200"],
+        ["Operating Expenses (Selling and Administrative)", ""],
+        ["Component SGNA", "150"],
+        ["Net Revenue (After Returns and Allowances)", ""],
+        ["Product A", "500"],
+        ["Revenue Returns", ""],
+        ["Contra Item", "25"],
+      ],
+    };
+    const guarded = guardFinanceInput({ sheet });
+    const parsed = await parseRatiosFigures(tenant, { figures: guarded.figuresText });
+    expect(parsed.buckets.find((row) => row.label === "Facility ColonBank")).toMatchObject({
+      bucket: "current-portion-ltd",
+      section: "Long-Term Borrowings from Banks: Current Portion",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Tranche ColonPay")).toMatchObject({
+      bucket: "current-portion-ltd",
+      section: "Long-Term Debt Payable to Asset Holdings: Current Portion",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Component ParentEq")).toMatchObject({
+      bucket: "equity",
+      section: "NON-CURRENT LIABILITIES / Equity Attributable to Owners of the Parent",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Component SGNA")).toMatchObject({
+      bucket: "opex",
+      section: "NON-CURRENT LIABILITIES / Operating Expenses (Selling and Administrative)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Product A")).toMatchObject({
+      bucket: "revenue",
+      section: "NON-CURRENT LIABILITIES / Net Revenue (After Returns and Allowances)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Contra Item")?.bucket).not.toBe("revenue");
+  });
+
   it("reads Reporting currency declarations on bare ratio figures and prefers reporting over functional currency", async () => {
     const parsed = await parseRatiosFigures(tenant, {
       figures: "Reporting currency: EUR\nCurrent assets (Jan): 300\nCurrent liabilities (Jan): 100",
