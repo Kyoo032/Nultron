@@ -194,7 +194,12 @@ export const RATIO_LABEL_RULES: readonly RatioLabelRule[] = Object.freeze([
   },
 ]);
 
-export type RatioSectionRule = { readonly id: string; readonly bucket: RatioBucket; readonly pattern: RegExp };
+export type RatioSectionRule = {
+  readonly id: string;
+  readonly bucket: RatioBucket;
+  readonly pattern: RegExp;
+  readonly veto?: RegExp;
+};
 
 /**
  * The importer keeps the sheet's own headings (`[ASET / Aset Lancar] Kas dan Setara Kas`), which is
@@ -205,14 +210,20 @@ export const RATIO_SECTION_RULES: readonly RatioSectionRule[] = Object.freeze([
   {
     id: "section-current-portion-ltd",
     bucket: "current-portion-ltd",
-    pattern: /bagian lancar|bagian jangka pendek|current (?:portion|maturit)/,
+    pattern:
+      /(?:^|\b)(?:bagian (?:lancar|jangka pendek)\s+(?:utang|hutang|pinjaman|liabilitas)|current (?:portion|maturit(?:y|ies))\s+of\s+(?:[a-z0-9]+\s+){0,4}(?:debt|borrowing|loan|bond|notes? payable|lease liabilit))/,
+    veto: /\bnon ?current\b|\breceivable|\bpiutang\b|\binvestment|\binvestasi\b|\basset|\baset\b/,
   },
   {
     id: "section-noncurrent-asset",
     bucket: "other-noncurrent-asset",
-    pattern: /aset tidak lancar|aset tetap|non ?current asset|fixed asset/,
+    pattern: /aset tidak lancar|aset tetap|aset jangka panjang|non ?current asset|long ?term asset|fixed asset/,
   },
-  { id: "section-current-asset", bucket: "other-current-asset", pattern: /aset lancar|current asset/ },
+  {
+    id: "section-current-asset",
+    bucket: "other-current-asset",
+    pattern: /aset lancar|aset jangka pendek|current asset|short ?term asset/,
+  },
   {
     id: "section-long-term-debt",
     bucket: "long-term-debt",

@@ -105,15 +105,59 @@ function byLabel(label: string): RatioClassification | null {
   return null;
 }
 
-function bySection(section: string): RatioClassification | null {
-  const flat = normalizeRatioLabel(section);
+const CURRENT_MATURITY_SEGMENT_RE = /\b(?:bagian (?:lancar|jangka pendek)|current (?:portion|maturit(?:y|ies)))\b/;
+const CURRENT_MATURITY_VETO_RE = /\bnon ?current\b|\breceivable|\bpiutang\b|\binvestment|\binvestasi\b|\basset|\baset\b/;
+const DEBT_CONTEXT_RE = /\b(?:debt|borrowing|loan|bond|utang|hutang|pinjaman|lease liabilit)\b/;
+
+function matchSectionSegment(segment: string): RatioClassification | null {
+  const flat = normalizeRatioLabel(segment);
   if (flat === "") {
     return null;
   }
-  const rule = RATIO_SECTION_RULES.find((entry) => entry.pattern.test(flat));
+  const rule = RATIO_SECTION_RULES.find((entry) => entry.pattern.test(flat) && !(entry.veto?.test(flat) ?? false));
   return rule
     ? { bucket: rule.bucket, confidence: RATIO_SECTION_CONFIDENCE, source: "section", reason: rule.id }
     : null;
+}
+
+/**
+ * Resolve section rules from the innermost heading segment outward so an explicit child section
+ * (`NON-CURRENT ASSETS / Current Assets`) beats its parent while an unrecognized subheading
+ * (`Current Assets / Other balances`) still inherits its parent's bucket. A bare `Current Portion`
+ * subheading promotes to `current-portion-ltd` only when an ancestor heading supplies debt context.
+ */
+function bySection(section: string): RatioClassification | null {
+  const trimmed = section.trim();
+  if (trimmed === "") {
+    return null;
+  }
+  const segments = trimmed.includes(" / ")
+    ? trimmed
+        .split(" / ")
+        .map((part) => part.trim())
+        .filter((part) => part !== "")
+    : [trimmed];
+  for (let index = segments.length - 1; index >= 0; index -= 1) {
+    const segment = segments[index] ?? "";
+    const matched = matchSectionSegment(segment);
+    if (matched) {
+      return matched;
+    }
+    const flat = normalizeRatioLabel(segment);
+    if (
+      CURRENT_MATURITY_SEGMENT_RE.test(flat) &&
+      !CURRENT_MATURITY_VETO_RE.test(flat) &&
+      segments.slice(0, index).some((ancestor) => DEBT_CONTEXT_RE.test(normalizeRatioLabel(ancestor)))
+    ) {
+      return {
+        bucket: "current-portion-ltd",
+        confidence: RATIO_SECTION_CONFIDENCE,
+        source: "section",
+        reason: "section-current-portion-ltd",
+      };
+    }
+  }
+  return null;
 }
 
 /** The brief's nine categories are coarser than these buckets, so this is evidence of last resort. */

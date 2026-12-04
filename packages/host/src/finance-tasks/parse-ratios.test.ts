@@ -210,6 +210,11 @@ describe("parseRatiosFigures", () => {
       name: "Balance Sheet",
       rows: [
         ["Account", "2024"],
+        ["Current Assets", ""],
+        ["Current Portion of Long-Term Notes Receivable", ""],
+        ["Customer A", "150"],
+        ["Long-Term Assets", ""],
+        ["Security Deposits", "100"],
         ["Current Liabilities", ""],
         ["Accrued Charges", "120"],
         ["Short-Term Obligations", ""],
@@ -218,17 +223,31 @@ describe("parseRatiosFigures", () => {
         ["Facility A", "200"],
         ["Current Portion of Long-Term Debt", ""],
         ["Facility B", "150"],
+        ["Non-Current Portion of Long-Term Debt", ""],
+        ["Facility C", "300"],
         ["Long-Term Debt", ""],
         ["Term Note A", "500"],
       ],
     };
     const guarded = guardFinanceInput({ sheet });
+    expect(guarded.figuresText).toContain("[Current Assets / Current Portion of Long-Term Notes Receivable] Customer A");
+    expect(guarded.figuresText).toContain("[Long-Term Assets] Security Deposits");
+    expect(guarded.figuresText).not.toContain("[Current Assets / Long-Term Assets]");
     expect(guarded.figuresText).toContain("[Current Liabilities / Short-Term Obligations] Vendor A");
     expect(guarded.figuresText).toContain("[Current Borrowings] Facility A");
     expect(guarded.figuresText).toContain("[Current Portion of Long-Term Debt] Facility B");
+    expect(guarded.figuresText).toContain("[Non-Current Portion of Long-Term Debt] Facility C");
     expect(guarded.figuresText).toContain("[Long-Term Debt] Term Note A");
     expect(guarded.figuresText).not.toContain("[Current Liabilities / Long-Term Debt]");
     const parsed = await parseRatiosFigures(tenant, { figures: guarded.figuresText });
+    expect(parsed.buckets.find((row) => row.label === "Customer A")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "Current Assets / Current Portion of Long-Term Notes Receivable",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Security Deposits")).toMatchObject({
+      bucket: "other-noncurrent-asset",
+      section: "Long-Term Assets",
+    });
     expect(parsed.buckets.find((row) => row.label === "Vendor A")).toMatchObject({
       bucket: "current-liability",
       section: "Current Liabilities / Short-Term Obligations",
@@ -241,6 +260,10 @@ describe("parseRatiosFigures", () => {
       bucket: "current-portion-ltd",
       section: "Current Portion of Long-Term Debt",
     });
+    expect(parsed.buckets.find((row) => row.label === "Facility C")).toMatchObject({
+      bucket: "long-term-debt",
+      section: "Non-Current Portion of Long-Term Debt",
+    });
     expect(parsed.buckets.find((row) => row.label === "Term Note A")).toMatchObject({
       bucket: "long-term-debt",
       section: "Long-Term Debt",
@@ -249,6 +272,29 @@ describe("parseRatiosFigures", () => {
       bucket: "current-liability",
       section: "Current Liabilities",
     });
+  });
+
+  it("resolves nested section buckets innermost-first when mixed-case current headings sit under all-caps non-current parents", async () => {
+    const sheet: FinanceSheet = {
+      name: "Balance Sheet",
+      rows: [
+        ["Account", "2024"],
+        ["NON-CURRENT ASSETS", ""],
+        ["Current Assets", ""],
+        ["Escrow balance", "150"],
+        ["NON-CURRENT LIABILITIES", ""],
+        ["Current Liabilities", ""],
+        ["Vendor Accruals", "120"],
+        ["LONG-TERM DEBT", ""],
+        ["Short-Term Debt", ""],
+        ["Facility Z", "200"],
+      ],
+    };
+    const guarded = guardFinanceInput({ sheet });
+    const parsed = await parseRatiosFigures(tenant, { figures: guarded.figuresText });
+    expect(parsed.buckets.find((row) => row.label === "Escrow balance")?.bucket).toBe("other-current-asset");
+    expect(parsed.buckets.find((row) => row.label === "Vendor Accruals")?.bucket).toBe("current-liability");
+    expect(parsed.buckets.find((row) => row.label === "Facility Z")?.bucket).toBe("short-term-debt");
   });
 
   it("reads Reporting currency declarations on bare ratio figures and prefers reporting over functional currency", async () => {
