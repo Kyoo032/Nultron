@@ -12,6 +12,7 @@
  */
 import { z } from "zod";
 import { DERIVED_TAG } from "../import-table";
+import { HELD_FOR_SALE_ASSET_PART } from "../section-heading";
 import type { LineItemCategory } from "../types";
 import { isRatioBucket, ratioBucketSchema, type RatioBucket } from "./buckets";
 import {
@@ -113,8 +114,9 @@ const CURRENT_MATURITY_SEGMENT_RE = /\b(?:bagian (?:lancar|jangka pendek)|curren
 const MATURITY_QUALIFIER_RE = /\b(?:portion|maturit(?:y|ies)|bagian (?:lancar|jangka pendek))\b/;
 const DEBT_CONTEXT_RE =
   /\b(?:debts?|borrowings?|loans?|bonds?|utang|hutang|pinjaman|notes? payable|lease liabilit(?:y|ies)|securities (?:issued(?! by\b)|payable))\b/;
-const STANDALONE_ASSET_SECTION_RE =
-  /^(?:total )?(?:(?:financial|other|operating|intangible|tangible|contract)\s+)?(?:assets?|aset)$/;
+const STANDALONE_ASSET_SECTION_RE = new RegExp(
+  `^(?:total )?(?:(?:(?:financial|other|operating|intangible|tangible|contract)\\s+)?(?:assets?|aset)|${HELD_FOR_SALE_ASSET_PART})$`,
+);
 
 function sectionSubject(segment: string): string {
   return normalizeRatioLabel(stripDeductionClauses(stripCollateralClauses(segment)));

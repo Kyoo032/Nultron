@@ -7,6 +7,7 @@
  * Nothing here writes a figures line; it only reads the block.
  */
 import {
+  HELD_FOR_SALE_ASSET_PART,
   INVESTMENT_CLASS_QUALIFIER_PART,
   LENDER_LOAN_VETO_PART,
   MATURITY_QUALIFIER_AFTER_LIST_PART,
@@ -59,12 +60,14 @@ const CASHFLOW_DIRECTION_HEADING_RE =
 const SECTION_BOUNDARY_PART = `(?=$|\\s*[-–—:(]|\\s*[,;]\\s*${MATURITY_QUALIFIER_AFTER_LIST_PART})`;
 
 const BALANCE_SHEET_SECTION_RE = new RegExp(
-  `^(?:(?:total\\s+)?(?:(?:other\\s+)?(?:(?:non[\\s-]?current|current|short[\\s-]?term|long[\\s-]?term)\\s+(?:(?:financial|other|operating|intangible|tangible|contract|loan|lease|biological|deferred|tax)\\s+){0,2}assets?(?:\\s+(?:classified\\s+as\\s+)?held\\s+for\\s+sale)?|fixed\\s+assets?|assets?\\s+(?:classified\\s+as\\s+)?held\\s+for\\s+sale|disposal\\s+groups?\\s+(?:classified\\s+as\\s+)?held\\s+for\\s+sale|aset\\s+(?:yang\\s+diklasifikasikan\\s+sebagai\\s+)?dimiliki\\s+untuk\\s+dijual|(?:non[\\s-]?current|current|short[\\s-]?term|long[\\s-]?term)\\s+(?:liabilit(?:y|ies)|debts?(?:\\s+securities\\s+(?:issued(?!\\s+by\\b)|payable))?|borrowings?))|(?:non[\\s-]?current|current|long[\\s-]?term)\\s+(?:portion|maturit(?:y|ies))(?:\\s+of\\s+|\\s*[-–—:]\\s*|\\s+)(?:(?:long[\\s-]?term|non[\\s-]?current|term|bank|senior|subordinated|lease|finance|asset[\\s-]?backed|receivables?[\\s-]?backed)\\s+)*(?:issued\\s+(?:debt\\s+)?securities|debts?(?:\\s+securities\\s+(?:issued(?!\\s+by\\b)|payable))?|borrowings?|loans?|bonds?|notes?\\s+payable|lease\\s+liabilit(?:y|ies)|securities\\s+(?:issued(?!\\s+by\\b)|payable))|bagian\\s+(?:lancar|jangka\\s+pendek)\\s+(?:utang|hutang|pinjaman|liabilitas)\\b.*|assets?|aset(?:\\s+(?:lancar|tidak\\s+lancar|tetap|jangka\\s+(?:pendek|panjang)))?|liabilit(?:y|ies)(?:\\s+(?:and|&)\\s+(?:(?:shareholders?|stockholders?|owners?|members?|partners?)['’]?\\s+)?(?:equity|deficit))?|liabilitas(?:\\s+(?:lancar|tidak\\s+lancar|jangka\\s+(?:pendek|panjang)))?(?:\\s+dan\\s+ekuitas)?|kewajiban(?:\\s+(?:lancar|tidak\\s+lancar|jangka\\s+(?:pendek|panjang)))?|(?:utang|hutang|pinjaman)\\s+jangka\\s+(?:pendek|panjang)|(?:(?:shareholders?|stockholders?|owners?|members?|partners?)['’]?\\s+)?(?:equity|deficit)|ekuitas|modal))${SECTION_BOUNDARY_PART}`,
+  `^(?:(?:total\\s+)?(?:(?:other\\s+)?(?:(?:non[\\s-]?current|current|short[\\s-]?term|long[\\s-]?term)\\s+(?:(?:financial|other|operating|intangible|tangible|contract|loan|lease|biological|deferred|tax)\\s+){0,2}assets?(?:\\s+(?:classified\\s+as\\s+)?held\\s+for\\s+sale)?|fixed\\s+assets?|${HELD_FOR_SALE_ASSET_PART}|(?:non[\\s-]?current|current|short[\\s-]?term|long[\\s-]?term)\\s+(?:liabilit(?:y|ies)|debts?(?:\\s+securities\\s+(?:issued(?!\\s+by\\b)|payable))?|borrowings?))|(?:non[\\s-]?current|current|long[\\s-]?term)\\s+(?:portion|maturit(?:y|ies))(?:\\s+of\\s+|\\s*[-–—:]\\s*|\\s+)(?:(?:long[\\s-]?term|non[\\s-]?current|term|bank|senior|subordinated|lease|finance|asset[\\s-]?backed|receivables?[\\s-]?backed)\\s+)*(?:issued\\s+(?:debt\\s+)?securities|debts?(?:\\s+securities\\s+(?:issued(?!\\s+by\\b)|payable))?|borrowings?|loans?|bonds?|notes?\\s+payable|lease\\s+liabilit(?:y|ies)|securities\\s+(?:issued(?!\\s+by\\b)|payable))|bagian\\s+(?:lancar|jangka\\s+pendek)\\s+(?:utang|hutang|pinjaman|liabilitas)\\b.*|assets?|aset(?:\\s+(?:lancar|tidak\\s+lancar|tetap|jangka\\s+(?:pendek|panjang)))?|liabilit(?:y|ies)(?:\\s+(?:and|&)\\s+(?:(?:shareholders?|stockholders?|owners?|members?|partners?)['’]?\\s+)?(?:equity|deficit))?|liabilitas(?:\\s+(?:lancar|tidak\\s+lancar|jangka\\s+(?:pendek|panjang)))?(?:\\s+dan\\s+ekuitas)?|kewajiban(?:\\s+(?:lancar|tidak\\s+lancar|jangka\\s+(?:pendek|panjang)))?|(?:utang|hutang|pinjaman)\\s+jangka\\s+(?:pendek|panjang)|(?:(?:shareholders?|stockholders?|owners?|members?|partners?)['’]?\\s+)?(?:equity|deficit)|ekuitas|modal))${SECTION_BOUNDARY_PART}`,
   "i",
 );
 
-const ASSET_ROOT_RE =
-  /\b(?:assets?(?!\s+(?:based|backed|financing|finance|lending|securiti[sz]ed)\b)|aset(?!\s+(?:berbasis|dijamin)\b)|disposal\s+groups?\s+(?:classified\s+as\s+)?held\s+for\s+sale)\b/i;
+const ASSET_ROOT_RE = new RegExp(
+  `\\b(?:assets?(?!\\s+(?:based|backed|financing|finance|lending|securiti[sz]ed)\\b)|aset(?!\\s+(?:berbasis|dijamin)\\b)|${HELD_FOR_SALE_ASSET_PART})\\b`,
+  "i",
+);
 const ASSET_ROOT_DEBT_VETO_RE =
   /\b(?:debts?(?!\s+(?:securities|instruments?|investments?|holdings?)\b)|borrowings?|financing|lending|loans?(?!\s+(?:assets?|receivables?|to|granted|advanced|made|portfolio)\b)|utang|hutang|pinjaman(?!\s+(?:kepada|aset)\b)|liabilit(?:y|ies)|liabilitas|kewajiban|obligations?)\b/i;
 const EXPLICIT_LIABILITY_OR_EQUITY_PEER_RE = new RegExp(

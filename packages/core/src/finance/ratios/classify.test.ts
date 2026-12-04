@@ -505,6 +505,41 @@ describe("section classification edge cases", () => {
     ).toBe("long-term-debt");
     expect(
       classifyRatioRow({
+        label: "Staff HFS Loan",
+        amount: 125,
+        section: "Assets Held for Sale / Current Portion of Employee Loans",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Staff Disposal Loan",
+        amount: 125,
+        section: "Disposal Groups Held for Sale / Current Portion of Employee Loans",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Fasilitas Mandiri",
+        amount: 125,
+        section: "Bagian Lancar Pinjaman Bank yang Diberikan oleh Bank Mandiri",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Fasilitas Nasabah Diberikan",
+        amount: 125,
+        section: "Aset Lancar / Bagian Lancar Pinjaman Bank yang Diberikan kepada Nasabah",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Facility Granted By Citi",
+        amount: 125,
+        section: "Current Portion of Bank Loans Granted by Citi",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
         label: "Facility NonCurrent Cross",
         amount: 210,
         section: "NON-CURRENT BORROWINGS SECURED BY CURRENT DEBT SECURITIES",

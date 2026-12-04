@@ -348,11 +348,18 @@ describe("parseRatiosFigures", () => {
         ["Long deposit", "140"],
         ["Assets Held for Sale", ""],
         ["Disposal Group A", "125"],
+        ["Current Portion of Employee Loans", ""],
+        ["Staff HfsLoan", "125"],
         ["Aset Lancar", ""],
         ["Bagian Lancar Pinjaman Kepada Karyawan", ""],
         ["Pinjaman Staf", "80"],
         ["Bagian Lancar Pinjaman Bank kepada Nasabah", ""],
         ["Fasilitas Nasabah", "125"],
+        ["Bagian Lancar Pinjaman Bank yang Diberikan kepada Nasabah", ""],
+        ["Fasilitas Nasabah2", "125"],
+        ["Bagian Lancar Pinjaman Bank yang Diberikan oleh BCA", ""],
+        ["Fasilitas BankBCA", "125"],
+        ["Aset Lancar", ""],
         ["Bagian Lancar Pinjaman dari Bank", ""],
         ["Fasilitas A", "125"],
         ["Current Assets", ""],
@@ -450,6 +457,10 @@ describe("parseRatiosFigures", () => {
       bucket: "excluded",
       section: "Assets Held for Sale",
     });
+    expect(parsed.buckets.find((row) => row.label === "Staff HfsLoan")).toMatchObject({
+      bucket: "excluded",
+      section: "Assets Held for Sale / Current Portion of Employee Loans",
+    });
     expect(parsed.buckets.find((row) => row.label === "Pinjaman Staf")).toMatchObject({
       bucket: "other-current-asset",
       section: "Aset Lancar / Bagian Lancar Pinjaman Kepada Karyawan",
@@ -457,6 +468,14 @@ describe("parseRatiosFigures", () => {
     expect(parsed.buckets.find((row) => row.label === "Fasilitas Nasabah")).toMatchObject({
       bucket: "other-current-asset",
       section: "Aset Lancar / Bagian Lancar Pinjaman Bank kepada Nasabah",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Fasilitas Nasabah2")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "Aset Lancar / Bagian Lancar Pinjaman Bank yang Diberikan kepada Nasabah",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Fasilitas BankBCA")).toMatchObject({
+      bucket: "current-portion-ltd",
+      section: "Bagian Lancar Pinjaman Bank yang Diberikan oleh BCA",
     });
     expect(parsed.buckets.find((row) => row.label === "Fasilitas A")).toMatchObject({
       bucket: "current-portion-ltd",
