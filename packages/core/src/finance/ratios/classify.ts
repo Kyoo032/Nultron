@@ -15,6 +15,7 @@ import { DERIVED_TAG } from "../import-table";
 import type { LineItemCategory } from "../types";
 import { isRatioBucket, ratioBucketSchema, type RatioBucket } from "./buckets";
 import {
+  LENDER_OR_ASSET_SECTION_VETO_RE,
   RATIO_CATEGORY_CONFIDENCE,
   RATIO_LABEL_RULES,
   RATIO_SECTION_CONFIDENCE,
@@ -107,11 +108,11 @@ function byLabel(label: string): RatioClassification | null {
 
 const CURRENT_MATURITY_SEGMENT_RE = /\b(?:bagian (?:lancar|jangka pendek)|current (?:portion|maturit(?:y|ies)))\b/;
 const MATURITY_QUALIFIER_RE = /\b(?:portion|maturit(?:y|ies)|bagian (?:lancar|jangka pendek))\b/;
-const CURRENT_MATURITY_VETO_RE =
-  /\bnon ?current (?:portion|maturit)|\breceivable|\bpiutang\b|\binvestment|\binvestasi\b|\bassets?\b(?!\s+(?:based|backed|financing|finance|lending|securiti[sz]ed)\b)|\baset\b(?!\s+(?:berbasis|dijamin)\b)|\bloans?\s+(?:to|receivable|granted|advanced|made)\b|\badvances?\s+to\b|\bdue\s+from\b|\bpinjaman\s+kepada\b/;
+const NON_CURRENT_MATURITY_RE = /\bnon ?current (?:portion|maturit)/;
 const DEBT_CONTEXT_RE =
   /\b(?:debts?|borrowings?|loans?|bonds?|utang|hutang|pinjaman|notes? payable|lease liabilit(?:y|ies))\b/;
-const STANDALONE_ASSET_SECTION_RE = /^(?:total )?(?:assets?|aset)$/;
+const STANDALONE_ASSET_SECTION_RE =
+  /^(?:total )?(?:(?:financial|other|operating|intangible|tangible|contract)\s+)?(?:assets?|aset)$/;
 
 function matchSectionSegment(segment: string): RatioClassification | null {
   const flat = normalizeRatioLabel(segment);
@@ -171,8 +172,12 @@ function bySection(section: string): RatioClassification | null {
     if (
       !hasAssetAncestor &&
       CURRENT_MATURITY_SEGMENT_RE.test(flat) &&
-      !CURRENT_MATURITY_VETO_RE.test(flat) &&
-      rawAncestors.some((ancestor) => DEBT_CONTEXT_RE.test(normalizeRatioLabel(ancestor)))
+      !NON_CURRENT_MATURITY_RE.test(flat) &&
+      !LENDER_OR_ASSET_SECTION_VETO_RE.test(flat) &&
+      rawAncestors.some((ancestor) => {
+        const ancestorFlat = normalizeRatioLabel(ancestor);
+        return DEBT_CONTEXT_RE.test(ancestorFlat) && !LENDER_OR_ASSET_SECTION_VETO_RE.test(ancestorFlat);
+      })
     ) {
       return {
         bucket: "current-portion-ltd",

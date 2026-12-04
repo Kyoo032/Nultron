@@ -324,6 +324,9 @@ describe("parseRatiosFigures", () => {
         ["NON-CURRENT ASSETS", ""],
         ["Non-Current Portion – Employee Loans", ""],
         ["Employee Loan Counterparty", "100"],
+        ["CURRENT FINANCIAL ASSETS", ""],
+        ["Current Portion of Employee Loans", ""],
+        ["Staff Loan Counterparty", "95"],
         ["Current Assets", ""],
         ["Escrow balance", "150"],
         ["NON-CURRENT LIABILITIES", ""],
@@ -332,6 +335,13 @@ describe("parseRatiosFigures", () => {
         ["ASSET FINANCING", ""],
         ["Current Portion of Long-Term Debt", ""],
         ["Facility Y", "140"],
+        ["LONG-TERM DEBT (FIXED ASSET FINANCING)", ""],
+        ["Current Portion of Long-Term Debt", ""],
+        ["Facility Y2", "130"],
+        ["CURRENT MATURITIES OF ASSET-BACKED BOND HOLDINGS", ""],
+        ["Series A Holding", "105"],
+        ["CURRENT MATURITIES OF ASSET-BACKED BONDS", ""],
+        ["Series B Issuance", "115"],
         ["LONG-TERM DEBT", ""],
         ["Short-Term Debt", ""],
         ["Facility Z", "200"],
@@ -344,9 +354,13 @@ describe("parseRatiosFigures", () => {
     expect(parsed.buckets.find((row) => row.label === "Employee Loan Counterparty")?.bucket).toBe(
       "other-noncurrent-asset",
     );
+    expect(parsed.buckets.find((row) => row.label === "Staff Loan Counterparty")?.bucket).toBe("other-current-asset");
     expect(parsed.buckets.find((row) => row.label === "Escrow balance")?.bucket).toBe("other-current-asset");
     expect(parsed.buckets.find((row) => row.label === "Vendor Accruals")?.bucket).toBe("current-liability");
     expect(parsed.buckets.find((row) => row.label === "Facility Y")?.bucket).toBe("current-portion-ltd");
+    expect(parsed.buckets.find((row) => row.label === "Facility Y2")?.bucket).toBe("current-portion-ltd");
+    expect(parsed.buckets.find((row) => row.label === "Series A Holding")?.bucket).not.toBe("current-portion-ltd");
+    expect(parsed.buckets.find((row) => row.label === "Series B Issuance")?.bucket).toBe("current-portion-ltd");
     expect(parsed.buckets.find((row) => row.label === "Facility Z")?.bucket).toBe("short-term-debt");
     expect(parsed.buckets.find((row) => row.label === "Facility ABL")?.bucket).toBe("long-term-debt");
   });

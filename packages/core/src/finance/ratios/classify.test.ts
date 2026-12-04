@@ -143,3 +143,78 @@ describe("bucket membership", () => {
     expect(bucketAmount("other-income", -48_000_000)).toBe(-48_000_000);
   });
 });
+
+describe("section classification edge cases", () => {
+  it("separates debt financing with asset collateral from asset and holdings sections", () => {
+    expect(
+      classifyRatioRow({
+        label: "Facility Y2",
+        amount: 130,
+        section: "LONG-TERM DEBT (FIXED ASSET FINANCING) / Current Portion of Long-Term Debt",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility Y3",
+        amount: 120,
+        section: "LONG-TERM DEBT (FIXED ASSET FINANCING) / Current Portion",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Staff Loan Counterparty",
+        amount: 95,
+        section: "CURRENT FINANCIAL ASSETS / Current Portion of Employee Loans",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Staff Loan Counterparty",
+        amount: 95,
+        section: "CURRENT LOAN ASSETS / Current Portion of Employee Loans",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Staff Loan Counterparty",
+        amount: 95,
+        section: "ASSETS (CURRENT) / Current Portion of Employee Loans",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Series A Holding",
+        amount: 105,
+        section: "CURRENT MATURITIES OF ASSET-BACKED BOND HOLDINGS",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Series B Issuance",
+        amount: 115,
+        section: "CURRENT MATURITIES OF ASSET-BACKED BONDS",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Treasury Note Holding",
+        amount: 80,
+        section: "CURRENT DEBT SECURITIES",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Series C Holding",
+        amount: 90,
+        section: "BOND HOLDINGS / Current Portion",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Staff Counterparty",
+        amount: 70,
+        section: "LOANS TO EMPLOYEES / Current Portion",
+      }).bucket,
+    ).toBe("excluded");
+  });
+});

@@ -208,8 +208,13 @@ export type RatioSectionRule = {
  */
 const DEBT_INSTRUMENT_SECTION_PART =
   "(?:debts?|borrowings?|loans?|bonds?|notes? payable|lease liabilit(?:y|ies))";
+const ASSET_HEAD_PART = "assets?(?!\\s+(?:based|backed|financing|finance|lending|securiti[sz]ed)\\b)";
+const ASET_HEAD_PART = "aset(?!\\s+(?:berbasis|dijamin)\\b)";
 const LENDER_OR_ASSET_SECTION_VETO_PART =
-  "\\breceivable|\\bpiutang\\b|\\binvestment|\\binvestasi\\b|\\bassets?\\b(?!\\s+(?:based|backed|financing|finance|lending|securiti[sz]ed)\\b)|\\baset\\b(?!\\s+(?:berbasis|dijamin)\\b)|\\bloans?\\s+(?:to|receivable|granted|advanced|made)\\b|\\badvances?\\s+to\\b|\\bdue\\s+from\\b|\\bpinjaman\\s+kepada\\b";
+  `\\breceivable|\\bpiutang\\b|\\binvestment|\\binvestasi\\b|\\bholdings?\\b|\\bsecurities\\b|\\bportfolio\\b|\\bmarketable\\b|\\b${ASSET_HEAD_PART}|\\b${ASET_HEAD_PART}|\\bloans?\\s+(?:to|receivable|granted|advanced|made)\\b|\\badvances?\\s+to\\b|\\bdue\\s+from\\b|\\bpinjaman\\s+kepada\\b`;
+export const LENDER_OR_ASSET_SECTION_VETO_RE = new RegExp(LENDER_OR_ASSET_SECTION_VETO_PART);
+const ASSET_SECTION_DEBT_VETO_RE =
+  /\b(?:debts?(?!\s+(?:securities|instruments?|investments?|holdings?)\b)|borrowings?|financing|lending|loans?(?!\s+(?:assets?|receivables?|to|granted|advanced|made|portfolio)\b)|utang|hutang|pinjaman(?!\s+(?:kepada|aset)\b)|liabilit(?:y|ies)|liabilitas|kewajiban|obligations?)\b/;
 
 export const RATIO_SECTION_RULES: readonly RatioSectionRule[] = Object.freeze([
   {
@@ -223,12 +228,18 @@ export const RATIO_SECTION_RULES: readonly RatioSectionRule[] = Object.freeze([
   {
     id: "section-noncurrent-asset",
     bucket: "other-noncurrent-asset",
-    pattern: /aset tidak lancar|aset tetap|aset jangka panjang|non ?current asset|long ?term asset|fixed asset/,
+    pattern: new RegExp(
+      `\\b${ASET_HEAD_PART} (?:[a-z]+ ){0,2}(?:tidak lancar|tetap|jangka panjang)|\\b(?:non ?current|long ?term) (?:[a-z]+ ){0,2}${ASSET_HEAD_PART}|\\b${ASSET_HEAD_PART} (?:non ?current|long ?term)\\b|\\bfixed ${ASSET_HEAD_PART}`,
+    ),
+    veto: ASSET_SECTION_DEBT_VETO_RE,
   },
   {
     id: "section-current-asset",
     bucket: "other-current-asset",
-    pattern: /aset lancar|aset jangka pendek|(?<!\bnon )current asset|short ?term asset/,
+    pattern: new RegExp(
+      `\\b${ASET_HEAD_PART} (?:[a-z]+ ){0,2}(?:(?<!\\btidak )lancar|jangka pendek)|(?<!\\bnon )\\b(?:current|short ?term) (?:[a-z]+ ){0,2}${ASSET_HEAD_PART}|\\b${ASSET_HEAD_PART} (?:(?<!\\bnon )current|short ?term)\\b`,
+    ),
+    veto: ASSET_SECTION_DEBT_VETO_RE,
   },
   {
     id: "section-long-term-debt",
@@ -236,12 +247,13 @@ export const RATIO_SECTION_RULES: readonly RatioSectionRule[] = Object.freeze([
     pattern: new RegExp(
       `long ?term (?:debt|borrowing)|non ?current (?:debt|borrowing)|(?:utang|hutang|pinjaman) jangka panjang|(?:non ?current|long ?term) (?:portion|maturit(?:y|ies))\\s+(?:of\\s+)?(?:[a-z0-9]+\\s+){0,4}${DEBT_INSTRUMENT_SECTION_PART}`,
     ),
-    veto: new RegExp(LENDER_OR_ASSET_SECTION_VETO_PART),
+    veto: LENDER_OR_ASSET_SECTION_VETO_RE,
   },
   {
     id: "section-short-term-debt",
     bucket: "short-term-debt",
     pattern: /(?:short ?term|(?<!\bnon )current) (?:debt|borrowing)|pinjaman jangka pendek/,
+    veto: LENDER_OR_ASSET_SECTION_VETO_RE,
   },
   {
     id: "section-noncurrent-liability",
