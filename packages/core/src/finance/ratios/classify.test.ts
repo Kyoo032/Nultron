@@ -540,6 +540,27 @@ describe("section classification edge cases", () => {
     ).toBe("current-portion-ltd");
     expect(
       classifyRatioRow({
+        label: "Facility Granted By Group",
+        amount: 125,
+        section: "Current Assets / Current Portion of Bank Loans Granted by the Group",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Facility Extended Under Agreement",
+        amount: 125,
+        section: "Current Liabilities / Current Portion of Loans Extended under Credit Agreement",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility Extended To Staff",
+        amount: 125,
+        section: "Current Assets / Current Portion of Loans Extended to Employees",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
         label: "Fasilitas Bare Diberikan",
         amount: 125,
         section: "Aset Lancar / Bagian Lancar Pinjaman Jangka Panjang yang Diberikan",

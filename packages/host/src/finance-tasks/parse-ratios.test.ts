@@ -377,6 +377,13 @@ describe("parseRatiosFigures", () => {
         ["Current Maturities of Bonds Payable, Net of Discount", ""],
         ["Series Beta", "125"],
         ["Current Assets", ""],
+        ["Current Portion of Bank Loans Granted by the Group", ""],
+        ["Facility GroupLend", "125"],
+        ["Current Portion of Loans Extended to Employees", ""],
+        ["Facility StaffExt", "125"],
+        ["Current Portion of Bank Loans Granted by Citi", ""],
+        ["Facility CitiGrant", "125"],
+        ["Current Assets", ""],
         ["Long-Term Debt Secured by Stock, Current Portion", ""],
         ["Facility CommaPeer", "125"],
         ["CURRENT ASSETS", ""],
@@ -394,6 +401,8 @@ describe("parseRatiosFigures", () => {
         ["Current Borrowings Secured by Long-Term Debt Securities", ""],
         ["Facility CrossMat", "125"],
         ["CURRENT LIABILITIES", ""],
+        ["Current Portion of Loans Extended under Credit Agreement", ""],
+        ["Facility CreditAgr", "125"],
         ["Current Borrowings (Secured Against Trade Receivables)", ""],
         ["Facility SecAgainst", "125"],
         ["Current Borrowings (Secured by Stock; Receivables)", ""],
@@ -517,6 +526,22 @@ describe("parseRatiosFigures", () => {
     expect(parsed.buckets.find((row) => row.label === "Facility CommaPeer")).toMatchObject({
       bucket: "current-portion-ltd",
       section: "Long-Term Debt Secured by Stock, Current Portion",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Facility GroupLend")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "Current Assets / Current Portion of Bank Loans Granted by the Group",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Facility StaffExt")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "Current Assets / Current Portion of Loans Extended to Employees",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Facility CitiGrant")).toMatchObject({
+      bucket: "current-portion-ltd",
+      section: "Current Portion of Bank Loans Granted by Citi",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Facility CreditAgr")).toMatchObject({
+      bucket: "current-portion-ltd",
+      section: "CURRENT LIABILITIES / Current Portion of Loans Extended under Credit Agreement",
     });
     expect(parsed.buckets.find((row) => row.label === "Facility SemiPeer")).toMatchObject({
       bucket: "current-portion-ltd",
