@@ -723,10 +723,10 @@ describe("a bank export", () => {
     expect(rowAt(parsedPluralInflows.items, "Operating cash out", "Feb")?.amount).toBe(0);
 
     const invoiceAndFeeDirections = (await parse(
-      "Sales invoices paid by customers (Jan): 500\nCustomer payments net of fees (Jan): 500\nSales invoice processing fees paid (Jan): 100\nSupplier invoices paid (Jan): 100\nService fees received (Jan): 500\nSubscription fees received (Jan): 50\nSubscription fees (Feb): 40",
+      "Sales invoices paid by customers (Jan): 500\nCustomer payments net of processing fees (Jan): 500\nCustomer payments after hours - processing fees (Jan): 100\nSales invoice processing fees paid (Jan): 100\nSupplier invoices paid (Jan): 100\nService fees received (Jan): 500\nSubscription fees received (Jan): 50\nSubscription fees (Feb): 40",
     )) as { items: CashflowItem[] };
     expect(rowAt(invoiceAndFeeDirections.items, "Operating cash in", "Jan")?.amount).toBe(1_550);
-    expect(rowAt(invoiceAndFeeDirections.items, "Operating cash out", "Jan")?.amount).toBe(200);
+    expect(rowAt(invoiceAndFeeDirections.items, "Operating cash out", "Jan")?.amount).toBe(300);
     expect(rowAt(invoiceAndFeeDirections.items, "Operating cash in", "Feb")?.amount).toBe(0);
     expect(rowAt(invoiceAndFeeDirections.items, "Operating cash out", "Feb")?.amount).toBe(40);
 

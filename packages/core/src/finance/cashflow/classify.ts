@@ -27,9 +27,18 @@ const EXPLICIT_OUTFLOW_LABEL =
   /\b(?:(?:supplier|vendor|contractor|utility|tax)\s+(?:invoices?|bills?|payments?)|(?:invoices?|bills?|fees?|expenses?|tax(?:es)?|rent|salaries|wages|payroll|refunds?)\s+(?:paid|settled|disbursed|issued)|payments?\s+(?:to\s+(?:suppliers?|vendors?)|made))\b/i;
 const EXPLICIT_INFLOW_LABEL =
   /\b(?:(?:fees?|invoices?|payments?|grants?|refunds?|subscriptions?|retainers?|royalties|commissions?)\s+(?:received|collected)|(?:received|collected)\s+from\s+(?:customers?|clients?))\b/i;
-/** Trailing net/deduction qualifier on a receipt or payment ("Customer payments net of fees"). */
-const NET_DEDUCTION_QUALIFIER_RE =
-  /(?:\s*,\s*|\s*\(\s*|\s+)\b(?:net\s+of|after|less|excluding|minus)\s+[\s\S]*$/i;
+/**
+ * Trailing net/deduction clause describing fees or taxes netted out of a receipt
+ * ("Customer payments net of processing fees", "Customer payments (after fees)").
+ * Requires an actual deduction noun and never crosses `-`/`;`/`:`/`(` boundaries so separate fee
+ * descriptions ("Customer payments after hours - processing fees") remain intact.
+ */
+const DEDUCTION_BODY =
+  "(?:net\\s+of|after|less|excluding|minus)\\s+(?:[^\\-–—:;()]{0,40}\\b)?(?:fees?|charges?|costs?|commissions?|tax(?:es)?|vat|discounts?|refunds?|returns?|deductions?|withholding)\\b";
+const NET_DEDUCTION_QUALIFIER_RE = new RegExp(
+  `(?:\\s*\\(\\s*${DEDUCTION_BODY}\\s*\\)|(?:\\s*,\\s*|\\s+)\\b${DEDUCTION_BODY})\\s*$`,
+  "i",
+);
 /** Bare fee-type expenses evaluated after explicit receipt phrases (`Service fees received` stays inflow). */
 const BARE_FEE_OUTFLOW_LABEL =
   /\b(?:processing|transaction|merchant|payment|bank|admin(?:istration)?|service|platform|brokerage|collection|late)\s+fees?\b/i;
