@@ -1044,5 +1044,110 @@ describe("section classification edge cases", () => {
         section: "Deferred Revenue (After Returns)",
       }).bucket,
     ).toBe("excluded");
+
+    // Unpunctuated maturity and investment qualifiers after funding-source suffixes stay intact.
+    expect(
+      classifyRatioRow({
+        label: "Facility UnpunctBank",
+        amount: 100,
+        section: "Long-Term Borrowings from Banks Current Portion",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility UnpunctEIB",
+        amount: 100,
+        section: "Long-Term Borrowings from the European Investment Bank Current Portion",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Tranche UnpunctPay",
+        amount: 100,
+        section: "Long-Term Debt Payable to Global Asset Holdings Current Portion",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Series UnpunctHFT",
+        amount: 100,
+        section: "Long-Term Borrowings from Banks Held for Trading",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Series UnpunctHTM",
+        amount: 100,
+        section: "Long-Term Debt Payable to Global Asset Holdings Held to Maturity",
+      }).bucket,
+    ).toBe("excluded");
+
+    // Equity Capital overrides debt/liability ancestors while Equity Investments stays an asset.
+    expect(
+      classifyRatioRow({
+        label: "Component B",
+        amount: 200,
+        section: "LONG-TERM BORROWINGS / Equity Capital",
+      }).bucket,
+    ).toBe("equity");
+
+    // Revenue from activity/fee sources stays revenue while balance-sheet revenue accounts stay
+    // vetoed, and contra-revenue never inherits a balance-sheet ancestor.
+    expect(
+      classifyRatioRow({
+        label: "Product Fee",
+        amount: 500,
+        section: "Revenue from Asset Management Fees",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Product Mgmt",
+        amount: 500,
+        section: "Asset Management Revenue",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Produk Aset",
+        amount: 500,
+        section: "Pendapatan dari Jasa Pengelolaan Aset",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Item DefFee",
+        amount: 100,
+        section: "Deferred Revenue from Asset Management Fees",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Item FeeDef",
+        amount: 100,
+        section: "Revenue from Asset Management Fees (Deferred)",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Item RevRec",
+        amount: 100,
+        section: "Revenue Receivables",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Contra Direct",
+        amount: 25,
+        section: "NON-CURRENT LIABILITIES / Revenue Returns",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Contra Asset",
+        amount: 25,
+        section: "CURRENT ASSETS / Sales Returns and Allowances",
+      }).bucket,
+    ).toBe("excluded");
   });
 });

@@ -7,6 +7,8 @@
  * Nothing here writes a figures line; it only reads the block.
  */
 import {
+  CONTRA_REVENUE_SECTION_PART,
+  FUNDING_SOURCE_VALUE_PART,
   HELD_FOR_SALE_ASSET_PART,
   INVESTMENT_CLASS_QUALIFIER_PART,
   LENDER_LOAN_VETO_PART,
@@ -15,6 +17,7 @@ import {
   stripDeductionClauses,
   stripFundingSourceSuffix,
   stripInclusionClauses,
+  stripRevenueSourceSuffix,
 } from "../section-heading";
 import { markDerivedRows } from "./derived";
 import { headingDepth, isNoteRow, isSectionHeading, pushHeading } from "./layout";
@@ -59,10 +62,10 @@ const CASHFLOW_DIRECTION_HEADING_RE =
  * P&L headings (`Revenue`, `Cost of Services`) are deliberately excluded from nesting parents so
  * unrecognized expense headings can never inherit `[Revenue / ...]`.
  */
-const SECTION_BOUNDARY_PART = `(?=$|\\s*[-–—:(]|\\s*[,;]\\s*${MATURITY_QUALIFIER_AFTER_LIST_PART})`;
+const SECTION_BOUNDARY_PART = `(?=$|\\s*[-–—:(]|\\s*[,;]\\s*${MATURITY_QUALIFIER_AFTER_LIST_PART}|\\s+${MATURITY_QUALIFIER_AFTER_LIST_PART})`;
 const EQUITY_OWNER_PREFIX_PART = "(?:(?:shareholders?|stockholders?|owners?|members?|partners?)(?:['’]s?)?\\s+)?";
 const COMBINED_LIABILITY_SECTION_PART = `(?:liabilit(?:y|ies)(?:\\s+(?:and|&)\\s+${EQUITY_OWNER_PREFIX_PART}(?:equity|deficit|capital))?|liabilitas(?:\\s+(?:lancar|tidak\\s+lancar|jangka\\s+(?:pendek|panjang)))?(?:\\s+(?:dan|&)\\s+(?:ekuitas|modal))?|kewajiban(?:\\s+(?:lancar|tidak\\s+lancar|jangka\\s+(?:pendek|panjang)))?(?:\\s+(?:dan|&)\\s+(?:ekuitas|modal))?)`;
-const STANDALONE_EQUITY_SECTION_PART = `(?:(?:${EQUITY_OWNER_PREFIX_PART}(?:equity|deficit)|ekuitas)(?:\\s+(?:(?:and|&)\\s+reserves|(?:attributable\\s+to|yang\\s+dapat\\s+diatribusikan)\\b[^,;:–—()\\n]*))?|modal)`;
+const STANDALONE_EQUITY_SECTION_PART = `(?:(?:${EQUITY_OWNER_PREFIX_PART}(?:equity(?:\\s+(?:capital|reserves?|(?:and|&)\\s+reserves))?|deficit)|ekuitas)(?:\\s+(?:attributable\\s+to|yang\\s+dapat\\s+diatribusikan)\\b[^,;:–—()\\n]*)?|modal)`;
 const MAJOR_ASSET_SECTION_PART = `(?:(?:other\\s+)?(?:(?:non[\\s-]?current|current|short[\\s-]?term|long[\\s-]?term)\\s+(?:(?:financial|other|operating|intangible|tangible|contract|loan|lease|biological|deferred|tax)\\s+){0,2}assets?(?:\\s+(?:classified\\s+as\\s+)?held\\s+for\\s+sale)?|fixed\\s+assets?|${HELD_FOR_SALE_ASSET_PART})|assets?|aset(?:\\s+(?:lancar|tidak\\s+lancar|tetap|jangka\\s+(?:pendek|panjang)))?)`;
 
 /**
@@ -88,8 +91,12 @@ const ASSET_ROOT_RE = new RegExp(
 );
 const ASSET_ROOT_DEBT_VETO_RE =
   /\b(?:debts?(?!\s+(?:securities|instruments?|investments?|holdings?)\b)|borrowings?|financing|lending|loans?(?!\s+(?:assets?|receivables?|to|granted|advanced|made|portfolio)\b)|utang|hutang|pinjaman(?!\s+(?:kepada|aset)\b)|liabilit(?:y|ies)|liabilitas|kewajiban|obligations?)\b/i;
-const FUNDING_SOURCE_SUFFIX_PART =
-  "(?:\\s+(?:(?:from|with|dari)\\s+[^,;:–—()\\n]+|(?:(?:granted|provided|extended|made|advanced)\\s+by|(?:due|owed|payable|issued)\\s+to|yang\\s+diberikan\\s+oleh|terutang\\s+kepada)\\s+[^,;:–—()\\n]+))?";
+const FUNDING_SOURCE_SUFFIX_PART = `(?:\\s+(?:(?:from|with|dari)\\s+${FUNDING_SOURCE_VALUE_PART}|(?:(?:granted|provided|extended|made|advanced)\\s+by|(?:due|owed|payable|issued)\\s+to|yang\\s+diberikan\\s+oleh|terutang\\s+kepada)\\s+${FUNDING_SOURCE_VALUE_PART}))?`;
+const STANDALONE_EQUITY_PEER_RE = new RegExp(`^(?:total\\s+)?${STANDALONE_EQUITY_SECTION_PART}${SECTION_BOUNDARY_PART}`, "i");
+const COMBINED_LIABILITIES_AND_EQUITY_RE = new RegExp(
+  `^(?:total\\s+|jumlah\\s+)?(?:liabilit(?:y|ies)\\s+(?:and|&)\\s+${EQUITY_OWNER_PREFIX_PART}(?:equity|deficit|capital)|(?:liabilitas|kewajiban)\\s+(?:dan|&)\\s+(?:ekuitas|modal))${SECTION_BOUNDARY_PART}`,
+  "i",
+);
 const EXPLICIT_LIABILITY_OR_EQUITY_PEER_RE = new RegExp(
   `^(?:(?:total\\s+)?(?:(?:non[\\s-]?current|current|short[\\s-]?term|long[\\s-]?term)\\s+)?${COMBINED_LIABILITY_SECTION_PART}|(?:total\\s+)?(?:non[\\s-]?current|current|short[\\s-]?term|long[\\s-]?term)\\s+(?:debts?(?:\\s+securities\\s+(?:issued(?!\\s+by\\b)|payable))?|borrowings?)${FUNDING_SOURCE_SUFFIX_PART}|(?:utang|hutang|pinjaman)\\s+jangka\\s+(?:pendek|panjang)${FUNDING_SOURCE_SUFFIX_PART}|(?:non[\\s-]?current|current|long[\\s-]?term)\\s+(?:portion|maturit(?:y|ies))(?:\\s+of\\s+|\\s*[-–—:]\\s*|\\s+)(?:(?:long[\\s-]?term|non[\\s-]?current|term|bank|senior|subordinated|lease|finance|asset[\\s-]?backed|receivables?[\\s-]?backed)\\s+)*(?:issued\\s+(?:debt\\s+)?securities|debts?(?:\\s+securities\\s+(?:issued(?!\\s+by\\b)|payable))?|borrowings?|bank\\s+loans?|notes?\\s+payable|lease\\s+liabilit(?:y|ies)|bonds?\\s+(?:payable|issued(?!\\s+by\\b))|loans?\\s+payable|securities\\s+(?:issued(?!\\s+by\\b)|payable))${FUNDING_SOURCE_SUFFIX_PART}|bagian\\s+(?:lancar|jangka\\s+pendek)\\s+(?:utang|hutang|liabilitas|pinjaman\\s+(?:bank|dari\\s+\\S+|jangka\\s+panjang))\\b.*|(?:total\\s+)?${STANDALONE_EQUITY_SECTION_PART})${SECTION_BOUNDARY_PART}`,
   "i",
@@ -126,13 +133,35 @@ function isExplicitLiabilityOrEquityPeer(heading: string): boolean {
   );
 }
 
+function isStandaloneEquityPeer(heading: string): boolean {
+  const subject = headingSubject(heading);
+  return STANDALONE_EQUITY_PEER_RE.test(subject) && !LIABILITY_PEER_ASSET_VETO_RE.test(subject);
+}
+
+function isCombinedLiabilitiesAndEquityHeading(heading: string): boolean {
+  return COMBINED_LIABILITIES_AND_EQUITY_RE.test(headingSubject(heading));
+}
+
 /**
  * Recognized income-statement (P&L) section headings (`Revenue`, `Cost of Services`, `Cost of
  * Goods Sold`, `Operating Expenses`, `Finance Costs`, `Income Taxes`) that must replace an open
  * balance-sheet or cash-flow parent rather than nesting beneath it.
  */
 const PNL_SECTION_RE =
-  /^(?:(?:total\s+)?(?:(?:operating|net|gross|other)\s+(?:revenues?|sales|incomes?|profits?|loss(?:es)?|margins?)|revenues?|sales|pendapatan(?:\s+(?:usaha|operasi(?:onal)?|lain(?:[\s-]+lain)?))?|penjualan(?:\s+bersih)?|cost\s+of\s+\S.*|direct\s+costs?|cogs|harga\s+pokok(?:\s+(?:penjualan|produksi))?|beban\s+pokok(?:\s+(?:penjualan|pendapatan))?|hpp|(?:(?:operating|other|general|admin(?:istrative)?|selling|sg&a|non[\s-]?operating|finance|financial|interest)(?:\s+(?:and|&)\s+(?:general|admin(?:istrative)?|selling))?\s+)?(?:expenses?|costs?)|beban(?:\s+(?:usaha|operasi(?:onal)?|keuangan|bunga|pajak|lain(?:[\s-]+lain)?))?|biaya(?:\s+(?:usaha|operasi(?:onal)?))?|income\s+statement|profit\s+(?:and|&)\s+loss|laba\s+(?:kotor|usaha|bersih|rugi)))(?=$|\s*[-–—:(])/i;
+  /^(?:(?:total\s+)?(?:(?:operating|net|gross|other)\s+(?:revenues?|sales|incomes?|profits?|loss(?:es)?|margins?)|revenues?|sales|pendapatan(?:\s+(?:usaha|operasi(?:onal)?|lain(?:[\s-]+lain)?))?|penjualan(?:\s+bersih)?|cost\s+of\s+\S.*|direct\s+costs?|cogs|harga\s+pokok(?:\s+(?:penjualan|produksi))?|beban\s+pokok(?:\s+(?:penjualan|pendapatan))?|hpp|(?:(?:operating|other|general|admin(?:istrative)?|selling|sg&a|non[\s-]?operating|finance|financial|interest)(?:\s+(?:and|&)\s+(?:general|admin(?:istrative)?|selling))?\s+)?(?:expenses?|costs?)|beban(?:\s+(?:usaha|operasi(?:onal)?|keuangan|bunga|pajak|lain(?:[\s-]+lain)?))?|biaya(?:\s+(?:usaha|operasi(?:onal)?))?|income\s+statement|profit\s+(?:and|&)\s+loss|laba\s+(?:kotor|usaha|bersih|rugi)))(?=$|\s*[-–—:(]|\s+(?:from|dari|after|setelah)\b)/i;
+const PNL_BALANCE_SHEET_MODIFIER_RE =
+  /\b(?:prepaid|prepayments?|deferred|unearned|unbilled|accrued|payables?|receivables?|dibayar\s+di\s?muka|diterima\s+di\s?muka|masih\s+harus\s+(?:dibayar|diterima))\b/i;
+const CONTRA_REVENUE_SECTION_RE = new RegExp(CONTRA_REVENUE_SECTION_PART, "i");
+
+function isPnlSectionHeading(heading: string): boolean {
+  const cleaned = stripRevenueSourceSuffix(headingSubject(heading));
+  return PNL_SECTION_RE.test(cleaned) && !PNL_BALANCE_SHEET_MODIFIER_RE.test(cleaned);
+}
+
+function isContraRevenueSectionHeading(heading: string): boolean {
+  const cleaned = stripRevenueSourceSuffix(headingSubject(heading));
+  return CONTRA_REVENUE_SECTION_RE.test(cleaned) && !PNL_BALANCE_SHEET_MODIFIER_RE.test(cleaned);
+}
 
 type SegmentDirection = "inflow" | "outflow" | "both" | null;
 type SegmentDirections = { readonly explicit: SegmentDirection; readonly generic: SegmentDirection };
@@ -229,6 +258,19 @@ function nextHeadingPath(path: ReadonlyArray<string>, label: string): string[] {
     if (isAssetRootHeading(root) && isExplicitLiabilityOrEquityPeer(segment)) {
       return [segment];
     }
+    if (
+      isBalanceSheetSectionHeading(root) &&
+      !isCombinedLiabilitiesAndEquityHeading(root) &&
+      isStandaloneEquityPeer(segment)
+    ) {
+      return [segment];
+    }
+    if (
+      isBalanceSheetSectionHeading(root) &&
+      (isPnlSectionHeading(segment) || isContraRevenueSectionHeading(segment))
+    ) {
+      return [segment];
+    }
     return pushHeading(path, segment);
   }
   // Mixed-case parent/child nesting:
@@ -248,7 +290,7 @@ function nextHeadingPath(path: ReadonlyArray<string>, label: string): string[] {
     (rootDir.explicit === "inflow" || rootDir.explicit === "outflow") &&
     !segmentIsDirectionPeer &&
     !isMajorBalanceSheetSectionHeading(segment) &&
-    !PNL_SECTION_RE.test(segment)
+    !isPnlSectionHeading(segment)
   ) {
     return pushHeading(path, segment);
   }
@@ -258,7 +300,8 @@ function nextHeadingPath(path: ReadonlyArray<string>, label: string): string[] {
   if (
     isBalanceSheetSectionHeading(root) &&
     !segmentReplacesRoot &&
-    !PNL_SECTION_RE.test(segment) &&
+    !isPnlSectionHeading(segment) &&
+    !isContraRevenueSectionHeading(segment) &&
     !isUnambiguousCashflowDirectionHeading(segment)
   ) {
     return pushHeading(path, segment);

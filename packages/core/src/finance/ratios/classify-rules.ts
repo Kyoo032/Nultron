@@ -16,12 +16,14 @@
  * unambiguous term ("persediaan") scores higher than one that keys off a prefix ("beban ...").
  */
 import {
+  CONTRA_REVENUE_SECTION_PART,
   INVESTMENT_CLASS_QUALIFIER_PART,
   LENDER_LOAN_VETO_PART,
   stripCollateralClauses,
   stripDeductionClauses,
   stripFundingSourceSuffix,
   stripInclusionClauses,
+  stripRevenueSourceSuffix,
 } from "../section-heading";
 import type { RatioBucket } from "./buckets";
 
@@ -207,7 +209,7 @@ export type RatioSectionRule = {
   readonly bucket: RatioBucket;
   readonly pattern: RegExp;
   readonly veto?: RegExp;
-  readonly subjectKind?: "asset" | "debt";
+  readonly subjectKind?: "asset" | "debt" | "revenue";
 };
 
 /**
@@ -215,7 +217,13 @@ export type RatioSectionRule = {
  * the second-best evidence there is: it says which half of the statement a row was printed under
  * even when nothing in the label itself does.
  */
-export { stripCollateralClauses, stripDeductionClauses, stripFundingSourceSuffix, stripInclusionClauses };
+export {
+  stripCollateralClauses,
+  stripDeductionClauses,
+  stripFundingSourceSuffix,
+  stripInclusionClauses,
+  stripRevenueSourceSuffix,
+};
 
 const DEBT_INSTRUMENT_SECTION_PART =
   "(?:debts?|borrowings?|loans?|bonds?|notes? payable|lease liabilit(?:y|ies)|securities (?:issued(?! by\\b)|payable))";
@@ -235,10 +243,9 @@ const EQUITY_SECTION_VETO_RE = new RegExp(
 );
 const OPEX_SECTION_VETO_RE =
   /\b(?:prepaid|prepayments?|deferred|accrued|unpaid|advances?|deposits?|payables?|receivables?|assets?|aset|liabilit(?:y|ies)|liabilitas|utang|hutang|piutang|dibayar di ?muka|tangguhan|masih harus dibayar)\b/;
-const CONTRA_REVENUE_SECTION_VETO_PART =
-  "^(?!.*\\b(?:(?:net|total)\\s+)?(?:revenues?|sales|pendapatan(?:\\s+bersih)?|penjualan(?:\\s+bersih)?)\\s+(?:after|setelah)\\b).*(?:\\b(?:revenues?|sales|incomes?|customers?)\\s+(?:refunds?|rebates?|returns?)\\b|\\b(?:refunds?|rebates?|returns?)\\s+(?:of|on|for)\\s+(?:revenues?|incomes?|sales)\\b|\\b(?:retur|potongan|pengembalian)\\s+(?:penjualan|pendapatan)\\b)";
+export const CONTRA_REVENUE_SECTION_RE = new RegExp(CONTRA_REVENUE_SECTION_PART);
 const REVENUE_SECTION_VETO_RE = new RegExp(
-  `\\b(?:deferred|unearned|unbilled|accrued|prepaid|prepayments?|payables?|receivables?|assets?|aset|liabilit(?:y|ies)|liabilitas|utang|hutang|piutang|beban|biaya|expenses?|costs?|harga pokok|diterima di ?muka|dibayar di ?muka|tangguhan|masih harus diterima|yang ditangguhkan)\\b|${CONTRA_REVENUE_SECTION_VETO_PART}`,
+  `\\b(?:deferred|unearned|unbilled|accrued|prepaid|prepayments?|payables?|receivables?|assets?(?!\\s+management\\b)|aset|liabilit(?:y|ies)|liabilitas|utang|hutang|piutang|beban|biaya|expenses?|costs?|harga pokok|diterima di ?muka|dibayar di ?muka|tangguhan|masih harus diterima|yang ditangguhkan)\\b|${CONTRA_REVENUE_SECTION_PART}`,
 );
 
 export const RATIO_SECTION_RULES: readonly RatioSectionRule[] = Object.freeze([
@@ -313,6 +320,7 @@ export const RATIO_SECTION_RULES: readonly RatioSectionRule[] = Object.freeze([
   {
     id: "section-revenue",
     bucket: "revenue",
+    subjectKind: "revenue",
     pattern: /pendapatan|penjualan|revenue/,
     veto: REVENUE_SECTION_VETO_RE,
   },

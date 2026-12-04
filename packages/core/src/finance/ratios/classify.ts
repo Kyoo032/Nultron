@@ -16,6 +16,7 @@ import { HELD_FOR_SALE_ASSET_PART } from "../section-heading";
 import type { LineItemCategory } from "../types";
 import { isRatioBucket, ratioBucketSchema, type RatioBucket } from "./buckets";
 import {
+  CONTRA_REVENUE_SECTION_RE,
   LENDER_OR_ASSET_SECTION_VETO_RE,
   NON_CURRENT_MATURITY_RE,
   RATIO_CATEGORY_CONFIDENCE,
@@ -27,6 +28,7 @@ import {
   stripDeductionClauses,
   stripFundingSourceSuffix,
   stripInclusionClauses,
+  stripRevenueSourceSuffix,
 } from "./classify-rules";
 
 export const RATIO_CLASSIFY_SOURCES = [
@@ -120,7 +122,7 @@ const STANDALONE_ASSET_SECTION_RE = new RegExp(
   `^(?:total )?(?:(?:(?:financial|other|operating|intangible|tangible|contract)\\s+)?(?:assets?|aset)|${HELD_FOR_SALE_ASSET_PART})$`,
 );
 const EXPLICIT_EQUITY_SECTION_RAW_RE =
-  /^(?:(?:total|jumlah)\s+)?(?:(?:(?:shareholders?|stockholders?|owners?|members?|partners?)(?:['’]s?)?\s+)?(?:equity(?:\s+(?:and|&)\s+reserves)?|deficit)|ekuitas|capital\s+and\s+reserves|shareholders?['’]?\s+funds?|modal(?:\s+(?:dan\s+cadangan|saham|disetor|sendiri))?)(?=$|\s*[:(,–—]|\s+-\s|\s+(?:attributable\s+to|yang\s+dapat\s+diatribusikan)\b)/i;
+  /^(?:(?:total|jumlah)\s+)?(?:(?:(?:shareholders?|stockholders?|owners?|members?|partners?)(?:['’]s?)?\s+)?(?:equity(?:\s+(?:capital|reserves?|(?:and|&)\s+reserves))?|deficit)|ekuitas|capital\s+and\s+reserves|share\s+capital|paid[\s-]+in\s+capital|retained\s+earnings|shareholders?['’]?\s+funds?|modal(?:\s+(?:dan\s+cadangan|saham|disetor|sendiri))?|saldo\s+laba)(?=$|\s*[:(,–—]|\s+-\s|\s+(?:attributable\s+to|yang\s+dapat\s+diatribusikan)\b)/i;
 const EXPLICIT_PNL_SECTION_RAW_RE =
   /^(?:(?:total|jumlah)\s+)?(?:(?:operating|other|general|admin(?:istrative)?|selling)(?:\s+(?:and|&)\s+(?:general|admin(?:istrative)?|selling))?\s+(?:expenses?|costs?)|beban\s+(?:usaha|operasi(?:onal)?|penjualan|umum\s+dan\s+administrasi)|(?:(?:net|operating|gross|other)\s+)?(?:revenues?|sales)|pendapatan(?:\s+(?:usaha|operasi(?:onal)?))?|penjualan(?:\s+bersih)?)(?=$|\s*[:(,–—]|\s+-\s|\s+(?:from|dari|after|net\s+of|setelah)\b)/i;
 
@@ -144,8 +146,16 @@ function matchSectionSegment(segment: string): RatioClassification | null {
   }
   const assetFlat = normalizeRatioLabel(stripInclusionClauses(base));
   const debtFlat = normalizeRatioLabel(stripFundingSourceSuffix(base));
+  const revenueFlat = normalizeRatioLabel(stripRevenueSourceSuffix(base));
   const rule = RATIO_SECTION_RULES.find((entry) => {
-    const flat = entry.subjectKind === "asset" ? assetFlat : entry.subjectKind === "debt" ? debtFlat : defaultFlat;
+    const flat =
+      entry.subjectKind === "asset"
+        ? assetFlat
+        : entry.subjectKind === "debt"
+          ? debtFlat
+          : entry.subjectKind === "revenue"
+            ? revenueFlat
+            : defaultFlat;
     return flat !== "" && entry.pattern.test(flat) && !(entry.veto?.test(flat) ?? false);
   });
   return rule
@@ -202,6 +212,7 @@ function bySection(section: string): RatioClassification | null {
     const baseSubject = baseSectionSubject(segment);
     const subjectFlat = normalizeRatioLabel(baseSubject);
     const debtFlat = debtSectionSubject(segment);
+    const revenueFlat = normalizeRatioLabel(stripRevenueSourceSuffix(baseSubject));
     const matched = matchSectionSegment(segment);
     if (
       matched &&
@@ -216,6 +227,9 @@ function bySection(section: string): RatioClassification | null {
       )
     ) {
       return matched;
+    }
+    if (hasBalanceSheetAncestor && CONTRA_REVENUE_SECTION_RE.test(revenueFlat)) {
+      return null;
     }
     if (
       !hasAssetAncestor &&

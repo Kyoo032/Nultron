@@ -212,7 +212,8 @@ export function stripInclusionClauses(segment: string): string {
 const BORROWING_SUBJECT_RE =
   /\b(?:debts?(?!\s+(?:securities|instruments?|investments?|holdings?)\b)|borrowings?|loans?|credit\s+facilit(?:y|ies)|bank\s+facilit(?:y|ies)|notes?\s+payable|bonds?\s+payable|lease\s+liabilit(?:y|ies)|liabilit(?:y|ies)|utang|hutang|pinjaman|liabilitas|kewajiban|obligasi|(?:debt\s+)?securities\s+(?:issued(?!\s+by\b)|payable))\b/i;
 
-const FUNDING_SOURCE_VALUE_PART = "(?:[^,;:–—()\\n-]|(?<=\\S)-(?=\\S))+";
+const FUNDING_SOURCE_STOP_PART = `(?:${OUTER_COLLATERAL_STOP_PART}|maturing\\s+within\\b|jatuh\\s+tempo\\s+dalam\\b)`;
+export const FUNDING_SOURCE_VALUE_PART = `(?:[^\\s,;:–—()\\n-]|\\s(?!\\s*${FUNDING_SOURCE_STOP_PART})|(?<=\\S)-(?=\\S))+`;
 const FUNDING_SOURCE_KEEP_KEYWORD_RE = new RegExp(
   `\\b(payable|issued)\\s+to\\s+${FUNDING_SOURCE_VALUE_PART}`,
   "gi",
@@ -227,8 +228,9 @@ const FUNDING_SOURCE_STRIP_RE = new RegExp(
  * `granted by Asian Investment Bank`, `dari Bank Investasi Eropa`, `payable to Global Asset
  * Holdings`) from a borrowing/debt heading so institutional lender names containing words like
  * `Investment`, `Asset`, or `Holdings` never suppress debt classification, while preserving
+ * maturity/investment qualifiers (`from Banks Current Portion`, `from Banks Held for Trading`),
  * lender-side loan vetoes (`Loans Granted by the Group`, `Loans Extended to Employees`,
- * `Due from ...`) and investment holdings (`Debt Securities Issued by ...`, `Bond Holdings ...`).
+ * `Due from ...`), and investment holdings (`Debt Securities Issued by ...`, `Bond Holdings ...`).
  */
 export function stripFundingSourceSuffix(segment: string): string {
   const initialMatch = BORROWING_SUBJECT_RE.exec(segment);
@@ -245,6 +247,34 @@ export function stripFundingSourceSuffix(segment: string): string {
   const subjectEnd = subjectMatch.index + subjectMatch[0].length;
   return afterKeep
     .replace(FUNDING_SOURCE_STRIP_RE, (full, offset: number) => (offset >= subjectEnd ? " " : full))
+    .replace(EMPTY_PARENS_RE, " ")
+    .replace(/,\s*(?=[);–—]|$)/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export const CONTRA_REVENUE_SECTION_PART =
+  "^(?!.*\\b(?:(?:net|total)\\s+)?(?:revenues?|sales|pendapatan(?:\\s+bersih)?|penjualan(?:\\s+bersih)?)\\s+(?:after|setelah)\\b).*(?:\\b(?:revenues?|sales|incomes?|customers?)\\s+(?:refunds?|rebates?|returns?)\\b|\\b(?:refunds?|rebates?|returns?)\\s+(?:of|on|for|from)\\s+(?:revenues?|incomes?|sales)\\b|\\b(?:retur|potongan|pengembalian)\\s+(?:penjualan|pendapatan)\\b)";
+
+const REVENUE_HEAD_RE = /\b(?:revenues?|sales|pendapatan|penjualan)\b/i;
+const REVENUE_SOURCE_VALUE_PART = "(?:[^,;:–—()\\n-]|(?<=\\S)-(?=\\S))+";
+const REVENUE_SOURCE_STRIP_RE = new RegExp(`\\b(?:from|dari)\\s+${REVENUE_SOURCE_VALUE_PART}`, "gi");
+
+/**
+ * Separate a revenue activity/fee-source suffix (`from Asset Management Fees`, `from Prepaid Card
+ * Services`, `dari Jasa Pengelolaan Aset`) from a revenue heading so activity nouns (`Asset`,
+ * `Prepaid`, `Expense`, `Liability`) do not trigger balance-sheet vetoes while preserving
+ * balance-sheet modifiers on the revenue account itself (`Deferred Revenue`, `Revenue Receivables`,
+ * `Revenue from Asset Management Fees (Deferred)`).
+ */
+export function stripRevenueSourceSuffix(segment: string): string {
+  const headMatch = REVENUE_HEAD_RE.exec(segment);
+  if (!headMatch) {
+    return segment;
+  }
+  const headEnd = headMatch.index + headMatch[0].length;
+  return segment
+    .replace(REVENUE_SOURCE_STRIP_RE, (full, offset: number) => (offset >= headEnd ? " " : full))
     .replace(EMPTY_PARENS_RE, " ")
     .replace(/,\s*(?=[);–—]|$)/g, "")
     .replace(/\s+/g, " ")

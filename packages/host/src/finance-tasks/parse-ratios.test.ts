@@ -743,50 +743,92 @@ describe("parseRatiosFigures", () => {
     });
   });
 
-  it("classifies colon maturity debt, qualified equity/opex under all-caps liabilities, and net revenue headings in workbooks", async () => {
+  it("classifies colon/unpunctuated maturity debt, equity capital, revenue sources, and contra-revenue boundaries in workbooks", async () => {
     const sheet: FinanceSheet = {
       name: "Statements",
       rows: [
         ["Account", "2024"],
         ["Current Assets", ""],
+        ["Revenue Receivables", ""],
+        ["Item RevRec", "45"],
+        ["Long-Term Borrowings from Banks Held for Trading", ""],
+        ["Series HFT", "95"],
         ["Long-Term Borrowings from Banks: Current Portion", ""],
         ["Facility ColonBank", "100"],
+        ["Long-Term Borrowings from Banks Current Portion", ""],
+        ["Facility UnpunctBank", "105"],
         ["Long-Term Debt Payable to Asset Holdings: Current Portion", ""],
         ["Tranche ColonPay", "110"],
+        ["LONG-TERM BORROWINGS", ""],
+        ["Equity Capital", ""],
+        ["Component B", "200"],
         ["NON-CURRENT LIABILITIES", ""],
         ["Equity Attributable to Owners of the Parent", ""],
-        ["Component ParentEq", "200"],
+        ["Component ParentEq", "220"],
         ["Operating Expenses (Selling and Administrative)", ""],
         ["Component SGNA", "150"],
         ["Net Revenue (After Returns and Allowances)", ""],
         ["Product A", "500"],
+        ["Revenue from Asset Management Fees", ""],
+        ["Product Fee", "350"],
+        ["NON-CURRENT LIABILITIES", ""],
         ["Revenue Returns", ""],
         ["Contra Item", "25"],
+        ["Current Liabilities", ""],
+        ["Deferred Revenue", ""],
+        ["Item DefRev", "65"],
       ],
     };
     const guarded = guardFinanceInput({ sheet });
     const parsed = await parseRatiosFigures(tenant, { figures: guarded.figuresText });
+    expect(parsed.buckets.find((row) => row.label === "Item RevRec")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "Current Assets / Revenue Receivables",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Series HFT")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "Current Assets / Long-Term Borrowings from Banks Held for Trading",
+    });
     expect(parsed.buckets.find((row) => row.label === "Facility ColonBank")).toMatchObject({
       bucket: "current-portion-ltd",
       section: "Long-Term Borrowings from Banks: Current Portion",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Facility UnpunctBank")).toMatchObject({
+      bucket: "current-portion-ltd",
+      section: "Long-Term Borrowings from Banks Current Portion",
     });
     expect(parsed.buckets.find((row) => row.label === "Tranche ColonPay")).toMatchObject({
       bucket: "current-portion-ltd",
       section: "Long-Term Debt Payable to Asset Holdings: Current Portion",
     });
+    expect(parsed.buckets.find((row) => row.label === "Component B")).toMatchObject({
+      bucket: "equity",
+      section: "Equity Capital",
+    });
     expect(parsed.buckets.find((row) => row.label === "Component ParentEq")).toMatchObject({
       bucket: "equity",
-      section: "NON-CURRENT LIABILITIES / Equity Attributable to Owners of the Parent",
+      section: "Equity Attributable to Owners of the Parent",
     });
     expect(parsed.buckets.find((row) => row.label === "Component SGNA")).toMatchObject({
       bucket: "opex",
-      section: "NON-CURRENT LIABILITIES / Operating Expenses (Selling and Administrative)",
+      section: "Operating Expenses (Selling and Administrative)",
     });
     expect(parsed.buckets.find((row) => row.label === "Product A")).toMatchObject({
       bucket: "revenue",
-      section: "NON-CURRENT LIABILITIES / Net Revenue (After Returns and Allowances)",
+      section: "Net Revenue (After Returns and Allowances)",
     });
-    expect(parsed.buckets.find((row) => row.label === "Contra Item")?.bucket).not.toBe("revenue");
+    expect(parsed.buckets.find((row) => row.label === "Product Fee")).toMatchObject({
+      bucket: "revenue",
+      section: "Revenue from Asset Management Fees",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Contra Item")).toMatchObject({
+      bucket: "excluded",
+      section: "Revenue Returns",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Item DefRev")).toMatchObject({
+      bucket: "current-liability",
+      section: "Current Liabilities / Deferred Revenue",
+    });
   });
 
   it("reads Reporting currency declarations on bare ratio figures and prefers reporting over functional currency", async () => {
