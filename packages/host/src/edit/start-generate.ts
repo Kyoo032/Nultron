@@ -232,7 +232,12 @@ export async function startGenerateJob(
   tenant: TenantContext,
   projectId: string,
   input: EditStartGenerateJobInput,
-  options: { runId?: string; onSettled?: () => void; resolved?: ResolvedEditGeneration } = {},
+  options: {
+    runId?: string;
+    onSettled?: () => void;
+    onEnqueued?: () => void;
+    resolved?: ResolvedEditGeneration;
+  } = {},
 ): Promise<EditStartGenerateJobResult> {
   const doc = await foldProject(projectId, tenant.workspaceId);
   const still = input.kind === "generate_video" ? resolveStillSource(doc, input) : null;
@@ -328,6 +333,7 @@ export async function startGenerateJob(
     requestedBy: tenant.userId,
     onSettled: options.onSettled,
   });
+  options.onEnqueued?.();
   const [updated] = await db
     .update(editCards)
     .set({ jobId: job.id, opIdsJson: applied.applied.map((op) => op.id) })

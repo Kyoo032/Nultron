@@ -457,13 +457,17 @@ export async function handlePostEditAgent(request: HostRequest): Promise<HostRes
     try {
       const body = asRecord(request.body);
       const text = typeof body.text === "string" ? body.text : "";
-      const events = await withGenerativeGuardScope(tenant, "text", () =>
-        runEditAgent({
-          tenant,
-          projectId: request.params.projectId,
-          text,
-          abortSignal: request.abortSignal,
-        }),
+      const events = await withGenerativeGuardScope(
+        tenant,
+        "text",
+        () =>
+          runEditAgent({
+            tenant,
+            projectId: request.params.projectId,
+            text,
+            abortSignal: request.abortSignal,
+          }),
+        { reservedMicros: guard.reservedMicros },
       );
       return { type: "stream", status: 200, events: guardRunStream(releaseAll, events) };
     } catch (error) {
@@ -843,10 +847,16 @@ export async function handlePostEditGenerate(request: HostRequest): Promise<Host
     }
     // The generation outlives this request, so both reservations stay held until the job is over (SR-138, SEC-05).
     const spendRelease = spend.release;
-    held = () => {
+    let released = false;
+    const releaseHeld = (): void => {
+      if (released) {
+        return;
+      }
+      released = true;
       spendRelease();
       runSlot();
     };
+    held = releaseHeld;
 
     const placeAt =
       body.placeAt && typeof body.placeAt === "object"
@@ -879,7 +889,16 @@ export async function handlePostEditGenerate(request: HostRequest): Promise<Host
         placeAt,
         toolKey: kind,
       },
-      { runId: "owner", onSettled: held, resolved },
+      {
+        runId: "owner",
+        onSettled: releaseHeld,
+        // Ownership transfers to `enqueueEditJob`'s `onSettled` callback at the exact moment this
+        // request's job row is enqueued, never via a project-wide table diff that can race another request.
+        onEnqueued: () => {
+          held = undefined;
+        },
+        resolved,
+      },
     );
     held = undefined;
     return jsonOk(result, 201, undefined, rate.headers);

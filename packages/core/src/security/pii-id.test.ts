@@ -622,4 +622,15 @@ describe("scanIndonesianIds", () => {
     const adversarialMs = performance.now() - t2;
     expect(adversarialMs).toBeLessThan(1_000);
   });
+
+  it("word-bounds money cues so words ending in currency letters never suppress NIK masking", () => {
+    expect(scanIndonesianIds("fraud 3273010101900001")).toEqual([
+      { kind: "nik", match: "3273010101900001", index: 6 },
+    ]);
+    expect(scanIndonesianIds("Suspected fraud: 3273010101900001")).toEqual([
+      { kind: "nik", match: "3273010101900001", index: 17 },
+    ]);
+    expect(scanIndonesianIds("AUD 3273010101900001")).toEqual([]);
+    expect(scanIndonesianIds("BCA: GBP 1234567890")).toEqual([]);
+  });
 });

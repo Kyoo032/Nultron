@@ -2,8 +2,9 @@
 
 Product: both · Instance: hosted (review :3443 for live proof; no :3000 drive)
 
-Last verified: 2026-09-22 at 0774681 + working tree; the Personal pricing copy on 2026-10-16. The pricing offers were rewritten in place:
-Personal is the owner's own desk, for one owner, Enterprise stays contact-DPS, and the one-seat line is gone.
+Last verified: 2026-12-03 on `fix/dfind-229-231-plans-quota` (DFIND-229, DFIND-230, DFIND-231). The catalog is Starter and Pro
+with no price at all ("Contact us"), every licence bundles a token quota that resets monthly with no carry-over, and the quota is
+shown to the customer only as a percentage. Earlier: 2026-09-22 at 0774681 (allowance, seat cap, webhook).
 
 ## Overview
 
@@ -121,17 +122,20 @@ prefix. A deployment with no secret configured refuses every delivery rather tha
 a tenant that cannot see why it is blocked, what it could buy, or how to pay, is a churned tenant.
 
 **Phase 9 lane F: the catalog, and the tier label.** `/billing/plans` answers
-`{ currency, tiers, current }` — the frozen `PLAN_TIERS` from `@agentforge/core/plans` plus the
+`{ tiers, current }` — the frozen `PLAN_TIERS` from `@agentforge/core/plans` (Starter and Pro, no
+price and no currency since DFIND-229) plus the
 one thing an import cannot answer, which tier *this* tenant is on. Off server mode it answers the
 same catalog with `current: null`, so a desk can render the pricing page without branching on the
-deployment. `/billing/plan` gained `tierId` the same way. **No token field on either route** —
-nobody is metered against a token budget (owner, 2026-09-21), and both tiers leave
-`allowance_usd_micros` null.
+deployment. `/billing/plan` gained `tierId` the same way, and `quotaUsedPercent` (DFIND-230/231):
+the bundled token quota used this period as a whole percentage, `null` until the portal writes
+`allowance_usd_micros` for the tenant. Rizky's rulings: a licence includes a token quota
+(2026-11-23), unused quota is forfeited at the monthly reset (2026-11-24, `rolledPlan`), and the
+quota is never shown as money (2026-11-26). The 2026-09-21 "no token budget" ruling is retired.
 
 **The label reads the stored row; enforcement reads the default.** Both `tierId` and `current` come
 from `storedTierId` (`packages/host/src/handlers/billing.ts:146-162`): `findPlanRecord`, which is
-`null` when the tenant has no `tenant_plan` row, and `matchTier` on that row's `kind` and `seatCap`
-only when there is one. Enforcement is untouched and still reads `currentPlanRecord`, which fills in
+`null` when the tenant has no `tenant_plan` row, and `matchTier` on that row's `kind` only when
+there is one (Starter provisions `personal`, Pro `enterprise`; a seat cap no longer decides the label). Enforcement is untouched and still reads `currentPlanRecord`, which fills in
 `defaultPlanRecord` and rolls the period so that a missing row fails **open**
 (`packages/host/src/entitlement-store.ts:154-186`).
 
@@ -153,15 +157,13 @@ Until this round the entitlement backend had **no reader**. A past-due tenant's 
 **`/pricing`** (`apps/web/components/pricing-page.tsx`) renders `PLAN_TIERS` directly from
 `@agentforge/core/plans`, so it needs no session, no key and no network. It is one of the three
 public routes in `apps/web/src/App.tsx`, which is why a `seat_cap_reached` refusal can send somebody
-there while they are signed out by definition. Testids: `pricing-page`, `pricing-placeholder`, and
-per tier `pricing-tier-<id>`, `pricing-price-<id>`, `pricing-features-<id>`,
-`pricing-cta-<id>`, plus `pricing-seats-<id>` only when the tier has a seat cap, and
-`pricing-contact-help` even when a top-up URL is set. Personal is the owner's own desk, for one owner, a
-complement when the customer is buying a lot of tokens, and it does not start a seat subscription.
-Enterprise is the web product: its control stays contact-DPS and does not become a checkout link
-when a billing top-up URL is set. The Enterprise card states unified knowledge-base storage, user
-traffic to the agents, implementation and maintenance from DPS, and that seats and tokens are
-charged separately. A current tier is a plain statement. The blocked screen's `plan-blocked-checkout`
+there while they are signed out by definition. Testids: `pricing-page`, and
+per tier `pricing-tier-<id>`, `pricing-price-<id>` ("Contact us"), `pricing-features-<id>`,
+`pricing-cta-<id>`, and
+`pricing-contact-help` even when a top-up URL is set. Starter and Pro are both Nultron on the web;
+each card states the bundled token quota, its monthly reset with no carry-over, and that usage is
+shown as a percentage. Neither control becomes a checkout link when a billing top-up URL is set.
+A current tier is a plain statement. The blocked screen's `plan-blocked-checkout`
 is a payment update, not this page's activation.
 
 **The plan panel** (`apps/web/components/account-plan-panel.tsx`) sits on Settings, gated on

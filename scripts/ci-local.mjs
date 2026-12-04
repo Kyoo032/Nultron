@@ -338,6 +338,10 @@ function buildSteps(ctx) {
     node(["--test", ...scriptTests.map((f) => path.join("scripts", f))], { freshDataDir: true }),
   ]);
 
+  // DFIND-229/230/231: build the web bundle and fail on a shipped price, a retired package name, or
+  // the token quota in money. `/pricing` is public, so what the bundle contains is what ships.
+  add("bundle", "bundle:plan-guard", true, [node(["scripts/plan-bundle-guard.mjs"])]);
+
   // ci.yml's audit job: the hosted-image closure gates, the whole workspace is advisory.
   const closure = path.join(ctx.logDir, "audit-closure.json");
   const audit = path.join(ctx.logDir, "audit.json");

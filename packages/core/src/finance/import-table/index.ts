@@ -32,7 +32,16 @@ export type {
   FinanceTableFile,
 } from "./limits";
 
-export { isCurrencyCode, isMonthWord } from "./currency";
+export {
+  NON_USD_DOLLAR_CODES,
+  isCurrencyCode,
+  isCurrencyNoteStatement,
+  isMonthWord,
+  isScopedCurrencyNote,
+  parseDenominationStatement,
+  parseFunctionalCurrencyStatement,
+  selectDeclaredCurrency,
+} from "./currency";
 export { cellValue, magnitudeText, normalizeAmount, sheetNumberStyle, sheetPointStyle } from "./numbers";
 export type { NumberStyle, PointStyle } from "./numbers";
 export { financePeriodColumns, financePeriodHeaders, isPeriodHeader, isPeriodLabel, ordinalPeriod } from "./periods";
@@ -55,5 +64,6 @@ export { LEDGER_MIN_ROWS, aggregateLedger, ledgerColumns, monthOf } from "./long
 export type { Ledger, LedgerColumns, LedgerGroup } from "./long-format";
 export { financeImportExtension, financeWorkbookKind, readFinanceTable } from "./read";
 export { DERIVED_TAG, financeFiguresFromSheet, tableToFiguresText } from "./text";
+export { cashflowSectionDirection } from "./block-rows";
 export { fitFiguresToCap, joinSheetTexts } from "./join-sheets";
 export type { JoinedSheets } from "./join-sheets";

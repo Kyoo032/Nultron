@@ -99,11 +99,11 @@ describe("on server mode: each fragment is well formed", () => {
     },
   );
 
-  it("builds the graph prefix with 13 placeholders and 13 values", () => {
+  it("builds the graph prefix with 18 placeholders and 18 values", () => {
     const view = visibleGraphNodes(tenant, ON);
     expect(view).not.toBeNull();
-    expect(placeholders(view?.with ?? "")).toBe(13);
-    expect(view?.params).toHaveLength(13);
+    expect(placeholders(view?.with ?? "")).toBe(18);
+    expect(view?.params).toHaveLength(18);
     expect(view?.with).toContain("WITH visible(id)");
   });
 
@@ -261,6 +261,51 @@ describe("query plan on a desk with thousands of sources", () => {
     const details = plan(`${view.with} SELECT count(*) FROM visible`, view.params);
     console.info(`graph plan:\n  ${details.join("\n  ")}`);
     expect(details.some((line) => /^SCAN (t|threads)\b/.test(line))).toBe(false);
+  });
+
+  it("hides an orphaned topic and a topic covering only a colleague's card", () => {
+    const suffix = crypto.randomUUID();
+    const ownCard = sqlite
+      .prepare(
+        `SELECT s.id FROM knowledge_sources s JOIN threads t ON t.id = s.origin_id
+         WHERE s.workspace_id = ? AND s.origin_kind = 'thread' AND t.user_id = ? LIMIT 1`,
+      )
+      .get(planTenant.workspaceId, planTenant.userId) as { id: string } | undefined;
+    const otherCard = sqlite
+      .prepare(
+        `SELECT s.id FROM knowledge_sources s JOIN threads t ON t.id = s.origin_id
+         WHERE s.workspace_id = ? AND s.origin_kind = 'thread' AND t.user_id <> ? LIMIT 1`,
+      )
+      .get(planTenant.workspaceId, planTenant.userId) as { id: string } | undefined;
+    if (!ownCard || !otherCard) {
+      throw new Error("graph visibility fixture cards missing");
+    }
+    const insertNode = sqlite.prepare(
+      "INSERT INTO knowledge_graph_nodes (id, workspace_id, kind, label, payload, updated_at) VALUES (?, ?, 'topic', ?, NULL, ?)",
+    );
+    const insertEdge = sqlite.prepare(
+      "INSERT INTO knowledge_graph_edges (workspace_id, from_id, to_id, kind, weight, updated_at) VALUES (?, ?, ?, 'covers', 1, ?)",
+    );
+    for (const [name, source] of [
+      ["orphan", null],
+      ["own", ownCard.id],
+      ["other", otherCard.id],
+    ] as const) {
+      const id = `topic-${name}-${suffix}`;
+      insertNode.run(id, planTenant.workspaceId, name, Date.now());
+      if (source) {
+        insertEdge.run(planTenant.workspaceId, id, source, Date.now());
+      }
+    }
+    const view = visibleGraphNodes(planTenant, ON);
+    if (!view) {
+      throw new Error("no graph prefix on server mode");
+    }
+    const rows = sqlite.prepare(`${view.with} SELECT id FROM visible`).all(...view.params) as Array<{ id: string }>;
+    const ids = new Set(rows.map((row) => row.id));
+    expect(ids.has(`topic-own-${suffix}`)).toBe(true);
+    expect(ids.has(`topic-other-${suffix}`)).toBe(false);
+    expect(ids.has(`topic-orphan-${suffix}`)).toBe(false);
   });
 
   it("answers a retrieval over the whole desk quickly, hosted and not", async () => {

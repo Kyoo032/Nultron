@@ -167,6 +167,7 @@ async function runEmailReplyInner(input: EmailRunInput): Promise<EmailRunResult>
         threadId,
         modality: "text",
         body: { content: EMAIL_PROMPT_PREFIX + body, reasoningEffort: "low" },
+        protectSpendDuringKnowledge: true,
         locale,
       });
       const rows = await listMessages(tenant, threadId);

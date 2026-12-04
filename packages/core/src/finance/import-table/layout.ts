@@ -7,6 +7,7 @@
  * eleven months gone without a word. So candidate rows are *scored* instead, and a key/value row
  * above the header is kept as a fact line rather than dropped or promoted.
  */
+import { isCurrencyNoteStatement } from "./currency";
 import type { FinanceSheetFact } from "./limits";
 import { cellValue } from "./numbers";
 import { isPeriodLabel } from "./periods";
@@ -82,10 +83,13 @@ export function isSectionHeading(row: ReadonlyArray<string>): boolean {
   return kinds.filter((kind) => kind !== "empty").length === 1 && !kinds.includes("number");
 }
 
-/** True for a heading row that is really a sentence of prose. */
+/** True for a heading row that is really a sentence of prose or standalone currency footnote. */
 export function isNoteRow(row: ReadonlyArray<string>): boolean {
   const text = row.find((cell) => cell.trim() !== "")?.trim() ?? "";
-  return isSectionHeading(row) && (NOTE_PREFIX.test(text) || text.length >= NOTE_MIN_CHARS);
+  return (
+    isSectionHeading(row) &&
+    (NOTE_PREFIX.test(text) || isCurrencyNoteStatement(text) || text.length >= NOTE_MIN_CHARS)
+  );
 }
 
 /** An ALL-CAPS heading opens a new top-level section; a mixed-case one nests under it. */

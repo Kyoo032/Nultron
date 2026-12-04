@@ -35,8 +35,11 @@ export async function handlePostOpenSlide(request: HostRequest): Promise<HostRes
     releaseSpend = guard.release;
     return jsonOk(
       await withRunSlot(tenant, () =>
-        withGenerativeGuardScope(tenant, "text", () =>
-          generateOpenSlideDeck(tenant, request.body ?? null, undefined, request.abortSignal),
+        withGenerativeGuardScope(
+          tenant,
+          "text",
+          () => generateOpenSlideDeck(tenant, request.body ?? null, undefined, request.abortSignal),
+          { reservedMicros: guard.reservedMicros },
         ),
       ),
       200,
@@ -65,8 +68,11 @@ export async function handlePostOpenSlideStream(request: HostRequest): Promise<H
     const stream = streamJob(
       async (emit, abortSignal) => {
         try {
-          return await withGenerativeGuardScope(tenant, "text", () =>
-            generateOpenSlideDeck(tenant, request.body ?? null, emit, abortSignal),
+          return await withGenerativeGuardScope(
+            tenant,
+            "text",
+            () => generateOpenSlideDeck(tenant, request.body ?? null, emit, abortSignal),
+            { reservedMicros: guard.reservedMicros },
           );
         } finally {
           spendRelease();

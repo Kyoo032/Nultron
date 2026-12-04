@@ -1,40 +1,39 @@
 "use client";
 
-import { formatUsd } from "@agentforge/core/gateway";
 import { Link } from "@/lib/nav";
 import { t } from "@/lib/i18n";
 import { DEFAULT_PRODUCT_BRAND, useProductBrand } from "@/lib/product-brand";
 
 export type ThisKeyErrorCode = "usage_forbidden" | "gateway_unreachable" | "usage_read_failed";
 
+/**
+ * The key's quota as the host reports it to a customer: a whole percentage used, never money
+ * (DFIND-230). `usedPercent` is `null` when the gateway reports no limit to divide by.
+ */
 export type ThisKeyStatus =
   | { status: "needs_key" }
-  | { status: "ok"; data: { usedUsd: number; remainingUsd: number | null; unlimited: boolean } }
+  | { status: "ok"; data: { usedPercent: number | null; unlimited: boolean } }
   | { status: "error"; message: string; code?: ThisKeyErrorCode };
 
 export type DeskModelRow = {
   model: string;
-  usd: number;
-  display: string;
   runCount: number;
   inputTokens: number;
   outputTokens: number;
-  unknown: boolean;
-  estimated?: boolean;
+};
+
+export type DeskTokens = {
+  runCount: number;
+  modelCount: number;
+  inputTokens: number;
+  outputTokens: number;
+  byModel: DeskModelRow[];
 };
 
 /** Settings / chat chip payload (subset; may omit range fields). */
 export type AccountUsage = {
   thisKey?: ThisKeyStatus;
-  desk?: {
-    usd: number;
-    display: string;
-    unknownCount: number;
-    pricedCount: number;
-    modelCount?: number;
-    byModel?: DeskModelRow[];
-    error?: string;
-  };
+  desk?: Partial<DeskTokens>;
 };
 
 export type UsageRange = "day" | "week" | "month";
@@ -42,25 +41,11 @@ export type UsageRange = "day" | "week" | "month";
 export type RangeUsage = {
   range: UsageRange;
   thisKey: ThisKeyStatus;
-  desk: {
-    usd: number;
-    display: string;
-    unknownCount: number;
-    pricedCount: number;
-    modelCount: number;
-    byModel: DeskModelRow[];
-  };
+  desk: DeskTokens;
   buckets: Array<{
     key: string;
     label: string;
-    usd: number;
-    models: Array<{
-      model: string;
-      usd: number;
-      runCount: number;
-      inputTokens: number;
-      outputTokens: number;
-    }>;
+    models: DeskModelRow[];
   }>;
 };
 
@@ -89,93 +74,65 @@ export function thisKeyLine(usage: { thisKey?: ThisKeyStatus } | null, gatewayNa
     }
     return thisKey.message;
   }
-  const used = formatUsd(thisKey.data.usedUsd);
   if (thisKey.data.unlimited) {
-    return t("usage.thisKey.unlimited", { used });
+    return t("usage.thisKey.unlimited");
   }
-  const left = thisKey.data.remainingUsd == null ? "—" : formatUsd(thisKey.data.remainingUsd);
-  return t("usage.thisKey.metered", { used, left });
+  const percent = clampPercent(thisKey.data.usedPercent);
+  return percent === null ? t("usage.thisKey.unknown") : t("usage.thisKey.metered", { percent });
+}
+
+/** A whole percentage in 0–100, or `null` for anything that is not a finite number. */
+export function clampPercent(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? Math.min(100, Math.max(0, Math.round(value))) : null;
 }
 
 export function tokenLabel(count: number): string {
   return new Intl.NumberFormat("en-US").format(count);
 }
 
-/** Compact summary of desk spend, clearly surfacing estimated vs unpriced runs in EN/ID. */
-export function deskPricingLine(desk: AccountUsage["desk"] | undefined): string | null {
-  if (!desk) {
-    return null;
-  }
-  const priced = Math.max(0, desk.pricedCount);
-  const unknown = Math.max(0, desk.unknownCount);
-  if (priced === 0 && unknown === 0) {
-    return null;
-  }
-  if (priced === 0) {
-    return t(unknown === 1 ? "usage.desk.unpricedOnlyOne" : "usage.desk.unpricedOnly", { count: unknown });
-  }
-  if (unknown > 0) {
-    return t(unknown === 1 ? "usage.desk.estimatedWithUnpricedOne" : "usage.desk.estimatedWithUnpriced", {
-      display: desk.display,
-      count: unknown,
-    });
-  }
-  return t("usage.desk.estimated", { display: desk.display });
+/** Total tokens of one row or of the desk. */
+export function totalTokens(row: { inputTokens?: number; outputTokens?: number } | undefined): number {
+  return Math.max(0, row?.inputTokens ?? 0) + Math.max(0, row?.outputTokens ?? 0);
 }
 
-/** Clean EN/ID display label for one desk model row, including unpriced and estimated rows. */
-export function deskModelRowLabel(row: DeskModelRow): string {
-  if (row.unknown) {
-    return t(row.runCount === 1 ? "usage.byModel.unpricedOne" : "usage.byModel.unpriced", {
-      model: row.model,
-      runs: row.runCount,
-    });
+/** Compact summary of desk token use in EN/ID, or `null` when nothing ran. */
+export function deskTokensLine(desk: AccountUsage["desk"] | undefined): string | null {
+  const runs = Math.max(0, desk?.runCount ?? 0);
+  if (!desk || runs === 0) {
+    return null;
   }
-  if (row.estimated) {
-    return t(row.runCount === 1 ? "usage.byModel.estimatedOne" : "usage.byModel.estimated", {
-      model: row.model,
-      display: row.display,
-      runs: row.runCount,
-    });
-  }
-  return t(row.runCount === 1 ? "usage.byModel.unpricedKnownOne" : "usage.byModel.unpricedKnown", {
-    model: row.model,
-    display: row.display,
-    runs: row.runCount,
+  return t(runs === 1 ? "usage.desk.tokensOne" : "usage.desk.tokens", {
+    tokens: tokenLabel(totalTokens(desk)),
+    count: runs,
   });
 }
 
 export function KeyQuotaMeter({ usage }: { usage: { thisKey?: ThisKeyStatus } | null }) {
   const thisKey = usage?.thisKey;
-  if (thisKey?.status !== "ok") {
+  if (thisKey?.status !== "ok" || thisKey.data.unlimited) {
     return null;
   }
-  const used = Math.max(0, thisKey.data.usedUsd);
-  const remaining = thisKey.data.unlimited ? null : thisKey.data.remainingUsd;
-  const total = remaining == null ? Math.max(used, 1) : used + Math.max(0, remaining);
-  const usedPct = thisKey.data.unlimited ? 8 : total <= 0 ? 0 : Math.min(100, (used / total) * 100);
+  const percent = clampPercent(thisKey.data.usedPercent);
+  if (percent === null) {
+    return null;
+  }
   return (
     <div className="mt-2" data-testid="usage-key-meter">
       <div
         className="h-2.5 overflow-hidden rounded-full bg-mist"
         role="img"
-        aria-label={
-          thisKey.data.unlimited
-            ? t("usage.thisKey.meterUnlimited", { used: formatUsd(used) })
-            : t("usage.thisKey.meterLimited", { used: formatUsd(used), total: formatUsd(total) })
-        }
+        aria-label={t("usage.thisKey.meter", { percent })}
       >
-        <div className="h-full rounded-full bg-accent" style={{ width: `${usedPct}%` }} />
+        <div className="h-full rounded-full bg-accent" style={{ width: `${percent}%` }} />
       </div>
     </div>
   );
 }
 
-/** Compact Settings strip: this-key + desk spend status + Open Usage. */
+/** Compact Settings strip: this key's quota as a percentage, desk token use, and Open Usage. */
 export function UsagePanel({ usage }: { usage: AccountUsage | null }) {
   const { gatewayName } = useProductBrand();
-  const deskSummary = deskPricingLine(usage?.desk);
-  const notableRows = (usage?.desk?.byModel ?? []).filter((row) => row.unknown || row.estimated);
+  const deskSummary = deskTokensLine(usage?.desk);
   return (
     <div className="raise rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4" data-testid="usage-panel">
       <p className="panel-label">{t("usage.title")}</p>
@@ -187,18 +144,6 @@ export function UsagePanel({ usage }: { usage: AccountUsage | null }) {
         <p className="mt-2 text-xs text-[var(--text-2)]" data-testid="usage-desk-summary">
           {t("usage.desk.label")}: {deskSummary}
         </p>
-      ) : null}
-      {notableRows.length > 0 ? (
-        <ul className="mt-1.5 space-y-1 text-xs text-[var(--text-3)]" data-testid="usage-unpriced-rows">
-          {notableRows.slice(0, 3).map((row) => (
-            <li key={row.model}>
-              {deskModelRowLabel(row)}{" "}
-              <span className="rounded bg-[var(--line)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-2)]">
-                {row.unknown ? t("usage.byModel.unpricedLabel") : t("usage.byModel.estimatedLabel")}
-              </span>
-            </li>
-          ))}
-        </ul>
       ) : null}
       <p className="mt-3">
         <Link href="/usage" className="text-sm text-accent-800 underline underline-offset-2" data-testid="usage-open">

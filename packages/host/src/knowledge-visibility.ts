@@ -151,10 +151,11 @@ export function sourceIsVisible(tenant: TenantContext, sourceId: string, options
 /**
  * The graph nodes this person may see, as a `WITH visible(id) AS (...)` prefix, or null when nothing
  * is restricted. A `source` node is visible when its source is, a `thread` node when the thread is the
- * person's own, and a `topic` node when every source it `covers` is visible: a topic that covers a
- * colleague's Chat card was named from it. An edge is visible when both of its ends are.
+ * person's own, and a `topic` node when at least one source it `covers` is visible and no covered
+ * source is hidden: a topic that covers a colleague's Chat card was named from it, while one whose
+ * last card was deleted is orphaned and must not reappear. An edge is visible when both of its ends are.
  *
- * The prefix carries 13 placeholders; `params` is in their order.
+ * The prefix carries 18 placeholders; `params` is in their order.
  */
 export function visibleGraphNodes(
   tenant: TenantContext,
@@ -173,14 +174,29 @@ export function visibleGraphNodes(
         AND (
           (n.kind = 'source' AND ${sourceVisible("vs", "n.id")})
           OR (n.kind = 'thread' AND ${ownsThread("n.id")})
-          OR (n.kind = 'topic' AND NOT EXISTS (
+          OR (n.kind = 'topic' AND EXISTS (
+            SELECT 1 FROM knowledge_graph_edges ce
+            WHERE ce.workspace_id = ? AND ce.from_id = n.id AND ce.kind = 'covers'
+              AND ${sourceVisible("cs", "ce.to_id")}
+          ) AND NOT EXISTS (
             SELECT 1 FROM knowledge_graph_edges ce
             WHERE ce.workspace_id = ? AND ce.from_id = n.id AND ce.kind = 'covers'
               AND NOT ${sourceVisible("hs", "ce.to_id")}
           ))
         )
     )`,
-    params: [tenant.workspaceId, tenant.workspaceId, ...own, ...own, tenant.workspaceId, tenant.workspaceId, ...own],
+    params: [
+      tenant.workspaceId,
+      tenant.workspaceId,
+      ...own,
+      ...own,
+      tenant.workspaceId,
+      tenant.workspaceId,
+      ...own,
+      tenant.workspaceId,
+      tenant.workspaceId,
+      ...own,
+    ],
   };
 }
 

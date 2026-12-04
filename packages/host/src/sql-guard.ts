@@ -73,19 +73,28 @@ function endOfQuoted(sql: string, start: number, quote: string): number {
   return -1;
 }
 
+/** Index just past the `]` closing the bracketed identifier starting at `start`, or -1. */
+function endOfBracketed(sql: string, start: number): number {
+  const close = sql.indexOf("]", start + 1);
+  return close < 0 ? -1 : close + 1;
+}
+
 /**
  * One pass over the statement, splitting it the way SQLite's tokenizer does.
  *
  * A single-quoted run is a string literal: its content is data, so it collapses to `''` and the
- * deny-list never sees the words inside it. A double-quoted run is an *identifier*, not data:
- * `SELECT * FROM "sqlite_master"` reaches the schema table exactly as the bare name does, so the
- * text stays in place for the deny-list to read. (This is why the two cannot share one regex: the
- * old version stripped both, and every blocked name had a quoted spelling that walked straight
- * past the guard.)
+ * deny-list never sees the words inside it. Double-quoted, backtick-quoted and bracketed runs are
+ * *identifiers*, not data: `SELECT * FROM "sqlite_master"` (or the same name in backticks or
+ * brackets) reaches the schema table exactly as the bare name does, so the text stays in place
+ * for the deny-list to read. (This is why identifiers and strings cannot share one regex: the old
+ * version stripped both, and every blocked name had a quoted spelling that walked straight past
+ * the guard.)
  *
- * Scanning in one pass also settles the mixed case. In `"a'", … 'x'` the `'` sits inside an
- * identifier and opens nothing; a pass that looked for quotes independently would pair it with a
- * later one and mask the span between them — keyword and all.
+ * Scanning in one pass also settles the mixed case. In `"a'", … 'x'` or `[']`, … 'x'` the `'`
+ * sits inside an identifier and opens nothing; a pass that looked for quotes independently would
+ * pair it with a later one and mask the span between them — keyword and all. SQLite ends a
+ * bracketed identifier at the first `]` (there is no `]]` escape), while backticks escape themselves
+ * by doubling exactly as double quotes do.
  */
 function maskLiterals(sql: string): string {
   const parts: string[] = [];
@@ -93,17 +102,17 @@ function maskLiterals(sql: string): string {
   let plain = 0;
   while (index < sql.length) {
     const char = sql[index];
-    if (char !== "'" && char !== '"') {
+    if (char !== "'" && char !== '"' && char !== "`" && char !== "[") {
       index += 1;
       continue;
     }
-    const end = endOfQuoted(sql, index, char);
+    const end = char === "[" ? endOfBracketed(sql, index) : endOfQuoted(sql, index, char);
     if (end < 0) {
       const what = char === "'" ? "string literal" : "quoted identifier";
       throw new ApiError("invalid_sql", `Unterminated ${what} in the query`, 400);
     }
     const quoted = sql.slice(index, end);
-    if (char === '"' && hasControlCharacter(quoted)) {
+    if (char !== "'" && hasControlCharacter(quoted)) {
       throw new ApiError("invalid_sql", "A quoted identifier may not contain a newline or a NUL", 400);
     }
     parts.push(sql.slice(plain, index), char === "'" ? "''" : quoted);

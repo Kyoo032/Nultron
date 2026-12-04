@@ -1,41 +1,29 @@
 {
   "kicker": "Paket",
   "title": "Pilih paket",
-  "intro": "Personal adalah meja kerja Nultron Anda sendiri untuk satu pemilik, pelengkap dari DPS saat Anda membeli banyak token. Enterprise adalah Nultron berbasis web.",
-  "placeholderNotice": "Harga indikatif — belum final.",
-  "period": {
-    "month": "/ bulan"
-  },
-  "seats": {
-    "capped": "Maksimal {count} seat"
-  },
+  "intro": "Nultron tersedia dalam dua paket, Starter dan Pro. Setiap lisensi sudah termasuk kuota token bundel yang direset setiap bulan; sisa kuota yang tidak terpakai hangus.",
   "currentBadge": "Paket Anda",
   "featuresLabel": "Yang Anda dapatkan",
   "tier": {
-    "personal": {
-      "name": "Personal",
-      "description": "Meja kerja Nultron Anda sendiri, untuk satu pemilik. Pelengkap dari DPS saat Anda membeli banyak token."
+    "starter": {
+      "name": "Starter",
+      "description": "Nultron berbasis web, dengan kuota token bulanan bundel."
     },
-    "enterprise": {
-      "name": "Enterprise",
-      "description": "Nultron berbasis web. Berlangganan per pengguna dengan menghubungi DPS. Tidak ada pembelian mandiri."
+    "pro": {
+      "name": "Pro",
+      "description": "Nultron berbasis web untuk pemakaian lebih intensif, dengan kuota token bulanan bundel."
     }
   },
   "feature": {
-    "singleOwnerDesk": "Meja kerja Nultron Anda sendiri, untuk satu pemilik",
-    "tokenComplement": "Pelengkap dari DPS saat Anda membeli banyak token",
     "webProduct": "Nultron berbasis web",
-    "contactDps": "Hubungi DPS untuk mengaktifkan. Tidak ada pembelian mandiri.",
-    "knowledgeStorage": "Setiap seat sudah mencakup penyimpanan untuk Knowledge Base terpadu",
-    "agentTraffic": "Setiap seat sudah termasuk lalu lintas pengguna saat memakai agen",
-    "implementationMaintenance": "Setiap seat sudah termasuk implementasi dan pemeliharaan dari DPS",
-    "seatsAndTokensSeparate": "Kursi dan token ditagih secara terpisah"
+    "tokenQuota": "Kuota token bundel bersama lisensi Anda",
+    "quotaReset": "Kuota direset setiap bulan; sisa kuota yang tidak terpakai hangus",
+    "quotaPercent": "Pemakaian ditampilkan dalam persentase kuota"
   },
   "cta": {
     "current": "Ini paket Anda",
-    "contact": "Hubungi DPS",
-    "personalDesk": "Meja kerja Anda sendiri",
-    "contactHelp": "Tidak ada pembelian mandiri untuk Enterprise. Hubungi DPS untuk berlangganan per pengguna.",
+    "contact": "Hubungi kami",
+    "contactHelp": "Tidak ada pembelian mandiri. Hubungi kami untuk memulai lisensi.",
     "checkoutFailed": "Tautannya tidak bisa dibuka. Hubungi pengelola instalasi ini."
   },
   "blocked": {
@@ -78,6 +66,11 @@
     "warning": {
       "allowance_low": "Akun ini sudah mendekati batas pemakaian untuk periode ini.",
       "unpriced_usage": "Sebagian panggilan pada periode ini belum bisa dihitung biayanya."
-    }
+    },
+    "quotaUsed": "{percent}% kuota token bulan ini terpakai",
+    "quotaReset": "Kuota direset setiap awal bulan; sisa kuota yang tidak terpakai hangus."
+  },
+  "price": {
+    "contact": "Hubungi kami"
   }
 }

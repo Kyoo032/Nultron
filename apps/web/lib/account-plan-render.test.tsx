@@ -32,7 +32,7 @@ const DESK = hostCapabilities({});
 
 const ENTERPRISE: AccountPlan = {
   enforced: true,
-  tierId: "enterprise",
+  tierId: "pro",
   kind: "enterprise",
   status: "active",
   seatCap: 20,
@@ -40,6 +40,7 @@ const ENTERPRISE: AccountPlan = {
   periodEnd: Date.UTC(2026, 9, 1),
   block: null,
   warnings: [],
+  quotaUsedPercent: null,
 };
 
 function view(plan: AccountPlan | null, loaded = true): string {
@@ -82,7 +83,7 @@ describe("the hosted panel", () => {
   it("names the tier, its standing and the seats in use", () => {
     const markup = view(ENTERPRISE);
     expect(markup).toContain('data-testid="account-plan"');
-    expect(markup).toContain(t("plans.tier.enterprise.name"));
+    expect(markup).toContain(t("plans.tier.pro.name"));
     expect(markup).toContain('data-testid="account-plan-status" data-status="active"');
     expect(text(markup)).toContain("Active");
     expect(text(markup)).toContain("3 of 20 seats in use");
@@ -93,7 +94,7 @@ describe("the hosted panel", () => {
   it("shows no seat line at all where no cap is configured", () => {
     // `seatCap: null` is "no cap", which `seatAdmission` admits everybody against. A line reading
     // "1 of null seats" would be nonsense, and inventing a cap of 1 would be a claim nobody holds.
-    const markup = view({ ...ENTERPRISE, tierId: "personal", kind: "personal", seatCap: null, seatsInUse: 1 });
+    const markup = view({ ...ENTERPRISE, tierId: "starter", kind: "personal", seatCap: null, seatsInUse: 1 });
     expect(markup).not.toContain('data-testid="account-plan-seats"');
     expect(text(markup)).not.toContain("seats in use");
   });
@@ -138,7 +139,7 @@ describe("the hosted panel", () => {
   it("says the same for a brand-new tenant the host reports with no tier and no seat cap", () => {
     const markup = view({ ...ENTERPRISE, tierId: null, seatCap: null, kind: "personal", status: "active" });
     expect(markup).toContain('data-testid="account-plan-none"');
-    expect(text(markup)).not.toContain(t("plans.tier.personal.name"));
+    expect(text(markup)).not.toContain(t("plans.tier.starter.name"));
   });
 
   it("says the plan could not be read rather than showing an empty card", () => {
@@ -185,5 +186,21 @@ describe("the panel where the host has plans", () => {
   it("keeps the /pricing link on a hosted card", () => {
     expect(view(ENTERPRISE)).toContain('href="/pricing"');
     expect(view({ ...ENTERPRISE, tierId: null })).toContain('href="/pricing"');
+  });
+});
+
+describe("the bundled token quota on the plan card (DFIND-230, DFIND-231)", () => {
+  it("shows the quota used as a percentage with the monthly reset, and no money", () => {
+    applyLocale("en");
+    const markup = view({ ...ENTERPRISE, quotaUsedPercent: 37 });
+    expect(markup).toContain('data-testid="account-plan-quota"');
+    expect(text(markup)).toContain("37% of this month's token quota used");
+    expect(text(markup)).toContain("unused quota is forfeited");
+    expect(markup).toContain("width:37%");
+    expect(markup).not.toMatch(/\$|\bUSD\b/);
+  });
+
+  it("draws no quota line before the portal has set a quota", () => {
+    expect(view(ENTERPRISE)).not.toContain('data-testid="account-plan-quota"');
   });
 });

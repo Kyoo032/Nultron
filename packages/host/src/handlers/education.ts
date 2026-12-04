@@ -8,8 +8,12 @@ import {
   runPresenter,
   runTeachingDeck,
 } from "../education/harness";
+import { reportGatewayGate, requireGatewayAllowedFor } from "../gateway-gate";
 import { retrieveChunks } from "../knowledge";
 import { localeForRun } from "../run-context";
+import { withRunSlot } from "../run-limits";
+import { loadSettings } from "../settings-store";
+import { enforceGenerativeRouteGuard, spendGuardErrorResult } from "../spend-guard";
 import { getTenant } from "../tenant";
 import type { HostRequest, HostResult } from "../types";
 
@@ -39,22 +43,45 @@ export async function handlePostEducationExam(request: HostRequest): Promise<Hos
     const topic = topicFrom(request.body);
     const locale = localeForRun();
     let passages: ExamPassage[] = [];
-    try {
-      const found = await retrieveChunks(tenant, topic || "lesson", 6);
-      passages = passagesFromKnowledge(
-        found.chunks.map((chunk) => ({
-          sourceId: chunk.sourceId,
-          sourceName: chunk.sourceName,
-          body: chunk.body,
-        })),
-      );
-    } catch {
-      passages = [];
+    let guardHeaders: Record<string, string> | undefined;
+    const gate = reportGatewayGate(loadSettings(tenant), { tenant });
+    if (gate.allowed) {
+      // Gateway retrieval can make a live `/embeddings` call, so enforce the gateway gate, spend
+      // quota, and run slot before touching retrieval. When a hosted desk deferred key setup
+      // (`status === "needs_key"`), skip paid retrieval and draft locally from zero passages so
+      // keyless desks can still create quizzes.
+      requireGatewayAllowedFor(tenant);
+      const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+      if (!guard.ok) {
+        return guard.response;
+      }
+      guardHeaders = guard.headers;
+      try {
+        await withRunSlot(tenant, async () => {
+          try {
+            const found = await retrieveChunks(tenant, topic || "lesson", 6);
+            passages = passagesFromKnowledge(
+              found.chunks.map((chunk) => ({
+                sourceId: chunk.sourceId,
+                sourceName: chunk.sourceName,
+                body: chunk.body,
+              })),
+            );
+          } catch {
+            passages = [];
+          }
+        });
+      } finally {
+        guard.release();
+      }
+    } else if (gate.status !== "needs_key") {
+      // Non-keyless closed gates (invalid/revoked key, error, unreachable past grace) fail closed.
+      requireGatewayAllowedFor(tenant);
     }
     const run = runExamFromKnowledge(locale, topic, passages);
-    return jsonOk({ ...run.exam, locale, ...run.language, harness: run.trace });
+    return jsonOk({ ...run.exam, locale, ...run.language, harness: run.trace }, 200, undefined, guardHeaders);
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
   }
 }
 

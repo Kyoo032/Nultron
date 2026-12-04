@@ -23,7 +23,7 @@ A folder outside this table prints `other`. Verify the branch before starting wo
 
 `main` and `dev` are the only long-lived branches. Delete topic branches after their changes and local work are accounted for. Merge the promotion PR without squash or rebase so `main` retains the tested `dev` history. If `main` advances independently, sync it into `dev` and reverify the preview before promotion.
 
-`dev` is the only source for hosted previews. `main` is the only source for production deploys. Preview must use separate credentials, storage, and volumes; never reuse production data or the retired preview volumes. See the [deployment and promotion checklist](docs/internal/maps/release-and-sync-lanes.md). **Automatic deploys are not active yet.** Rizky owns GitHub protection settings and the production cutover. Until automatic deploys are verified and explicitly enabled, a release or deploy requires Rizky's go at that moment.
+`dev` is the only source for hosted previews. `main` is the only source for production deploys. Preview must use separate credentials, storage, and volumes; never reuse production data or the retired preview volumes. See the [deployment and promotion checklist](docs/internal/maps/release-and-sync-lanes.md). Merging into `dev` triggers `Hosted deploy` (`Preview rollout`) on the Dell deploy runner; promoting `dev` to `main` (always a merge commit, never squash/rebase) triggers `Hosted deploy` (`Production rollout`) only after preview verification, `pnpm ci:local --formal`, and Rizky's explicit go.
 
 Rules that always apply:
 
@@ -34,6 +34,17 @@ Rules that always apply:
 - `Kyoo032/hyp-ai` is a standalone codebase. Nothing syncs between it and `Kyoo032/Nultron`.
 - Include a `Lanes:` line (using `enterprise` and/or `tester` from [`lanes.json`](lanes.json)) in PR descriptions and commits touching protected files.
 - Never commit or push unless Rizky asks.
+
+## Standard multi-agent delivery workflow
+
+Every non-trivial change follows this end-to-end pipeline:
+
+1. **Sync and keep branches clean.** Run `git fetch origin` and `pnpm where`, then cut a fresh topic branch or worktree from `origin/dev`. Keep `main` and `dev` as the only long-lived local branches; tag unmerged local experiments (`archive/<name>-YYYY-MM-DD`) before pruning stale branches or clean merged worktrees.
+2. **Parallelize with pstack worktrees.** Do not solo multi-domain tasks. Split independent work by disjoint owned file sets across isolated `worktree` delegates routed per [`.claude/rules/pstack-models.md`](.claude/rules/pstack-models.md) (never fast mode, never `claude-fable-*`). Paste [`.cursor/skills/change-agentforge/preamble.md`](.cursor/skills/change-agentforge/preamble.md) at the top of shared-code prompts.
+3. **Close invariants with property tests and docs.** Turn every fixed security, parser, crypto, or PII bug into a deterministic or `fast-check` property test (`*.property.test.ts`). In the same branch, record findings (`SR-###`) in [`docs/internal/security-register.md`](docs/internal/security-register.md), refresh every touched map in [`docs/internal/maps/`](docs/internal/maps/README.md), and append a `Lanes:` entry to [`docs/internal/unreleased.md`](docs/internal/unreleased.md).
+4. **Run the 3-vendor `interrogate reviewers` panel.** Integrate all worktrees onto one clean topic branch, then run read-only cross-vendor review on `dev..HEAD` using the `interrogate reviewers` roster in [`.claude/rules/pstack-models.md`](.claude/rules/pstack-models.md). Fix valid Critical, High, Medium, and Low findings directly with regression tests before pushing.
+5. **Verify locally and keep formal checks in sync.** Run `pnpm verify:paid-gate` (when touching guarded run/media paths), `pnpm lane-guard`, `pnpm formal:sync-check` (if a covered TLA+ file moved, verify via pinned TLC — locally or in `eclipse-temurin:17-jre` — and update `Sync commit:` only after TLC passes), `pnpm sandbox:build`, and `pnpm ci:local`. Cite `.ci-local/<timestamp>/summary.md` in the PR.
+6. **Ship through `dev` → preview → `main` → production.** Push and open a topic PR to `dev` (with `Lanes:`), wait for Dell `PR validation` (`checks`) and Devin Review, fix valid comments, and merge to `dev`. Confirm `Hosted deploy` (`Preview rollout`) passes for that exact `dev` SHA, then open or update the `dev` → `main` promotion PR, wait for `PR validation` (`pnpm ci:local --formal` + preview evidence gate) and Devin Review, merge with a **merge commit** (no squash/rebase) on Rizky's go, and verify `Hosted deploy` (`Production rollout`) completes cleanly.
 
 ## Product direction and boundaries
 
@@ -134,7 +145,7 @@ pnpm ci:local                       # Full local CI suite
 ```
 
 - **Local webdev (`:3000`).** Check `GET http://127.0.0.1:3000/api/v1/workspaces` before launching a server. Do not start a second port while `:3000` responds. Root `pnpm dev` also starts `apps/portal`, which exits if `PORTAL_DATABASE_URL` is unset. Vite hot-reloads renderer edits; `tsx server.ts` requires a manual restart after host or core edits.
-- **Local CI is the CI.** The `PR validation` workflow repeats local CI on PRs to `dev` and adds the formal checks for promotion PRs to `main`. Run the local checks before asking for review. Run `pnpm ci:local` (`node scripts/ci-local.mjs`) before PRs or merges and include `.ci-local/<timestamp>/summary.md` in the PR. Required steps cover `where-am-i`, `lint`, `tsc` across all 8 workspaces, Vitest across all 8 workspaces, `node --test` on `scripts/`, `audit:deployed`, `lane-guard`, and `sandbox:integration`. Nix checks (`pnpm ci:nix`, `pnpm ci:nix:fast`) are also available where Nix is installed.
+- **Local CI is the CI.** The `PR validation` workflow repeats local CI on PRs to `dev` and adds the formal checks for promotion PRs to `main`. Run the local checks before asking for review. Run `pnpm ci:local` (`node scripts/ci-local.mjs`) before PRs or merges and include `.ci-local/<timestamp>/summary.md` in the PR. Required steps cover `where-am-i`, `lint`, `tsc` across all 8 workspaces, Vitest across all 8 workspaces, `node --test` on `scripts/`, `bundle:plan-guard` (no price, retired package name, or dollar quota in the built web bundle), `audit:deployed`, `lane-guard`, and `sandbox:integration`. Nix checks (`pnpm ci:nix`, `pnpm ci:nix:fast`) are also available where Nix is installed.
 - **Playwright E2E.** `apps/web/tests/e2e/foundation.spec.ts` (`pnpm test:e2e`, stub runtime) runs on Cloud VMs (configured by [`.cursor/environment.json`](.cursor/environment.json), no Docker, no live gateway keys). Do not block local Windows runs on `pnpm test:e2e`.
 - **Database migrations.** Canonical path is `drizzle-kit generate` in `packages/db` plus app-side `ensureSchema` on SQLite open (`pnpm db:push` is optional). `PORTAL_DATABASE_URL` (Postgres) belongs only to `apps/portal`, never to the product database (`DATABASE_URL`).
 

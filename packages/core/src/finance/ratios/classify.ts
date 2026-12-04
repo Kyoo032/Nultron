@@ -12,14 +12,26 @@
  */
 import { z } from "zod";
 import { DERIVED_TAG } from "../import-table";
+import { HELD_FOR_SALE_ASSET_PART } from "../section-heading";
 import type { LineItemCategory } from "../types";
 import { isRatioBucket, ratioBucketSchema, type RatioBucket } from "./buckets";
 import {
+  LENDER_OR_ASSET_SECTION_VETO_RE,
+  NON_CURRENT_MATURITY_RE,
   RATIO_CATEGORY_CONFIDENCE,
   RATIO_LABEL_RULES,
   RATIO_SECTION_CONFIDENCE,
   RATIO_SECTION_RULES,
   RATIO_UNKNOWN_CONFIDENCE,
+  hasStrictBalanceSheetAccountModifier,
+  hasValuationOrProvisionModifier,
+  isContraRevenueText,
+  isTaxRefundText,
+  stripCollateralClauses,
+  stripDeductionClauses,
+  stripFundingSourceSuffix,
+  stripInclusionClauses,
+  stripRevenueSourceSuffix,
 } from "./classify-rules";
 
 export const RATIO_CLASSIFY_SOURCES = [
@@ -105,15 +117,166 @@ function byLabel(label: string): RatioClassification | null {
   return null;
 }
 
-function bySection(section: string): RatioClassification | null {
-  const flat = normalizeRatioLabel(section);
-  if (flat === "") {
+const CURRENT_MATURITY_SEGMENT_RE = /\b(?:bagian (?:lancar|jangka pendek)|current (?:portion|maturit(?:y|ies)))\b/;
+const MATURITY_QUALIFIER_RE = /\b(?:portion|maturit(?:y|ies)|bagian (?:lancar|jangka pendek))\b/;
+const DEBT_CONTEXT_RE =
+  /\b(?:debts?|borrowings?|loans?|bonds?|utang|hutang|pinjaman|notes? payable|lease liabilit(?:y|ies)|securities (?:issued(?! by\b)|payable))\b/;
+const STANDALONE_ASSET_SECTION_RE = new RegExp(
+  `^(?:total )?(?:(?:(?:financial|other|operating|intangible|tangible|contract)\\s+)?(?:assets?|aset)|${HELD_FOR_SALE_ASSET_PART})$`,
+);
+const EXPLICIT_EQUITY_SECTION_RAW_RE =
+  /^(?:(?:total|jumlah)\s+)?(?:(?:(?:shareholders?|stockholders?|owners?|members?|partners?)(?:['’]s?)?\s+)?(?:equity(?:\s+(?:capital|reserves?|(?:and|&)\s+reserves))?|deficit)|ekuitas|capital\s+and\s+reserves|share\s+capital|paid[\s-]+in\s+capital|retained\s+earnings|shareholders?['’]?\s+funds?|modal(?:\s+(?:dan\s+cadangan|saham|disetor|sendiri))?|saldo\s+laba)(?=$|\s*[:(,–—]|\s+-\s|\s+(?:attributable\s+to|yang\s+dapat\s+diatribusikan)\b)/i;
+const EXPLICIT_PNL_SECTION_RAW_RE =
+  /^(?:(?:total|jumlah)\s+)?(?:(?:operating|other|general|admin(?:istrative)?|selling)(?:\s+(?:and|&)\s+(?:general|admin(?:istrative)?|selling))?\s+(?:expenses?|costs?)|beban\s+(?:usaha|operasi(?:onal)?|penjualan|umum\s+dan\s+administrasi)|(?:[a-z0-9&'-]+\s+){0,3}revenues?|(?:(?:net|operating|gross|other)\s+)?sales|pendapatan(?:\s+(?:usaha|operasi(?:onal)?))?|penjualan(?:\s+bersih)?)(?=$|\s*[:(,–—]|\s+-\s|\s+(?:from|dari|after|net\s+of|setelah)\b)/i;
+
+function baseSectionSubject(segment: string): string {
+  return stripDeductionClauses(stripCollateralClauses(segment));
+}
+
+function assetSectionSubject(segment: string): string {
+  return normalizeRatioLabel(stripInclusionClauses(baseSectionSubject(segment)));
+}
+
+function debtSectionSubject(segment: string): string {
+  return normalizeRatioLabel(stripFundingSourceSuffix(baseSectionSubject(segment)));
+}
+
+function matchSectionSegment(segment: string): RatioClassification | null {
+  const base = baseSectionSubject(segment);
+  const defaultFlat = normalizeRatioLabel(base);
+  if (defaultFlat === "") {
     return null;
   }
-  const rule = RATIO_SECTION_RULES.find((entry) => entry.pattern.test(flat));
+  const assetFlat = normalizeRatioLabel(stripInclusionClauses(base));
+  const debtFlat = normalizeRatioLabel(stripFundingSourceSuffix(base));
+  const revenueRaw = stripRevenueSourceSuffix(base);
+  const revenueFlat = normalizeRatioLabel(revenueRaw);
+  const rule = RATIO_SECTION_RULES.find((entry) => {
+    const flat =
+      entry.subjectKind === "asset"
+        ? assetFlat
+        : entry.subjectKind === "debt"
+          ? debtFlat
+          : entry.subjectKind === "revenue"
+            ? revenueFlat
+            : defaultFlat;
+    if (flat === "" || !entry.pattern.test(flat) || (entry.veto?.test(flat) ?? false)) {
+      return false;
+    }
+    if (entry.subjectKind === "opex" && hasStrictBalanceSheetAccountModifier(base)) {
+      return false;
+    }
+    if (
+      entry.subjectKind === "revenue" &&
+      (hasValuationOrProvisionModifier(revenueRaw) ||
+        isContraRevenueText(revenueRaw) ||
+        isContraRevenueText(revenueFlat) ||
+        isTaxRefundText(revenueRaw) ||
+        isTaxRefundText(revenueFlat))
+    ) {
+      return false;
+    }
+    return true;
+  });
   return rule
     ? { bucket: rule.bucket, confidence: RATIO_SECTION_CONFIDENCE, source: "section", reason: rule.id }
     : null;
+}
+
+function isAssetSectionSegment(segment: string): boolean {
+  if (STANDALONE_ASSET_SECTION_RE.test(assetSectionSubject(segment))) {
+    return true;
+  }
+  const matched = matchSectionSegment(segment);
+  return matched?.bucket === "other-current-asset" || matched?.bucket === "other-noncurrent-asset";
+}
+
+function isLiabilitySectionSegment(segment: string): boolean {
+  const matched = matchSectionSegment(segment);
+  return (
+    matched?.bucket === "current-liability" ||
+    matched?.bucket === "other-noncurrent-liability" ||
+    matched?.bucket === "short-term-debt" ||
+    matched?.bucket === "long-term-debt" ||
+    matched?.bucket === "current-portion-ltd"
+  );
+}
+
+/**
+ * Resolve section rules from the innermost heading segment outward so an explicit child section
+ * (`NON-CURRENT ASSETS / Current Assets`) beats its parent while an unrecognized subheading
+ * (`Current Assets / Other balances`) still inherits its parent's bucket. A bare `Current Portion`
+ * subheading promotes to `current-portion-ltd` only when an ancestor heading supplies debt context,
+ * maturity subheadings nested beneath an actual asset section (`CURRENT ASSETS`, `NON-CURRENT
+ * ASSETS`) stay on the asset side without blocking borrowing parents like `ASSET FINANCING`, and
+ * equity/P&L rules only override a balance-sheet ancestor when the child is an explicit standalone
+ * section heading rather than an asset/liability subsection (`Equity Investments`, `Prepaid
+ * Operating Expenses`, `Deferred Revenue`).
+ */
+function bySection(section: string): RatioClassification | null {
+  const trimmed = section.trim();
+  if (trimmed === "") {
+    return null;
+  }
+  const segments = trimmed.includes(" / ")
+    ? trimmed
+        .split(" / ")
+        .map((part) => part.trim())
+        .filter((part) => part !== "")
+    : [trimmed];
+  for (let index = segments.length - 1; index >= 0; index -= 1) {
+    const segment = segments[index] ?? "";
+    const rawAncestors = segments.slice(0, index);
+    const hasAssetAncestor = rawAncestors.some(isAssetSectionSegment);
+    const hasBalanceSheetAncestor = hasAssetAncestor || rawAncestors.some(isLiabilitySectionSegment);
+    const baseSubject = baseSectionSubject(segment);
+    const subjectFlat = normalizeRatioLabel(baseSubject);
+    const debtFlat = debtSectionSubject(segment);
+    const revenueRaw = stripRevenueSourceSuffix(baseSubject);
+    const revenueFlat = normalizeRatioLabel(revenueRaw);
+    const matched = matchSectionSegment(segment);
+    if (
+      matched &&
+      !(
+        (hasAssetAncestor &&
+          (matched.bucket === "current-portion-ltd" ||
+            (matched.bucket === "long-term-debt" && MATURITY_QUALIFIER_RE.test(subjectFlat)))) ||
+        (hasBalanceSheetAncestor && matched.bucket === "equity" && !EXPLICIT_EQUITY_SECTION_RAW_RE.test(baseSubject)) ||
+        (hasBalanceSheetAncestor &&
+          (matched.bucket === "opex" || matched.bucket === "revenue") &&
+          (!EXPLICIT_PNL_SECTION_RAW_RE.test(baseSubject) ||
+            hasStrictBalanceSheetAccountModifier(revenueRaw)))
+      )
+    ) {
+      return matched;
+    }
+    if (
+      hasBalanceSheetAncestor &&
+      !(isTaxRefundText(revenueRaw) || isTaxRefundText(revenueFlat)) &&
+      (isContraRevenueText(revenueRaw) || isContraRevenueText(revenueFlat)) &&
+      !hasStrictBalanceSheetAccountModifier(revenueRaw)
+    ) {
+      return null;
+    }
+    if (
+      !hasAssetAncestor &&
+      CURRENT_MATURITY_SEGMENT_RE.test(debtFlat) &&
+      !NON_CURRENT_MATURITY_RE.test(debtFlat) &&
+      !LENDER_OR_ASSET_SECTION_VETO_RE.test(debtFlat) &&
+      rawAncestors.some((ancestor) => {
+        const ancestorDebt = debtSectionSubject(ancestor);
+        return DEBT_CONTEXT_RE.test(ancestorDebt) && !LENDER_OR_ASSET_SECTION_VETO_RE.test(ancestorDebt);
+      })
+    ) {
+      return {
+        bucket: "current-portion-ltd",
+        confidence: RATIO_SECTION_CONFIDENCE,
+        source: "section",
+        reason: "section-current-portion-ltd",
+      };
+    }
+  }
+  return null;
 }
 
 /** The brief's nine categories are coarser than these buckets, so this is evidence of last resort. */

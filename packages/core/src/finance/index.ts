@@ -107,9 +107,21 @@ export { periodLadderMetrics, suffixed } from "./period-metrics";
 export { breakevenPeriodMetric, burnBasisMonths, burnMetrics, burnReadings, trendMetrics } from "./trend-metrics";
 export type { BurnReading, TrendOptions } from "./trend-metrics";
 export { MAGNITUDE_EXPONENTS, expandMagnitudes, looksScaled, magnitudeValues } from "./magnitude";
-export { FINANCE_NAME_PSEUDONYM_PREFIX, classifyFinanceHeader, pseudonymAllocator } from "./pii-columns";
+export {
+  FINANCE_NAME_PSEUDONYM_PREFIX,
+  classifyFinanceHeader,
+  financeHeaderIsAmount,
+  financeHeaderNamesIdentifier,
+  pseudonymAllocator,
+} from "./pii-columns";
 export type { FinanceColumnKind } from "./pii-columns";
-export { FINANCE_PII_PREVIEW_MAX, financeIdentifierCells, scanFinanceTablePii } from "./pii-scan";
+export {
+  FINANCE_PII_PREVIEW_MAX,
+  financeAmountCells,
+  financeIdentifierCells,
+  isSignedSpaceGroupedAmount,
+  scanFinanceTablePii,
+} from "./pii-scan";
 export type { FinancePiiHit, FinancePiiInput, FinancePiiScan } from "./pii-scan";
 
 export {
@@ -306,6 +318,7 @@ export {
   FINANCE_IMPORT_MAX_ROWS,
   FINANCE_IMPORT_MAX_SHEETS,
   FinanceImportError,
+  NON_USD_DOLLAR_CODES,
   cellValue,
   financeFiguresFromSheet,
   financeImportExtension,
@@ -318,12 +331,16 @@ export {
   isDerivedLabel,
   isMonthWord,
   isPeriodLabel,
+  isScopedCurrencyNote,
   joinSheetTexts,
   normalizeAmount,
   ordinalPeriod,
+  parseDenominationStatement,
+  parseFunctionalCurrencyStatement,
   readFinanceTable,
   registerShape,
   registerSheetPeriod,
+  selectDeclaredCurrency,
   sheetNumberStyle,
   sheetPointStyle,
   tableToFiguresText,

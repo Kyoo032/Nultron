@@ -36,8 +36,11 @@ export async function handlePostFinance(request: HostRequest): Promise<HostResul
     releaseSpend = guard.release;
     return await withRunSlot(tenant, async () =>
       jsonOk(
-        await withGenerativeGuardScope(tenant, "text", () =>
-          generateFinanceBrief(tenant, body, undefined, request.abortSignal),
+        await withGenerativeGuardScope(
+          tenant,
+          "text",
+          () => generateFinanceBrief(tenant, body, undefined, request.abortSignal),
+          { reservedMicros: guard.reservedMicros },
         ),
         200,
         undefined,
@@ -69,8 +72,11 @@ export async function handlePostFinanceStream(request: HostRequest): Promise<Hos
     const stream = streamJob(
       async (emit, abortSignal) => {
         try {
-          return await withGenerativeGuardScope(tenant, "text", () =>
-            generateFinanceBrief(tenant, body, emit, abortSignal),
+          return await withGenerativeGuardScope(
+            tenant,
+            "text",
+            () => generateFinanceBrief(tenant, body, emit, abortSignal),
+            { reservedMicros: guard.reservedMicros },
           );
         } finally {
           spendRelease();
@@ -108,8 +114,11 @@ export async function handlePostFinanceParse(request: HostRequest): Promise<Host
     releaseSpend = guard.release;
     return await withRunSlot(tenant, async () =>
       jsonOk(
-        await withGenerativeGuardScope(tenant, "text", () =>
-          financeTaskParser(task)(tenant, body, request.abortSignal),
+        await withGenerativeGuardScope(
+          tenant,
+          "text",
+          () => financeTaskParser(task)(tenant, body, request.abortSignal),
+          { reservedMicros: guard.reservedMicros },
         ),
         200,
         undefined,
@@ -138,8 +147,11 @@ export async function handlePostFinanceRegen(request: HostRequest): Promise<Host
     releaseSpend = guard.release;
     return await withRunSlot(tenant, async () =>
       jsonOk(
-        await withGenerativeGuardScope(tenant, "text", () =>
-          regenerateFinanceSection(tenant, body, request.abortSignal),
+        await withGenerativeGuardScope(
+          tenant,
+          "text",
+          () => regenerateFinanceSection(tenant, body, request.abortSignal),
+          { reservedMicros: guard.reservedMicros },
         ),
         200,
         undefined,

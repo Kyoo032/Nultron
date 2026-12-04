@@ -14,7 +14,8 @@ export async function formatPastSessionsHint(
   agentId: string,
   currentThreadId: string,
 ): Promise<string> {
-  const sessions = await listPastSessionsForAgent(tenant, agentId, currentThreadId, 8);
+  // Runs on every Chat turn and never shows a preview: skip the per-session first-message read.
+  const sessions = await listPastSessionsForAgent(tenant, agentId, currentThreadId, 8, { includePreview: false });
   if (sessions.length === 0) {
     return "";
   }

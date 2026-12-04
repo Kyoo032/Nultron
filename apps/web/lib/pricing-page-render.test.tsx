@@ -2,17 +2,16 @@
  * `/pricing`, actually rendered.
  *
  * The page's contract is that it owes the host nothing. `PLAN_TIERS` is an import
- * (`@agentforge/core/plans`, phase 9 open decision 9), so two tiers, two prices, two seat lines and
- * two calls to action have to be on screen before any request goes out and stay there if every
+ * (`@agentforge/core/plans`, phase 9 open decision 9), so the two packages, Starter and Pro, and
+ * their two calls to action have to be on screen before any request goes out and stay there if every
  * request fails. That is not hypothetical: the host process on `:3000` predates lane F's
  * `/api/v1/billing/plans` route, so that GET 404s there today, and a signed-out visitor gets a 401
  * from it on the hosted server. Both must look like a working price list — which is why the
  * `apiFetch` this file mocks throws.
  *
- * The second contract is the placeholder. Every number in the catalog is a shape waiting for a
- * figure (`packages/core/src/plans/catalog.ts` header; owner open decisions 7 and 8), so while
- * `tier.placeholder` is true the page has to say so out loud rather than let a reader take 299,000
- * for an offer.
+ * The second contract is DFIND-229: no list price is confirmed, so the page shows none — not a
+ * placeholder, not a caveat beside one — and says "Contact us" / "Hubungi kami" where a price would
+ * go. A signed-out hosted visitor sees Starter and Pro only.
  *
  * The third is the preview door, which exists so the owner can look at the blocked screens on a
  * local build and is dead in hosted mode by construction — it is refused whenever the host says
@@ -22,7 +21,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hostCapabilities, type HostCapabilities } from "@agentforge/core/capabilities";
-import { PLAN_TIERS, formatPlanPrice } from "@agentforge/core/plans";
+import { PLAN_TIERS } from "@agentforge/core/plans";
 import { PricingPage, PricingView, shouldReadCheckout, shouldReadCurrentTier } from "@/components/pricing-page";
 import { EVERYTHING_OFF, HostCapabilitiesFixture } from "./host-capabilities";
 import { applyLocale, resetLocaleForTests, t } from "./i18n";
@@ -86,57 +85,66 @@ describe("the price list", () => {
     expect(rawKeys(markup)).toEqual([]);
   });
 
-  it("prints each tier's price in the reader's own language, with the period", () => {
-    // The separator `Intl` puts after the currency is a non-breaking space, not a space.
-    for (const [locale, personal] of [
-      ["en", "IDR 299,000"],
-      ["id", "Rp 299.000"],
+  it("shows Starter and Pro only, with no price and no retired offer, signed out on a hosted server (DFIND-229)", () => {
+    const banned = [
+      "Personal",
+      "Enterprise",
+      "Subscribe per user",
+      "Seats and tokens are charged separately",
+      "Indicative pricing",
+      "seats",
+      "299",
+      "2,999",
+      "2.999",
+      "IDR",
+      "Rp",
+      "$",
+    ];
+    for (const locale of ["en", "id"] as const) {
+      resetLocaleForTests();
+      applyLocale(locale);
+      const markup = page(HOSTED);
+      expect(tag(markup, "pricing-tier-starter"), locale).not.toBe("");
+      expect(tag(markup, "pricing-tier-pro"), locale).not.toBe("");
+      expect([...markup.matchAll(/data-testid="pricing-tier-/g)], locale).toHaveLength(2);
+      expect(markup, locale).toContain(">Starter<");
+      expect(markup, locale).toContain(">Pro<");
+      for (const word of banned) {
+        expect(markup, `${locale}: ${word}`).not.toContain(word);
+      }
+      expect(markup, locale).not.toMatch(/\d{3}[.,]\d{3}/);
+    }
+  });
+
+  it("says Contact us where a price would go, in the reader's own language", () => {
+    for (const [locale, contact] of [
+      ["en", "Contact us"],
+      ["id", "Hubungi kami"],
     ] as const) {
       resetLocaleForTests();
       applyLocale(locale);
       const markup = view();
-      expect(markup, locale).toContain(personal);
       for (const tier of PLAN_TIERS) {
-        expect(markup, `${locale} / ${tier.id}`).toContain(formatPlanPrice(tier, locale));
+        expect(tag(markup, `pricing-price-${tier.id}`), `${locale} / ${tier.id}`).not.toBe("");
+        expect(
+          markup.split(`data-testid="pricing-price-${tier.id}">`)[1]?.startsWith(contact),
+          `${locale} / ${tier.id}`,
+        ).toBe(true);
       }
-      expect(markup, locale).toContain(t("plans.period.month"));
     }
   });
 
-  it("names two different products, and a seat cap only where the catalog has one", () => {
-    const markup = view();
-    expect(markup).toContain("for one owner");
-    expect(markup).toContain("complement from DPS");
-    expect(markup).toContain("buying a lot of tokens");
-    expect(markup).toContain("web-based");
-    expect(markup).toContain("Contact DPS");
-    expect(markup).toContain("no checkout");
-    expect(markup).toContain("unified knowledge base");
-    expect(markup).toContain("traffic");
-    expect(markup).toContain("implementation and maintenance");
-    expect(markup).toContain("Seats and tokens are charged separately");
-    expect(markup).toContain("Up to 20 seats");
-    expect(markup).not.toContain("One seat");
-    expect(markup).not.toContain("Both plans open every work mode");
-    expect(tag(markup, "pricing-seats-personal")).toBe("");
-    expect(tag(markup, "pricing-seats-enterprise")).not.toBe("");
-  });
-
-  it("says the same offer in Indonesian", () => {
+  it("explains the licence as a bundled monthly token quota that is forfeited when unused (DFIND-231)", () => {
+    let markup = view();
+    expect(markup).toContain("bundled token quota");
+    expect(markup).toContain("resets every month; unused quota is forfeited");
+    expect(markup).toContain("percentage of your quota");
     resetLocaleForTests();
     applyLocale("id");
-    const markup = view();
-    expect(markup).toContain("untuk satu pemilik");
-    expect(markup).toContain("pelengkap dari DPS");
-    expect(markup).toContain("banyak token");
-    expect(markup).toContain("berbasis web");
-    expect(markup).toContain("Hubungi DPS");
-    expect(markup).toContain("pembelian mandiri");
-    expect(markup).toContain("Knowledge Base terpadu");
-    expect(markup).toContain("lalu lintas");
-    expect(markup).toContain("implementasi dan pemeliharaan");
-    expect(markup).toContain("Kursi dan token ditagih secara terpisah");
-    expect(markup).not.toContain("Satu seat");
+    markup = view();
+    expect(markup).toContain("kuota token bundel");
+    expect(markup).toContain("direset setiap bulan");
+    expect(markup).toContain("hangus");
   });
 
   it("lists every feature the catalog gives a tier", () => {
@@ -154,21 +162,14 @@ describe("the price list", () => {
   it("emphasises exactly one tier, the one the catalog highlights", () => {
     const markup = view();
     expect([...markup.matchAll(/data-highlighted="true"/g)]).toHaveLength(1);
-    expect(tag(markup, "pricing-tier-enterprise")).toContain('data-highlighted="true"');
-    expect(tag(markup, "pricing-tier-personal")).toContain('data-highlighted="false"');
-  });
-
-  it("says out loud that the prices are not real yet", () => {
-    expect(PLAN_TIERS.every((tier) => tier.placeholder)).toBe(true);
-    const markup = view();
-    expect(tag(markup, "pricing-placeholder")).not.toBe("");
-    expect(markup).toContain("Indicative pricing");
+    expect(tag(markup, "pricing-tier-pro")).toContain('data-highlighted="true"');
+    expect(tag(markup, "pricing-tier-starter")).toContain('data-highlighted="false"');
   });
 
   it("marks the tenant's own tier when the host has said which it is", () => {
-    const markup = view({ currentTierId: "enterprise" });
-    expect(tag(markup, "pricing-tier-enterprise")).toContain('data-current="true"');
-    expect(tag(markup, "pricing-tier-personal")).toContain('data-current="false"');
+    const markup = view({ currentTierId: "pro" });
+    expect(tag(markup, "pricing-tier-pro")).toContain('data-current="true"');
+    expect(tag(markup, "pricing-tier-starter")).toContain('data-current="false"');
     // Nothing is marked when the host has not said — the signed-out visitor and the 404 both here.
     expect(view()).not.toContain('data-current="true"');
   });
@@ -201,13 +202,13 @@ describe("the call to action", () => {
 
   it("does not offer to sell a tenant the tier it is already on", () => {
     const markup = view({
-      currentTierId: "personal",
+      currentTierId: "starter",
       checkout: { available: true, checkoutUrl: "https://pay.example.com/x" },
     });
-    expect(tag(markup, "pricing-cta-personal")).not.toContain("href=");
+    expect(tag(markup, "pricing-cta-starter")).not.toContain("href=");
     expect(markup).toContain(t("plans.cta.current"));
-    expect(tag(markup, "pricing-cta-enterprise")).toContain("<button");
-    expect(tag(markup, "pricing-cta-enterprise")).not.toContain("href=");
+    expect(tag(markup, "pricing-cta-pro")).toContain("<button");
+    expect(tag(markup, "pricing-cta-pro")).not.toContain("href=");
     expect(markup).not.toContain("pay.example.com");
   });
 });

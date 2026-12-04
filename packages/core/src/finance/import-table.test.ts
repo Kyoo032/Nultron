@@ -256,6 +256,13 @@ describe("normalizeAmount", () => {
     expect(normalizeAmount("Rp 1.250", "decimal")).toBe("Rp 1250");
     expect(normalizeAmount("IDR 1.250", "decimal")).toBe("IDR 1250");
     expect(normalizeAmount("USD 1,250.50", "decimal")).toBe("USD 1250.5");
+    expect(normalizeAmount("+500", "decimal")).toBe("+500");
+    expect(normalizeAmount("+$500", "decimal")).toBe("$ +500");
+    expect(normalizeAmount("USD +500", "decimal")).toBe("USD +500");
+    expect(normalizeAmount("Rp +1.250", "decimal")).toBe("Rp +1250");
+    expect(normalizeAmount("+0", "decimal")).toBe("0");
+    expect(normalizeAmount("+12.5%", "decimal")).toBe("12.5%");
+    expect(normalizeAmount("+$ -500", "decimal")).toBeNull();
     expect(normalizeAmount("Rent", "thousands")).toBeNull();
     expect(normalizeAmount("", "thousands")).toBeNull();
   });
@@ -674,6 +681,49 @@ describe("mixed number conventions in one sheet", () => {
   it("normalises the accounting format's padding and its gapless Rp", () => {
     expect(normalizeAmount(" Rp7,570,000,000 ", { point: "thousands", comma: "thousands" })).toBe("Rp 7570000000");
     expect(normalizeAmount("Rp 1.180.000.000", { point: "thousands", comma: "thousands" })).toBe("Rp 1180000000");
+  });
+
+  it("keeps mixed-separator grouping evidence, strips leading signs, and ignores prose punctuation", () => {
+    const mixedOpening = sheetNumberStyle([
+      ["Opening", "1,250,000.50"],
+      ["Revenue", "5,250"],
+      ["Fee", "12,50"],
+    ]);
+    expect(mixedOpening).toEqual({ point: "decimal", comma: "thousands" });
+    expect(normalizeAmount("5,250", mixedOpening)).toBe("5250");
+
+    const mixedWithZeroFraction = sheetNumberStyle([
+      ["Opening", "1,250,000.50"],
+      ["Revenue", "5,250"],
+      ["Fee", "0,250"],
+    ]);
+    expect(mixedWithZeroFraction).toEqual({ point: "decimal", comma: "thousands" });
+    expect(normalizeAmount("5,250", mixedWithZeroFraction)).toBe("5250");
+    expect(normalizeAmount("0,250", mixedWithZeroFraction)).toBe("0.25");
+    expect(normalizeAmount("0.250", { point: "thousands", comma: "thousands" })).toBe("0.25");
+
+    const plainGroupedOpening = sheetNumberStyle([
+      ["Rekening Bank", "1,250,000,000"],
+      ["Revenue", "5,250"],
+      ["Fee", "12,50"],
+    ]);
+    expect(plainGroupedOpening).toEqual({ point: "thousands", comma: "decimal" });
+    expect(normalizeAmount("1,250,000,000", plainGroupedOpening)).toBe("1250000000");
+    expect(normalizeAmount("5,250", plainGroupedOpening)).toBe("5.25");
+
+    expect(
+      sheetNumberStyle([
+        ["Cash in", "12500"],
+        ["Rent", "-5.000"],
+      ]),
+    ).toEqual({ point: "thousands", comma: "thousands" });
+
+    expect(
+      sheetNumberStyle([
+        ["Note", "Figures exclude rent, tax, etc."],
+        ["Cash in", "12.500"],
+      ]),
+    ).toEqual({ point: "thousands", comma: "thousands" });
   });
 });
 

@@ -15,6 +15,24 @@
  * Confidences are a statement about the *evidence*, not about the company: a rule that keys off an
  * unambiguous term ("persediaan") scores higher than one that keys off a prefix ("beban ...").
  */
+import {
+  BALANCE_SHEET_ACCOUNT_MODIFIER_PART,
+  CONTRA_REVENUE_SECTION_PART,
+  CORE_STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_PART,
+  INVESTMENT_CLASS_QUALIFIER_PART,
+  LENDER_LOAN_VETO_PART,
+  STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_PART,
+  TAX_REFUND_HEADING_PART,
+  hasStrictBalanceSheetAccountModifier,
+  hasValuationOrProvisionModifier,
+  isContraRevenueText,
+  isTaxRefundText,
+  stripCollateralClauses,
+  stripDeductionClauses,
+  stripFundingSourceSuffix,
+  stripInclusionClauses,
+  stripRevenueSourceSuffix,
+} from "../section-heading";
 import type { RatioBucket } from "./buckets";
 
 export type RatioLabelRule = {
@@ -194,33 +212,133 @@ export const RATIO_LABEL_RULES: readonly RatioLabelRule[] = Object.freeze([
   },
 ]);
 
-export type RatioSectionRule = { readonly id: string; readonly bucket: RatioBucket; readonly pattern: RegExp };
+export type RatioSectionRule = {
+  readonly id: string;
+  readonly bucket: RatioBucket;
+  readonly pattern: RegExp;
+  readonly veto?: RegExp;
+  readonly subjectKind?: "asset" | "debt" | "opex" | "revenue";
+};
 
 /**
  * The importer keeps the sheet's own headings (`[ASET / Aset Lancar] Kas dan Setara Kas`), which is
  * the second-best evidence there is: it says which half of the statement a row was printed under
  * even when nothing in the label itself does.
  */
+export {
+  hasStrictBalanceSheetAccountModifier,
+  hasValuationOrProvisionModifier,
+  isContraRevenueText,
+  isTaxRefundText,
+  stripCollateralClauses,
+  stripDeductionClauses,
+  stripFundingSourceSuffix,
+  stripInclusionClauses,
+  stripRevenueSourceSuffix,
+};
+
+const DEBT_INSTRUMENT_SECTION_PART =
+  "(?:debts?|borrowings?|loans?|bonds?|notes? payable|lease liabilit(?:y|ies)|securities (?:issued(?! by\\b)|payable))";
+const COLLATERAL_MODIFIER_FOLLOW = "(?:based|backed|financing|finance|lending|securiti[sz]ed)";
+const ASSET_HEAD_PART = `assets?(?!\\s+${COLLATERAL_MODIFIER_FOLLOW}\\b)`;
+const ASET_HEAD_PART = "aset(?!\\s+(?:berbasis|dijamin)\\b)";
+const NON_CURRENT_MATURITY_PART = "\\bnon ?current (?:portion|maturit(?:y|ies))\\b";
+export const NON_CURRENT_MATURITY_RE = new RegExp(NON_CURRENT_MATURITY_PART);
+const LENDER_OR_ASSET_SECTION_VETO_PART =
+  `\\breceivables?(?!\\s+${COLLATERAL_MODIFIER_FOLLOW}\\b)|\\bpiutang\\b|\\binvestment|\\binvestasi\\b|\\bholdings?\\b|\\b(?:${INVESTMENT_CLASS_QUALIFIER_PART})\\b|(?<!\\bissued\\s+)(?<!\\bissued\\s+debt\\s+)\\bsecurities\\b(?!\\s+(?:issued(?!\\s+by\\b)|payable)\\b)|\\bportfolio\\b|\\bmarketable\\b|\\b${ASSET_HEAD_PART}|\\b${ASET_HEAD_PART}|${LENDER_LOAN_VETO_PART}`;
+export const LENDER_OR_ASSET_SECTION_VETO_RE = new RegExp(LENDER_OR_ASSET_SECTION_VETO_PART);
+const ASSET_SECTION_DEBT_VETO_RE =
+  /\b(?:debts?(?!\s+(?:securities|instruments?|investments?|holdings?)\b)|borrowings?|financing|lending|loans?(?!\s+(?:assets?|receivables?|to|granted|advanced|made|portfolio)\b)|utang|hutang|pinjaman(?!\s+(?:kepada|aset)\b)|liabilit(?:y|ies)|liabilitas|kewajiban|obligations?)\b/;
+
+const EQUITY_SECTION_VETO_RE = new RegExp(
+  `${LENDER_OR_ASSET_SECTION_VETO_PART}|\\befek\\b|\\binvestees?\\b|\\bequity (?:method|funds?|shares?)\\b|\\bmetode ekuitas\\b|\\bshares? in\\b|\\b(?:liabilit(?:y|ies)|liabilitas|kewajiban)\\b`,
+);
+export const BALANCE_SHEET_ACCOUNT_MODIFIER_RE = new RegExp(BALANCE_SHEET_ACCOUNT_MODIFIER_PART);
+export const STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_RE = new RegExp(STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_PART);
+const OPEX_SECTION_VETO_RE = new RegExp(CORE_STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_PART);
+export const CONTRA_REVENUE_SECTION_RE = new RegExp(CONTRA_REVENUE_SECTION_PART, "i");
+export const TAX_REFUND_HEADING_RE = new RegExp(TAX_REFUND_HEADING_PART, "i");
+const REVENUE_SECTION_VETO_RE = new RegExp(
+  `${BALANCE_SHEET_ACCOUNT_MODIFIER_PART}|\\b(?:beban|biaya|expenses?|costs?|harga pokok)\\b|${TAX_REFUND_HEADING_PART}|${CONTRA_REVENUE_SECTION_PART}`,
+);
+
 export const RATIO_SECTION_RULES: readonly RatioSectionRule[] = Object.freeze([
-  { id: "section-current-asset", bucket: "other-current-asset", pattern: /aset lancar|current asset/ },
+  {
+    id: "section-current-portion-ltd",
+    bucket: "current-portion-ltd",
+    subjectKind: "debt",
+    pattern: new RegExp(
+      `(?:^|\\b)(?:bagian (?:lancar|jangka pendek)\\s+(?:utang|hutang|pinjaman|liabilitas)|current (?:portion|maturit(?:y|ies))\\s+(?:of\\s+)?(?:[a-z0-9]+\\s+){0,4}${DEBT_INSTRUMENT_SECTION_PART}|${DEBT_INSTRUMENT_SECTION_PART}(?:\\s+[a-z0-9]+){0,4}\\s+(?:(?<!\\bnon )current (?:portion|maturit(?:y|ies))|bagian (?:lancar|jangka pendek)))`,
+    ),
+    veto: new RegExp(`${NON_CURRENT_MATURITY_PART}|${LENDER_OR_ASSET_SECTION_VETO_PART}`),
+  },
   {
     id: "section-noncurrent-asset",
     bucket: "other-noncurrent-asset",
-    pattern: /aset tidak lancar|aset tetap|non ?current asset|fixed asset/,
+    subjectKind: "asset",
+    pattern: new RegExp(
+      `\\b${ASET_HEAD_PART} (?:[a-z]+ ){0,2}(?:tidak lancar|tetap|jangka panjang)|\\b(?:non ?current|long ?term) (?:[a-z]+ ){0,2}${ASSET_HEAD_PART}|\\b${ASSET_HEAD_PART} (?:non ?current|long ?term)\\b|\\bfixed ${ASSET_HEAD_PART}`,
+    ),
+    veto: ASSET_SECTION_DEBT_VETO_RE,
   },
   {
-    id: "section-current-liability",
-    bucket: "current-liability",
-    pattern: /liabilitas jangka pendek|utang jangka pendek|current liabilit/,
+    id: "section-current-asset",
+    bucket: "other-current-asset",
+    subjectKind: "asset",
+    pattern: new RegExp(
+      `\\b${ASET_HEAD_PART} (?:[a-z]+ ){0,2}(?:(?<!\\btidak )lancar|jangka pendek)|(?<!\\bnon )\\b(?:current|short ?term) (?:[a-z]+ ){0,2}${ASSET_HEAD_PART}|\\b${ASSET_HEAD_PART} (?:(?<!\\bnon )current|short ?term)\\b`,
+    ),
+    veto: ASSET_SECTION_DEBT_VETO_RE,
+  },
+  {
+    id: "section-long-term-debt",
+    bucket: "long-term-debt",
+    subjectKind: "debt",
+    pattern: new RegExp(
+      `long ?term (?:debt|borrowing)|non ?current (?:debt|borrowing)|(?:utang|hutang|pinjaman) jangka panjang|(?:non ?current|long ?term) (?:portion|maturit(?:y|ies))\\s+(?:of\\s+)?(?:[a-z0-9]+\\s+){0,4}${DEBT_INSTRUMENT_SECTION_PART}`,
+    ),
+    veto: LENDER_OR_ASSET_SECTION_VETO_RE,
+  },
+  {
+    id: "section-short-term-debt",
+    bucket: "short-term-debt",
+    subjectKind: "debt",
+    pattern: /(?:short ?term|(?<!\bnon )current) (?:debt|borrowing)|pinjaman jangka pendek/,
+    veto: LENDER_OR_ASSET_SECTION_VETO_RE,
   },
   {
     id: "section-noncurrent-liability",
     bucket: "other-noncurrent-liability",
-    pattern: /liabilitas jangka panjang|non ?current liabilit|long ?term liabilit/,
+    pattern:
+      /liabilitas (?:tidak lancar|jangka panjang)|kewajiban (?:tidak lancar|jangka panjang)|non ?current liabilit|long ?term liabilit/,
   },
-  { id: "section-equity", bucket: "equity", pattern: /\bekuitas\b|\bequity\b/ },
-  { id: "section-opex", bucket: "opex", pattern: /beban usaha|beban operasi|operating expense/ },
-  { id: "section-revenue", bucket: "revenue", pattern: /pendapatan|penjualan|revenue/ },
+  {
+    id: "section-current-liability",
+    bucket: "current-liability",
+    pattern:
+      /liabilitas (?:lancar|jangka pendek)|kewajiban (?:lancar|jangka pendek)|utang jangka pendek|short ?term liabilit|(?<!\bnon )current liabilit/,
+  },
+  {
+    id: "section-equity",
+    bucket: "equity",
+    pattern:
+      /\bekuitas\b|\bequity\b|\bcapital and reserves\b|\bshareholders? funds?\b|\bshare capital\b|\bpaid in capital\b|\bretained earnings\b|\bmodal (?:dan cadangan|saham|disetor|sendiri)\b|\bsaldo laba\b/,
+    veto: EQUITY_SECTION_VETO_RE,
+  },
+  {
+    id: "section-opex",
+    bucket: "opex",
+    subjectKind: "opex",
+    pattern: /beban usaha|beban operasi|operating expense/,
+    veto: OPEX_SECTION_VETO_RE,
+  },
+  {
+    id: "section-revenue",
+    bucket: "revenue",
+    subjectKind: "revenue",
+    pattern: /pendapatan|penjualan|revenue/,
+    veto: REVENUE_SECTION_VETO_RE,
+  },
 ]);
 
 /** Confidence a section heading earns on its own: enough to show, not enough to leave unread. */

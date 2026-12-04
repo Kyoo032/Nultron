@@ -102,4 +102,242 @@ describe("public route table (F5a)", () => {
       else process.env.AGENTFORGE_PUBLIC_API = saved;
     }
   });
+
+  it("enforces desk spend cap on public knowledge search and ingest routes", async () => {
+    const { SPEND_QUOTA_EXCEEDED_CODE, resetSpendGuardState } = await import("../spend-guard");
+    const tenant = await getTenant({});
+    const savedPublic = process.env.AGENTFORGE_PUBLIC_API;
+    const savedCap = process.env.AGENTFORGE_DAILY_SPEND_CAP_USD;
+    process.env.AGENTFORGE_PUBLIC_API = "on";
+    process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = "0.01";
+    resetSpendGuardState();
+    try {
+      const { key } = createApiKey({
+        workspaceId: tenant.workspaceId,
+        tenantId: tenant.tenantId,
+        name: "spend-cap-check",
+        allowedAgents: ["*"],
+        createdBy: tenant.userId,
+      });
+      const searchRes = await dispatchPublicApi({
+        ...request("/api/public/v1/knowledge/search", "GET", { authorization: `Bearer ${key}` }),
+        query: { query: "budget" },
+      });
+      expect(searchRes.status).toBe(429);
+      if (searchRes.type === "json") {
+        expect(searchRes.body).toMatchObject({ error: { code: SPEND_QUOTA_EXCEEDED_CODE, period: "day" } });
+      }
+      const ingestRes = await dispatchPublicApi({
+        ...request("/api/public/v1/knowledge/ingest", "POST", { authorization: `Bearer ${key}` }),
+        body: { name: "Budget", text: "Quarterly figures" },
+      });
+      expect(ingestRes.status).toBe(429);
+      if (ingestRes.type === "json") {
+        expect(ingestRes.body).toMatchObject({ error: { code: SPEND_QUOTA_EXCEEDED_CODE, period: "day" } });
+      }
+    } finally {
+      if (savedPublic === undefined) delete process.env.AGENTFORGE_PUBLIC_API;
+      else process.env.AGENTFORGE_PUBLIC_API = savedPublic;
+      if (savedCap === undefined) delete process.env.AGENTFORGE_DAILY_SPEND_CAP_USD;
+      else process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = savedCap;
+      resetSpendGuardState();
+    }
+  });
+
+  it("prices embeddings from a cold pricing cache when available and falls back to cumulative unpriced cap on catalog failure", async () => {
+    const { clearPricingCache } = await import("../account-usage");
+    const { SPEND_QUOTA_EXCEEDED_CODE, resetSpendGuardState } = await import("../spend-guard");
+    const { resetEmbedCircuit } = await import("../knowledge-embed");
+    const { saveSettings } = await import("../settings-store");
+    const tenant = await getTenant({});
+    const savedPublic = process.env.AGENTFORGE_PUBLIC_API;
+    const savedCap = process.env.AGENTFORGE_DAILY_SPEND_CAP_USD;
+    const savedRuntime = process.env.AGENTFORGE_RUNTIME;
+    const originalFetch = globalThis.fetch;
+    process.env.AGENTFORGE_PUBLIC_API = "on";
+    process.env.AGENTFORGE_RUNTIME = "ai";
+    process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = "0.08";
+    saveSettings({ openaiApiKey: "sk-test-public-embed-ledger-0001" }, tenant);
+    resetEmbedCircuit();
+    resetSpendGuardState();
+    clearPricingCache();
+    sql.prepare("DELETE FROM tenant_usage WHERE tenant_id = ?").run(tenant.tenantId);
+
+    let pricingAvailable = true;
+    let pricingFetches = 0;
+    let embedPromptTokens = 12;
+    globalThis.fetch = (async (input, init) => {
+      if (String(input).endsWith("/api/pricing")) {
+        pricingFetches += 1;
+        if (!pricingAvailable) {
+          return new Response("catalog unavailable", { status: 503 });
+        }
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                model_name: "text-embedding-3-small",
+                quota_type: 0,
+                model_ratio: 0.01,
+                completion_ratio: 1,
+                model_price: 0,
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as { input?: string[] };
+      const inputs = Array.isArray(parsed.input) ? parsed.input : [];
+      return new Response(
+        JSON.stringify({
+          model: "text-embedding-3-small",
+          data: inputs.map((_, index) => ({ index, embedding: [0.1, 0.2, 0.3] })),
+          usage: { prompt_tokens: embedPromptTokens, total_tokens: embedPromptTokens },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const { key } = createApiKey({
+        workspaceId: tenant.workspaceId,
+        tenantId: tenant.tenantId,
+        name: "cumulative-embed-spend",
+        allowedAgents: ["*"],
+        createdBy: tenant.userId,
+      });
+
+      // 1. Cold pricing cache + gateway publishes price -> accurately priced (<$0.01), does NOT inflate to $0.05.
+      const pricedIngest = await dispatchPublicApi({
+        ...request("/api/public/v1/knowledge/ingest", "POST", { authorization: `Bearer ${key}` }),
+        body: { name: "Priced note", text: "Quarterly cashflow overview" },
+      });
+      expect(pricedIngest.status).toBe(201);
+      expect(pricingFetches).toBe(1);
+
+      const pricedRows = sql
+        .prepare(
+          "SELECT mode, unit, input_tokens, cost_usd_micros, unpriced_reason FROM tenant_usage WHERE tenant_id = ? AND mode = 'knowledge'",
+        )
+        .all(tenant.tenantId) as Array<{
+        mode: string;
+        unit: string;
+        input_tokens: number;
+        cost_usd_micros: number | null;
+        unpriced_reason: string | null;
+      }>;
+      expect(pricedRows).toHaveLength(1);
+      expect(pricedRows[0]).toMatchObject({
+        mode: "knowledge",
+        unit: "tokens",
+        input_tokens: 12,
+        cost_usd_micros: 1,
+        unpriced_reason: null,
+      });
+
+      // Subsequent 60-token search (1.2 microdollars) rounds to nearest microdollar (1, not 2) and stays under $0.08.
+      embedPromptTokens = 60;
+      const pricedSearch = await dispatchPublicApi({
+        ...request("/api/public/v1/knowledge/search", "GET", { authorization: `Bearer ${key}` }),
+        query: { query: "cashflow" },
+      });
+      expect(pricedSearch.status).toBe(200);
+      // Pricing catalog stayed cached across batches/requests, and 1.2 microdollars rounded to 1.
+      expect(pricingFetches).toBe(1);
+      const afterSearchRows = sql
+        .prepare("SELECT input_tokens, cost_usd_micros FROM tenant_usage WHERE tenant_id = ? AND mode = 'knowledge'")
+        .all(tenant.tenantId) as Array<{ input_tokens: number; cost_usd_micros: number | null }>;
+      expect(afterSearchRows).toEqual([
+        { input_tokens: 12, cost_usd_micros: 1 },
+        { input_tokens: 60, cost_usd_micros: 1 },
+      ]);
+
+      // Tiered-billing (unpriced) catalog entries stay unpriced rather than being treated as free or 1 micro.
+      sql.prepare("DELETE FROM tenant_usage WHERE tenant_id = ?").run(tenant.tenantId);
+      clearPricingCache();
+      globalThis.fetch = (async (input, init) => {
+        if (String(input).endsWith("/api/pricing")) {
+          return new Response(
+            JSON.stringify({
+              data: [{ model_name: "text-embedding-3-small", quota_type: 1, model_ratio: 0, completion_ratio: 1, model_price: 0 }],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as { input?: string[] };
+        const inputs = Array.isArray(parsed.input) ? parsed.input : [];
+        return new Response(
+          JSON.stringify({
+            model: "text-embedding-3-small",
+            data: inputs.map((_, index) => ({ index, embedding: [0.1, 0.2, 0.3] })),
+            usage: { prompt_tokens: 12, total_tokens: 12 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as typeof fetch;
+      const tieredSearch = await dispatchPublicApi({
+        ...request("/api/public/v1/knowledge/search", "GET", { authorization: `Bearer ${key}` }),
+        query: { query: "cashflow" },
+      });
+      expect(tieredSearch.status).toBe(200);
+      const tieredRow = sql
+        .prepare("SELECT cost_usd_micros, unpriced_reason FROM tenant_usage WHERE tenant_id = ? AND mode = 'knowledge'")
+        .get(tenant.tenantId) as { cost_usd_micros: number | null; unpriced_reason: string | null } | undefined;
+      expect(tieredRow).toEqual({ cost_usd_micros: null, unpriced_reason: "tiered_billing" });
+
+      // 2. Cold pricing cache + catalog outage -> falls back to unpriced ($0.05) and blocks the next request.
+      globalThis.fetch = (async (input, init) => {
+        if (String(input).endsWith("/api/pricing")) {
+          return new Response("catalog unavailable", { status: 503 });
+        }
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as { input?: string[] };
+        const inputs = Array.isArray(parsed.input) ? parsed.input : [];
+        return new Response(
+          JSON.stringify({
+            model: "text-embedding-3-small",
+            data: inputs.map((_, index) => ({ index, embedding: [0.1, 0.2, 0.3] })),
+            usage: { prompt_tokens: 12, total_tokens: 12 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as typeof fetch;
+      sql.prepare("DELETE FROM tenant_usage WHERE tenant_id = ?").run(tenant.tenantId);
+      clearPricingCache();
+      pricingAvailable = false;
+
+      const unpricedIngest = await dispatchPublicApi({
+        ...request("/api/public/v1/knowledge/ingest", "POST", { authorization: `Bearer ${key}` }),
+        body: { name: "Unpriced note", text: "Fallback spend tracking" },
+      });
+      expect(unpricedIngest.status).toBe(201);
+      const unpricedRow = sql
+        .prepare(
+          "SELECT cost_usd_micros, unpriced_reason FROM tenant_usage WHERE tenant_id = ? AND mode = 'knowledge'",
+        )
+        .get(tenant.tenantId) as { cost_usd_micros: number | null; unpriced_reason: string | null } | undefined;
+      expect(unpricedRow).toEqual({ cost_usd_micros: null, unpriced_reason: "catalog_unavailable" });
+
+      const cappedSearch = await dispatchPublicApi({
+        ...request("/api/public/v1/knowledge/search", "GET", { authorization: `Bearer ${key}` }),
+        query: { query: "fallback" },
+      });
+      expect(cappedSearch.status).toBe(429);
+      if (cappedSearch.type === "json") {
+        expect(cappedSearch.body).toMatchObject({ error: { code: SPEND_QUOTA_EXCEEDED_CODE, period: "day" } });
+      }
+    } finally {
+      clearPricingCache();
+      globalThis.fetch = originalFetch;
+      resetEmbedCircuit();
+      sql.prepare("DELETE FROM tenant_usage WHERE tenant_id = ?").run(tenant.tenantId);
+      if (savedPublic === undefined) delete process.env.AGENTFORGE_PUBLIC_API;
+      else process.env.AGENTFORGE_PUBLIC_API = savedPublic;
+      if (savedCap === undefined) delete process.env.AGENTFORGE_DAILY_SPEND_CAP_USD;
+      else process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = savedCap;
+      if (savedRuntime === undefined) delete process.env.AGENTFORGE_RUNTIME;
+      else process.env.AGENTFORGE_RUNTIME = savedRuntime;
+      resetSpendGuardState();
+    }
+  });
 });

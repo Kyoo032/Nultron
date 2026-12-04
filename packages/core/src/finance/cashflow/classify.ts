@@ -8,6 +8,7 @@
  * `CASHFLOW_CONFIRM_BELOW` for confirmation before a single number is computed, so a wrong rule costs
  * the reader one click and never a wrong report.
  */
+import { cashflowSectionDirection } from "../import-table";
 import { isFinancingCategory } from "./ledger";
 import type { CashflowCategory, CashflowRole, CashflowRowKind, CostBehaviour } from "./types";
 
@@ -18,11 +19,36 @@ const DEFAULTED = 0.6;
 /** The side came from the sheet's own section heading or from the sign, not from the words. */
 const FROM_CONTEXT = 0.9;
 
-const INFLOW_SECTION = /kas masuk|pemasukan|penerimaan|cash in|inflow|receipts|income|pendapatan|revenue/i;
-const OUTFLOW_SECTION = /kas keluar|pengeluaran|cash out|outflow|payments|expense|beban|biaya/i;
+/** Customer/sales invoice or payment receipts (excluding labels where they modify a fee, cost, or vendor). */
+const CUSTOMER_RECEIPT_LABEL = /\b(?:(?:customer|client|sales|receivable)\s+invoices?|(?:customer|client)\s+payments?)\b/i;
+const FEE_OR_COST_NOUN_RE = /\b(?:fees?|charges?|costs?|expenses?|commissions?|tax(?:es)?|discounts?|refunds?)\b/i;
+const VENDOR_NOUN_RE = /\b(?:suppliers?|vendors?)\b/i;
+const EXPLICIT_OUTFLOW_LABEL =
+  /\b(?:(?:supplier|vendor|contractor|utility)\s+(?:invoices?|bills?|payments?)|(?:tax|vat|gst|ppn)\s+(?:invoices?|bills?|payments?(?!\s+(?:received|collected)\b))|(?:invoices?|bills?|fees?|expenses?|tax(?:es)?|vat|gst|ppn|rent|salaries|wages|payroll|refunds?)\s+(?:paid|settled|disbursed|issued)|payments?\s+(?:to\s+(?:suppliers?|vendors?)|made))\b/i;
+const EXPLICIT_INFLOW_LABEL =
+  /\b(?:(?:fees?|invoices?|payments?|grants?|refunds?|subscriptions?|retainers?|royalties|commissions?|tax(?:es)?|vat|gst|ppn)\s+(?:received|collected)|(?:received|collected)\s+from\s+(?:customers?|clients?))\b/i;
+/**
+ * Trailing net/deduction clause describing fees or taxes netted out of a receipt
+ * ("Customer payments net of processing fees", "Customer payments (after fees)").
+ * Requires an actual deduction noun and never crosses `-`/`;`/`:`/`(` boundaries so separate fee
+ * descriptions ("Customer payments after hours - processing fees") remain intact.
+ */
+const DEDUCTION_BODY =
+  "(?:net\\s+of|after|less|excluding|minus)\\s+(?:[^\\-–—:;()]{0,40}\\b)?(?:fees?|charges?|costs?|commissions?|tax(?:es)?|vat|discounts?|refunds?|returns?|deductions?|withholding)\\b";
+const NET_DEDUCTION_QUALIFIER_RE = new RegExp(
+  `(?:\\s*\\(\\s*${DEDUCTION_BODY}\\s*\\)|(?:\\s*,\\s*|\\s+)\\b${DEDUCTION_BODY})\\s*$`,
+  "i",
+);
+/** Bare fee-type expenses evaluated after explicit receipt phrases (`Service fees received` stays inflow). */
+const BARE_FEE_OUTFLOW_LABEL =
+  /\b(?:processing|transaction|merchant|payment|bank|admin(?:istration)?|service|platform|brokerage|collection|late)\s+fees?\b/i;
 
 const INFLOW_LABEL =
-  /penjualan|pendapatan|omzet|revenue|sales|income|bunga|interest|hibah|grant|refund|pengembalian|subscription|invoice/i;
+  /\b(?:penjualan|pendapatan|omzet|bunga|hibah|grants?|refunds?|pengembalian|invoices?|receipts?|penerimaan|pemasukan|cash[\s-]+in(?:flows?)?|kas[\s-]+masuk|inflows?)\b|\binterest\b(?!\s+(?:expense|paid|cost|charge|payment)s?\b)|\bincomes?\b(?!\s+tax(?:es|ation)?\b)|\brevenues?\b(?!\s+(?:tax(?:es)?|shar(?:e|ing))\b)|\bsales\b(?!\s+(?:tax(?:es)?|vat|gst|ppn)\b)|\bsubscriptions?\b(?!\s+fees?\b)/i;
+
+/** Already-aggregated cash-out summary lines ("Kas keluar", "Cash out", "Operating cash out"). */
+const SUMMARY_OUTFLOW_LABEL =
+  /^(?:total\s+)?(?:operating\s+)?(?:kas[\s-]+keluar|cash[\s-]+out(?:flows?)?|pengeluaran|outflows?)$/i;
 
 /** A single event. It is real money and it is not a monthly cost, so it never enters a per-period base. */
 const ONE_OFF =
@@ -62,8 +88,8 @@ function behaviourOf(label: string): { behaviour: CostBehaviour; confident: bool
   if (VARIABLE.test(label)) {
     return { behaviour: "variable", confident: true };
   }
-  // Rent, payroll, marketing and the utilities are the fixed base every cash book has.
-  return { behaviour: "fixed", confident: roleOf(label) !== undefined };
+  // Rent, payroll, marketing, utilities, and already-aggregated cash-out summary lines are the fixed base.
+  return { behaviour: "fixed", confident: roleOf(label) !== undefined || SUMMARY_OUTFLOW_LABEL.test(label.trim()) };
 }
 
 function kindOf(label: string, hint: CashflowClassifyHint): { kind: CashflowRowKind; confidence: number } {
@@ -73,17 +99,28 @@ function kindOf(label: string, hint: CashflowClassifyHint): { kind: CashflowRowK
   if (hint.kind !== undefined) {
     return { kind: hint.kind, confidence: FROM_CONTEXT };
   }
-  const section = hint.section ?? "";
-  if (OUTFLOW_SECTION.test(section)) {
-    return { kind: "outflow", confidence: FROM_CONTEXT };
-  }
-  if (INFLOW_SECTION.test(section)) {
-    return { kind: "inflow", confidence: FROM_CONTEXT };
+  const sectionDirection = cashflowSectionDirection(hint.section ?? "");
+  if (sectionDirection !== null) {
+    return { kind: sectionDirection, confidence: FROM_CONTEXT };
   }
   if (hint.amount !== undefined && hint.amount !== 0) {
     return { kind: hint.amount < 0 ? "outflow" : "inflow", confidence: FROM_CONTEXT };
   }
-  return INFLOW_LABEL.test(label) ? { kind: "inflow", confidence: STRONG } : { kind: "outflow", confidence: DEFAULTED };
+  const head = label.replace(NET_DEDUCTION_QUALIFIER_RE, "").trim() || label.trim();
+  const isCustomerReceipt =
+    CUSTOMER_RECEIPT_LABEL.test(head) && !FEE_OR_COST_NOUN_RE.test(head) && !VENDOR_NOUN_RE.test(head);
+  if (isCustomerReceipt || (EXPLICIT_INFLOW_LABEL.test(head) && !EXPLICIT_OUTFLOW_LABEL.test(head))) {
+    return { kind: "inflow", confidence: STRONG };
+  }
+  if (EXPLICIT_OUTFLOW_LABEL.test(head) || BARE_FEE_OUTFLOW_LABEL.test(head)) {
+    return { kind: "outflow", confidence: DEFAULTED };
+  }
+  if (INFLOW_LABEL.test(head)) {
+    return { kind: "inflow", confidence: STRONG };
+  }
+  return SUMMARY_OUTFLOW_LABEL.test(head)
+    ? { kind: "outflow", confidence: STRONG }
+    : { kind: "outflow", confidence: DEFAULTED };
 }
 
 /** One row classified, with the confidence the studio decides whether to ask about. */

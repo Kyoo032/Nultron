@@ -81,6 +81,24 @@ describe("encryptJson / decryptJson", () => {
     const b = encryptJson(value, key);
     expect(a.n).not.toBe(b.n);
   });
+
+  it("strictly rejects truncated and overlong GCM auth tags", () => {
+    const envelope = encryptJson({ secret: "value" }, key);
+    for (const length of [0, 4, 8, 12, 15, 17, 32]) {
+      const tampered: EncryptedEnvelope = { ...envelope, tag: randomBytes(length).toString("base64") };
+      expect(isEnvelope(tampered)).toBe(true);
+      expect(() => decryptJson(tampered, key)).toThrow(/auth tag length/);
+    }
+  });
+
+  it("strictly rejects every non-12-byte IV", () => {
+    const envelope = encryptJson({ secret: "value" }, key);
+    for (const length of [0, 1, 8, 11, 13, 16, 32]) {
+      const tampered: EncryptedEnvelope = { ...envelope, n: randomBytes(length).toString("base64") };
+      expect(isEnvelope(tampered)).toBe(true);
+      expect(() => decryptJson(tampered, key)).toThrow(/IV length/);
+    }
+  });
 });
 
 describe("isEnvelope", () => {

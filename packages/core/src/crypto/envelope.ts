@@ -60,7 +60,13 @@ export function decryptJson<T>(envelope: EncryptedEnvelope, key: Buffer, options
   const iv = Buffer.from(envelope.n, "base64");
   const ct = Buffer.from(envelope.ct, "base64");
   const tag = Buffer.from(envelope.tag, "base64");
-  const decipher = createDecipheriv("aes-256-gcm", key, iv);
+  if (iv.length !== 12) {
+    throw new Error(`invalid envelope IV length: expected 12 bytes, got ${iv.length}`);
+  }
+  if (tag.length !== 16) {
+    throw new Error(`invalid envelope GCM auth tag length: expected 16 bytes, got ${tag.length}`);
+  }
+  const decipher = createDecipheriv("aes-256-gcm", key, iv, { authTagLength: 16 });
   if (options?.aad !== undefined) {
     decipher.setAAD(Buffer.from(options.aad, "utf8"));
   }

@@ -1,41 +1,29 @@
 {
   "kicker": "Plans",
   "title": "Choose a plan",
-  "intro": "Personal is your own Nultron desk for one owner, a complement from DPS when you are buying a lot of tokens. Enterprise is the web-based Nultron.",
-  "placeholderNotice": "Indicative pricing — not final.",
-  "period": {
-    "month": "/ month"
-  },
-  "seats": {
-    "capped": "Up to {count} seats"
-  },
+  "intro": "Nultron comes in two packages, Starter and Pro. Every licence includes a bundled token quota that resets each month; unused quota does not carry over.",
   "currentBadge": "Your plan",
   "featuresLabel": "What you get",
   "tier": {
-    "personal": {
-      "name": "Personal",
-      "description": "Your own Nultron desk, for one owner. A complement from DPS when you are buying a lot of tokens."
+    "starter": {
+      "name": "Starter",
+      "description": "Nultron on the web, with a bundled monthly token quota."
     },
-    "enterprise": {
-      "name": "Enterprise",
-      "description": "The web-based Nultron. Subscribe per user by contacting DPS. There is no checkout."
+    "pro": {
+      "name": "Pro",
+      "description": "Nultron on the web for heavier use, with a bundled monthly token quota."
     }
   },
   "feature": {
-    "singleOwnerDesk": "Your own Nultron desk, for one owner",
-    "tokenComplement": "A complement from DPS when you are buying a lot of tokens",
     "webProduct": "Nultron on the web",
-    "contactDps": "Contact DPS to activate. There is no checkout.",
-    "knowledgeStorage": "A seat covers storage for the unified knowledge base",
-    "agentTraffic": "A seat covers the traffic of their users to use the agents",
-    "implementationMaintenance": "A seat covers implementation and maintenance from DPS",
-    "seatsAndTokensSeparate": "Seats and tokens are charged separately"
+    "tokenQuota": "A bundled token quota with your licence",
+    "quotaReset": "The quota resets every month; unused quota is forfeited",
+    "quotaPercent": "Usage is shown as a percentage of your quota"
   },
   "cta": {
     "current": "This is your plan",
-    "contact": "Contact DPS",
-    "personalDesk": "Your own desk",
-    "contactHelp": "There is no checkout for Enterprise. Contact DPS to subscribe per user.",
+    "contact": "Contact us",
+    "contactHelp": "There is no checkout. Contact us to start a licence.",
     "checkoutFailed": "That link could not be opened. Contact whoever runs this deployment."
   },
   "blocked": {
@@ -78,6 +66,11 @@
     "warning": {
       "allowance_low": "This account is close to its usage limit for the period.",
       "unpriced_usage": "Some calls this period could not be priced."
-    }
+    },
+    "quotaUsed": "{percent}% of this month's token quota used",
+    "quotaReset": "The quota resets at the start of each month; unused quota is forfeited."
+  },
+  "price": {
+    "contact": "Contact us"
   }
 }

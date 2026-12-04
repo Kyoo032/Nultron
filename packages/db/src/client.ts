@@ -61,6 +61,16 @@ sql.pragma("journal_size_limit = 16777216");
 // (docs/internal/web-phase3-tenancy-spec.md §3b); a SQLITE_BUSY still reaching a client
 // after it is the trigger for revisiting the engine choice.
 sql.pragma("busy_timeout = 5000");
+// Throughput pragmas. None of them touch the four above: WAL, foreign keys, secure_delete and the
+// busy timeout keep their exact semantics. `synchronous = NORMAL` is SQLite's recommended pairing
+// with WAL — a committed transaction is still atomic and consistent across an application crash; a
+// power loss can drop only the last commits not yet checkpointed, never corrupt the file.
+sql.pragma("synchronous = NORMAL");
+// 64 MiB page cache (negative = KiB) and 256 MiB of memory-mapped reads for the one app process.
+sql.pragma("cache_size = -65536");
+sql.pragma("mmap_size = 268435456");
+// Sorter and temp b-trees (ORDER BY, GROUP BY, IN lists) stay in memory and never hit the disk.
+sql.pragma("temp_store = MEMORY");
 ensureSchema(sql);
 
 /**

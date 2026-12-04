@@ -205,6 +205,10 @@ describe("spend-guard (SEC-05)", () => {
           error: { code: SPEND_QUOTA_EXCEEDED_CODE, period: "day", retryAfterSeconds: 12 * 3600 },
         });
         expect(b.headers["Retry-After"]).toBe(String(12 * 3600));
+        // DFIND-230: the customer is told which window is full, never a dollar cap.
+        const told = JSON.stringify(b.error.payload);
+        expect(told).toContain("daily usage limit");
+        expect(told).not.toMatch(/\$|\bUSD\b|1\.00/);
       }
       expect(auditEvents.some((e) => e.event === "limit.hit" && e.rule === "daily_spend_quota")).toBe(true);
 
@@ -541,12 +545,56 @@ describe("spend-guard (SEC-05)", () => {
       if (admitted.ok) {
         expect(admitted.headers["RateLimit-Remaining"]).toBe("2");
         expect(inFlightSpendMicros(tenant)).toBe(2_000_000);
-        // Inner calls inside the route scope must NOT double-burn RPM tokens.
-        withGenerativeGuardScope(tenant, admitted.bucket, () => {
-          const innerRelease = admitInternalGenerativeCall(tenant, { env, nowMs: 1_000 });
-          innerRelease();
-        });
+        // Inner calls inside the route scope must NOT double-burn RPM tokens or double-reserve outer credit.
+        withGenerativeGuardScope(
+          tenant,
+          admitted.bucket,
+          () => {
+            const innerRelease = admitInternalGenerativeCall(tenant, { env, nowMs: 1_000 });
+            expect(inFlightSpendMicros(tenant)).toBe(2_000_000);
+            innerRelease();
+          },
+          { reservedMicros: admitted.reservedMicros },
+        );
         admitted.release();
+        expect(inFlightSpendMicros(tenant)).toBe(0);
+      }
+    });
+
+    it("lets the first child claim outer route credit without double-reserving while still charging concurrent siblings", () => {
+      const tightEnv = {
+        NODE_ENV: "production",
+        AGENTFORGE_DAILY_SPEND_CAP_USD: "0.08",
+        AGENTFORGE_MONTHLY_SPEND_CAP_USD: "10",
+      };
+      const nowMs = Date.UTC(2026, 11, 3, 10, 0, 0);
+      const outer = enforceGenerativeRouteGuard(
+        { method: "POST", path: "/api/v1/documents/regenerate", body: {}, headers: {} },
+        tenant,
+        { env: tightEnv, nowMs },
+      );
+      expect(outer.ok).toBe(true);
+      if (outer.ok) {
+        expect(outer.reservedMicros).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
+        expect(inFlightSpendMicros(tenant)).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
+        withGenerativeGuardScope(
+          tenant,
+          outer.bucket,
+          () => {
+            // First child claims outer's $0.05 credit instead of double-reserving $0.10 > $0.08.
+            const first = admitInternalGenerativeCall(tenant, { env: tightEnv, nowMs });
+            expect(inFlightSpendMicros(tenant)).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
+            // A concurrent second child has no outer credit left and exceeds the $0.08 cap.
+            expect(() => admitInternalGenerativeCall(tenant, { env: tightEnv, nowMs })).toThrow(SpendGuardError);
+            first();
+            // After the first child releases, a sequential child can reuse outer credit cleanly.
+            const second = admitInternalGenerativeCall(tenant, { env: tightEnv, nowMs });
+            expect(inFlightSpendMicros(tenant)).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
+            second();
+          },
+          { reservedMicros: outer.reservedMicros },
+        );
+        outer.release();
         expect(inFlightSpendMicros(tenant)).toBe(0);
       }
     });
@@ -584,7 +632,7 @@ describe("spend-guard (SEC-05)", () => {
       rmSync(runDataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     });
 
-    it("propagates withGenerativeGuardScope into work so nested sub-calls do not double-charge RPM or in-flight spend", async () => {
+    it("propagates withGenerativeGuardScope into work so nested sub-calls do not double-charge RPM while reserving nested spend", async () => {
       process.env.AGENTFORGE_GENERATIVE_RATE_LIMIT = "on";
       process.env.AGENTFORGE_GEN_TEXT_RPM = "60";
       process.env.AGENTFORGE_GEN_TEXT_BURST = "1";
@@ -621,8 +669,140 @@ describe("spend-guard (SEC-05)", () => {
 
       expect(frames.some((f) => f.includes("Done."))).toBe(true);
       expect(sawInFlightBeforeInner).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
-      expect(sawInFlightDuringInner).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
+      expect(sawInFlightDuringInner).toBe(FALLBACK_UNPRICED_RESERVE_MICROS * 2);
       expect(inFlightSpendMicros(liveTenant)).toBe(0);
+    });
+
+    it("admits Chat reply before Knowledge retrieval so local-vector rebuilds cannot consume the last RPM token or spend budget", async () => {
+      const { sql } = await import("@agentforge/db");
+      const { stubEmbed } = await import("@agentforge/core");
+      const { saveSettings } = await import("./settings-store");
+      const { runGatewayCheck } = await import("./gateway-gate");
+      const { putKnowledgeModels } = await import("./knowledge");
+      const { STUB_EMBED_MODEL, resetEmbedCircuit } = await import("./knowledge-embed");
+      const { sealVectorBody } = await import("./knowledge-vector-seal");
+
+      const previousRuntime = process.env.AGENTFORGE_RUNTIME;
+      const previousFetch = globalThis.fetch;
+      const stubSourceId = `src-chat-cap-${crypto.randomUUID()}`;
+      process.env.AGENTFORGE_RUNTIME = "ai";
+      process.env.AGENTFORGE_GENERATIVE_RATE_LIMIT = "on";
+      process.env.AGENTFORGE_GEN_TEXT_RPM = "60";
+      process.env.AGENTFORGE_GEN_TEXT_BURST = "1";
+      process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = "0.06";
+      saveSettings({ openaiApiKey: "sk-test-chat-admit-0001" }, liveTenant);
+      resetEmbedCircuit();
+      resetSpendGuardState();
+      putKnowledgeModels(liveTenant, {
+        embeddingModel: "text-embedding-3-large",
+        brainModel: "gpt-5.6-luna",
+        verifierModel: "deepseek-v4-flash",
+      });
+
+      let embeddingCalls = 0;
+      globalThis.fetch = (async (input, init) => {
+        if (String(input).includes("/models")) {
+          return new Response(JSON.stringify({ data: [] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        embeddingCalls += 1;
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as { input?: string[] };
+        const inputs = Array.isArray(parsed.input) ? parsed.input : [];
+        return new Response(
+          JSON.stringify({ data: inputs.map((_, index) => ({ index, embedding: [0, 1, 0] })) }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as typeof fetch;
+
+      try {
+        const gate = await runGatewayCheck({ openaiApiKey: "sk-test-chat-admit-0001" }, { tenant: liveTenant });
+        expect(gate.allowed).toBe(true);
+
+        const createdAt = Date.now();
+        sql
+          .prepare(
+            `INSERT INTO knowledge_sources (id, workspace_id, name, type, status, chunks, error, created_at)
+             VALUES (?, ?, 'Local stub note', 'Paste', 'Indexed', 1, NULL, ?)`,
+          )
+          .run(stubSourceId, liveTenant.workspaceId, createdAt);
+        sql
+          .prepare("INSERT INTO knowledge_chunks (source_id, workspace_id, body) VALUES (?, ?, ?)")
+          .run(stubSourceId, liveTenant.workspaceId, "quarterly budget outlook handbook");
+        sql
+          .prepare(
+            `INSERT INTO knowledge_vectors (id, workspace_id, source_id, chunk_index, body, embedding, model, created_at)
+             VALUES (?, ?, ?, 0, ?, ?, ?, ?)`,
+          )
+          .run(
+            crypto.randomUUID(),
+            liveTenant.workspaceId,
+            stubSourceId,
+            sealVectorBody("quarterly budget outlook handbook"),
+            JSON.stringify(stubEmbed("quarterly budget outlook handbook")),
+            STUB_EMBED_MODEL,
+            createdAt,
+          );
+
+        let embeddingCallsBeforeReply = -1;
+        runtimeHook.current = () => ({
+          async execute(input) {
+            embeddingCallsBeforeReply = embeddingCalls;
+            await input.onEvent({ type: "assistant.delta", text: "Answered without 429." });
+            await input.onEvent({ type: "run.completed", runId: input.runId });
+          },
+        });
+
+        const frames: string[] = [];
+        for await (const frame of startModalityRun({
+          tenant: liveTenant,
+          threadId,
+          modality: "text",
+          body: { content: "What is the quarterly budget outlook?" },
+        })) {
+          frames.push(frame);
+        }
+
+        expect(frames.some((f) => f.includes("Answered without 429."))).toBe(true);
+        // With only $0.06 cap and $0.05 reserved for the Chat reply, optional retrieval rebuild fell back cleanly (0 calls).
+        expect(embeddingCallsBeforeReply).toBe(0);
+        const stillStub = sql
+          .prepare("SELECT model FROM knowledge_vectors WHERE workspace_id = ? AND source_id = ?")
+          .get(liveTenant.workspaceId, stubSourceId) as { model: string } | undefined;
+        expect(stillStub?.model).toBe(STUB_EMBED_MODEL);
+        expect(inFlightSpendMicros(liveTenant)).toBe(0);
+      } finally {
+        saveSettings({ openaiApiKey: "" }, liveTenant);
+        globalThis.fetch = previousFetch;
+        if (previousRuntime === undefined) {
+          delete process.env.AGENTFORGE_RUNTIME;
+        } else {
+          process.env.AGENTFORGE_RUNTIME = previousRuntime;
+        }
+        resetEmbedCircuit();
+        sql.prepare("DELETE FROM knowledge_vectors WHERE workspace_id = ? AND source_id = ?").run(liveTenant.workspaceId, stubSourceId);
+        sql.prepare("DELETE FROM knowledge_chunks WHERE workspace_id = ? AND source_id = ?").run(liveTenant.workspaceId, stubSourceId);
+        sql.prepare("DELETE FROM knowledge_sources WHERE workspace_id = ? AND id = ?").run(liveTenant.workspaceId, stubSourceId);
+        sql.prepare("DELETE FROM tenant_usage WHERE tenant_id = ?").run(liveTenant.tenantId);
+      }
+    });
+
+    it("nested internal calls take incremental reservations and cannot pass the daily cap", () => {
+      const env = { AGENTFORGE_DAILY_SPEND_CAP_USD: "1.00", AGENTFORGE_MONTHLY_SPEND_CAP_USD: "10.00" };
+      const nowMs = Date.UTC(2026, 10, 30, 12, 0, 0);
+      resetSpendGuardState();
+      withGenerativeGuardScope(tenant, "text", () => {
+        const outerRelease = admitInternalGenerativeCall(tenant, { env, nowMs, estimatedUsd: 0.6 });
+        expect(inFlightSpendMicros(tenant)).toBe(600_000);
+        expect(() => admitInternalGenerativeCall(tenant, { env, nowMs, estimatedUsd: 0.5 })).toThrow(SpendGuardError);
+        const innerRelease = admitInternalGenerativeCall(tenant, { env, nowMs, estimatedUsd: 0.4 });
+        expect(inFlightSpendMicros(tenant)).toBe(1_000_000);
+        innerRelease();
+        expect(inFlightSpendMicros(tenant)).toBe(600_000);
+        outerRelease();
+      });
+      expect(inFlightSpendMicros(tenant)).toBe(0);
     });
 
     it("releases the in-flight spend reservation if synchronous setup throws before work starts", async () => {
@@ -758,6 +938,227 @@ describe("spend-guard (SEC-05)", () => {
         expect(rpmHit.headers?.["RateLimit-Remaining"]).toBe("0");
       }
       expect(inFlightSpendMicros(liveTenant)).toBe(0);
+    });
+
+    it("does not double-reserve spend on handlePostDocuments or handlePostKnowledgeMap when daily headroom is between one and two fallback reserves", async () => {
+      const { clearPricingCache } = await import("./account-usage");
+      const { handlePostDocuments } = await import("./handlers/jobs");
+      const { handlePostKnowledgeMap } = await import("./handlers/knowledge");
+      const { indexKnowledgeSource } = await import("./knowledge");
+      const { saveSettings } = await import("./settings-store");
+
+      const prevRuntime = process.env.AGENTFORGE_RUNTIME;
+      const originalFetch = globalThis.fetch;
+      process.env.AGENTFORGE_RUNTIME = "ai";
+      saveSettings({ openaiApiKey: "sk-test-spend-doc-0001" }, liveTenant);
+      clearPricingCache();
+
+      let embedFetches = 0;
+      globalThis.fetch = (async (input, init) => {
+        if (String(input).endsWith("/api/pricing")) {
+          // Deliberately fail pricing fetch so no cached embedding price is available.
+          return new Response("unavailable", { status: 503 });
+        }
+        embedFetches += 1;
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as { input?: string[] };
+        const inputs = Array.isArray(parsed.input) ? parsed.input : [];
+        return new Response(
+          JSON.stringify({
+            model: "text-embedding-3-small",
+            data: inputs.map((_, index) => ({ index, embedding: [0.1, 0.2, 0.3] })),
+            usage: { prompt_tokens: 10, total_tokens: 10 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as typeof fetch;
+
+      try {
+        // $0.08 daily cap sits strictly between one ($0.05) and two ($0.10) fallback reserves.
+        process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = "0.08";
+        delete process.env.AGENTFORGE_MONTHLY_SPEND_CAP_USD;
+        resetSpendGuardState();
+
+        let docInFlightDuringModel = -1;
+        runtimeHook.current = () => ({
+          async execute(input) {
+            docInFlightDuringModel = inFlightSpendMicros(liveTenant);
+            await input.onEvent({
+              type: "assistant.delta",
+              text: JSON.stringify({
+                title: "Vendor Renewal Policy",
+                sections: [
+                  {
+                    heading: "Owners review vendor terms quarterly",
+                    body: "Every recurring vendor contract is reviewed thirty days before renewal.\n\nThe desk owner confirms pricing and termination terms before signing.",
+                  },
+                ],
+              }),
+            });
+            await input.onEvent({ type: "run.completed", runId: input.runId });
+          },
+        });
+
+        const docRes = await handlePostDocuments({
+          method: "POST",
+          path: "/api/v1/documents",
+          query: {},
+          params: {},
+          headers: {},
+          body: { prompt: "Draft a short vendor policy memo" },
+        });
+        expect(docRes.type).toBe("json");
+        expect(docRes.status).toBe(200);
+        expect(docInFlightDuringModel).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
+        expect(inFlightSpendMicros(liveTenant)).toBe(0);
+
+        // Clear any stub-mode Chat cards left in liveTenant.workspaceId by earlier tests in this
+        // describe block so this assertion tests an already-indexed live source with zero stale cards.
+        const { sql: hostSql } = await import("@agentforge/db");
+        hostSql.prepare("DELETE FROM knowledge_vectors WHERE workspace_id = ?").run(liveTenant.workspaceId);
+        hostSql.prepare("DELETE FROM knowledge_chunks WHERE workspace_id = ?").run(liveTenant.workspaceId);
+        hostSql.prepare("DELETE FROM knowledge_sources WHERE workspace_id = ?").run(liveTenant.workspaceId);
+
+        const sourceId = `src-map-cap-${crypto.randomUUID()}`;
+        await indexKnowledgeSource(liveTenant, {
+          id: sourceId,
+          name: "Vendor memo",
+          type: "Paste",
+          text: "Quarterly vendor renewal timeline and risk register.",
+        });
+        db.prepare("DELETE FROM tenant_usage").run();
+        clearPricingCache();
+        resetSpendGuardState();
+        const embedFetchesBeforeMap = embedFetches;
+
+        let mapInFlightDuringModel = -1;
+        runtimeHook.current = () => ({
+          async execute(input) {
+            mapInFlightDuringModel = inFlightSpendMicros(liveTenant);
+            await input.onEvent({
+              type: "assistant.delta",
+              text: JSON.stringify({
+                overview: "Vendor renewal timeline and risk register.",
+                topics: [{ name: "Vendor Renewals", summary: "Renewal cadence.", sourceIds: [sourceId] }],
+                gaps: [],
+              }),
+            });
+            await input.onEvent({ type: "run.completed", runId: input.runId });
+          },
+        });
+
+        const mapRes = await handlePostKnowledgeMap({
+          method: "POST",
+          path: "/api/v1/knowledge/map",
+          query: {},
+          params: {},
+          headers: {},
+          body: {},
+        });
+        expect(mapRes.type).toBe("json");
+        expect(mapRes.status).toBe(200);
+        // Already-indexed source must NOT be redundantly re-embedded during Knowledge Map build.
+        expect(embedFetches - embedFetchesBeforeMap).toBe(0);
+        expect(mapInFlightDuringModel).toBe(FALLBACK_UNPRICED_RESERVE_MICROS);
+        expect(inFlightSpendMicros(liveTenant)).toBe(0);
+
+        // One-batch remaining budget after reserving a Chat reply ($0.05 under $0.11 cap):
+        // question embedding runs BEFORE live migration so local stub-fnv-32 vectors stay intact
+        // and searchable in both BuiltinKnowledgeBackend.retrieve and searchVectors, and an empty
+        // workspace makes zero paid /embeddings requests.
+        const {
+          STUB_EMBED_MODEL,
+          countVectorsForModel,
+          embedQuery,
+          searchVectors,
+        } = await import("./knowledge-embed");
+        const { SqliteBuiltinBackend } = await import("./knowledge/backends/builtin");
+        const { sealVectorBody } = await import("./knowledge-vector-seal");
+        const { getKnowledgeModels } = await import("./knowledge");
+
+        hostSql.prepare("DELETE FROM knowledge_vectors WHERE workspace_id = ?").run(liveTenant.workspaceId);
+        hostSql.prepare("DELETE FROM knowledge_chunks WHERE workspace_id = ?").run(liveTenant.workspaceId);
+        hostSql.prepare("DELETE FROM knowledge_sources WHERE workspace_id = ?").run(liveTenant.workspaceId);
+        db.prepare("DELETE FROM tenant_usage").run();
+        clearPricingCache();
+        resetSpendGuardState();
+        process.env.AGENTFORGE_DAILY_SPEND_CAP_USD = "0.11";
+        const models = getKnowledgeModels(liveTenant);
+        const backend = new SqliteBuiltinBackend();
+
+        const fetchesBeforeEmpty = embedFetches;
+        const emptyResult = await searchVectors(liveTenant, "aurora compliance checklist", models);
+        expect(emptyResult.hits).toEqual([]);
+        expect(embedFetches - fetchesBeforeEmpty).toBe(0);
+
+        const stubSourceId = `src-stub-budget-${crypto.randomUUID()}`;
+        const passage = "Aurora compliance checklist requires quarterly archive verification.";
+        const now = Date.now();
+        hostSql
+          .prepare(
+            `INSERT INTO knowledge_sources (id, workspace_id, name, type, status, chunks, error, created_at)
+             VALUES (?, ?, ?, 'Paste', 'Indexed', 1, NULL, ?)`,
+          )
+          .run(stubSourceId, liveTenant.workspaceId, "Aurora Policy", now);
+        hostSql
+          .prepare("INSERT INTO knowledge_chunks (source_id, workspace_id, body) VALUES (?, ?, ?)")
+          .run(stubSourceId, liveTenant.workspaceId, passage);
+        hostSql
+          .prepare(
+            `INSERT INTO knowledge_vectors (id, workspace_id, source_id, chunk_index, body, embedding, model, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            crypto.randomUUID(),
+            liveTenant.workspaceId,
+            stubSourceId,
+            0,
+            sealVectorBody(passage),
+            JSON.stringify((await embedQuery(passage, STUB_EMBED_MODEL)).vector),
+            STUB_EMBED_MODEL,
+            now,
+          );
+
+        const replyGuard = enforceGenerativeRouteGuard(
+          { method: "POST", path: "/api/v1/threads/t/runs", body: {}, headers: {} },
+          liveTenant,
+        );
+        expect(replyGuard.ok).toBe(true);
+        if (replyGuard.ok) {
+          try {
+            await withGenerativeGuardScope(
+              liveTenant,
+              replyGuard.bucket,
+              async () => {
+                const retrieved = await backend.retrieve(liveTenant, "aurora compliance checklist", {
+                  limit: 3,
+                });
+                expect(retrieved.vectorModel).toBe(STUB_EMBED_MODEL);
+                expect(retrieved.chunks.some((chunk) => chunk.sourceId === stubSourceId)).toBe(true);
+                expect(countVectorsForModel(liveTenant, STUB_EMBED_MODEL)).toBe(1);
+
+                // Reset recorded usage so `searchVectors` also exercises the exact one-batch headroom.
+                db.prepare("DELETE FROM tenant_usage").run();
+                const direct = await searchVectors(liveTenant, "aurora compliance checklist", models, 3);
+                expect(direct.model).toBe(STUB_EMBED_MODEL);
+                expect(direct.hits.some((hit) => hit.sourceId === stubSourceId)).toBe(true);
+                expect(countVectorsForModel(liveTenant, STUB_EMBED_MODEL)).toBe(1);
+              },
+              { reservedMicros: 0 },
+            );
+          } finally {
+            replyGuard.release();
+          }
+        }
+      } finally {
+        clearPricingCache();
+        globalThis.fetch = originalFetch;
+        runtimeHook.current = null;
+        if (prevRuntime === undefined) {
+          delete process.env.AGENTFORGE_RUNTIME;
+        } else {
+          process.env.AGENTFORGE_RUNTIME = prevRuntime;
+        }
+      }
     });
   });
 });

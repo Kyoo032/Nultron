@@ -2,6 +2,7 @@ import { sql } from "@agentforge/db";
 import type { TenantContext } from "@agentforge/core";
 import type { RetrievedChunk } from "./knowledge/backend";
 import { projectRetrievalsToGraph } from "./knowledge-graph";
+import { andVisibleSourceId } from "./knowledge-visibility";
 import { log } from "./log";
 
 /**
@@ -74,9 +75,10 @@ export function recordRetrievals(tenant: TenantContext, event: RetrievalEvent): 
 /** How many chunks this workspace has ever been served. 0 when the counter table is unreachable. */
 export function countRetrievals(tenant: TenantContext): number {
   try {
+    const visible = andVisibleSourceId(tenant, "knowledge_retrievals.source_id");
     const row = sql
-      .prepare("SELECT count(*) AS n FROM knowledge_retrievals WHERE workspace_id = ?")
-      .get(tenant.workspaceId) as { n: number } | undefined;
+      .prepare(`SELECT count(*) AS n FROM knowledge_retrievals WHERE workspace_id = ?${visible.sql}`)
+      .get(tenant.workspaceId, ...visible.params) as { n: number } | undefined;
     return row?.n ?? 0;
   } catch (error) {
     log.warn("knowledge_retrievals_count_failed", {

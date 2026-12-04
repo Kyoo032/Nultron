@@ -148,8 +148,11 @@ export function handlePostLegalRunStream(request: HostRequest): Promise<HostResu
       const stream = streamJob(
         async (emit, abortSignal) => {
           try {
-            return await withGenerativeGuardScope(tenant, "text", () =>
-              generateLegalRun(tenant, matterId, body, emit, abortSignal),
+            return await withGenerativeGuardScope(
+              tenant,
+              "text",
+              () => generateLegalRun(tenant, matterId, body, emit, abortSignal),
+              { reservedMicros: guard.reservedMicros },
             );
           } finally {
             spendRelease();

@@ -183,11 +183,12 @@ export const SHARED_TABLES: Readonly<Record<string, string>> = Object.freeze({
   tools: "the tool catalogue; the per-tenant bindings go with the cascade",
   market_cache: "a read-through cache of public market data, keyed by ticker",
   market_news_fts: "the FTS index over that same public cache",
-  agent_tool_allowlist:
-    "F6: per-agent tool allowlist — keyed by agent_id, not tenant_id; agent ids already resolve inside their org",
   __drizzle_migrations: "the migration journal",
   sqlite_sequence: "SQLite's own AUTOINCREMENT counter (F2 audit_events); not a data table",
 });
+
+/** Tables keyed only by agent_id. Deleted immediately before the organization cascade removes agents. */
+export const AGENT_SCOPED_PRE_CASCADE_TABLES = ["agent_tool_allowlist"] as const;
 
 /** The root delete. Everything in `CASCADED_TABLES` goes with it. */
 export const CASCADE_ROOT_TABLE = "organizations";
@@ -317,6 +318,18 @@ export function purgeTenantRows(sql: PurgeSql, tenantId: string): TenantPurgeRes
       for (const workspaceId of workspaceIds) {
         rowsDeleted += Number(statement.run(workspaceId).changes ?? 0);
       }
+    }
+
+    for (const table of AGENT_SCOPED_PRE_CASCADE_TABLES) {
+      rowsDeleted += Number(
+        sql
+          .prepare(
+            `DELETE FROM ${table} WHERE agent_id IN (
+               SELECT a.id FROM agents a JOIN organizations o ON o.id = a.organization_id WHERE o.tenant_id = ?
+             )`,
+          )
+          .run(tenantId).changes ?? 0,
+      );
     }
 
     // The cascade root. One statement, and SQLite takes `CASCADED_TABLES` with it. `changes`

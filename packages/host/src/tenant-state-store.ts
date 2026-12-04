@@ -130,6 +130,10 @@ function statePath(tenantId: string, key: TenantStateSlot): string {
   return resolve(tenantDataDir(assertTenantId(tenantId)), TENANT_STATE_FILENAMES[key as TenantStateKey]);
 }
 
+function fileStamp(stat: { ino?: number; size?: number; mtimeMs: number; ctimeMs?: number }): string {
+  return `${stat.ino ?? 0}:${stat.size ?? 0}:${stat.mtimeMs}:${stat.ctimeMs ?? 0}`;
+}
+
 export const fileTenantStateBackend: TenantStateBackend = {
   kind: "file",
 
@@ -138,7 +142,7 @@ export const fileTenantStateBackend: TenantStateBackend = {
     try {
       // Stat first, so the stamp belongs to the bytes that come back rather than to a write that
       // landed between the two calls: a stamp taken after the read could be newer than the content.
-      const stamp = String(statSync(path).mtimeMs);
+      const stamp = fileStamp(statSync(path));
       return { value: readFileSync(path, "utf8"), stamp };
     } catch (error) {
       if (isMissingFile(error)) {
@@ -150,7 +154,7 @@ export const fileTenantStateBackend: TenantStateBackend = {
 
   stamp(tenantId, key) {
     try {
-      return String(statSync(statePath(tenantId, key)).mtimeMs);
+      return fileStamp(statSync(statePath(tenantId, key)));
     } catch (error) {
       if (isMissingFile(error)) {
         return null;

@@ -114,8 +114,9 @@ describe("parseAccountPlan", () => {
     periodEnd: 1_788_000_000_000,
     block: "plan_past_due",
     warnings: ["unpriced_usage"],
-    tierId: "enterprise",
-    // Deliberately present and deliberately ignored: no allowance or spend number reaches a screen.
+    tierId: "pro",
+    quotaUsedPercent: 98,
+    // Deliberately present and deliberately ignored: no USD figure reaches a screen (DFIND-230).
     allowanceUsdMicros: 5_000_000,
     spentUsdMicros: 4_900_000,
     usedFraction: 0.98,
@@ -124,7 +125,7 @@ describe("parseAccountPlan", () => {
   it("reads the hosted answer", () => {
     expect(parseAccountPlan(hosted)).toEqual({
       enforced: true,
-      tierId: "enterprise",
+      tierId: "pro",
       kind: "enterprise",
       status: "past_due",
       seatCap: 20,
@@ -132,12 +133,13 @@ describe("parseAccountPlan", () => {
       periodEnd: 1_788_000_000_000,
       block: "plan_past_due",
       warnings: ["unpriced_usage"],
+      quotaUsedPercent: 98,
     });
   });
 
-  it("carries no allowance, spend or fraction at all", () => {
-    // The owner's ruling of 2026-09-21: nobody is metered against a budget, so no number that
-    // looks like one may reach a plan surface, whatever the host happens to send.
+  it("carries the quota only as a percentage: no allowance, spend or fraction in money", () => {
+    // DFIND-230: the token quota is shown as a percentage and never as dollars, whatever the host
+    // happens to send alongside it.
     const parsed = parseAccountPlan(hosted) as Record<string, unknown>;
     for (const field of ["allowanceUsdMicros", "spentUsdMicros", "usedFraction", "remainingUsdMicros"]) {
       expect(Object.keys(parsed), field).not.toContain(field);
@@ -155,7 +157,15 @@ describe("parseAccountPlan", () => {
       periodEnd: null,
       block: null,
       warnings: [],
+      quotaUsedPercent: null,
     });
+  });
+
+  it("clamps the quota percentage and drops anything that is not a number", () => {
+    expect(parseAccountPlan({ ...hosted, quotaUsedPercent: 140 })?.quotaUsedPercent).toBe(100);
+    expect(parseAccountPlan({ ...hosted, quotaUsedPercent: -3 })?.quotaUsedPercent).toBe(0);
+    expect(parseAccountPlan({ ...hosted, quotaUsedPercent: "98" })?.quotaUsedPercent).toBeNull();
+    expect(parseAccountPlan({ ...hosted, quotaUsedPercent: null })?.quotaUsedPercent).toBeNull();
   });
 
   it("drops a status, block or warning the host has no business sending", () => {
