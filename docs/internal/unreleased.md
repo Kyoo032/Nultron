@@ -1,5 +1,11 @@
 # Unreleased changes (web / OPC desk)
 
+### Owner-only client metadata in Activity (SEC-10, SR-280)
+
+Lanes: enterprise, tester
+
+- Record client IP and user agent alongside sensitive changes in the append-only Activity log. The owner view displays the metadata; auditor views and exports omit it.
+
 ### Independent spend caps and hourly spike warnings (SEC-05, SR-279)
 
 Lanes: enterprise, tester

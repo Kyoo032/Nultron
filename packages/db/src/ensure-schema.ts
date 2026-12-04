@@ -1179,6 +1179,12 @@ function ensureAuditTables(sqlite: Database.Database): void {
   if (!columns.some((column) => column.name === "org_id")) {
     sqlite.exec("ALTER TABLE audit_events ADD COLUMN org_id text");
   }
+  if (!columns.some((column) => column.name === "client_ip")) {
+    sqlite.exec("ALTER TABLE audit_events ADD COLUMN client_ip text");
+  }
+  if (!columns.some((column) => column.name === "user_agent")) {
+    sqlite.exec("ALTER TABLE audit_events ADD COLUMN user_agent text");
+  }
   sqlite.exec(`
     CREATE INDEX IF NOT EXISTS audit_events_tenant_at_idx ON audit_events (tenant_id, at);
     CREATE INDEX IF NOT EXISTS audit_events_tenant_event_at_idx ON audit_events (tenant_id, event, at);

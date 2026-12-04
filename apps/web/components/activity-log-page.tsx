@@ -103,6 +103,7 @@ function PortalAuthFailures({ version }: { version: number }) {
  */
 export function ActivityLogPage() {
   const session = useSession();
+  const showRequestMetadata = session.identity?.role === "owner" || session.status === "signed-out";
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [cursor, setCursor] = useState<number | null>(null);
   const [filters, setFilters] = useState<AuditFilter>({});
@@ -311,6 +312,8 @@ export function ActivityLogPage() {
               <th className="px-3 py-2">{t("settings.activity.columns.target")}</th>
               <th className="px-3 py-2">{t("settings.activity.columns.duration")}</th>
               <th className="px-3 py-2">{t("settings.activity.columns.items")}</th>
+              {showRequestMetadata ? <th className="px-3 py-2">{t("settings.activity.columns.ip")}</th> : null}
+              {showRequestMetadata ? <th className="px-3 py-2">{t("settings.activity.columns.userAgent")}</th> : null}
             </tr>
           </thead>
           <tbody>
@@ -328,11 +331,13 @@ export function ActivityLogPage() {
                 </td>
                 <td className="px-3 py-2 text-xs">{row.duration_ms ?? "-"}</td>
                 <td className="px-3 py-2 text-xs">{row.item_count ?? "-"}</td>
+                {showRequestMetadata ? <td className="px-3 py-2 text-xs">{row.client_ip ?? "-"}</td> : null}
+                {showRequestMetadata ? <td className="px-3 py-2 text-xs">{row.user_agent ?? "-"}</td> : null}
               </tr>
             ))}
             {events.length === 0 && !error ? (
               <tr>
-                <td colSpan={8} className="px-3 py-6 text-center text-sm text-[var(--text-3)]">
+                <td colSpan={showRequestMetadata ? 10 : 8} className="px-3 py-6 text-center text-sm text-[var(--text-3)]">
                   {t("settings.activity.empty")}
                 </td>
               </tr>

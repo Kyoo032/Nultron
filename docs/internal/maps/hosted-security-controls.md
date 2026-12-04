@@ -1,5 +1,7 @@
 # Map — Hosted security controls
 
+Last verified for SR-280 (topic branch): the HTTP adapter binds the transport's normalized client IP and bounded, redacted user-agent to audit writes for sensitive mutations. The metadata is hashed into new Activity rows. Only the organization owner can see it in the desk view; exports omit it for every role so files shared with auditors do not disclose it.
+
 Last verified on the SEC-02 topic branch (SR-277): hosted key writes, deletes, rollbacks, and confirmed tenant erase call Portal step-up inside the active request. No recent-session timestamp substitutes for credentials. The standalone PreviewGate check remains separate.
 
 Product: both · Instance: hosted (review :3443 for live proof; no :3000 drive)

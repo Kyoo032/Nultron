@@ -18,6 +18,8 @@ export type AuditEvent = {
   readonly ref_hash: string | null;
   readonly channel: string | null;
   readonly rule: string | null;
+  readonly client_ip?: string | null;
+  readonly user_agent?: string | null;
 };
 
 export type AuditEventsPage = {

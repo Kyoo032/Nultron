@@ -8559,3 +8559,13 @@ Gate: `pnpm --filter @agentforge/portal test src/routes/totp.test.ts src/routes/
 - `packages/host/src/spend-guard.ts` compares the latest hour with the median of the previous 24 hourly buckets. Spikes above 3× produce an Activity entry and use the same email/webhook/Telegram notice path as gateway changes. An operator may set a nonzero noise floor.
 
 Gate: `pnpm verify:paid-gate` and `pnpm --filter @agentforge/host test src/spend-guard.test.ts src/tenant-usage.test.ts src/finance-egress.test.ts`.
+
+### SR-280 {#sr-280}
+
+**SEC-10: Activity lacked client metadata on sensitive changes.** Medium. Status: implemented on the `nultron-enterprise` topic branch; not deployed.
+
+- `packages/host/src/http-adapter.ts` and `packages/host/src/audit/request-metadata.ts:8` bind validated edge client IP and bounded user agent to existing audit events for gateway change, rollback and deletion, desk reset, thread deletion, knowledge source deletion and channel/WhatsApp connect/disconnect.
+- `packages/db/drizzle/0034_audit_request_metadata.sql:1` and `packages/host/src/audit/store.ts` add and hash nullable request metadata without invalidating retained rows.
+- `packages/host/src/handlers/audit.ts` exposes it only to the organization owner. CSV/JSONL exports omit it for every role.
+
+Gate: `pnpm --filter @agentforge/host test src/audit src/handlers/audit.test.ts src/http-adapter-socket.test.ts`.

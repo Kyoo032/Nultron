@@ -16,7 +16,9 @@ describe("audit content prohibition", () => {
   });
 
   it("the migration's CREATE TABLE names the same columns — no column slipped in unlisted", () => {
-    const sql = readFileSync(new URL("../../../db/drizzle/0026_audit_events.sql", import.meta.url), "utf8");
+    const sql = ["0026_audit_events", "0034_audit_request_metadata"]
+      .map((migration) => readFileSync(new URL(`../../../db/drizzle/${migration}.sql`, import.meta.url), "utf8"))
+      .join("\n");
     for (const column of COLUMNS_FOR_TEST) {
       expect(sql).toContain(column);
     }

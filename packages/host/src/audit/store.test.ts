@@ -2,6 +2,9 @@ import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ensureSchema } from "@agentforge/db/ensure-schema";
 import { AUDIT_GENESIS_HASH, appendAuditEvent, auditRowHash, listAuditEvents } from "./store";
+import { withAuditRequestMetadata } from "./request-metadata";
+import { exportAuditEvents } from "./export";
+import { verifyAuditChain } from "./verify";
 
 const EVENT = {
   tenantId: "t1",
@@ -48,6 +51,33 @@ describe("audit store (AC-2.1, AC-2.2)", () => {
     appendAuditEvent(db, EVENT);
     expect(() => db.prepare("UPDATE audit_events SET event = 'x'").run()).toThrow();
     expect(() => db.prepare("DELETE FROM audit_events").run()).toThrow();
+  });
+
+  it("hashes scoped HTTP metadata for sensitive mutations and strips it from both exports", async () => {
+    const filter = { tenantId: "t1", orgId: "o1" };
+    await withAuditRequestMetadata("192.0.2.24", "Fixture browser", async () => {
+      await Promise.resolve();
+      appendAuditEvent(db, EVENT);
+      for (const event of [
+        "settings.change", "settings.reset", "gateway.key_rollback",
+        "thread.delete", "knowledge.delete", "channel.connect", "channel.disconnect",
+      ] as const) {
+        appendAuditEvent(db, { ...EVENT, event, targetId: "openaiApiKey" });
+      }
+    });
+    const rows = listAuditEvents(db, filter);
+    expect(rows.slice(0, -1)).toHaveLength(7);
+    expect(rows.slice(0, -1).every((row) => row.client_ip === "192.0.2.24" && row.user_agent === "Fixture browser")).toBe(true);
+    expect(rows.at(-1)).toMatchObject({ client_ip: null, user_agent: null });
+    expect(verifyAuditChain(db).ok).toBe(true);
+    for (const format of ["csv", "jsonl"] as const) {
+      const { content } = exportAuditEvents(db, filter, format);
+      expect(content).not.toMatch(/192\.0\.2\.24|Fixture browser|client_ip|user_agent/);
+    }
+    expect(() => db.exec("UPDATE audit_events SET user_agent = 'changed' WHERE seq = 2")).toThrow(/append-only/);
+    db.exec("DROP TRIGGER audit_events_no_update");
+    db.exec("UPDATE audit_events SET user_agent = 'changed' WHERE seq = 2");
+    expect(verifyAuditChain(db)).toMatchObject({ ok: false, firstBadSeq: 2 });
   });
 
   it("filters by time, actor, agent, event and outcome, and pages by cursor", () => {

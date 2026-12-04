@@ -6,7 +6,7 @@ import { sql } from "@agentforge/db";
 import type { HostRequest, HostResult } from "../types";
 import { jsonError, jsonOk } from "../errors";
 import { getTenant } from "../tenant";
-import { listAuditEvents } from "../audit/store";
+import { listAuditEvents, omitAuditRequestMetadata } from "../audit/store";
 import { verifyAuditChain } from "../audit/verify";
 import { exportAuditEvents } from "../audit/export";
 
@@ -99,7 +99,8 @@ export async function handleGetAuditEvents(request: HostRequest): Promise<HostRe
       itemCount: rows.length,
     });
     return jsonOk({
-      events: rows,
+      events: tenant.role === "owner" && !request.session?.userId.startsWith("apikey-")
+        ? rows : rows.map(omitAuditRequestMetadata),
       nextCursor: rows.length === filter.limit ? (rows[rows.length - 1]?.seq ?? null) : null,
     });
   } catch (error) {
