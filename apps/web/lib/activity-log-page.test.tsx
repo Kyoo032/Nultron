@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { AUDIT_EVENTS } from "@agentforge/core";
@@ -39,15 +38,20 @@ describe("activity-log-page EVENT_OPTIONS parity (SEC-10)", () => {
 describe("Activity request metadata columns", () => {
   it("shows them to owners and the single local desk owner, not signed-out visitors or auditors", () => {
     const render = (value: SessionSnapshot) =>
-      renderToStaticMarkup(createElement(SessionFixture, { value, children: createElement(ActivityLogPage) }));
+      renderToStaticMarkup(
+        <SessionFixture value={value}>
+          <ActivityLogPage />
+        </SessionFixture>,
+      );
+    const identity = { userId: "owner", orgId: "org", tenantId: "tenant", expiresAt: 0 };
     const owner: SessionSnapshot = {
       status: "signed-in",
-      identity: { userId: "owner", orgId: "org", tenantId: "tenant", expiresAt: 0, role: "owner" },
+      identity: { ...identity, role: "owner" },
       reason: null,
     };
     expect(render(owner)).toContain('colSpan="10"');
     expect(render(SESSIONS_OFF)).toContain('colSpan="10"');
-    expect(render({ ...owner, identity: { ...owner.identity!, role: "auditor" } })).toContain('colSpan="8"');
+    expect(render({ ...owner, identity: { ...identity, role: "auditor" } })).toContain('colSpan="8"');
     expect(render({ status: "signed-out", identity: null, reason: null })).toContain('colSpan="8"');
   });
 });
