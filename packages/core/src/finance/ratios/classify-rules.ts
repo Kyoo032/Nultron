@@ -206,19 +206,19 @@ export type RatioSectionRule = {
  * the second-best evidence there is: it says which half of the statement a row was printed under
  * even when nothing in the label itself does.
  */
-const PAREN_COLLATERAL_CLAUSE_RE =
-  /\([^)]*\b(?:(?:secured|collaterali[sz]ed|backed|pledged|guaranteed)\s+by|pledged\s+(?:as\s+collateral|to\s+secure|for\b)|dijamin(?:\s+(?:dengan|oleh))?|dengan\s+jaminan)\b[^)]*\)/gi;
-const TRAILING_COLLATERAL_CLAUSE_RE =
-  /\b(?:(?:secured|collaterali[sz]ed|backed|pledged|guaranteed)\s+by|pledged\s+(?:as\s+collateral(?:\s+for)?|to\s+secure)|dijamin(?:\s+(?:dengan|oleh))?|dengan\s+jaminan)\b.*$/i;
+const COLLATERAL_CLAUSE_RE =
+  /\b(?:(?:secured|collaterali[sz]ed|backed|pledged|guaranteed)\s+(?:by|against|with|on)\b|(?:secured|collaterali[sz]ed|collateral)\s*:|pledged\s+(?:as\s+collateral(?:\s+for)?|to\s+secure|for\b)|dijamin(?:\s+(?:dengan|oleh))?\b|dengan\s+jaminan\b)(?:[^();,\n–—-]|(?<=\S)-(?=\S)|,(?!\s*(?:(?:non[\s-]?current|current|long[\s-]?term|short[\s-]?term)\s+(?:portion|maturit)|bagian\s+(?:lancar|jangka))))*/gi;
+const EMPTY_PARENS_RE = /\s*\(\s*[,;:\s]*\)\s*/g;
 
 /**
- * Remove collateral/pledge clauses (`(Secured by Receivables)`, `Secured by Long-Term Debt
- * Securities`, `(Pledged as Collateral for Borrowings)`, `(Dijamin Piutang Usaha)`) to isolate the
- * heading's primary subject for both pattern and veto matching, while leaving subject qualifiers
- * (`Loan Receivables (Secured by Real Estate)`, `Asset-Backed Bond Holdings`) intact.
+ * Remove collateral/pledge clauses (`(Secured by Receivables)`, `(Secured Against Trade
+ * Receivables)`, `(Secured: Trade Receivables)`, `Secured by Long-Term Debt Securities`,
+ * `(Pledged as Collateral for Borrowings)`, `(Dijamin Piutang Usaha)`) up to the next clause
+ * boundary so the heading's primary subject and any explicit maturity qualifiers (`Current Portion`)
+ * before or after the collateral phrase stay intact.
  */
 export function stripCollateralClauses(segment: string): string {
-  return segment.replace(PAREN_COLLATERAL_CLAUSE_RE, " ").replace(TRAILING_COLLATERAL_CLAUSE_RE, " ");
+  return segment.replace(COLLATERAL_CLAUSE_RE, " ").replace(EMPTY_PARENS_RE, " ").trim();
 }
 
 const DEBT_INSTRUMENT_SECTION_PART =
@@ -237,7 +237,7 @@ export const RATIO_SECTION_RULES: readonly RatioSectionRule[] = Object.freeze([
     id: "section-current-portion-ltd",
     bucket: "current-portion-ltd",
     pattern: new RegExp(
-      `(?:^|\\b)(?:bagian (?:lancar|jangka pendek)\\s+(?:utang|hutang|pinjaman|liabilitas)|current (?:portion|maturit(?:y|ies))\\s+(?:of\\s+)?(?:[a-z0-9]+\\s+){0,4}${DEBT_INSTRUMENT_SECTION_PART})`,
+      `(?:^|\\b)(?:bagian (?:lancar|jangka pendek)\\s+(?:utang|hutang|pinjaman|liabilitas)|current (?:portion|maturit(?:y|ies))\\s+(?:of\\s+)?(?:[a-z0-9]+\\s+){0,4}${DEBT_INSTRUMENT_SECTION_PART}|${DEBT_INSTRUMENT_SECTION_PART}(?:\\s+[a-z0-9]+){0,4}\\s+(?:(?<!\\bnon )current (?:portion|maturit(?:y|ies))|bagian (?:lancar|jangka pendek)))`,
     ),
     veto: new RegExp(`\\bnon ?current (?:portion|maturit)|${LENDER_OR_ASSET_SECTION_VETO_PART}`),
   },

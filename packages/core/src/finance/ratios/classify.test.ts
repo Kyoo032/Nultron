@@ -253,6 +253,62 @@ describe("section classification edge cases", () => {
     ).toBe("short-term-debt");
     expect(
       classifyRatioRow({
+        label: "Facility Secured Against",
+        amount: 125,
+        section: "CURRENT LIABILITIES / Current Borrowings (Secured Against Trade Receivables)",
+      }).bucket,
+    ).toBe("short-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Secured Colon",
+        amount: 125,
+        section: "CURRENT LIABILITIES / Current Borrowings (Secured: Trade Receivables)",
+      }).bucket,
+    ).toBe("short-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Comma Collateral",
+        amount: 125,
+        section: "Current Borrowings (Secured by Inventory, Trade Receivables, and Equipment)",
+      }).bucket,
+    ).toBe("short-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Dash Current Portion",
+        amount: 125,
+        section: "Long-Term Borrowings Secured by Receivables — Current Portion of Long-Term Debt",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility Paren Before Collateral",
+        amount: 125,
+        section: "Long-Term Borrowings (Current Portion, Secured by Receivables)",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility Paren After Collateral",
+        amount: 125,
+        section: "Long-Term Borrowings (Secured by Receivables, Current Portion)",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility Trailing Paren Current",
+        amount: 125,
+        section: "Long-Term Borrowings Secured by Receivables (Current Portion)",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility Paren NonCurrent",
+        amount: 125,
+        section: "Long-Term Borrowings (Non-Current Portion, Secured by Receivables)",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
         label: "Facility NonCurrent Cross",
         amount: 210,
         section: "NON-CURRENT BORROWINGS SECURED BY CURRENT DEBT SECURITIES",
