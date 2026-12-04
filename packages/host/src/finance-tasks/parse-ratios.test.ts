@@ -990,6 +990,16 @@ describe("parseRatiosFigures", () => {
         ["Region NetRevSvcUnrn", "470"],
         ["Net Revenue (After Fees for Services Payable Next Month)", ""],
         ["Region NetRevSvcDue", "460"],
+        ["Net Revenue (After Fees for Services Received in Advance)", ""],
+        ["Region NetRevSvcRcv", "455"],
+        ["Net Revenue (After Fees for Servicing Receivables Payable)", ""],
+        ["Region NetRevSrvDue", "450"],
+        ["CURRENT LIABILITIES", ""],
+        ["Net Revenue (After Fees for Servicing Receivables)", ""],
+        ["Region NetRevSrvRec", "500"],
+        ["CURRENT LIABILITIES", ""],
+        ["Net Revenue (After Discounts on Orders Placed in Advance)", ""],
+        ["Region NetRevOrdAdv", "500"],
         ["CURRENT LIABILITIES", ""],
         ["Revenue from Collection of Receivables Payable", ""],
         ["Region CollPay", "450"],
@@ -1414,6 +1424,22 @@ describe("parseRatiosFigures", () => {
     expect(parsed.buckets.find((row) => row.label === "Region NetRevSvcDue")).toMatchObject({
       bucket: "current-liability",
       section: "CURRENT LIABILITIES / Net Revenue (After Fees for Services Payable Next Month)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevSvcRcv")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Net Revenue (After Fees for Services Received in Advance)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevSrvDue")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Net Revenue (After Fees for Servicing Receivables Payable)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevSrvRec")).toMatchObject({
+      bucket: "revenue",
+      section: "Net Revenue (After Fees for Servicing Receivables)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevOrdAdv")).toMatchObject({
+      bucket: "revenue",
+      section: "Net Revenue (After Discounts on Orders Placed in Advance)",
     });
     expect(parsed.buckets.find((row) => row.label === "Region CollPay")).toMatchObject({
       bucket: "current-liability",

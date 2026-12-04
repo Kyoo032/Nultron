@@ -2010,5 +2010,33 @@ describe("section classification edge cases", () => {
         section: "CURRENT LIABILITIES / Net Revenue (After Fees for Services Payable Next Month)",
       }).bucket,
     ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevSrvRec",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees for Servicing Receivables)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevOrdAdv",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Discounts on Orders Placed in Advance)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevSvcRcv",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees for Services Received in Advance)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevSrvDue",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees for Servicing Receivables Payable)",
+      }).bucket,
+    ).toBe("current-liability");
   });
 });
