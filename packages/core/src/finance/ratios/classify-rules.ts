@@ -206,13 +206,19 @@ export type RatioSectionRule = {
  * the second-best evidence there is: it says which half of the statement a row was printed under
  * even when nothing in the label itself does.
  */
+const DEBT_INSTRUMENT_SECTION_PART =
+  "(?:debts?|borrowings?|loans?|bonds?|notes? payable|lease liabilit(?:y|ies))";
+const LENDER_OR_ASSET_SECTION_VETO_PART =
+  "\\breceivable|\\bpiutang\\b|\\binvestment|\\binvestasi\\b|\\basset|\\baset\\b|\\bloans?\\s+(?:to|receivable|granted|advanced|made)\\b|\\badvances?\\s+to\\b|\\bdue\\s+from\\b|\\bpinjaman\\s+kepada\\b";
+
 export const RATIO_SECTION_RULES: readonly RatioSectionRule[] = Object.freeze([
   {
     id: "section-current-portion-ltd",
     bucket: "current-portion-ltd",
-    pattern:
-      /(?:^|\b)(?:bagian (?:lancar|jangka pendek)\s+(?:utang|hutang|pinjaman|liabilitas)|current (?:portion|maturit(?:y|ies))\s+(?:of\s+)?(?:[a-z0-9]+\s+){0,4}(?:debts?|borrowings?|loans?|bonds?|notes? payable|lease liabilit(?:y|ies)))/,
-    veto: /\bnon ?current (?:portion|maturit)|\breceivable|\bpiutang\b|\binvestment|\binvestasi\b|\basset|\baset\b/,
+    pattern: new RegExp(
+      `(?:^|\\b)(?:bagian (?:lancar|jangka pendek)\\s+(?:utang|hutang|pinjaman|liabilitas)|current (?:portion|maturit(?:y|ies))\\s+(?:of\\s+)?(?:[a-z0-9]+\\s+){0,4}${DEBT_INSTRUMENT_SECTION_PART})`,
+    ),
+    veto: new RegExp(`\\bnon ?current (?:portion|maturit)|${LENDER_OR_ASSET_SECTION_VETO_PART}`),
   },
   {
     id: "section-noncurrent-asset",
@@ -227,8 +233,10 @@ export const RATIO_SECTION_RULES: readonly RatioSectionRule[] = Object.freeze([
   {
     id: "section-long-term-debt",
     bucket: "long-term-debt",
-    pattern:
-      /long ?term (?:debt|borrowing)|non ?current (?:debt|borrowing)|(?:utang|hutang|pinjaman) jangka panjang/,
+    pattern: new RegExp(
+      `long ?term (?:debt|borrowing)|non ?current (?:debt|borrowing)|(?:utang|hutang|pinjaman) jangka panjang|(?:non ?current|long ?term) (?:portion|maturit(?:y|ies))\\s+(?:of\\s+)?(?:[a-z0-9]+\\s+){0,4}${DEBT_INSTRUMENT_SECTION_PART}`,
+    ),
+    veto: new RegExp(LENDER_OR_ASSET_SECTION_VETO_PART),
   },
   {
     id: "section-short-term-debt",
