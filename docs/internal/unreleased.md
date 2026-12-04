@@ -1,5 +1,11 @@
 # Unreleased changes (web / OPC desk)
 
+### Read the current desk wrapping key after any rewrite (SR-281)
+
+Lanes: enterprise, tester
+
+- Re-read and validate the local `.master-key` file on every use so a same-size replacement cannot leave the desk using a stale key. Hosted environment keys are unchanged.
+
 ### Owner-only client metadata in Activity (SEC-10, SR-280)
 
 Lanes: enterprise, tester

@@ -8569,3 +8569,13 @@ Gate: `pnpm verify:paid-gate` and `pnpm --filter @agentforge/host test src/spend
 - `packages/host/src/handlers/audit.ts` exposes it only to the organization owner. CSV/JSONL exports omit it for every role.
 
 Gate: `pnpm --filter @agentforge/host test src/audit src/handlers/audit.test.ts src/http-adapter-socket.test.ts`.
+
+### SR-281 {#sr-281}
+
+**A desk could continue using a stale wrapping key after a same-size rewrite.** Medium. Status: fixed on the `nultron-enterprise` topic branch; not deployed.
+
+- A rewrite of `.master-key` can change its bytes without changing its inode, size, mtime, or ctime. The old stat-keyed cache could keep returning the old key, so envelopes written after the rewrite could be unreadable after a restart.
+- `packages/db/src/vault-key.ts:163-174` reads and validates the current file, and `:209-213` derives its key directly on every file-backed call. Hosted and local environment-backed keys still use separate caches keyed by the exact environment value.
+- `packages/db/src/vault-key.property.test.ts:13` verifies that each same-size rewrite yields the current key even with identical stat results. The existing immediate rewrite, deletion, and corruption assertions remain in `packages/db/src/vault-key.test.ts`.
+
+Gate: `pnpm --filter @agentforge/db test` and `pnpm ci:local`.
