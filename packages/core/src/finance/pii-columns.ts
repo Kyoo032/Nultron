@@ -61,7 +61,7 @@ const ACCOUNT_HOLDER_NAME_RE =
  * `Sales Name` still pseudonymize people.
  */
 const NAME_HEADER_VETO_RE =
-  /\b(?:akun|account|perkiraan|barang|item|produk|product|jasa|service|proyek|project|bank|pos|kategori|category|sheet|kolom|column|file|berkas|dokumen|document|periode|period|mata\s*uang|currency|beban|biaya|expense|cost|pendapatan|revenue|aset|asset|liabilitas|liability|ekuitas|equity|modal|anggaran|budget|laba|profit|rugi|loss|komponen|component|line|gl|ledger|coa|departemen|department|divisi|division|cost\s*center)\b/i;
+  /\b(?:akun|account|perkiraan|barang|item|produk|product|jasa|service|proyek|project|bank|pos|kategori|category|sheet|kolom|column|file|berkas|dokumen|document|periode|period|mata\s*uang|currency|beban|biaya|expense|cost|pendapatan|revenue|aset|asset|liabilitas|liability|ekuitas|equity|modal|anggaran|budget|laba|profit|rugi|loss|komponen|component|line|gl|ledger|coa|departemen|department|divisi|division|cost\s*center|role|jabatan|posisi|position|title|branch|cabang|lokasi|location|team|tim)\b/i;
 
 /**
  * An account NUMBER, never a bank's name. "Bank" on its own titles the column that says where the
@@ -311,7 +311,7 @@ export function classifyFinanceHeader(header: string): FinanceColumnKind | null 
   if (ACCOUNT_HEADER_RE.test(text) && !isAccountBalanceHeader(text)) {
     return "account";
   }
-  if (PERSON_NOUN_RE.test(text) || (EXPLICIT_NAME_WORD_RE.test(text) && !NAME_HEADER_VETO_RE.test(text))) {
+  if ((PERSON_NOUN_RE.test(text) || EXPLICIT_NAME_WORD_RE.test(text)) && !NAME_HEADER_VETO_RE.test(text)) {
     return "name";
   }
   return null;

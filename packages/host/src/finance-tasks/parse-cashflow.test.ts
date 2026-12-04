@@ -746,6 +746,82 @@ describe("a bank export", () => {
     expect(rowAt(mixedPlusAndUnsignedSummary.items, "Operating cash in", "Jan")?.amount).toBe(1_000);
     expect(rowAt(mixedPlusAndUnsignedSummary.items, "Operating cash out", "Jan")?.amount).toBe(200);
 
+    // Uploaded workbooks preserve explicit `+` signs through normalization so unsectioned unsigned
+    // sheets keep `+500` Consulting on cash in and `200` Rent on cash out, and mixed rows such as
+    // `Rent | 0 | 200 | +50` split unsigned expenses from explicitly plus-signed credits cleanly.
+    const uploadedExplicitPlusSheet: FinanceSheet = {
+      name: "Cash Flow",
+      rows: [
+        ["Item", "Period", "Amount ($)"],
+        ["Consulting", "Jan", "+500"],
+        ["Rent", "Jan", "200"],
+      ],
+    };
+    const guardedExplicitPlus = guardFinanceInput({ sheet: uploadedExplicitPlusSheet });
+    expect(guardedExplicitPlus.figuresText).toContain("Consulting (Jan): $ +500");
+    const parsedUploadedPlus = (await parse(guardedExplicitPlus.figuresText)) as {
+      currency: string;
+      items: CashflowItem[];
+    };
+    expect(parsedUploadedPlus.currency).toBe("USD");
+    expect(rowAt(parsedUploadedPlus.items, "Operating cash in", "Jan")?.amount).toBe(500);
+    expect(rowAt(parsedUploadedPlus.items, "Operating cash out", "Jan")?.amount).toBe(200);
+
+    const mixedRowRentRefund = (await parse("Item | Jan | Feb | Mar\nRent | 0 | 200 | +50")) as {
+      periods: string[];
+      items: CashflowItem[];
+      categories: readonly CashflowCategory[];
+    };
+    expect(mixedRowRentRefund.periods).toEqual(["Jan", "Feb", "Mar"]);
+    expect(rowAt(mixedRowRentRefund.items, "Operating cash in", "Feb")?.amount).toBe(0);
+    expect(rowAt(mixedRowRentRefund.items, "Operating cash out", "Feb")?.amount).toBe(200);
+    expect(rowAt(mixedRowRentRefund.items, "Operating cash in", "Mar")?.amount).toBe(50);
+    expect(rowAt(mixedRowRentRefund.items, "Operating cash out", "Mar")?.amount).toBe(0);
+    const refoldedRent = foldCategories(mixedRowRentRefund.categories);
+    expect(refoldedRent.get("Feb")).toMatchObject({ cashIn: 0, cashOut: 200 });
+    expect(refoldedRent.get("Mar")).toMatchObject({ cashIn: 50, cashOut: 0 });
+
+    const mixedRowPlusFirstOrder = (await parse("Item | Jan | Feb | Mar\nRent | 0 | +50 | 200")) as {
+      periods: string[];
+      items: CashflowItem[];
+    };
+    expect(mixedRowPlusFirstOrder.periods).toEqual(["Jan", "Feb", "Mar"]);
+    expect(rowAt(mixedRowPlusFirstOrder.items, "Operating cash in", "Feb")?.amount).toBe(50);
+    expect(rowAt(mixedRowPlusFirstOrder.items, "Operating cash out", "Mar")?.amount).toBe(200);
+
+    const samePeriodUnsignedAndPlus = (await parse("Rent (Jan): 200\nRent (Jan): +50")) as {
+      items: CashflowItem[];
+    };
+    expect(rowAt(samePeriodUnsignedAndPlus.items, "Operating cash out", "Jan")?.amount).toBe(200);
+    expect(rowAt(samePeriodUnsignedAndPlus.items, "Operating cash in", "Jan")?.amount).toBe(50);
+
+    // Mixed-case `Cash Out` keeps contra-revenue child headings (`Revenue Refunds`) on cash out
+    // while a standalone peer `Revenue` heading still opens an inflow section.
+    const cashOutRevenueRefundsSheet: FinanceSheet = {
+      name: "Cash Flow",
+      rows: [
+        ["Item", "Jan", "Feb"],
+        ["Cash Out"],
+        ["Revenue Refunds"],
+        ["Customer refund", "500", "0"],
+        ["Revenue"],
+        ["Consulting", "900", "1000"],
+      ],
+    };
+    const guardedRevRefunds = guardFinanceInput({ sheet: cashOutRevenueRefundsSheet });
+    const parsedRevRefunds = (await parse(guardedRevRefunds.figuresText)) as { items: CashflowItem[] };
+    expect(rowAt(parsedRevRefunds.items, "Operating cash out", "Jan")?.amount).toBe(500);
+    expect(rowAt(parsedRevRefunds.items, "Operating cash in", "Jan")?.amount).toBe(900);
+    expect(rowAt(parsedRevRefunds.items, "Operating cash in", "Feb")?.amount).toBe(1_000);
+
+    // `Sales tax collected` and `Reporting currency: EUR` resolve cleanly in cash-flow parsing.
+    const taxCollectedAndReportingCurrency = (await parse(
+      "Reporting currency: EUR\nSales tax collected (Jan): 300\nSales tax paid (Jan): 100",
+    )) as { currency: string; items: CashflowItem[] };
+    expect(taxCollectedAndReportingCurrency.currency).toBe("EUR");
+    expect(rowAt(taxCollectedAndReportingCurrency.items, "Operating cash in", "Jan")?.amount).toBe(300);
+    expect(rowAt(taxCollectedAndReportingCurrency.items, "Operating cash out", "Jan")?.amount).toBe(100);
+
     const signedReversalCancelsDebit = (await parse(
       "Consulting services (2026-01-05): +500\nRent (2026-01-08): -100\nRent (2026-01-09): +100",
     )) as { items: CashflowItem[] };

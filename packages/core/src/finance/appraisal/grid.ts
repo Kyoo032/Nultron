@@ -26,9 +26,9 @@ const PERCENT_CELL = /%\s*$/;
 const VALUE_PREFIX = /^(?:[A-Z]{3}|Rp|[$€£¥])\s*/;
 /** The mark a sheet writes its money with, taken as the currency when no ISO code is there. */
 const CURRENCY_MARK: ReadonlyArray<readonly [RegExp, string]> = [
-  [/\bIDR\b|Rp\s?\d|\bRp\b/i, "IDR"],
-  [/\bUSD\b|\$\s?\d/, "USD"],
-  [/\bEUR\b|€\s?\d/, "EUR"],
+  [/\bIDR\b|Rp\s?[-+]?\d|\bRp\b/i, "IDR"],
+  [/\bUSD\b|\$\s?[-+]?\d/, "USD"],
+  [/\bEUR\b|€\s?[-+]?\d/, "EUR"],
   [/\bSGD\b/i, "SGD"],
 ];
 /** A sheet with more rows than this is not an appraisal table; it is a ledger export. */

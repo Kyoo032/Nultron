@@ -70,7 +70,7 @@ const SCALE_UNIT_PART = "(?:in\\s+)?(?:thousands?|millions?|billions?|ribu|juta|
  * (`Amounts in SGD, JPY and USD`).
  */
 const WHOLE_STATEMENT_DENOMINATION_RE = new RegExp(
-  `^(?:(?:all\\s+)?(?:amounts?|figures?|values?|numbers?|balances?|totals?|entries)\\s+(?:are\\s+)?(?:expressed\\s+|denominated\\s+|reported\\s+|stated\\s+|shown\\s+)?in\\s+|(?:semua\\s+)?(?:angka|nilai|jumlah)\\s+(?:dalam|berbentuk)\\s+|(?:expressed|denominated|reported|stated)\\s+in\\s+|(?:currency|mata\\s+uang|unit|denomination|satuan)\\s*(?::|is|adalah|=)\\s*)(${DENOMINATION_CODE_PART})(?:\\s*\\(\\s*(?:(${DENOMINATION_PARENS_PART})|${SCALE_UNIT_PART})\\s*\\))?(?:\\s+${SCALE_UNIT_PART})?(?=\\s*(?:\\.|,|;|$|\\b(?:unless|except|kecuali)\\b))`,
+  `^(?:(?:all\\s+)?(?:amounts?|figures?|values?|numbers?|balances?|totals?|entries)\\s+(?:are\\s+)?(?:expressed\\s+|denominated\\s+|reported\\s+|stated\\s+|shown\\s+)?in\\s+|(?:semua\\s+)?(?:angka|nilai|jumlah)\\s+(?:dalam|berbentuk)\\s+|(?:expressed|denominated|reported|stated)\\s+in\\s+|(?:(?:(?:reporting|presentation|functional|statement|base|local|home|accounting|primary|default)\\s+)?(?:currency|unit|denomination)|mata\\s+uang(?:\\s+(?:pelaporan|penyajian|fungsional|utama|dasar))?|satuan(?:\\s+(?:pelaporan|mata\\s+uang))?)\\s*(?::|is|adalah|=)\\s*)(${DENOMINATION_CODE_PART})(?:\\s*\\(\\s*(?:(${DENOMINATION_PARENS_PART})|${SCALE_UNIT_PART})\\s*\\))?(?:\\s+${SCALE_UNIT_PART})?(?=\\s*(?:\\.|,|;|$|\\b(?:unless|except|kecuali)\\b))`,
   "i",
 );
 

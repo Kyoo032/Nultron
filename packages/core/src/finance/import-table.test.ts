@@ -256,6 +256,13 @@ describe("normalizeAmount", () => {
     expect(normalizeAmount("Rp 1.250", "decimal")).toBe("Rp 1250");
     expect(normalizeAmount("IDR 1.250", "decimal")).toBe("IDR 1250");
     expect(normalizeAmount("USD 1,250.50", "decimal")).toBe("USD 1250.5");
+    expect(normalizeAmount("+500", "decimal")).toBe("+500");
+    expect(normalizeAmount("+$500", "decimal")).toBe("$ +500");
+    expect(normalizeAmount("USD +500", "decimal")).toBe("USD +500");
+    expect(normalizeAmount("Rp +1.250", "decimal")).toBe("Rp +1250");
+    expect(normalizeAmount("+0", "decimal")).toBe("0");
+    expect(normalizeAmount("+12.5%", "decimal")).toBe("12.5%");
+    expect(normalizeAmount("+$ -500", "decimal")).toBeNull();
     expect(normalizeAmount("Rent", "thousands")).toBeNull();
     expect(normalizeAmount("", "thousands")).toBeNull();
   });

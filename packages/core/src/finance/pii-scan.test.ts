@@ -1069,21 +1069,51 @@ describe("amount-looking PII regressions", () => {
     ]);
 
     // 11. Explicit person nouns (`Department Employee Name`, `Project Staff Name`) always
-    //     pseudonymize even alongside org qualifiers while `Department Name` stays intact, and
-    //     phone compensation columns (`Mobile Allowance`, `Telephone Allowance`) stay amounts while
-    //     explicit phone-number columns (`Mobile Phone Number`) mask to `[phone]`.
+    //     pseudonymize even alongside org qualifiers while `Department Name`, `Employee Department`,
+    //     `Employee Division`, and `Employee Role` stay intact, and phone compensation columns
+    //     (`Mobile Allowance`, `Telephone Allowance`) stay amounts while explicit phone-number
+    //     columns (`Mobile Phone Number`) mask to `[phone]`.
     const deptAndMobileAllowance = scanFinanceTablePii({
       rows: [
-        ["Department Name", "Department Employee Name", "Mobile Allowance", "Telephone Allowance", "Mobile Phone Number", "Net Pay"],
-        ["Finance", "Budi Santoso", "100000", "150000", "081234567890", "9000000"],
-        ["Engineering", "Siti Aminah", "200000", "250000", "081298765432", "12000000"],
+        [
+          "Department Name",
+          "Employee Department",
+          "Employee Role",
+          "Department Employee Name",
+          "Mobile Allowance",
+          "Telephone Allowance",
+          "Mobile Phone Number",
+          "Net Pay",
+        ],
+        ["Finance", "FP&A", "Analyst", "Budi Santoso", "100000", "150000", "081234567890", "9000000"],
+        ["Engineering", "Platform", "Lead", "Siti Aminah", "200000", "250000", "081298765432", "12000000"],
       ],
     });
     expect(deptAndMobileAllowance.redacted).toEqual([
-      ["Department Name", "Department Employee Name", "Mobile Allowance", "Telephone Allowance", "Mobile Phone Number", "Net Pay"],
-      ["Finance", "Karyawan 1", "100000", "150000", "[phone]", "9000000"],
-      ["Engineering", "Karyawan 2", "200000", "250000", "[phone]", "12000000"],
+      [
+        "Department Name",
+        "Employee Department",
+        "Employee Role",
+        "Department Employee Name",
+        "Mobile Allowance",
+        "Telephone Allowance",
+        "Mobile Phone Number",
+        "Net Pay",
+      ],
+      ["Finance", "FP&A", "Analyst", "Karyawan 1", "100000", "150000", "[phone]", "9000000"],
+      ["Engineering", "Platform", "Lead", "Karyawan 2", "200000", "250000", "[phone]", "12000000"],
     ]);
+    for (const nonPersonHeader of [
+      "Employee Department",
+      "Employee Division",
+      "Departemen Karyawan",
+      "Employee Cost Center",
+      "Employee Role",
+      "Jabatan Karyawan",
+      "Employee Branch",
+    ]) {
+      expect(classifyFinanceHeader(nonPersonHeader)).toBeNull();
+    }
 
     const phoneBillsAndExplicitNumbers = scanFinanceTablePii({
       rows: [

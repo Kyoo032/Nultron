@@ -54,8 +54,8 @@ const HEADER_CURRENCY_WORD_RE = /\b([A-Za-z]{2,3})\b\.?/g;
 const HEADER_CURRENCY_SYMBOL_RE = /(?:^|[\s([{|/_-])(€|£|\$)(?=$|[\s)\]}|/_-])/g;
 const NON_USD_DOLLAR_CODE_RE = /\b(?:SGD|AUD|CAD|HKD|NZD|MXN|TWD|BND)\b/i;
 const HAS_CURRENCY_PREFIX_RE = /^(?:[A-Za-z]{3}\s|Rp\s|[$€£¥])/i;
-/** `1.234` / `-1.234` — three-decimal normalized value that `cellValue("IDR 1.234")` would treat as thousands. */
-const AMBIGUOUS_THREE_DECIMAL_RE = /^-?[1-9]\d{0,2}\.\d{3}$/;
+/** `1.234` / `-1.234` / `+1.234` — three-decimal normalized value that `cellValue("IDR 1.234")` would treat as thousands. */
+const AMBIGUOUS_THREE_DECIMAL_RE = /^[-+]?[1-9]\d{0,2}\.\d{3}$/;
 
 function headerCurrencyOf(header: string): string {
   const normalized = header.replace(/_/g, " ");

@@ -54,7 +54,7 @@ const ISO_DAY = /^(\d{4}-\d{1,2})-\d{1,2}$/;
 const SKIP_LINE = /^(sheet|ledger|note)\s*:/i;
 const CURRENCY_TOKEN_PART = "(?:IDR|Rp\\.?|USD|\\$|EUR|€|GBP|£|SGD)";
 const CURRENCY_DECLARATION = new RegExp(
-  `^(?:currency|mata\\s+uang|unit|denomination)\\s*:\\s*(${CURRENCY_TOKEN_PART})(?:\\s*\\(\\s*(${CURRENCY_TOKEN_PART})\\s*\\))?\\s*$`,
+  `^(?:(?:(?:reporting|presentation|functional|statement|base|local|home|accounting|primary|default)\\s+)?(?:currency|unit|denomination)|mata\\s+uang(?:\\s+(?:pelaporan|penyajian|fungsional|utama|dasar))?)\\s*:\\s*(${CURRENCY_TOKEN_PART})(?:\\s*\\(\\s*(${CURRENCY_TOKEN_PART})\\s*\\))?\\s*$`,
   "i",
 );
 const CASHFLOW_CURRENCY_CODES: ReadonlySet<string> = new Set(["IDR", "USD", "EUR", "GBP", "SGD"]);
@@ -68,13 +68,13 @@ const TOTAL_OUT_LABEL = /^(total (kas )?keluar|operating cash out|cash out|total
 const SHEET_LINE = /^sheet\s*:/i;
 const LEDGER_LINE = /^ledger\s*:/i;
 const EXPLICIT_CURRENCY_MARK: ReadonlyArray<readonly [RegExp, string]> = Object.freeze([
-  [/\bIDR\b|Rp\s?-?\d/i, "IDR"],
+  [/\bIDR\b|Rp\s?[-+]?\d/i, "IDR"],
   [/\bUSD\b/i, "USD"],
-  [/\bEUR\b|€\s?-?\d/i, "EUR"],
-  [/\bGBP\b|£\s?-?\d/i, "GBP"],
+  [/\bEUR\b|€\s?[-+]?\d/i, "EUR"],
+  [/\bGBP\b|£\s?[-+]?\d/i, "GBP"],
   [/\bSGD\b/i, "SGD"],
 ]);
-const DOLLAR_SIGN_MARK = /\$\s?-?\d/;
+const DOLLAR_SIGN_MARK = /\$\s?[-+]?\d/;
 const CURRENCY_MARK: ReadonlyArray<readonly [RegExp, string]> = Object.freeze([
   ...EXPLICIT_CURRENCY_MARK,
   [DOLLAR_SIGN_MARK, "USD"],
@@ -237,16 +237,36 @@ function narrowRows(lines: readonly string[], style: NumberStyle, signedSource: 
 }
 
 function addCell(cells: readonly Cell[], cell: Cell): Cell[] {
-  const at = cells.findIndex((entry) => entry.period === cell.period);
+  const isPlus = cell.explicitPlus === true && cell.amount > 0;
+  const at = cells.findIndex((entry) => {
+    if (entry.period !== cell.period) {
+      return false;
+    }
+    // Keep same-period unsigned positive amounts and explicitly `+`-signed amounts distinct until
+    // direction classification decides whether they belong to opposite sides of an unsigned sheet.
+    if (entry.amount > 0 && cell.amount > 0 && (entry.explicitPlus === true) !== isPlus) {
+      return false;
+    }
+    return true;
+  });
   const existing = cells[at];
   if (!existing) {
     return [...cells, cell];
   }
   const amount = existing.amount + cell.amount;
-  const explicitPlus = amount > 0 && (existing.explicitPlus === true || cell.explicitPlus === true);
+  const explicitPlus = amount > 0 && ((existing.explicitPlus === true && existing.amount > 0) || isPlus);
   return cells.map((entry, index) =>
     index === at ? { period: cell.period, amount, ...(explicitPlus ? { explicitPlus: true } : {}) } : entry,
   );
+}
+
+/** Collapse any same-period entries on one row to their net per-period totals, preserving order. */
+function collapseByPeriod(cells: readonly Cell[]): Array<{ readonly period: string; readonly amount: number }> {
+  const totals = new Map<string, number>();
+  for (const cell of cells) {
+    totals.set(cell.period, (totals.get(cell.period) ?? 0) + cell.amount);
+  }
+  return [...totals.entries()].map(([period, amount]) => ({ period, amount }));
 }
 
 /** Rows with the same label and section, summed per period — the answer for an un-aggregated ledger. */
@@ -316,16 +336,17 @@ function normalizeCurrencyToken(raw: string): string {
 }
 
 function declaredCurrencyOf(line: string): string | null {
-  if (line.includes("|")) {
+  if (line.includes("|") || SKIP_LINE.test(line)) {
     return null;
   }
   const match = CURRENCY_DECLARATION.exec(line);
-  if (!match?.[1]) {
-    return null;
+  if (match?.[1]) {
+    const primary = normalizeCurrencyToken(match[1]);
+    const secondary = match[2] ? normalizeCurrencyToken(match[2]) : null;
+    return secondary !== null && secondary !== primary && match[2] !== "$" ? null : primary;
   }
-  const primary = normalizeCurrencyToken(match[1]);
-  const secondary = match[2] ? normalizeCurrencyToken(match[2]) : null;
-  return secondary !== null && secondary !== primary && match[2] !== "$" ? null : primary;
+  const declared = parseDenominationStatement(line);
+  return declared !== null && CASHFLOW_CURRENCY_CODES.has(declared) ? declared : null;
 }
 
 function noteDenominationCurrencyOf(line: string): string | null {
@@ -446,7 +467,7 @@ function sourceRows(text: string): SourceRow[] {
         !row.derived &&
         !OPENING_LABEL.test(row.label) &&
         !isFinancingCategory(row.label) &&
-        row.cells.some((cell) => cell.amount < 0),
+        collapseByPeriod(row.cells).some((cell) => cell.amount < 0),
     );
     const signedSource = isLedgerBlock || hasNegativeOperating;
     collected.push(...mergedBlockRows.map((row) => ({ ...row, signedSource })));
@@ -494,24 +515,50 @@ export const parseCashflowInput: FinanceTaskParser = async (_tenant: TenantConte
   // also contains signed negative rows, unsigned outflow amounts are stored negatively so both
   // initial folding and later studio refolding (`isSignedBook`) keep them on the cash-out side.
   const anyNegativeOperating = categoryRows.some(
-    (row) => !isFinancingCategory(row.label) && row.cells.some((cell) => cell.amount < 0),
+    (row) => !isFinancingCategory(row.label) && collapseByPeriod(row.cells).some((cell) => cell.amount < 0),
   );
-  const categories: CashflowCategory[] = categoryRows.map((row) => {
-    const explicitPlusAmount = row.cells.find((cell) => cell.explicitPlus && cell.amount > 0)?.amount;
-    const amountHint = row.signedSource
-      ? (row.cells.find((cell) => cell.amount < 0)?.amount ??
-        row.cells.find((cell) => cell.amount !== 0)?.amount ??
-        row.cells[0]?.amount)
-      : explicitPlusAmount;
-    const classified = classifyCashflowLabel(row.label, { section: row.section, amount: amountHint });
-    const negateForSignedFold = anyNegativeOperating && !row.signedSource && classified.kind === "outflow";
-    return {
-      ...classified,
-      amounts: row.cells.map((cell) => ({
+  const categories: CashflowCategory[] = categoryRows.flatMap((row) => {
+    const toAmounts = (cells: readonly Cell[], negate: boolean) =>
+      collapseByPeriod(cells).map((cell) => ({
         period: cell.period,
-        amount: negateForSignedFold ? -Math.abs(cell.amount) : cell.amount,
-      })),
-    };
+        amount: negate ? -Math.abs(cell.amount) : cell.amount,
+      }));
+    if (row.signedSource) {
+      const collapsed = collapseByPeriod(row.cells);
+      const amountHint =
+        collapsed.find((cell) => cell.amount < 0)?.amount ??
+        collapsed.find((cell) => cell.amount !== 0)?.amount ??
+        collapsed[0]?.amount;
+      const classified = classifyCashflowLabel(row.label, { section: row.section, amount: amountHint });
+      return [{ ...classified, amounts: toAmounts(collapsed, false) }];
+    }
+    const plusCells = row.cells.filter((cell) => cell.explicitPlus && cell.amount > 0);
+    const otherCells = row.cells.filter((cell) => !(cell.explicitPlus && cell.amount > 0));
+    const hasNonZeroOther = otherCells.some((cell) => cell.amount !== 0);
+    if (plusCells.length > 0 && hasNonZeroOther) {
+      const baseClassified = classifyCashflowLabel(row.label, { section: row.section });
+      const plusClassified = classifyCashflowLabel(row.label, { section: row.section, amount: plusCells[0]?.amount });
+      if (baseClassified.kind !== plusClassified.kind) {
+        const otherPeriods = new Set(otherCells.map((cell) => cell.period));
+        const baseCells = row.cells.flatMap((cell) =>
+          cell.explicitPlus && cell.amount > 0
+            ? otherPeriods.has(cell.period)
+              ? []
+              : [{ period: cell.period, amount: 0 }]
+            : [cell],
+        );
+        const negateBase = anyNegativeOperating && baseClassified.kind === "outflow";
+        const negatePlus = anyNegativeOperating && plusClassified.kind === "outflow";
+        return [
+          { ...baseClassified, amounts: toAmounts(baseCells, negateBase) },
+          { ...plusClassified, amounts: toAmounts(plusCells, negatePlus) },
+        ];
+      }
+    }
+    const amountHint = plusCells.length > 0 && !hasNonZeroOther ? plusCells[0]?.amount : undefined;
+    const classified = classifyCashflowLabel(row.label, { section: row.section, amount: amountHint });
+    const negateForSignedFold = anyNegativeOperating && classified.kind === "outflow";
+    return [{ ...classified, amounts: toAmounts(row.cells, negateForSignedFold) }];
   });
   const folds = foldCategories(categories, isSignedBook(categories));
   const order = foldPeriodOrder(categories);

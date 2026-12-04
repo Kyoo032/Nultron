@@ -17,8 +17,10 @@ export type PointStyle = "thousands" | "decimal";
 export type NumberStyle = { readonly point: PointStyle; readonly comma: PointStyle };
 
 const PARENTHESISED = /^\((.*)\)$/;
+/** Leading sign written in front of a currency prefix (`+$500`, `-$500`, `+USD 500`, `-Rp 1.250`). */
+const LEADING_SIGN = /^([+-])\s*/;
 /** A three-letter word in front of the figure. Whether it is a currency is decided by the allowlist. */
-const LEADING_WORD = /^([A-Za-z]{3})\.?\s*(?=[\d(.,-])/;
+const LEADING_WORD = /^([A-Za-z]{3})\.?\s*(?=[\d(.,+-])/;
 const CURRENCY_MARK = /^(rp|\$|€|£|¥)\s*/i;
 const PERCENT_SUFFIX = /%\s*$/;
 /** "Rp" and "IDR" are how a sheet says its points are thousands, whatever else it does with commas. */
@@ -27,19 +29,43 @@ const RUPIAH = /^(rp|idr)$/i;
 const AMBIGUOUS_THREE_DECIMAL_RE = /^-?[1-9]\d{0,2}\.\d{3}$/;
 const NUMERIC_BODY = /^[-+]?[\d.,]*\d[\d.,]*$/;
 
-type Parts = { readonly inner: string; readonly body: string; readonly code: string; readonly mark: string };
+type Parts = {
+  readonly inner: string;
+  readonly body: string;
+  readonly code: string;
+  readonly mark: string;
+  readonly explicitPlus: boolean;
+};
 
 /** Split a cell into its sign wrapper, currency and bare number, without deciding what it means yet. */
 function cellParts(raw: string): { readonly negated: boolean; readonly parts: Parts } {
   const trimmed = raw.trim();
   const parenthesised = PARENTHESISED.exec(trimmed);
   const inner = (parenthesised ? (parenthesised[1] ?? "") : trimmed).trim();
-  const word = LEADING_WORD.exec(inner);
+  let leadSign: "+" | "-" | "" = "";
+  let rest = inner;
+  const signMatch = LEADING_SIGN.exec(inner);
+  if (signMatch) {
+    const afterSign = inner.slice(signMatch[0].length);
+    const wordAfterSign = LEADING_WORD.exec(afterSign);
+    const hasCurrencyAfterSign =
+      (wordAfterSign !== null && isCurrencyCode(wordAfterSign[1] ?? "")) || CURRENCY_MARK.test(afterSign);
+    if (hasCurrencyAfterSign) {
+      leadSign = (signMatch[1] as "+" | "-") ?? "";
+      rest = afterSign;
+    }
+  }
+  const word = LEADING_WORD.exec(rest);
   const code = word && isCurrencyCode(word[1] ?? "") ? (word[1] ?? "") : "";
-  const afterCode = code ? inner.slice(word?.[0].length ?? 0) : inner;
+  const afterCode = code ? rest.slice(word?.[0].length ?? 0) : rest;
   const mark = CURRENCY_MARK.exec(afterCode)?.[1] ?? "";
   const body = afterCode.replace(CURRENCY_MARK, "").replace(PERCENT_SUFFIX, "").trim();
-  return { negated: parenthesised !== null, parts: { inner, body, code, mark } };
+  if (leadSign !== "" && /^[+-]/.test(body)) {
+    return { negated: parenthesised !== null, parts: { inner, body: "", code, mark, explicitPlus: false } };
+  }
+  const negated = parenthesised !== null || leadSign === "-";
+  const explicitPlus = !negated && (leadSign === "+" || body.startsWith("+"));
+  return { negated, parts: { inner, body, code, mark, explicitPlus } };
 }
 
 /** The bare number inside a cell: no parentheses, currency mark, ISO code or percent sign. */
@@ -220,7 +246,9 @@ export function normalizeAmount(raw: string, style: PointStyle | NumberStyle = "
         ? `${plain.replace(".", ",")}0`
         : `${plain}0`
       : plain;
-  return `${prefix}${safePlain}${PERCENT_SUFFIX.test(parts.inner) ? "%" : ""}`;
+  const isPercent = PERCENT_SUFFIX.test(parts.inner);
+  const plusSign = parts.explicitPlus && signed > 0 && !isPercent ? "+" : "";
+  return `${prefix}${plusSign}${safePlain}${isPercent ? "%" : ""}`;
 }
 
 /** The value a cell carries, with no currency mark or percent sign in the way. */

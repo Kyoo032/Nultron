@@ -24,9 +24,9 @@ const CUSTOMER_RECEIPT_LABEL = /\b(?:(?:customer|client|sales|receivable)\s+invo
 const FEE_OR_COST_NOUN_RE = /\b(?:fees?|charges?|costs?|expenses?|commissions?|tax(?:es)?|discounts?|refunds?)\b/i;
 const VENDOR_NOUN_RE = /\b(?:suppliers?|vendors?)\b/i;
 const EXPLICIT_OUTFLOW_LABEL =
-  /\b(?:(?:supplier|vendor|contractor|utility|tax)\s+(?:invoices?|bills?|payments?)|(?:invoices?|bills?|fees?|expenses?|tax(?:es)?|rent|salaries|wages|payroll|refunds?)\s+(?:paid|settled|disbursed|issued)|payments?\s+(?:to\s+(?:suppliers?|vendors?)|made))\b/i;
+  /\b(?:(?:supplier|vendor|contractor|utility|tax|vat|gst|ppn)\s+(?:invoices?|bills?|payments?)|(?:invoices?|bills?|fees?|expenses?|tax(?:es)?|vat|gst|ppn|rent|salaries|wages|payroll|refunds?)\s+(?:paid|settled|disbursed|issued)|payments?\s+(?:to\s+(?:suppliers?|vendors?)|made))\b/i;
 const EXPLICIT_INFLOW_LABEL =
-  /\b(?:(?:fees?|invoices?|payments?|grants?|refunds?|subscriptions?|retainers?|royalties|commissions?)\s+(?:received|collected)|(?:received|collected)\s+from\s+(?:customers?|clients?))\b/i;
+  /\b(?:(?:fees?|invoices?|payments?|grants?|refunds?|subscriptions?|retainers?|royalties|commissions?|tax(?:es)?|vat|gst|ppn)\s+(?:received|collected)|(?:received|collected)\s+from\s+(?:customers?|clients?))\b/i;
 /**
  * Trailing net/deduction clause describing fees or taxes netted out of a receipt
  * ("Customer payments net of processing fees", "Customer payments (after fees)").
@@ -44,7 +44,7 @@ const BARE_FEE_OUTFLOW_LABEL =
   /\b(?:processing|transaction|merchant|payment|bank|admin(?:istration)?|service|platform|brokerage|collection|late)\s+fees?\b/i;
 
 const INFLOW_LABEL =
-  /\b(?:penjualan|pendapatan|omzet|bunga|hibah|grants?|refunds?|pengembalian|invoices?|receipts?|penerimaan|pemasukan|cash[\s-]+in(?:flows?)?|kas[\s-]+masuk|inflows?)\b|\binterest\b(?!\s+(?:expense|paid|cost|charge|payment)s?\b)|\bincomes?\b(?!\s+tax(?:es|ation)?\b)|\brevenues?\b(?!\s+(?:tax(?:es)?|shar(?:e|ing))\b)|\bsales\b(?!\s+tax(?:es)?\b)|\bsubscriptions?\b(?!\s+fees?\b)/i;
+  /\b(?:penjualan|pendapatan|omzet|bunga|hibah|grants?|refunds?|pengembalian|invoices?|receipts?|penerimaan|pemasukan|cash[\s-]+in(?:flows?)?|kas[\s-]+masuk|inflows?)\b|\binterest\b(?!\s+(?:expense|paid|cost|charge|payment)s?\b)|\bincomes?\b(?!\s+tax(?:es|ation)?\b)|\brevenues?\b(?!\s+(?:tax(?:es)?|shar(?:e|ing))\b)|\bsales\b(?!\s+(?:tax(?:es)?|vat|gst|ppn)\b)|\bsubscriptions?\b(?!\s+fees?\b)/i;
 
 /** Already-aggregated cash-out summary lines ("Kas keluar", "Cash out", "Operating cash out"). */
 const SUMMARY_OUTFLOW_LABEL =

@@ -96,6 +96,15 @@ describe("a bank export with no sections", () => {
     expect(classifyCashflowLabel("Subscription fees received")).toMatchObject({ kind: "inflow" });
     expect(classifyCashflowLabel("Subscription fees")).toMatchObject({ kind: "outflow" });
     expect(classifyCashflowLabel("Supplier invoices paid")).toMatchObject({ kind: "outflow" });
+    expect(classifyCashflowLabel("Sales tax collected")).toMatchObject({ kind: "inflow" });
+    expect(classifyCashflowLabel("VAT collected")).toMatchObject({ kind: "inflow" });
+    expect(classifyCashflowLabel("PPN collected")).toMatchObject({ kind: "inflow" });
+    expect(classifyCashflowLabel("Sales tax paid")).toMatchObject({ kind: "outflow" });
+    expect(classifyCashflowLabel("Sales VAT paid")).toMatchObject({ kind: "outflow" });
+    expect(classifyCashflowLabel("Sales tax")).toMatchObject({ kind: "outflow" });
+    expect(classifyCashflowLabel("Customer refund", { section: "Cash Out / Revenue Refunds" })).toMatchObject({
+      kind: "outflow",
+    });
     expect(classifyCashflowLabel("Shopify", { section: "CASH IN AND OUT / Income" })).toMatchObject({ kind: "inflow" });
   });
 });
