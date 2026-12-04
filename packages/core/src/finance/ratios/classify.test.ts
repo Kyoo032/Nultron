@@ -1352,5 +1352,26 @@ describe("section classification edge cases", () => {
         section: "Refunds of VAT on Export Revenue",
       }).bucket,
     ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region TaxPenaltyRef",
+        amount: 500,
+        section: "Refunds of Gross Revenue Tax Filing Penalties",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region TaxPenaltyAsset",
+        amount: 500,
+        section: "CURRENT ASSETS / Refunds of Gross Revenue Tax Filing Penalties",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Region TaxFilingSvcRef",
+        amount: 500,
+        section: "CURRENT ASSETS / Refunds on Tax Filing Service Revenue",
+      }).bucket,
+    ).toBe("excluded");
   });
 });
