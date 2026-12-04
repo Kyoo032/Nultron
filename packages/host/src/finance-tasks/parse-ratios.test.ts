@@ -937,6 +937,16 @@ describe("parseRatiosFigures", () => {
         ["INCOME STATEMENT", ""],
         ["Revenue from School Holiday Provision to Families", ""],
         ["Region HolidayProvRev", "400"],
+        ["Net Revenue (Retail Sales After Advance Payment Discounts)", ""],
+        ["Region NetRevRetailAdvDisc", "500"],
+        ["CURRENT ASSETS", ""],
+        ["Net Revenue (After Advance Payment Discounts)", ""],
+        ["Region NetRevAdvDisc", "500"],
+        ["CURRENT LIABILITIES", ""],
+        ["Revenue from Sales Warranty Provision to Be Paid", ""],
+        ["Region WarrantyToBePaid", "500"],
+        ["Revenue from Services Pension Benefit Provision", ""],
+        ["Region PensionBenProv", "500"],
         ["CURRENT LIABILITIES", ""],
         ["Revenue from Collection of Receivables Payable", ""],
         ["Region CollPay", "450"],
@@ -1278,6 +1288,21 @@ describe("parseRatiosFigures", () => {
     });
     expect(parsed.buckets.find((row) => row.label === "Region HolidayProvRev")).toMatchObject({
       bucket: "revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevRetailAdvDisc")).toMatchObject({
+      bucket: "revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevAdvDisc")).toMatchObject({
+      bucket: "revenue",
+      section: "Net Revenue (After Advance Payment Discounts)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region WarrantyToBePaid")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Revenue from Sales Warranty Provision to Be Paid",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region PensionBenProv")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Revenue from Services Pension Benefit Provision",
     });
     expect(parsed.buckets.find((row) => row.label === "Region CollPay")).toMatchObject({
       bucket: "current-liability",

@@ -1856,5 +1856,33 @@ describe("section classification edge cases", () => {
         section: "INCOME STATEMENT / Revenue from School Holiday Provision to Families",
       }).bucket,
     ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevAdvDisc",
+        amount: 500,
+        section: "CURRENT ASSETS / Net Revenue (After Advance Payment Discounts)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevRetailAdvDisc",
+        amount: 500,
+        section: "INCOME STATEMENT / Net Revenue (Retail Sales After Advance Payment Discounts)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region WarrantyToBePaid",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Revenue from Sales Warranty Provision to Be Paid",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region PensionBenProv",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Revenue from Services Pension Benefit Provision",
+      }).bucket,
+    ).toBe("current-liability");
   });
 });
