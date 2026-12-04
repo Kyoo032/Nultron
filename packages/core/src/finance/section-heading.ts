@@ -442,10 +442,22 @@ const REVENUE_SOURCE_TOKEN_PART = `(?:${REVENUE_ACTIVITY_OBJECT_PHRASE_PART}\\b|
 const REVENUE_HEAD_RE = /\b(?:revenues?|sales|pendapatan|penjualan)\b/i;
 const NET_OR_GROSS_REVENUE_HEAD_RE =
   /^(?:(?:total|jumlah)\s+)?(?:net|gross)\s+(?:revenues?|sales|pendapatan|penjualan)\b/i;
-const NET_REVENUE_DEDUCTION_NOUN_RE =
-  /\b(?:discounts?|returns?|refunds?|rebates?|allowances?|chargebacks?|deductions?|credits?|fees?|commissions?|charges?|potongan|retur|diskon|pengembalian|biaya|komisi)\b/i;
+const NET_REVENUE_DEDUCTION_NOUN_PART =
+  "(?:discounts?|returns?|refunds?|rebates?|allowances?|chargebacks?|deductions?|credits?|fees?|commissions?|charges?|potongan|retur|diskon|pengembalian|biaya|komisi)";
+const NET_REVENUE_DEDUCTION_NOUN_RE = new RegExp(`\\b${NET_REVENUE_DEDUCTION_NOUN_PART}\\b`, "i");
+const DEDUCTION_WITH_TRAILING_PREPOSITION_RE = new RegExp(
+  `\\b${NET_REVENUE_DEDUCTION_NOUN_PART}\\b.*\\s(?:on|for|of|from|atas)\\s`,
+  "i",
+);
+const TRAILING_DEDUCTION_WITH_MODIFIER_RE = new RegExp(
+  `\\S+\\s+(?:\\S+\\s+)*${NET_REVENUE_DEDUCTION_NOUN_PART}\\b`,
+  "i",
+);
+const EARLY_PAYMENT_DISCOUNT_PHRASE_RE =
+  /\b((?:discounts?|rebates?|allowances?)\s+(?:on|for|atas)\s+)advance\s+(?:payments?|receipts?|billings?)\b/gi;
+const PREPAID_OR_ADVANCE_PREMODIFIER_RE = /^(?:prepaid|advance(?:\s+payment)?)$/i;
 const INDEPENDENT_BS_QUALIFIER_IN_DEDUCTION_RE =
-  /\b(?:deferred|unearned|unbilled|accrued|accruals?|unpaid|payables?|receivables?|liabilit(?:y|ies)|liabilitas|kewajiban|utang|hutang|piutang|obligations?|prepayments?|prepaid(?=$|\s+(?:expenses?|costs?|balances?|accounts?|assets?|liabilit(?:y|ies)|amounts?|revenues?)\b)|advances?(?!\s+(?:payment\s+)?(?:discounts?|rebates?|allowances?|fees?|commissions?|charges?)\b)|received\s+in\s+advance|paid\s+in\s+advance|in\s+advance|dibayar[\s-]+di[\s-]?muka|diterima[\s-]+di[\s-]?muka|tangguhan|yang\s+ditangguhkan|belum\s+ditagih|masih\s+harus\s+(?:dibayar|diterima))\b/i;
+  /\b(?:deferred|unearned|unbilled|accrued|accruals?|unpaid|payables?|receivables?|liabilit(?:y|ies)|liabilitas|kewajiban|utang|hutang|piutang|obligations?|prepayments?|prepaid(?=$|\s+(?:expenses?|costs?|balances?|accounts?|assets?|liabilit(?:y|ies)|amounts?|revenues?)\b)|advances(?=$|\s+(?:from|by|to|of|on|for|balances?|accounts?|liabilit(?:y|ies)|assets?|received|paid)\b)|advance(?=$|\s+(?:payments?|receipts?|billings?|deposits?|fees?|balances?|accounts?|liabilit(?:y|ies)|assets?|revenues?|incomes?)\b(?!\s+(?:discounts?|rebates?|allowances?|commissions?|charges?)\b))|deposits?(?!\s+(?:accounts?|banking|services?|products?|cards?)\b)|assets?(?!\s+(?:management|servicing|administration|custody|advisory)\b)|aset(?!\s+kelolaan\b)|provisions?(?!\s+of\b)|reserves?(?!\s+(?:bank|management|servicing|services?|operations?|advisory|consulting)\b)|provisi\s+(?:untuk|atas|retur|pengembalian|garansi|jangka\s+(?:pendek|panjang)|liabilitas|kewajiban)|(?:cadangan|penyisihan)\s+(?:untuk|atas|retur|pengembalian|kerugian|piutang|garansi)|received\s+in\s+advance|paid\s+in\s+advance|in\s+advance|dibayar[\s-]+di[\s-]?muka|diterima[\s-]+di[\s-]?muka|tangguhan|yang\s+ditangguhkan|belum\s+ditagih|masih\s+harus\s+(?:dibayar|diterima))\b/i;
 const NET_REVENUE_DEDUCTION_CLAUSE_RE =
   /\b(?:after|adjusted\s+for|setelah)\s+((?:[^();:–—\n-]|(?<=\S)-(?=\S))+)/gi;
 const NET_REVENUE_DEDUCTION_ITEM_SPLIT_RE = /\s*,\s*(?:(?:and|&|dan)\s+)?|\s+(?:and|&|dan)\s+/i;
@@ -485,14 +497,57 @@ export function stripRevenueSourceSuffix(segment: string): string {
     ? withoutSource.replace(PAREN_GROUP_RE, (_full, inner: string) => {
         const cleanedInner = inner
           .replace(NET_REVENUE_DEDUCTION_CLAUSE_RE, (_clause, body: string) => {
-            const kept = body
+            const items = body
               .split(NET_REVENUE_DEDUCTION_ITEM_SPLIT_RE)
               .map((item) => item.trim())
-              .filter(
-                (item) =>
-                  item !== "" &&
-                  (!NET_REVENUE_DEDUCTION_NOUN_RE.test(item) || INDEPENDENT_BS_QUALIFIER_IN_DEDUCTION_RE.test(item)),
+              .filter((item) => item !== "");
+            const analyzed = items.map((item) => {
+              const isDeduction = NET_REVENUE_DEDUCTION_NOUN_RE.test(item);
+              const hasIndependentBs = INDEPENDENT_BS_QUALIFIER_IN_DEDUCTION_RE.test(
+                item.replace(EARLY_PAYMENT_DISCOUNT_PHRASE_RE, "$1"),
               );
+              return {
+                item,
+                isDeduction,
+                hasIndependentBs,
+                isCleanDeduction: isDeduction && !hasIndependentBs,
+                isPremodifierCandidate:
+                  !isDeduction && (!hasIndependentBs || PREPAID_OR_ADVANCE_PREMODIFIER_RE.test(item)),
+              };
+            });
+            const isCoordinatedDeductionPremodifier = (index: number): boolean => {
+              for (let j = index + 1; j < analyzed.length; j += 1) {
+                const next = analyzed[j];
+                if (!next) {
+                  break;
+                }
+                if (next.isCleanDeduction && TRAILING_DEDUCTION_WITH_MODIFIER_RE.test(next.item)) {
+                  return true;
+                }
+                if (!next.isPremodifierCandidate) {
+                  return false;
+                }
+              }
+              return false;
+            };
+            const kept: string[] = [];
+            let inDeductionPrepositionObject = false;
+            for (let i = 0; i < analyzed.length; i += 1) {
+              const entry = analyzed[i];
+              if (!entry) {
+                continue;
+              }
+              if (entry.isCleanDeduction) {
+                inDeductionPrepositionObject = DEDUCTION_WITH_TRAILING_PREPOSITION_RE.test(entry.item);
+              } else if (entry.isPremodifierCandidate && isCoordinatedDeductionPremodifier(i)) {
+                inDeductionPrepositionObject = false;
+              } else if (entry.hasIndependentBs) {
+                kept.push(entry.item);
+                inDeductionPrepositionObject = false;
+              } else if (!inDeductionPrepositionObject) {
+                kept.push(entry.item);
+              }
+            }
             return kept.length > 0 ? kept.join(", ") : " ";
           })
           .replace(/^[\s,;]+|[\s,;]+$/g, "")

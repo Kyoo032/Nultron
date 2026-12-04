@@ -1905,5 +1905,54 @@ describe("section classification edge cases", () => {
         section: "CURRENT LIABILITIES / Net Revenue (After Discounts and Fees Payable)",
       }).bucket,
     ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevGiftCard",
+        amount: 500,
+        section: "CURRENT ASSETS / Net Revenue (After Discounts on Gift and Prepaid Cards)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevBookDisc",
+        amount: 500,
+        section: "CURRENT ASSETS / Net Revenue (After Discounts for Advance Bookings)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevCustAdv",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Discounts and Customer Advances)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevCardPair",
+        amount: 500,
+        section: "CURRENT ASSETS / Net Revenue (After Prepaid and Gift Card Discounts)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevEarlyPay",
+        amount: 500,
+        section: "CURRENT ASSETS / Net Revenue (After Discounts for Advance Payments)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevSalesProv",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Discounts on Sales and Warranty Provisions)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevSalesDep",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Discounts on Sales and Customer Deposits)",
+      }).bucket,
+    ).toBe("current-liability");
   });
 });

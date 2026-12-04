@@ -951,9 +951,27 @@ describe("parseRatiosFigures", () => {
         ["Region NetRevMixedDef", "500"],
         ["Net Revenue (After Discounts and Fees Payable)", ""],
         ["Region NetRevFeeMix", "450"],
+        ["Net Revenue (After Discounts and Customer Advances)", ""],
+        ["Region NetRevCustAdv", "420"],
+        ["Net Revenue (After Discounts on Sales and Provisions)", ""],
+        ["Region NetRevSalesProv", "410"],
+        ["Net Revenue (After Discounts on Sales and Deposits)", ""],
+        ["Region NetRevSalesDep", "405"],
         ["CURRENT ASSETS", ""],
         ["Net Revenue (After Fees on Prepaid Card Sales)", ""],
         ["Region NetRevCardFee", "500"],
+        ["CURRENT ASSETS", ""],
+        ["Net Revenue (After Discounts on Gift and Prepaid Cards)", ""],
+        ["Region NetRevGiftCard", "500"],
+        ["CURRENT ASSETS", ""],
+        ["Net Revenue (After Discounts for Advance Bookings)", ""],
+        ["Region NetRevBookDisc", "500"],
+        ["CURRENT ASSETS", ""],
+        ["Net Revenue (After Prepaid and Gift Card Discounts)", ""],
+        ["Region NetRevCardPair", "500"],
+        ["CURRENT ASSETS", ""],
+        ["Net Revenue (After Discounts for Advance Payments)", ""],
+        ["Region NetRevEarlyPay", "500"],
         ["CURRENT LIABILITIES", ""],
         ["Revenue from Collection of Receivables Payable", ""],
         ["Region CollPay", "450"],
@@ -1319,9 +1337,37 @@ describe("parseRatiosFigures", () => {
       bucket: "current-liability",
       section: "CURRENT LIABILITIES / Net Revenue (After Discounts and Fees Payable)",
     });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevCustAdv")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Net Revenue (After Discounts and Customer Advances)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevSalesProv")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Net Revenue (After Discounts on Sales and Provisions)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevSalesDep")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Net Revenue (After Discounts on Sales and Deposits)",
+    });
     expect(parsed.buckets.find((row) => row.label === "Region NetRevCardFee")).toMatchObject({
       bucket: "revenue",
       section: "Net Revenue (After Fees on Prepaid Card Sales)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevGiftCard")).toMatchObject({
+      bucket: "revenue",
+      section: "Net Revenue (After Discounts on Gift and Prepaid Cards)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevBookDisc")).toMatchObject({
+      bucket: "revenue",
+      section: "Net Revenue (After Discounts for Advance Bookings)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevCardPair")).toMatchObject({
+      bucket: "revenue",
+      section: "Net Revenue (After Prepaid and Gift Card Discounts)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevEarlyPay")).toMatchObject({
+      bucket: "revenue",
+      section: "Net Revenue (After Discounts for Advance Payments)",
     });
     expect(parsed.buckets.find((row) => row.label === "Region CollPay")).toMatchObject({
       bucket: "current-liability",
