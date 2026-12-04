@@ -212,7 +212,8 @@ export function stripInclusionClauses(segment: string): string {
 const BORROWING_SUBJECT_RE =
   /\b(?:debts?(?!\s+(?:securities|instruments?|investments?|holdings?)\b)|borrowings?|loans?|credit\s+facilit(?:y|ies)|bank\s+facilit(?:y|ies)|notes?\s+payable|bonds?\s+payable|lease\s+liabilit(?:y|ies)|liabilit(?:y|ies)|utang|hutang|pinjaman|liabilitas|kewajiban|obligasi|(?:debt\s+)?securities\s+(?:issued(?!\s+by\b)|payable))\b/i;
 
-const FUNDING_SOURCE_VALUE_PART = "(?:[^,;:–—()\\n-]|(?<=\\S)-(?=\\S))+";
+const FUNDING_SOURCE_STOP_PART = `(?:${OUTER_COLLATERAL_STOP_PART}|maturing\\s+within\\b|jatuh\\s+tempo\\s+dalam\\b)`;
+export const FUNDING_SOURCE_VALUE_PART = `(?:[^\\s,;:–—()\\n-]|\\s(?!\\s*${FUNDING_SOURCE_STOP_PART})|(?<=\\S)-(?=\\S))+`;
 const FUNDING_SOURCE_KEEP_KEYWORD_RE = new RegExp(
   `\\b(payable|issued)\\s+to\\s+${FUNDING_SOURCE_VALUE_PART}`,
   "gi",
@@ -227,8 +228,9 @@ const FUNDING_SOURCE_STRIP_RE = new RegExp(
  * `granted by Asian Investment Bank`, `dari Bank Investasi Eropa`, `payable to Global Asset
  * Holdings`) from a borrowing/debt heading so institutional lender names containing words like
  * `Investment`, `Asset`, or `Holdings` never suppress debt classification, while preserving
+ * maturity/investment qualifiers (`from Banks Current Portion`, `from Banks Held for Trading`),
  * lender-side loan vetoes (`Loans Granted by the Group`, `Loans Extended to Employees`,
- * `Due from ...`) and investment holdings (`Debt Securities Issued by ...`, `Bond Holdings ...`).
+ * `Due from ...`), and investment holdings (`Debt Securities Issued by ...`, `Bond Holdings ...`).
  */
 export function stripFundingSourceSuffix(segment: string): string {
   const initialMatch = BORROWING_SUBJECT_RE.exec(segment);
@@ -245,6 +247,95 @@ export function stripFundingSourceSuffix(segment: string): string {
   const subjectEnd = subjectMatch.index + subjectMatch[0].length;
   return afterKeep
     .replace(FUNDING_SOURCE_STRIP_RE, (full, offset: number) => (offset >= subjectEnd ? " " : full))
+    .replace(EMPTY_PARENS_RE, " ")
+    .replace(/,\s*(?=[);–—]|$)/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Balance-sheet account modifiers shared between workbook P&L/contra-revenue boundary detection
+ * (`block-rows.ts`) and ratio section vetoes (`classify-rules.ts` / `classify.ts`) so refund
+ * payables/liabilities (`Revenue Refunds Payable`, `Refund Liabilities for Sales Returns`),
+ * advance/deposit liabilities (`Revenue - Advance Fees`, `Customer Deposits`), and
+ * contract/deferred revenue headings (`Revenue from Services (Contract Liability)`,
+ * `Pendapatan (Tangguhan)`) stay on their balance-sheet parent rather than resetting as P&L.
+ */
+export const STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_PART =
+  "\\b(?:prepaid|prepayments?|deferred|unearned|unbilled|accrued|unpaid|advances?|deposits?|payables?|receivables?|assets?(?!\\s+management\\b)|aset(?!\\s+kelolaan\\b)|liabilit(?:y|ies)|liabilitas|kewajiban|utang|hutang|piutang|dibayar\\s+di\\s?muka|diterima\\s+di\\s?muka|tangguhan|yang\\s+ditangguhkan|masih\\s+harus\\s+(?:dibayar|diterima))\\b";
+
+export const BALANCE_SHEET_ACCOUNT_MODIFIER_PART =
+  "\\b(?:prepaid|prepayments?|deferred|unearned|unbilled|accrued|unpaid|advances?|deposits?(?!\\s+(?:accounts?|banking|services?)\\s+(?:(?:fee|service)\\s+)?revenues?\\b)|payables?|receivables?|assets?(?!\\s+management\\b)|aset(?!\\s+kelolaan\\b)|liabilit(?:y|ies)|liabilitas|kewajiban|utang|hutang|piutang|dibayar\\s+di\\s?muka|diterima\\s+di\\s?muka|tangguhan|yang\\s+ditangguhkan|masih\\s+harus\\s+(?:dibayar|diterima))\\b";
+
+const TAX_REFUND_WORD_PART =
+  "(?:vat|gst|ppn|pph|tax(?:es|ation)?|pajak|customs?|dut(?:y|ies)|excise|withholding|income\\s+tax|sales\\s+tax|value[\\s-]+added\\s+tax)";
+const TAX_REFUND_PREFIX_PART = `${TAX_REFUND_WORD_PART}\\s+`;
+const TAX_OBJECT_FOLLOW_PART = "(?:tax(?:es|ation)?|vat|gst|dut(?:y|ies)|lev(?:y|ies)|pajak|ppn|pph)";
+const HEADING_TOKEN_PART = "[a-z0-9'’-]+";
+
+const CONTRA_ITEM_PART = "(?:refunds?|rebates?|returns?|allowances?|discounts?|chargebacks?)";
+const COORDINATED_CONTRA_PART = `(?:refunds?|rebates?|returns?)(?:(?:\\s*,\\s*(?:(?:and|&|or)\\s+)?|\\s+(?:and|&|or)\\s+)${CONTRA_ITEM_PART}){0,2}`;
+const COORDINATED_REFUND_OR_REBATE_PART = `(?:refunds?|rebates?)(?:(?:\\s*,\\s*(?:(?:and|&|or)\\s+)?|\\s+(?:and|&|or)\\s+)${CONTRA_ITEM_PART}){0,2}`;
+const NON_REV_OR_TAX_PREFIX_PART = `(?:(?!(?:revenues?|sales|pendapatan|penjualan|${TAX_REFUND_WORD_PART})\\b)${HEADING_TOKEN_PART}\\s+){0,3}`;
+const CONTRA_OBJECT_MODIFIER_PART = `(?:(?!${TAX_REFUND_WORD_PART}\\s+(?:of|on|for|from|atas)\\b)${HEADING_TOKEN_PART}\\s+)`;
+const TAX_REFUND_NOUN_END_PART =
+  "(?=$|\\s*[,;:–—()]|\\s+(?:of|on|for|from|atas|over|upon|receivables?|recoverables?|payables?|balances?|carryforwards?|claims?)\\b)";
+const TAX_OBJECT_END_PART =
+  "(?=$|\\s*[,;:–—()]|\\s+(?:of|on|for|from|atas|over|upon|penalt(?:y|ies)|interest|fines?|surcharges?|assessments?|overpayments?|payments?|balances?|liabilit(?:y|ies)|credits?|claims?)\\b|\\s+(?:paid|collected|withheld|remitted|assessed|charged|incurred|levied|imposed)\\s+(?:of|on|for|from|atas|over|upon)\\b|\\s+(?:filing|late|underpayment|assessment|withholding)\\s+(?:penalt(?:y|ies)|interest|fines?|surcharges?|assessments?|overpayments?|payments?)\\b)";
+
+export const TAX_REFUND_HEADING_PART = `^(?:(?:total|jumlah)\\s+)?(?:(?:${HEADING_TOKEN_PART}\\s+){0,2}${TAX_REFUND_PREFIX_PART}(?:refunds?|rebates?|returns?|credits?|claims?)${TAX_REFUND_NOUN_END_PART}|${NON_REV_OR_TAX_PREFIX_PART}${COORDINATED_REFUND_OR_REBATE_PART}\\s+(?:of|on|for|from)\\s+(?:${HEADING_TOKEN_PART}\\s+){0,3}(?:(?:sales|income|revenue)\\s+)?${TAX_OBJECT_FOLLOW_PART}\\b|${NON_REV_OR_TAX_PREFIX_PART}${COORDINATED_CONTRA_PART}\\s+(?:of|on|for|from)\\s+(?:${HEADING_TOKEN_PART}\\s+){0,3}(?:(?:sales|income|revenue)\\s+)?${TAX_OBJECT_FOLLOW_PART}${TAX_OBJECT_END_PART})`;
+
+export const CONTRA_REVENUE_SECTION_PART = `^(?:(?:total|jumlah)\\s+)?(?!${TAX_REFUND_PREFIX_PART})(?:(?:(?:${HEADING_TOKEN_PART}\\s+){0,3}(?:revenues?|sales|incomes?|customers?(?:['’]s?)?)\\s+${COORDINATED_CONTRA_PART})|(?:${NON_REV_OR_TAX_PREFIX_PART}${COORDINATED_CONTRA_PART}\\s+(?:of|on|for|from)\\s+${CONTRA_OBJECT_MODIFIER_PART}{0,4}(?:revenues?|incomes?|sales)(?!\\s+${TAX_OBJECT_FOLLOW_PART}\\b))|(?:(?:retur|potongan|pengembalian)\\s+(?!${TAX_REFUND_PREFIX_PART})(?:(?:atas|dari)\\s+)?${CONTRA_OBJECT_MODIFIER_PART}{0,3}(?:penjualan|pendapatan)(?!\\s+${TAX_OBJECT_FOLLOW_PART}\\b)))\\b`;
+
+const CONTRA_REVENUE_SECTION_RE_SHARED = new RegExp(CONTRA_REVENUE_SECTION_PART, "i");
+const TAX_REFUND_HEADING_RE_SHARED = new RegExp(TAX_REFUND_HEADING_PART, "i");
+
+/**
+ * Normalize slash-separated activity pairs (`Retail/Wholesale`) and curly possessives
+ * (`Customer’s`) while preserving commas and parentheses so comma-list contra-revenue headings and
+ * parenthesized net-revenue qualifiers (`Net Revenue (Adjusted for ...)`) match consistently.
+ */
+function normalizeContraRevenueText(segment: string): string {
+  return segment
+    .replace(/[’']/g, "'")
+    .replace(/\s*\/\s*/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function isContraRevenueText(segment: string): boolean {
+  return (
+    CONTRA_REVENUE_SECTION_RE_SHARED.test(segment) ||
+    CONTRA_REVENUE_SECTION_RE_SHARED.test(normalizeContraRevenueText(segment))
+  );
+}
+
+export function isTaxRefundText(segment: string): boolean {
+  return (
+    TAX_REFUND_HEADING_RE_SHARED.test(segment) ||
+    TAX_REFUND_HEADING_RE_SHARED.test(normalizeContraRevenueText(segment))
+  );
+}
+
+const REVENUE_HEAD_RE = /\b(?:revenues?|sales|pendapatan|penjualan)\b/i;
+const REVENUE_SOURCE_VALUE_PART = "(?:[^,;:–—()\\n-]|(?<=\\S)-(?=\\S))+";
+const REVENUE_SOURCE_STRIP_RE = new RegExp(`\\b(?:from|dari)\\s+${REVENUE_SOURCE_VALUE_PART}`, "gi");
+
+/**
+ * Separate a revenue activity/fee-source suffix (`from Asset Management Fees`, `from Prepaid Card
+ * Services`, `dari Jasa Pengelolaan Aset`) from a revenue heading so activity nouns (`Asset`,
+ * `Prepaid`, `Expense`, `Liability`) do not trigger balance-sheet vetoes while preserving
+ * balance-sheet modifiers on the revenue account itself (`Deferred Revenue`, `Revenue Receivables`,
+ * `Revenue from Asset Management Fees (Deferred)`).
+ */
+export function stripRevenueSourceSuffix(segment: string): string {
+  const headMatch = REVENUE_HEAD_RE.exec(segment);
+  if (!headMatch) {
+    return segment;
+  }
+  const headEnd = headMatch.index + headMatch[0].length;
+  return segment
+    .replace(REVENUE_SOURCE_STRIP_RE, (full, offset: number) => (offset >= headEnd ? " " : full))
     .replace(EMPTY_PARENS_RE, " ")
     .replace(/,\s*(?=[);–—]|$)/g, "")
     .replace(/\s+/g, " ")

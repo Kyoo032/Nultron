@@ -743,50 +743,285 @@ describe("parseRatiosFigures", () => {
     });
   });
 
-  it("classifies colon maturity debt, qualified equity/opex under all-caps liabilities, and net revenue headings in workbooks", async () => {
+  it("classifies colon/unpunctuated maturity debt, equity capital, revenue sources, and contra-revenue boundaries in workbooks", async () => {
     const sheet: FinanceSheet = {
       name: "Statements",
       rows: [
         ["Account", "2024"],
         ["Current Assets", ""],
+        ["Revenue Receivables", ""],
+        ["Item RevRec", "45"],
+        ["Long-Term Borrowings from Banks Held for Trading", ""],
+        ["Series HFT", "95"],
         ["Long-Term Borrowings from Banks: Current Portion", ""],
         ["Facility ColonBank", "100"],
+        ["Long-Term Borrowings from Banks Current Portion", ""],
+        ["Facility UnpunctBank", "105"],
         ["Long-Term Debt Payable to Asset Holdings: Current Portion", ""],
         ["Tranche ColonPay", "110"],
+        ["LONG-TERM BORROWINGS", ""],
+        ["Equity Capital", ""],
+        ["Component B", "200"],
         ["NON-CURRENT LIABILITIES", ""],
         ["Equity Attributable to Owners of the Parent", ""],
-        ["Component ParentEq", "200"],
+        ["Component ParentEq", "220"],
         ["Operating Expenses (Selling and Administrative)", ""],
         ["Component SGNA", "150"],
         ["Net Revenue (After Returns and Allowances)", ""],
         ["Product A", "500"],
+        ["Revenue from Asset Management Fees", ""],
+        ["Product Fee", "350"],
+        ["NON-CURRENT LIABILITIES", ""],
         ["Revenue Returns", ""],
         ["Contra Item", "25"],
+        ["Current Liabilities", ""],
+        ["Deferred Revenue", ""],
+        ["Item DefRev", "65"],
+        ["Revenue Refunds Payable", ""],
+        ["European Region", "100"],
+        ["Refund Liabilities for Sales Returns", ""],
+        ["Americas Region", "85"],
+        ["CURRENT LIABILITIES", ""],
+        ["Revenue from Services (Contract Liability)", ""],
+        ["APAC Region", "120"],
+        ["LIABILITAS LANCAR", ""],
+        ["Pendapatan (Tangguhan)", ""],
+        ["Wilayah A", "75"],
+        ["Asset Management Revenue", ""],
+        ["Fee Line A", "300"],
+        ["Refunds of Asset Management Revenue", ""],
+        ["Refund Line B", "40"],
+        ["Net Revenue (Adjusted for Refunds on Online Sales)", ""],
+        ["NetAdj Line", "500"],
+        ["Refunds on Online Sales", ""],
+        ["OnlineRef Line", "30"],
+        ["INCOME STATEMENT", ""],
+        ["Deposit Account Fee Revenue", ""],
+        ["DepFee Line", "450"],
+        ["Current Liabilities", ""],
+        ["Customer Deposits", ""],
+        ["CustDep Line", "600"],
+        ["CURRENT ASSETS", ""],
+        ["VAT Refunds on Export Sales", ""],
+        ["VatRef Line", "500"],
+        ["Export VAT Refunds on Sales", ""],
+        ["ExportVat Line", "300"],
+        ["Customer Refunds on Export Sales", ""],
+        ["ExportRef Line", "90"],
+        ["CURRENT ASSETS", ""],
+        ["Refunds and Rebates on Online Sales", ""],
+        ["Region West", "500"],
+        ["CURRENT ASSETS", ""],
+        ["Online Store Refunds on Sales", ""],
+        ["Region East", "200"],
+        ["CURRENT ASSETS", ""],
+        ["Refunds, Allowances and Discounts on Revenue", ""],
+        ["Region Comma", "500"],
+        ["CURRENT ASSETS", ""],
+        ["Refunds and Rebates on Sales Tax", ""],
+        ["Region SalesTax", "500"],
+        ["Refunds of Income Tax on Revenue", ""],
+        ["Region IncTaxAsset", "250"],
+        ["INCOME STATEMENT", ""],
+        ["Net Revenue (After Returns and Allowances)", ""],
+        ["Product TaxCheck", "800"],
+        ["Refunds of Income Tax on Revenue", ""],
+        ["Region IncTaxStandalone", "500"],
+        ["Refunds of Gross Revenue Tax Filing Penalties", ""],
+        ["Region South", "500"],
+        ["Returns on Tax Filing Software Licenses (Royalty Revenue)", ""],
+        ["Region North", "500"],
+        ["Refunds of Sales Tax Collected on Retail Revenue", ""],
+        ["Region RetailTaxRef", "500"],
+        ["Tax Creditability Consulting Revenue", ""],
+        ["Region Creditability", "400"],
+        ["CURRENT ASSETS", ""],
+        ["Refunds on Tax Filing Service Revenue", ""],
+        ["Region FilingSvc", "225"],
+        ["CURRENT ASSETS", ""],
+        ["Refunds on Retail/Wholesale Revenue", ""],
+        ["Region Slash", "500"],
+        ["CURRENT ASSETS", ""],
+        ["Customer’s Refunds on Revenue", ""],
+        ["Region Curly", "400"],
+        ["CURRENT ASSETS", ""],
+        ["Refunds on Tax Preparation Revenue", ""],
+        ["Region TaxPrep", "350"],
+        ["CURRENT ASSETS", ""],
+        ["Refunds on Tax Advisory Sales", ""],
+        ["Region TaxAdv", "325"],
+        ["CURRENT LIABILITIES", ""],
+        ["Cost of Services Payable", ""],
+        ["Region CostPay", "500"],
+        ["Revenue - Advance Fees", ""],
+        ["Region Adv", "500"],
       ],
     };
     const guarded = guardFinanceInput({ sheet });
     const parsed = await parseRatiosFigures(tenant, { figures: guarded.figuresText });
+    expect(parsed.buckets.find((row) => row.label === "Item RevRec")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "Current Assets / Revenue Receivables",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Series HFT")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "Current Assets / Long-Term Borrowings from Banks Held for Trading",
+    });
     expect(parsed.buckets.find((row) => row.label === "Facility ColonBank")).toMatchObject({
       bucket: "current-portion-ltd",
       section: "Long-Term Borrowings from Banks: Current Portion",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Facility UnpunctBank")).toMatchObject({
+      bucket: "current-portion-ltd",
+      section: "Long-Term Borrowings from Banks Current Portion",
     });
     expect(parsed.buckets.find((row) => row.label === "Tranche ColonPay")).toMatchObject({
       bucket: "current-portion-ltd",
       section: "Long-Term Debt Payable to Asset Holdings: Current Portion",
     });
+    expect(parsed.buckets.find((row) => row.label === "Component B")).toMatchObject({
+      bucket: "equity",
+      section: "Equity Capital",
+    });
     expect(parsed.buckets.find((row) => row.label === "Component ParentEq")).toMatchObject({
       bucket: "equity",
-      section: "NON-CURRENT LIABILITIES / Equity Attributable to Owners of the Parent",
+      section: "Equity Attributable to Owners of the Parent",
     });
     expect(parsed.buckets.find((row) => row.label === "Component SGNA")).toMatchObject({
       bucket: "opex",
-      section: "NON-CURRENT LIABILITIES / Operating Expenses (Selling and Administrative)",
+      section: "Operating Expenses (Selling and Administrative)",
     });
     expect(parsed.buckets.find((row) => row.label === "Product A")).toMatchObject({
       bucket: "revenue",
-      section: "NON-CURRENT LIABILITIES / Net Revenue (After Returns and Allowances)",
+      section: "Net Revenue (After Returns and Allowances)",
     });
-    expect(parsed.buckets.find((row) => row.label === "Contra Item")?.bucket).not.toBe("revenue");
+    expect(parsed.buckets.find((row) => row.label === "Product Fee")).toMatchObject({
+      bucket: "revenue",
+      section: "Revenue from Asset Management Fees",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Contra Item")).toMatchObject({
+      bucket: "excluded",
+      section: "Revenue Returns",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Item DefRev")).toMatchObject({
+      bucket: "current-liability",
+      section: "Current Liabilities / Deferred Revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "European Region")).toMatchObject({
+      bucket: "current-liability",
+      section: "Current Liabilities / Revenue Refunds Payable",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Americas Region")).toMatchObject({
+      bucket: "current-liability",
+      section: "Current Liabilities / Refund Liabilities for Sales Returns",
+    });
+    expect(parsed.buckets.find((row) => row.label === "APAC Region")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Revenue from Services (Contract Liability)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Wilayah A")).toMatchObject({
+      bucket: "current-liability",
+      section: "LIABILITAS LANCAR / Pendapatan (Tangguhan)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Fee Line A")).toMatchObject({
+      bucket: "revenue",
+      section: "Asset Management Revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Refund Line B")).toMatchObject({
+      bucket: "excluded",
+      section: "Refunds of Asset Management Revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "NetAdj Line")).toMatchObject({
+      bucket: "revenue",
+      section: "Net Revenue (Adjusted for Refunds on Online Sales)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "OnlineRef Line")).toMatchObject({
+      bucket: "excluded",
+      section: "Refunds on Online Sales",
+    });
+    expect(parsed.buckets.find((row) => row.label === "DepFee Line")).toMatchObject({
+      bucket: "revenue",
+      section: "INCOME STATEMENT / Deposit Account Fee Revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "CustDep Line")).toMatchObject({
+      bucket: "current-liability",
+      section: "Current Liabilities / Customer Deposits",
+    });
+    expect(parsed.buckets.find((row) => row.label === "VatRef Line")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "CURRENT ASSETS / VAT Refunds on Export Sales",
+    });
+    expect(parsed.buckets.find((row) => row.label === "ExportVat Line")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "CURRENT ASSETS / Export VAT Refunds on Sales",
+    });
+    expect(parsed.buckets.find((row) => row.label === "ExportRef Line")).toMatchObject({
+      bucket: "excluded",
+      section: "Customer Refunds on Export Sales",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region West")).toMatchObject({
+      bucket: "excluded",
+      section: "Refunds and Rebates on Online Sales",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region East")).toMatchObject({
+      bucket: "excluded",
+      section: "Online Store Refunds on Sales",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region Comma")).toMatchObject({
+      bucket: "excluded",
+      section: "Refunds, Allowances and Discounts on Revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region SalesTax")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "CURRENT ASSETS / Refunds and Rebates on Sales Tax",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region IncTaxAsset")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "CURRENT ASSETS / Refunds of Income Tax on Revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region IncTaxStandalone")).toMatchObject({
+      bucket: "excluded",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region South")).toMatchObject({
+      bucket: "excluded",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region North")).toMatchObject({
+      bucket: "revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region RetailTaxRef")).toMatchObject({
+      bucket: "excluded",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region Creditability")).toMatchObject({
+      bucket: "revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region FilingSvc")).toMatchObject({
+      bucket: "excluded",
+      section: "Refunds on Tax Filing Service Revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region Slash")).toMatchObject({
+      bucket: "excluded",
+      section: "Refunds on Retail/Wholesale Revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region Curly")).toMatchObject({
+      bucket: "excluded",
+      section: "Customer’s Refunds on Revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region TaxPrep")).toMatchObject({
+      bucket: "excluded",
+      section: "Refunds on Tax Preparation Revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region TaxAdv")).toMatchObject({
+      bucket: "excluded",
+      section: "Refunds on Tax Advisory Sales",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region CostPay")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Cost of Services Payable",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region Adv")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Revenue - Advance Fees",
+    });
   });
 
   it("reads Reporting currency declarations on bare ratio figures and prefers reporting over functional currency", async () => {

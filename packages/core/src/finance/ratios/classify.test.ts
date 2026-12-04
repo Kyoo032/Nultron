@@ -1044,5 +1044,369 @@ describe("section classification edge cases", () => {
         section: "Deferred Revenue (After Returns)",
       }).bucket,
     ).toBe("excluded");
+
+    // Unpunctuated maturity and investment qualifiers after funding-source suffixes stay intact.
+    expect(
+      classifyRatioRow({
+        label: "Facility UnpunctBank",
+        amount: 100,
+        section: "Long-Term Borrowings from Banks Current Portion",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility UnpunctEIB",
+        amount: 100,
+        section: "Long-Term Borrowings from the European Investment Bank Current Portion",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Tranche UnpunctPay",
+        amount: 100,
+        section: "Long-Term Debt Payable to Global Asset Holdings Current Portion",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Series UnpunctHFT",
+        amount: 100,
+        section: "Long-Term Borrowings from Banks Held for Trading",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Series UnpunctHTM",
+        amount: 100,
+        section: "Long-Term Debt Payable to Global Asset Holdings Held to Maturity",
+      }).bucket,
+    ).toBe("excluded");
+
+    // Equity Capital overrides debt/liability ancestors while Equity Investments stays an asset.
+    expect(
+      classifyRatioRow({
+        label: "Component B",
+        amount: 200,
+        section: "LONG-TERM BORROWINGS / Equity Capital",
+      }).bucket,
+    ).toBe("equity");
+
+    // Revenue from activity/fee sources stays revenue while balance-sheet revenue accounts stay
+    // vetoed, and contra-revenue never inherits a balance-sheet ancestor.
+    expect(
+      classifyRatioRow({
+        label: "Product Fee",
+        amount: 500,
+        section: "Revenue from Asset Management Fees",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Product Mgmt",
+        amount: 500,
+        section: "Asset Management Revenue",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Produk Aset",
+        amount: 500,
+        section: "Pendapatan dari Jasa Pengelolaan Aset",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Item DefFee",
+        amount: 100,
+        section: "Deferred Revenue from Asset Management Fees",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Item FeeDef",
+        amount: 100,
+        section: "Revenue from Asset Management Fees (Deferred)",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Item RevRec",
+        amount: 100,
+        section: "Revenue Receivables",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Contra Direct",
+        amount: 25,
+        section: "NON-CURRENT LIABILITIES / Revenue Returns",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Contra Asset",
+        amount: 25,
+        section: "CURRENT ASSETS / Sales Returns and Allowances",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region RefundPay",
+        amount: 100,
+        section: "Current Liabilities / Revenue Refunds Payable",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region RefundLiab",
+        amount: 100,
+        section: "Current Liabilities / Refund Liabilities for Sales Returns",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region ContractLiab",
+        amount: 100,
+        section: "CURRENT LIABILITIES / Revenue from Services (Contract Liability)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Wilayah Tangguh",
+        amount: 100,
+        section: "LIABILITAS LANCAR / Pendapatan (Tangguhan)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region RefundAM",
+        amount: 100,
+        section: "Refunds of Asset Management Revenue",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region NetAM",
+        amount: 100,
+        section: "Asset Management Revenue (After Returns and Allowances)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetAdj",
+        amount: 500,
+        section: "Net Revenue (Adjusted for Refunds on Online Sales)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region OnlineRef",
+        amount: 100,
+        section: "Refunds on Online Sales",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region DepFee",
+        amount: 500,
+        section: "INCOME STATEMENT / Deposit Account Fee Revenue",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region CustDep",
+        amount: 500,
+        section: "Current Liabilities / Customer Deposits",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region VatRef",
+        amount: 500,
+        section: "CURRENT ASSETS / VAT Refunds on Export Sales",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Wilayah PPN",
+        amount: 500,
+        section: "ASET LANCAR / Pengembalian PPN atas Penjualan Ekspor",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Region ExportRef",
+        amount: 500,
+        section: "CURRENT ASSETS / Customer Refunds on Export Sales",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region CoordRef",
+        amount: 500,
+        section: "CURRENT ASSETS / Refunds and Rebates on Online Sales",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region StoreRef",
+        amount: 200,
+        section: "CURRENT ASSETS / Online Store Refunds on Sales",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region ExportVat",
+        amount: 300,
+        section: "CURRENT ASSETS / Export VAT Refunds on Sales",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Region AdvFee",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Revenue - Advance Fees",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region CommaRef",
+        amount: 500,
+        section: "CURRENT ASSETS / Refunds, Allowances and Discounts on Revenue",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region OxfordRef",
+        amount: 500,
+        section: "Refunds, Allowances, and Discounts on Revenue",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region SalesTaxRef",
+        amount: 500,
+        section: "CURRENT ASSETS / Refunds and Rebates on Sales Tax",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Region RevTaxRef",
+        amount: 500,
+        section: "Refunds on Revenue Tax",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region SlashRef",
+        amount: 500,
+        section: "CURRENT ASSETS / Refunds on Retail/Wholesale Revenue",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region CurlyRef",
+        amount: 500,
+        section: "CURRENT ASSETS / Customer’s Refunds on Revenue",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region TaxPrepRef",
+        amount: 500,
+        section: "CURRENT ASSETS / Refunds on Tax Preparation Revenue",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region TaxAdvRef",
+        amount: 500,
+        section: "CURRENT ASSETS / Refunds on Tax Advisory Sales",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region CostPay",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Cost of Services Payable",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region IncTaxRef",
+        amount: 500,
+        section: "Refunds of Income Tax on Revenue",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region IncTaxAsset",
+        amount: 500,
+        section: "CURRENT ASSETS / Refunds of Income Tax on Revenue",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Region VatRevRef",
+        amount: 500,
+        section: "Refunds of VAT on Export Revenue",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region TaxPenaltyRef",
+        amount: 500,
+        section: "Refunds of Gross Revenue Tax Filing Penalties",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region TaxPenaltyAsset",
+        amount: 500,
+        section: "CURRENT ASSETS / Refunds of Gross Revenue Tax Filing Penalties",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Region TaxFilingSvcRef",
+        amount: 500,
+        section: "CURRENT ASSETS / Refunds on Tax Filing Service Revenue",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region North",
+        amount: 500,
+        section: "Returns on Tax Filing Software Licenses (Royalty Revenue)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region RetailTaxRef",
+        amount: 500,
+        section: "INCOME STATEMENT / Refunds of Sales Tax Collected on Retail Revenue",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region ForeignTaxRef",
+        amount: 500,
+        section: "Refunds of Income Tax Paid on Foreign Revenue",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region Creditability",
+        amount: 500,
+        section: "Tax Creditability Consulting Revenue",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region TaxCreditSvc",
+        amount: 500,
+        section: "Tax Credit Consulting Revenue",
+      }).bucket,
+    ).toBe("revenue");
   });
 });

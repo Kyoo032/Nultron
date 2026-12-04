@@ -874,6 +874,41 @@ describe("a bank export", () => {
     expect(rowAt(parsedBorrowingIn.items, "Operating cash out", "Jan")?.amount).toBe(75);
     expect(rowAt(parsedBorrowingIn.items, "Operating cash out", "Feb")?.amount).toBe(50);
 
+    // All-caps `EXPENSES` keeps balance-sheet-sounding subgroups (`Fixed Assets`) nested so
+    // unsigned asset purchases with sales-related labels stay cash outflows rather than inflows.
+    const expensesFixedAssetsSheet: FinanceSheet = {
+      name: "Cash Flow",
+      rows: [
+        ["Item", "Jan", "Feb"],
+        ["EXPENSES"],
+        ["Fixed Assets"],
+        ["Sales Office Fit-Out", "500", "0"],
+      ],
+    };
+    const guardedExpensesFixedAssets = guardFinanceInput({ sheet: expensesFixedAssetsSheet });
+    const parsedExpensesFixedAssets = (await parse(guardedExpensesFixedAssets.figuresText)) as {
+      items: CashflowItem[];
+    };
+    expect(rowAt(parsedExpensesFixedAssets.items, "Operating cash out", "Jan")?.amount).toBe(500);
+    expect(rowAt(parsedExpensesFixedAssets.items, "Operating cash in", "Jan")?.amount).toBe(0);
+
+    // Explicit `Cost of Deposit Services` after `Cash In` closes the inflow section so vendor
+    // servicing costs do not inherit cash-in direction.
+    const cashInDepositCostSheet: FinanceSheet = {
+      name: "Cash Flow",
+      rows: [
+        ["Item", "Jan", "Feb"],
+        ["Cash In"],
+        ["Customer payment", "900", "0"],
+        ["Cost of Deposit Services"],
+        ["Vendor service fees", "500", "0"],
+      ],
+    };
+    const guardedDepositCost = guardFinanceInput({ sheet: cashInDepositCostSheet });
+    const parsedDepositCost = (await parse(guardedDepositCost.figuresText)) as { items: CashflowItem[] };
+    expect(rowAt(parsedDepositCost.items, "Operating cash in", "Jan")?.amount).toBe(900);
+    expect(rowAt(parsedDepositCost.items, "Operating cash out", "Jan")?.amount).toBe(500);
+
     // `Sales tax collected`, `VAT payments received`, and reporting vs functional currency
     // declarations resolve cleanly in cash-flow parsing regardless of declaration order.
     const taxCollectedAndReportingCurrency = (await parse(
