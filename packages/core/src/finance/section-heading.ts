@@ -453,8 +453,8 @@ const TRAILING_DEDUCTION_WITH_MODIFIER_RE = new RegExp(
   `\\S+\\s+(?:\\S+\\s+)*${NET_REVENUE_DEDUCTION_NOUN_PART}\\b`,
   "i",
 );
-const TRAILING_OBJECT_BS_STATUS_RE =
-  /(?:\b(?:received|paid)\s+in\s+advance|\bditerima[\s-]+di[\s-]?muka|\bdibayar[\s-]+di[\s-]?muka|(?<!\b(?:accounts?|notes?|trade|bills?|bonds?|loans?)\s+)\b(?:payables?|accrued|unpaid|unbilled|tangguhan|belum\s+ditagih|masih\s+harus\s+(?:dibayar|diterima)))(?=$|\s+(?:to|from|by|at|as)\b)/i;
+const OBJECT_ACCOUNT_BS_STATUS_RE =
+  /\b(?:deferred|unearned|unbilled|accrued|accruals?|unpaid|liabilit(?:y|ies)|liabilitas|kewajiban|obligations?|received\s+in\s+advance|paid\s+in\s+advance|in\s+advance|diterima[\s-]+di[\s-]?muka|dibayar[\s-]+di[\s-]?muka|tangguhan|yang\s+ditangguhkan|belum\s+ditagih|masih\s+harus\s+(?:dibayar|diterima))\b|(?<!\b(?:accounts?|notes?|trade|bills?|bonds?|loans?)\s+)\b(?:payables?|receivables?|utang|hutang|piutang)\b/i;
 const PREPAID_OR_ADVANCE_PREMODIFIER_RE = /^(?:prepaid|advance(?:\s+payment)?)$/i;
 const INDEPENDENT_BS_QUALIFIER_IN_DEDUCTION_RE =
   /\b(?:deferred|unearned|unbilled|accrued|accruals?|unpaid|payables?|receivables?|liabilit(?:y|ies)|liabilitas|kewajiban|utang|hutang|piutang|obligations?|prepayments?|prepaid(?!\s+(?:cards?|vouchers?|coupons?|tokens?|tickets?|passes?|pins?|sims?|phones?|mobiles?|wireless|plans?|packages?|bundles?|minutes?|airtime|meters?|tolls?|gift|reloadable|debit)\b(?!\s+(?:balances?|liabilit(?:y|ies)|assets?|accounts?|payables?|receivables?|obligations?)\b))|advances(?=$|\s+(?:from|by|to|of|on|for|balances?|accounts?|liabilit(?:y|ies)|assets?|received|paid)\b)|advance(?!\s+(?:(?:payments?|receipts?|billings?|deposits?|bookings?|orders?|purchases?|tickets?|reservations?|sales|registrations?|renewals?|notice)\s+)?(?:discounts?|rebates?|allowances?|commissions?|charges?)\b)(?!\s+(?:bookings?|orders?|purchases?|tickets?|reservations?|sales|registrations?|shipments?|deliver(?:y|ies)|renewals?|notice)\b(?!\s+(?:balances?|liabilit(?:y|ies)|assets?|accounts?|deposits?|payments?|receipts?|billings?|payables?|receivables?|obligations?)\b))|deposits|deposit(?!\s+(?:accounts?|banking|services?|products?|cards?|withdrawals?|transfers?|transactions?|processing|activity|operations?|handling|slips?|checks?|cheques?|boxes?|safe)\b)|assets?(?!\s+(?:under\s+management|management|servicing|administration|custody|advisory)\b)|aset(?!\s+kelolaan\b)|provisions?(?!\s+of\b)|reserves?(?!\s+(?:bank|management|servicing|services?|operations?|advisory|consulting)\b)|provisi\s+(?:untuk|atas|retur|pengembalian|garansi|jangka\s+(?:pendek|panjang)|liabilitas|kewajiban)|(?:cadangan|penyisihan)\s+(?:untuk|atas|retur|pengembalian|kerugian|piutang|garansi)|received\s+in\s+advance|paid\s+in\s+advance|in\s+advance|dibayar[\s-]+di[\s-]?muka|diterima[\s-]+di[\s-]?muka|tangguhan|yang\s+ditangguhkan|belum\s+ditagih|masih\s+harus\s+(?:dibayar|diterima))\b/i;
@@ -506,7 +506,7 @@ export function stripRevenueSourceSuffix(segment: string): string {
               const prepMatch = isDeduction ? DEDUCTION_HEAD_AND_PREP_RE.exec(item) : null;
               const hasIndependentBs = prepMatch
                 ? INDEPENDENT_BS_QUALIFIER_IN_DEDUCTION_RE.test(prepMatch[1] ?? "") ||
-                  TRAILING_OBJECT_BS_STATUS_RE.test(prepMatch[2] ?? "")
+                  OBJECT_ACCOUNT_BS_STATUS_RE.test(prepMatch[2] ?? "")
                 : INDEPENDENT_BS_QUALIFIER_IN_DEDUCTION_RE.test(item);
               return {
                 item,

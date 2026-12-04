@@ -1989,5 +1989,26 @@ describe("section classification edge cases", () => {
         section: "CURRENT LIABILITIES / Net Revenue (After Fees Payable on Deposit Withdrawals)",
       }).bucket,
     ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevSvcDef",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees for Services Deferred)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevSvcUnrn",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees for Services Unearned)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevSvcDue",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees for Services Payable Next Month)",
+      }).bucket,
+    ).toBe("current-liability");
   });
 });

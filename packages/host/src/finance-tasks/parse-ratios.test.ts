@@ -984,6 +984,12 @@ describe("parseRatiosFigures", () => {
         ["CURRENT LIABILITIES", ""],
         ["Net Revenue (After Fees Payable on Deposit Withdrawals)", ""],
         ["Region NetRevFeeLiab", "500"],
+        ["Net Revenue (After Fees for Services Deferred)", ""],
+        ["Region NetRevSvcDef", "480"],
+        ["Net Revenue (After Fees for Services Unearned)", ""],
+        ["Region NetRevSvcUnrn", "470"],
+        ["Net Revenue (After Fees for Services Payable Next Month)", ""],
+        ["Region NetRevSvcDue", "460"],
         ["CURRENT LIABILITIES", ""],
         ["Revenue from Collection of Receivables Payable", ""],
         ["Region CollPay", "450"],
@@ -1396,6 +1402,18 @@ describe("parseRatiosFigures", () => {
     expect(parsed.buckets.find((row) => row.label === "Region NetRevFeeLiab")).toMatchObject({
       bucket: "current-liability",
       section: "CURRENT LIABILITIES / Net Revenue (After Fees Payable on Deposit Withdrawals)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevSvcDef")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Net Revenue (After Fees for Services Deferred)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevSvcUnrn")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Net Revenue (After Fees for Services Unearned)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevSvcDue")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Net Revenue (After Fees for Services Payable Next Month)",
     });
     expect(parsed.buckets.find((row) => row.label === "Region CollPay")).toMatchObject({
       bucket: "current-liability",
