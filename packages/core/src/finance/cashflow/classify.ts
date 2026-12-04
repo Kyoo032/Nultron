@@ -24,7 +24,7 @@ const CUSTOMER_RECEIPT_LABEL = /\b(?:(?:customer|client|sales|receivable)\s+invo
 const FEE_OR_COST_NOUN_RE = /\b(?:fees?|charges?|costs?|expenses?|commissions?|tax(?:es)?|discounts?|refunds?)\b/i;
 const VENDOR_NOUN_RE = /\b(?:suppliers?|vendors?)\b/i;
 const EXPLICIT_OUTFLOW_LABEL =
-  /\b(?:(?:supplier|vendor|contractor|utility|tax|vat|gst|ppn)\s+(?:invoices?|bills?|payments?)|(?:invoices?|bills?|fees?|expenses?|tax(?:es)?|vat|gst|ppn|rent|salaries|wages|payroll|refunds?)\s+(?:paid|settled|disbursed|issued)|payments?\s+(?:to\s+(?:suppliers?|vendors?)|made))\b/i;
+  /\b(?:(?:supplier|vendor|contractor|utility)\s+(?:invoices?|bills?|payments?)|(?:tax|vat|gst|ppn)\s+(?:invoices?|bills?|payments?(?!\s+(?:received|collected)\b))|(?:invoices?|bills?|fees?|expenses?|tax(?:es)?|vat|gst|ppn|rent|salaries|wages|payroll|refunds?)\s+(?:paid|settled|disbursed|issued)|payments?\s+(?:to\s+(?:suppliers?|vendors?)|made))\b/i;
 const EXPLICIT_INFLOW_LABEL =
   /\b(?:(?:fees?|invoices?|payments?|grants?|refunds?|subscriptions?|retainers?|royalties|commissions?|tax(?:es)?|vat|gst|ppn)\s+(?:received|collected)|(?:received|collected)\s+from\s+(?:customers?|clients?))\b/i;
 /**

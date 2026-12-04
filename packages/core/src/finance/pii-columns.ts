@@ -37,6 +37,9 @@ const PHONE_HEADER_RE = /\b(?:telp|telepon|telephone|phone|hp|handphone|wa|whats
 const EXPLICIT_PHONE_NUMBER_RE =
   /\b(?:no\.?|nomor|number|#)\s*(?:hp|telp|telepon|telephone|phone|wa|whatsapp|mobile|seluler)\b|\b(?:phone|telephone|hp|telp|telepon|mobile|seluler)\s*(?:no\.?|nomor|number|#)\b/i;
 const PERSON_NOUN_RE = /\b(?:karyawan|employee|pegawai|penerima|payee|staff)\b/i;
+/** Person-role titles that identify an individual when paired with an explicit `Name`/`Nama` word. */
+const PERSON_ROLE_NAME_RE =
+  /\b(?:manager|manajer|director|direktur|supervisor|lead|leader|chief|head|officer|coordinator|pic|contact|person|recipient|beneficiary|kepala|ketua|pimpinan|pemilik)\b/i;
 const NAME_HEADER_RE = /\b(?:nama|name|karyawan|employee|pegawai|penerima|payee|staff)\b/i;
 const EXPLICIT_NAME_WORD_RE = /\b(?:nama|name)\b/i;
 // Parenthetical spelling instructions on a name heading (`Account Holder Name (as on ID)`,
@@ -75,7 +78,7 @@ const PERSON_ATTRIBUTE_HEADER_RE = new RegExp(
  * `Sales Name` still pseudonymize people.
  */
 const NAME_HEADER_VETO_RE =
-  /\b(?:akun|account|perkiraan|barang|item|produk|product|jasa|service|proyek|project|bank|pos|kategori|category|sheet|kolom|column|file|berkas|dokumen|document|periode|period|mata\s*uang|currency|beban|biaya|expense|cost|pendapatan|revenue|aset|asset|liabilitas|liability|ekuitas|equity|modal|anggaran|budget|laba|profit|rugi|loss|komponen|component|line|gl|ledger|coa|departemen|department|divisi|division|cost\s*center|role|jabatan|posisi|position|title|branch|cabang|lokasi|location|team|tim)\b/i;
+  /\b(?:akun|account|perkiraan|barang|item|produk|product|jasa|service|proyek|project|bank|pos|kategori|category|sheet|kolom|column|file|berkas|dokumen|document|periode|period|mata\s*uang|currency|beban|biaya|expense|cost|pendapatan|revenue|aset|asset|liabilitas|liability|ekuitas|equity|modal|anggaran|budget|laba|profit|rugi|loss|komponen|component|line|gl|ledger|coa|departemen|department|divisi|division|cost\s*center)\b/i;
 
 /**
  * An account NUMBER, never a bank's name. "Bank" on its own titles the column that says where the
@@ -318,7 +321,8 @@ export function classifyFinanceHeader(header: string): FinanceColumnKind | null 
   // downstream readers from stripping `[account]` as a section tag.
   if (
     !EXPLICIT_NUMBER_OR_ID_RE.test(text) &&
-    ((PERSON_NOUN_RE.test(text) && EXPLICIT_NAME_WORD_RE.test(text)) || ACCOUNT_HOLDER_NAME_RE.test(text))
+    (((PERSON_NOUN_RE.test(text) || PERSON_ROLE_NAME_RE.test(text)) && EXPLICIT_NAME_WORD_RE.test(text)) ||
+      ACCOUNT_HOLDER_NAME_RE.test(text))
   ) {
     return "name";
   }

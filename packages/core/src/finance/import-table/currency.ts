@@ -58,19 +58,27 @@ const DENOMINATION_CODE_PART = "(?:IDR|Rp\\.?|USD|EUR|€|GBP|£|SGD|AUD|CAD|HKD
 const DENOMINATION_PARENS_PART = `(?:${DENOMINATION_CODE_PART}|\\$)`;
 const SCALE_UNIT_PART = "(?:in\\s+)?(?:thousands?|millions?|billions?|ribu|juta|miliar|milyar)";
 
+const DENOMINATION_VALUE_SUFFIX = `(${DENOMINATION_CODE_PART})(?:\\s*\\(\\s*(?:(${DENOMINATION_PARENS_PART})|${SCALE_UNIT_PART})\\s*\\))?(?:\\s+${SCALE_UNIT_PART})?(?=\\s*(?:\\.|,|;|$|\\b(?:unless|except|kecuali)\\b))`;
+
 /**
- * Anchored whole-statement currency denomination matcher shared by the workbook importer
- * (`layout.ts`, `text.ts`) and cash-flow parser (`parse-cashflow.ts`).
+ * Anchored whole-statement reporting/presentation currency denomination matcher shared by the
+ * workbook importer (`layout.ts`, `text.ts`), ratio parser (`read-figures.ts`), and cash-flow
+ * parser (`parse-cashflow.ts`).
  *
- * Only matches standalone whole-statement declarations such as `All amounts are in SGD`,
- * `All amounts are in SGD, rounded to the nearest dollar.`, `Note: Amounts in SGD (thousands).`,
- * `Denominated in SGD`, or `Currency: SGD`. Deliberately refuses embedded section headings
- * (`CASH OUT - AMOUNTS IN USD`), scoped qualifiers (`Prior-year figures are in SGD.`,
- * `Amounts in SGD, prior year only.`, `Note: Pending EUR conversion`), and multi-currency lists
- * (`Amounts in SGD, JPY and USD`).
+ * Only matches standalone reporting/presentation declarations (`Reporting currency: EUR`,
+ * `Presentation currency: USD`, `All amounts are in SGD`, `Currency: SGD`). Functional/base
+ * currency declarations (`Functional currency: EUR`) are parsed separately by
+ * {@link parseFunctionalCurrencyStatement} so an entity's functional currency never overrides an
+ * explicit reporting or presentation currency regardless of line order.
  */
 const WHOLE_STATEMENT_DENOMINATION_RE = new RegExp(
-  `^(?:(?:all\\s+)?(?:amounts?|figures?|values?|numbers?|balances?|totals?|entries)\\s+(?:are\\s+)?(?:expressed\\s+|denominated\\s+|reported\\s+|stated\\s+|shown\\s+)?in\\s+|(?:semua\\s+)?(?:angka|nilai|jumlah)\\s+(?:dalam|berbentuk)\\s+|(?:expressed|denominated|reported|stated)\\s+in\\s+|(?:(?:(?:reporting|presentation|functional|statement|base|local|home|accounting|primary|default)\\s+)?(?:currency|unit|denomination)|mata\\s+uang(?:\\s+(?:pelaporan|penyajian|fungsional|utama|dasar))?|satuan(?:\\s+(?:pelaporan|mata\\s+uang))?)\\s*(?::|is|adalah|=)\\s*)(${DENOMINATION_CODE_PART})(?:\\s*\\(\\s*(?:(${DENOMINATION_PARENS_PART})|${SCALE_UNIT_PART})\\s*\\))?(?:\\s+${SCALE_UNIT_PART})?(?=\\s*(?:\\.|,|;|$|\\b(?:unless|except|kecuali)\\b))`,
+  `^(?:(?:all\\s+)?(?:amounts?|figures?|values?|numbers?|balances?|totals?|entries)\\s+(?:are\\s+)?(?:expressed\\s+|denominated\\s+|reported\\s+|stated\\s+|shown\\s+)?in\\s+|(?:semua\\s+)?(?:angka|nilai|jumlah)\\s+(?:dalam|berbentuk)\\s+|(?:expressed|denominated|reported|stated)\\s+in\\s+|(?:(?:(?:reporting|presentation|statement|accounting|primary|default)\\s+)?(?:currency|unit|denomination)|mata\\s+uang(?:\\s+(?:pelaporan|penyajian|utama))?|satuan(?:\\s+(?:pelaporan|mata\\s+uang))?)\\s*(?::|is|adalah|=)\\s*)${DENOMINATION_VALUE_SUFFIX}`,
+  "i",
+);
+
+/** Standalone functional/local/home/base currency declaration (lower precedence than reporting/presentation). */
+const FUNCTIONAL_CURRENCY_DENOMINATION_RE = new RegExp(
+  `^(?:(?:functional|local|home|base)\\s+(?:currency|unit|denomination)|mata\\s+uang\\s+(?:fungsional|dasar))\\s*(?::|is|adalah|=)\\s*${DENOMINATION_VALUE_SUFFIX}`,
   "i",
 );
 
@@ -96,33 +104,13 @@ function normalizeDenominationToken(raw: string): string {
   return token;
 }
 
-/**
- * True when a single-cell row is a standalone currency note (either whole-statement such as
- * `All amounts are in SGD.` or scoped such as `AMOUNTS IN SGD, PRIOR YEAR ONLY.`), while refusing
- * section headings that merely embed denomination text (`CASH OUT - AMOUNTS IN USD`). Used by
- * `isNoteRow` so scoped uppercase notes stay notes instead of replacing an active section heading.
- */
-export function isCurrencyNoteStatement(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (trimmed === "") {
-    return false;
-  }
-  const body = trimmed.replace(NOTE_PREFIX_RE, "").trim();
-  return WHOLE_STATEMENT_DENOMINATION_RE.test(body);
-}
-
-/**
- * Returns the explicit ISO currency code declared by a standalone whole-statement denomination
- * footnote (optionally prefixed with `Note:` / `Catatan:`), or `null` for section headings,
- * scoped prior-year notes, multi-currency lists, or incidental currency mentions.
- */
-export function parseDenominationStatement(raw: string): string | null {
+function matchDenomination(raw: string, pattern: RegExp): string | null {
   const trimmed = raw.trim();
   if (trimmed === "") {
     return null;
   }
   const body = trimmed.replace(NOTE_PREFIX_RE, "").trim();
-  const match = WHOLE_STATEMENT_DENOMINATION_RE.exec(body);
+  const match = pattern.exec(body);
   if (!match?.[1]) {
     return null;
   }
@@ -140,6 +128,65 @@ export function parseDenominationStatement(raw: string): string | null {
   }
   const secondary = normalizeDenominationToken(rawSecondary);
   return secondary === primary ? primary : null;
+}
+
+/**
+ * True when a single-cell row is a standalone currency note (either whole-statement such as
+ * `All amounts are in SGD.`, functional such as `Functional currency: EUR`, or scoped such as
+ * `AMOUNTS IN SGD, PRIOR YEAR ONLY.`), while refusing section headings that merely embed
+ * denomination text (`CASH OUT - AMOUNTS IN USD`). Used by `isNoteRow` so scoped uppercase notes
+ * stay notes instead of replacing an active section heading.
+ */
+export function isCurrencyNoteStatement(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (trimmed === "") {
+    return false;
+  }
+  const body = trimmed.replace(NOTE_PREFIX_RE, "").trim();
+  return WHOLE_STATEMENT_DENOMINATION_RE.test(body) || FUNCTIONAL_CURRENCY_DENOMINATION_RE.test(body);
+}
+
+/**
+ * Returns the explicit ISO currency code declared by a standalone reporting/presentation
+ * denomination statement (optionally prefixed with `Note:` / `Catatan:`), or `null` for
+ * functional-only declarations, section headings, scoped prior-year notes, multi-currency lists,
+ * or incidental currency mentions.
+ */
+export function parseDenominationStatement(raw: string): string | null {
+  return matchDenomination(raw, WHOLE_STATEMENT_DENOMINATION_RE);
+}
+
+/**
+ * Returns the ISO currency code declared by a standalone functional/base currency statement
+ * (`Functional currency: EUR`, `Mata uang fungsional: IDR`), kept separate from
+ * {@link parseDenominationStatement} so explicit reporting/presentation declarations always win.
+ */
+export function parseFunctionalCurrencyStatement(raw: string): string | null {
+  return matchDenomination(raw, FUNCTIONAL_CURRENCY_DENOMINATION_RE);
+}
+
+/**
+ * Picks the declared currency across a set of lines, always preferring explicit reporting or
+ * presentation declarations ({@link parseDenominationStatement}) over functional currency
+ * declarations ({@link parseFunctionalCurrencyStatement}) regardless of line order.
+ */
+export function selectDeclaredCurrency(
+  lines: readonly string[],
+  allowedCodes?: ReadonlySet<string>,
+): string | null {
+  for (const line of lines) {
+    const code = parseDenominationStatement(line);
+    if (code !== null && (!allowedCodes || allowedCodes.has(code))) {
+      return code;
+    }
+  }
+  for (const line of lines) {
+    const code = parseFunctionalCurrencyStatement(line);
+    if (code !== null && (!allowedCodes || allowedCodes.has(code))) {
+      return code;
+    }
+  }
+  return null;
 }
 
 const PRIOR_PERIOD_MENTION_RE =

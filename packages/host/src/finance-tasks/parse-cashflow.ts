@@ -33,6 +33,7 @@ import {
   isScopedCurrencyNote,
   isSignedBook,
   parseDenominationStatement,
+  parseFunctionalCurrencyStatement,
   sheetNumberStyle,
   type CashflowCategory,
   type CashflowFold,
@@ -54,7 +55,7 @@ const ISO_DAY = /^(\d{4}-\d{1,2})-\d{1,2}$/;
 const SKIP_LINE = /^(sheet|ledger|note)\s*:/i;
 const CURRENCY_TOKEN_PART = "(?:IDR|Rp\\.?|USD|\\$|EUR|€|GBP|£|SGD)";
 const CURRENCY_DECLARATION = new RegExp(
-  `^(?:(?:(?:reporting|presentation|functional|statement|base|local|home|accounting|primary|default)\\s+)?(?:currency|unit|denomination)|mata\\s+uang(?:\\s+(?:pelaporan|penyajian|fungsional|utama|dasar))?)\\s*:\\s*(${CURRENCY_TOKEN_PART})(?:\\s*\\(\\s*(${CURRENCY_TOKEN_PART})\\s*\\))?\\s*$`,
+  `^(?:(?:(?:reporting|presentation|statement|accounting|primary|default)\\s+)?(?:currency|unit|denomination)|mata\\s+uang(?:\\s+(?:pelaporan|penyajian|utama))?)\\s*:\\s*(${CURRENCY_TOKEN_PART})(?:\\s*\\(\\s*(${CURRENCY_TOKEN_PART})\\s*\\))?\\s*$`,
   "i",
 );
 const CASHFLOW_CURRENCY_CODES: ReadonlySet<string> = new Set(["IDR", "USD", "EUR", "GBP", "SGD"]);
@@ -416,6 +417,13 @@ function currencyOf(text: string, language: "id" | "en"): string {
   }
   if (DOLLAR_SIGN_MARK.test(amountText) || DOLLAR_SIGN_MARK.test(structuralText)) {
     return "USD";
+  }
+  const fromFunctional = lines
+    .filter((line) => !line.includes("|"))
+    .map((line) => parseFunctionalCurrencyStatement(line))
+    .find((code) => code !== null && CASHFLOW_CURRENCY_CODES.has(code));
+  if (fromFunctional) {
+    return fromFunctional;
   }
   const noteLines = lines.filter((line) => SKIP_LINE.test(line) && !SHEET_LINE.test(line) && !isScopedCurrencyNote(line));
   const fromNotes = CURRENCY_MARK.find(([pattern]) => pattern.test(noteLines.join("\n")))?.[1];

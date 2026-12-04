@@ -205,11 +205,47 @@ describe("parseRatiosFigures", () => {
     expect(hosting?.bucket).not.toBe("revenue");
   });
 
-  it("reads Reporting currency declarations on bare ratio figures", async () => {
+  it("keeps standalone Long-Term Debt sections separate from Current Liabilities and classifies them as long-term debt", async () => {
+    const sheet: FinanceSheet = {
+      name: "Balance Sheet",
+      rows: [
+        ["Account", "2024"],
+        ["Current Liabilities", ""],
+        ["Accrued Charges", "120"],
+        ["Long-Term Debt", ""],
+        ["Term Note A", "500"],
+      ],
+    };
+    const guarded = guardFinanceInput({ sheet });
+    expect(guarded.figuresText).toContain("[Long-Term Debt] Term Note A");
+    expect(guarded.figuresText).not.toContain("[Current Liabilities / Long-Term Debt]");
+    const parsed = await parseRatiosFigures(tenant, { figures: guarded.figuresText });
+    expect(parsed.buckets.find((row) => row.label === "Term Note A")).toMatchObject({
+      bucket: "long-term-debt",
+      section: "Long-Term Debt",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Accrued Charges")).toMatchObject({
+      bucket: "current-liability",
+      section: "Current Liabilities",
+    });
+  });
+
+  it("reads Reporting currency declarations on bare ratio figures and prefers reporting over functional currency", async () => {
     const parsed = await parseRatiosFigures(tenant, {
       figures: "Reporting currency: EUR\nCurrent assets (Jan): 300\nCurrent liabilities (Jan): 100",
     });
     expect(parsed.items.every((item) => item.currency === "EUR")).toBe(true);
+
+    const functionalBeforeReporting = await parseRatiosFigures(tenant, {
+      figures:
+        "Functional currency: EUR\nReporting currency: USD\nCurrent assets (Jan): 300\nCurrent liabilities (Jan): 100",
+    });
+    expect(functionalBeforeReporting.items.every((item) => item.currency === "USD")).toBe(true);
+
+    const loneFunctional = await parseRatiosFigures(tenant, {
+      figures: "Functional currency: EUR\nCurrent assets (Jan): 300\nCurrent liabilities (Jan): 100",
+    });
+    expect(loneFunctional.items.every((item) => item.currency === "EUR")).toBe(true);
 
     const parsedId = await parseRatiosFigures(tenant, {
       figures: "Mata uang pelaporan: IDR\nAset lancar (2024): 300\nLiabilitas lancar (2024): 100",

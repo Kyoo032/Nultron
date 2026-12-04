@@ -50,7 +50,7 @@ const CASHFLOW_DIRECTION_HEADING_RE =
  * unrecognized expense headings can never inherit `[Revenue / ...]`.
  */
 const BALANCE_SHEET_SECTION_RE =
-  /^(?:(?:total\s+)?(?:(?:other\s+)?(?:non[\s-]?current|current|fixed|short[\s-]?term|long[\s-]?term)\s+(?:assets?|liabilit(?:y|ies))|assets?|aset(?:\s+(?:lancar|tidak\s+lancar|tetap))?|liabilit(?:y|ies)(?:\s+(?:and|&)\s+(?:(?:shareholders?|stockholders?|owners?|members?|partners?)['’]?\s+)?(?:equity|deficit))?|liabilitas(?:\s+(?:lancar|tidak\s+lancar|jangka\s+(?:pendek|panjang)))?(?:\s+dan\s+ekuitas)?|kewajiban(?:\s+(?:lancar|tidak\s+lancar|jangka\s+(?:pendek|panjang)))?|utang\s+jangka\s+(?:pendek|panjang)|(?:(?:shareholders?|stockholders?|owners?|members?|partners?)['’]?\s+)?(?:equity|deficit)|ekuitas|modal))(?=$|\s*[-–—:(])/i;
+  /^(?:(?:total\s+)?(?:(?:other\s+)?(?:non[\s-]?current|current|fixed|short[\s-]?term|long[\s-]?term)\s+(?:assets?|liabilit(?:y|ies)|debt|borrowings?|obligations?)|assets?|aset(?:\s+(?:lancar|tidak\s+lancar|tetap))?|liabilit(?:y|ies)(?:\s+(?:and|&)\s+(?:(?:shareholders?|stockholders?|owners?|members?|partners?)['’]?\s+)?(?:equity|deficit))?|liabilitas(?:\s+(?:lancar|tidak\s+lancar|jangka\s+(?:pendek|panjang)))?(?:\s+dan\s+ekuitas)?|kewajiban(?:\s+(?:lancar|tidak\s+lancar|jangka\s+(?:pendek|panjang)))?|(?:utang|hutang|pinjaman)\s+jangka\s+(?:pendek|panjang)|(?:(?:shareholders?|stockholders?|owners?|members?|partners?)['’]?\s+)?(?:equity|deficit)|ekuitas|modal))(?=$|\s*[-–—:(])/i;
 
 /**
  * Recognized income-statement (P&L) section headings (`Revenue`, `Cost of Services`, `Cost of
