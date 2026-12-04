@@ -205,7 +205,7 @@ describe("parseRatiosFigures", () => {
     expect(hosting?.bucket).not.toBe("revenue");
   });
 
-  it("keeps standalone Long-Term Debt sections separate from Current Liabilities and classifies them as long-term debt", async () => {
+  it("classifies Current Borrowings, Current Portion of Long-Term Debt, and Long-Term Debt with maturity-aware buckets", async () => {
     const sheet: FinanceSheet = {
       name: "Balance Sheet",
       rows: [
@@ -214,18 +214,32 @@ describe("parseRatiosFigures", () => {
         ["Accrued Charges", "120"],
         ["Short-Term Obligations", ""],
         ["Vendor A", "250"],
+        ["Current Borrowings", ""],
+        ["Facility A", "200"],
+        ["Current Portion of Long-Term Debt", ""],
+        ["Facility B", "150"],
         ["Long-Term Debt", ""],
         ["Term Note A", "500"],
       ],
     };
     const guarded = guardFinanceInput({ sheet });
     expect(guarded.figuresText).toContain("[Current Liabilities / Short-Term Obligations] Vendor A");
+    expect(guarded.figuresText).toContain("[Current Borrowings] Facility A");
+    expect(guarded.figuresText).toContain("[Current Portion of Long-Term Debt] Facility B");
     expect(guarded.figuresText).toContain("[Long-Term Debt] Term Note A");
     expect(guarded.figuresText).not.toContain("[Current Liabilities / Long-Term Debt]");
     const parsed = await parseRatiosFigures(tenant, { figures: guarded.figuresText });
     expect(parsed.buckets.find((row) => row.label === "Vendor A")).toMatchObject({
       bucket: "current-liability",
       section: "Current Liabilities / Short-Term Obligations",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Facility A")).toMatchObject({
+      bucket: "short-term-debt",
+      section: "Current Borrowings",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Facility B")).toMatchObject({
+      bucket: "current-portion-ltd",
+      section: "Current Portion of Long-Term Debt",
     });
     expect(parsed.buckets.find((row) => row.label === "Term Note A")).toMatchObject({
       bucket: "long-term-debt",

@@ -202,31 +202,39 @@ export type RatioSectionRule = { readonly id: string; readonly bucket: RatioBuck
  * even when nothing in the label itself does.
  */
 export const RATIO_SECTION_RULES: readonly RatioSectionRule[] = Object.freeze([
-  { id: "section-current-asset", bucket: "other-current-asset", pattern: /aset lancar|current asset/ },
+  {
+    id: "section-current-portion-ltd",
+    bucket: "current-portion-ltd",
+    pattern: /bagian lancar|bagian jangka pendek|current (?:portion|maturit)/,
+  },
   {
     id: "section-noncurrent-asset",
     bucket: "other-noncurrent-asset",
     pattern: /aset tidak lancar|aset tetap|non ?current asset|fixed asset/,
   },
+  { id: "section-current-asset", bucket: "other-current-asset", pattern: /aset lancar|current asset/ },
   {
-    id: "section-current-liability",
-    bucket: "current-liability",
-    pattern: /liabilitas jangka pendek|utang jangka pendek|current liabilit/,
+    id: "section-long-term-debt",
+    bucket: "long-term-debt",
+    pattern:
+      /long ?term (?:debt|borrowing)|non ?current (?:debt|borrowing)|(?:utang|hutang|pinjaman) jangka panjang/,
   },
   {
     id: "section-short-term-debt",
     bucket: "short-term-debt",
-    pattern: /short ?term debt|short ?term borrowing|pinjaman jangka pendek/,
-  },
-  {
-    id: "section-long-term-debt",
-    bucket: "long-term-debt",
-    pattern: /long ?term debt|long ?term borrowing|non ?current debt|utang jangka panjang|hutang jangka panjang|pinjaman jangka panjang/,
+    pattern: /(?:short ?term|current) (?:debt|borrowing)|pinjaman jangka pendek/,
   },
   {
     id: "section-noncurrent-liability",
     bucket: "other-noncurrent-liability",
-    pattern: /liabilitas jangka panjang|non ?current liabilit|long ?term liabilit/,
+    pattern:
+      /liabilitas (?:tidak lancar|jangka panjang)|kewajiban (?:tidak lancar|jangka panjang)|non ?current liabilit|long ?term liabilit/,
+  },
+  {
+    id: "section-current-liability",
+    bucket: "current-liability",
+    pattern:
+      /liabilitas (?:lancar|jangka pendek)|kewajiban (?:lancar|jangka pendek)|utang jangka pendek|short ?term liabilit|current liabilit/,
   },
   { id: "section-equity", bucket: "equity", pattern: /\bekuitas\b|\bequity\b/ },
   { id: "section-opex", bucket: "opex", pattern: /beban usaha|beban operasi|operating expense/ },

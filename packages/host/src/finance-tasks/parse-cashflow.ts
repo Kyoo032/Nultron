@@ -59,6 +59,10 @@ const CURRENCY_DECLARATION = new RegExp(
   `^(?:(?:(?:reporting|presentation|statement|accounting|primary|default)\\s+)?(?:currency|unit|denomination)|mata\\s+uang(?:\\s+(?:pelaporan|penyajian|utama))?)\\s*:\\s*(${CURRENCY_TOKEN_PART})(?:\\s*\\(\\s*(${CURRENCY_TOKEN_PART})\\s*\\))?\\s*$`,
   "i",
 );
+const FUNCTIONAL_CURRENCY_DECLARATION = new RegExp(
+  `^(?:(?:functional|local|home|base)\\s+(?:currency|unit|denomination)|mata\\s+uang\\s+(?:fungsional|dasar))\\s*:\\s*(${CURRENCY_TOKEN_PART})(?:\\s*\\(\\s*(${CURRENCY_TOKEN_PART})\\s*\\))?\\s*$`,
+  "i",
+);
 const CASHFLOW_CURRENCY_CODES: ReadonlySet<string> = new Set(["IDR", "USD", "EUR", "GBP", "SGD"]);
 const OPENING_LABEL = /saldo\s*awal|kas\s*awal|opening\s*(cash|balance)|beginning\s*(cash|balance)/i;
 /** Indonesian markers in the source decide which language the confirmed rows are named in. */
@@ -366,6 +370,21 @@ function declaredCurrencyOf(line: string): string | null {
   return declared !== null && CASHFLOW_CURRENCY_CODES.has(declared) ? declared : null;
 }
 
+function functionalCurrencyOf(line: string): string | null {
+  if (line.includes("|")) {
+    return null;
+  }
+  const body = line.replace(/^(?:note|catatan)\s*:\s*/i, "").trim();
+  const match = FUNCTIONAL_CURRENCY_DECLARATION.exec(body);
+  if (match?.[1]) {
+    const primary = normalizeCurrencyToken(match[1]);
+    const secondary = match[2] ? normalizeCurrencyToken(match[2]) : null;
+    return secondary !== null && secondary !== primary && match[2] !== "$" ? null : primary;
+  }
+  const declared = parseFunctionalCurrencyStatement(line);
+  return declared !== null && CASHFLOW_CURRENCY_CODES.has(declared) ? declared : null;
+}
+
 function noteDenominationCurrencyOf(line: string): string | null {
   if (!SKIP_LINE.test(line) || SHEET_LINE.test(line)) {
     return null;
@@ -416,10 +435,7 @@ function currencyOf(text: string, language: "id" | "en"): string {
   if (fromNoteDenomination) {
     return fromNoteDenomination;
   }
-  const fromFunctional = lines
-    .filter((line) => !line.includes("|"))
-    .map((line) => parseFunctionalCurrencyStatement(line))
-    .find((code) => code !== null && CASHFLOW_CURRENCY_CODES.has(code));
+  const fromFunctional = lines.map(functionalCurrencyOf).find((code) => code !== null) ?? null;
   if (DOLLAR_SIGN_MARK.test(amountText) || DOLLAR_SIGN_MARK.test(structuralText)) {
     return fromFunctional && NON_USD_DOLLAR_CODES.has(fromFunctional) ? fromFunctional : "USD";
   }

@@ -871,6 +871,16 @@ describe("a bank export", () => {
     )) as { currency: string };
     expect(pastedFunctionalEurWithDollar.currency).toBe("USD");
 
+    const indonesianFunctionalDollar = (await parse(
+      "Functional currency: $\nPenjualan (Jan): 500\nBiaya sewa (Jan): 100",
+    )) as { currency: string };
+    expect(indonesianFunctionalDollar.currency).toBe("USD");
+
+    const functionalDollarReportingEur = (await parse(
+      "Functional currency: $\nReporting currency: EUR\nPenjualan (Jan): 500\nBiaya sewa (Jan): 100",
+    )) as { currency: string };
+    expect(functionalDollarReportingEur.currency).toBe("EUR");
+
     const functionalSgdReportingUsdSheet: FinanceSheet = {
       name: "Cash Flow",
       rows: [
