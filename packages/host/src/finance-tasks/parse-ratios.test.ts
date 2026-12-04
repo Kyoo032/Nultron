@@ -223,8 +223,17 @@ describe("parseRatiosFigures", () => {
         ["Facility A", "200"],
         ["Current Portion of Long-Term Debt", ""],
         ["Facility B", "150"],
+        ["Current Portion – Long-Term Debt", ""],
+        ["Facility B2", "75"],
+        ["Current Portion of Non-Current Borrowings", ""],
+        ["Facility B3", "90"],
+        ["Non-Current Portion of Non-Current Borrowings", ""],
+        ["Facility C2", "220"],
         ["Non-Current Portion of Long-Term Debt", ""],
         ["Facility C", "300"],
+        ["Long-Term Borrowings", ""],
+        ["Current Portion", ""],
+        ["Facility B4", "80"],
         ["Long-Term Debt", ""],
         ["Term Note A", "500"],
       ],
@@ -236,7 +245,11 @@ describe("parseRatiosFigures", () => {
     expect(guarded.figuresText).toContain("[Current Liabilities / Short-Term Obligations] Vendor A");
     expect(guarded.figuresText).toContain("[Current Borrowings] Facility A");
     expect(guarded.figuresText).toContain("[Current Portion of Long-Term Debt] Facility B");
+    expect(guarded.figuresText).toContain("[Current Portion – Long-Term Debt] Facility B2");
+    expect(guarded.figuresText).toContain("[Current Portion of Non-Current Borrowings] Facility B3");
+    expect(guarded.figuresText).toContain("[Non-Current Portion of Non-Current Borrowings] Facility C2");
     expect(guarded.figuresText).toContain("[Non-Current Portion of Long-Term Debt] Facility C");
+    expect(guarded.figuresText).toContain("[Long-Term Borrowings / Current Portion] Facility B4");
     expect(guarded.figuresText).toContain("[Long-Term Debt] Term Note A");
     expect(guarded.figuresText).not.toContain("[Current Liabilities / Long-Term Debt]");
     const parsed = await parseRatiosFigures(tenant, { figures: guarded.figuresText });
@@ -260,9 +273,25 @@ describe("parseRatiosFigures", () => {
       bucket: "current-portion-ltd",
       section: "Current Portion of Long-Term Debt",
     });
+    expect(parsed.buckets.find((row) => row.label === "Facility B2")).toMatchObject({
+      bucket: "current-portion-ltd",
+      section: "Current Portion – Long-Term Debt",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Facility B3")).toMatchObject({
+      bucket: "current-portion-ltd",
+      section: "Current Portion of Non-Current Borrowings",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Facility C2")).toMatchObject({
+      bucket: "long-term-debt",
+      section: "Non-Current Portion of Non-Current Borrowings",
+    });
     expect(parsed.buckets.find((row) => row.label === "Facility C")).toMatchObject({
       bucket: "long-term-debt",
       section: "Non-Current Portion of Long-Term Debt",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Facility B4")).toMatchObject({
+      bucket: "current-portion-ltd",
+      section: "Long-Term Borrowings / Current Portion",
     });
     expect(parsed.buckets.find((row) => row.label === "Term Note A")).toMatchObject({
       bucket: "long-term-debt",

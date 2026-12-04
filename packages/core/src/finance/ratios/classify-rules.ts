@@ -211,8 +211,8 @@ export const RATIO_SECTION_RULES: readonly RatioSectionRule[] = Object.freeze([
     id: "section-current-portion-ltd",
     bucket: "current-portion-ltd",
     pattern:
-      /(?:^|\b)(?:bagian (?:lancar|jangka pendek)\s+(?:utang|hutang|pinjaman|liabilitas)|current (?:portion|maturit(?:y|ies))\s+of\s+(?:[a-z0-9]+\s+){0,4}(?:debt|borrowing|loan|bond|notes? payable|lease liabilit))/,
-    veto: /\bnon ?current\b|\breceivable|\bpiutang\b|\binvestment|\binvestasi\b|\basset|\baset\b/,
+      /(?:^|\b)(?:bagian (?:lancar|jangka pendek)\s+(?:utang|hutang|pinjaman|liabilitas)|current (?:portion|maturit(?:y|ies))\s+(?:of\s+)?(?:[a-z0-9]+\s+){0,4}(?:debts?|borrowings?|loans?|bonds?|notes? payable|lease liabilit(?:y|ies)))/,
+    veto: /\bnon ?current (?:portion|maturit)|\breceivable|\bpiutang\b|\binvestment|\binvestasi\b|\basset|\baset\b/,
   },
   {
     id: "section-noncurrent-asset",

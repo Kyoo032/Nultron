@@ -106,8 +106,10 @@ function byLabel(label: string): RatioClassification | null {
 }
 
 const CURRENT_MATURITY_SEGMENT_RE = /\b(?:bagian (?:lancar|jangka pendek)|current (?:portion|maturit(?:y|ies)))\b/;
-const CURRENT_MATURITY_VETO_RE = /\bnon ?current\b|\breceivable|\bpiutang\b|\binvestment|\binvestasi\b|\basset|\baset\b/;
-const DEBT_CONTEXT_RE = /\b(?:debt|borrowing|loan|bond|utang|hutang|pinjaman|lease liabilit)\b/;
+const CURRENT_MATURITY_VETO_RE =
+  /\bnon ?current (?:portion|maturit)|\breceivable|\bpiutang\b|\binvestment|\binvestasi\b|\basset|\baset\b/;
+const DEBT_CONTEXT_RE =
+  /\b(?:debts?|borrowings?|loans?|bonds?|utang|hutang|pinjaman|notes? payable|lease liabilit(?:y|ies))\b/;
 
 function matchSectionSegment(segment: string): RatioClassification | null {
   const flat = normalizeRatioLabel(segment);
