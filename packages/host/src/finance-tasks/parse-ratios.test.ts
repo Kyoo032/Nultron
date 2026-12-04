@@ -820,7 +820,21 @@ describe("parseRatiosFigures", () => {
         ["CURRENT ASSETS", ""],
         ["Refunds and Rebates on Sales Tax", ""],
         ["Region SalesTax", "500"],
+        ["CURRENT ASSETS", ""],
+        ["Refunds on Retail/Wholesale Revenue", ""],
+        ["Region Slash", "500"],
+        ["CURRENT ASSETS", ""],
+        ["Customer’s Refunds on Revenue", ""],
+        ["Region Curly", "400"],
+        ["CURRENT ASSETS", ""],
+        ["Refunds on Tax Preparation Revenue", ""],
+        ["Region TaxPrep", "350"],
+        ["CURRENT ASSETS", ""],
+        ["Refunds on Tax Advisory Sales", ""],
+        ["Region TaxAdv", "325"],
         ["CURRENT LIABILITIES", ""],
+        ["Cost of Services Payable", ""],
+        ["Region CostPay", "500"],
         ["Revenue - Advance Fees", ""],
         ["Region Adv", "500"],
       ],
@@ -942,6 +956,26 @@ describe("parseRatiosFigures", () => {
     expect(parsed.buckets.find((row) => row.label === "Region SalesTax")).toMatchObject({
       bucket: "other-current-asset",
       section: "CURRENT ASSETS / Refunds and Rebates on Sales Tax",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region Slash")).toMatchObject({
+      bucket: "excluded",
+      section: "Refunds on Retail/Wholesale Revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region Curly")).toMatchObject({
+      bucket: "excluded",
+      section: "Customer’s Refunds on Revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region TaxPrep")).toMatchObject({
+      bucket: "excluded",
+      section: "Refunds on Tax Preparation Revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region TaxAdv")).toMatchObject({
+      bucket: "excluded",
+      section: "Refunds on Tax Advisory Sales",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region CostPay")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Cost of Services Payable",
     });
     expect(parsed.buckets.find((row) => row.label === "Region Adv")).toMatchObject({
       bucket: "current-liability",

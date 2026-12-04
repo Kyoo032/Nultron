@@ -16,7 +16,6 @@ import { HELD_FOR_SALE_ASSET_PART } from "../section-heading";
 import type { LineItemCategory } from "../types";
 import { isRatioBucket, ratioBucketSchema, type RatioBucket } from "./buckets";
 import {
-  CONTRA_REVENUE_SECTION_RE,
   LENDER_OR_ASSET_SECTION_VETO_RE,
   NON_CURRENT_MATURITY_RE,
   RATIO_CATEGORY_CONFIDENCE,
@@ -25,7 +24,8 @@ import {
   RATIO_SECTION_RULES,
   RATIO_UNKNOWN_CONFIDENCE,
   STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_RE,
-  TAX_REFUND_HEADING_RE,
+  isContraRevenueText,
+  isTaxRefundText,
   stripCollateralClauses,
   stripDeductionClauses,
   stripFundingSourceSuffix,
@@ -164,7 +164,10 @@ function matchSectionSegment(segment: string): RatioClassification | null {
     }
     if (
       entry.subjectKind === "revenue" &&
-      (CONTRA_REVENUE_SECTION_RE.test(revenueRaw) || TAX_REFUND_HEADING_RE.test(revenueRaw))
+      (isContraRevenueText(revenueRaw) ||
+        isContraRevenueText(revenueFlat) ||
+        isTaxRefundText(revenueRaw) ||
+        isTaxRefundText(revenueFlat))
     ) {
       return false;
     }
@@ -244,7 +247,7 @@ function bySection(section: string): RatioClassification | null {
     }
     if (
       hasBalanceSheetAncestor &&
-      CONTRA_REVENUE_SECTION_RE.test(revenueRaw) &&
+      (isContraRevenueText(revenueRaw) || isContraRevenueText(revenueFlat)) &&
       !STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_RE.test(revenueFlat)
     ) {
       return null;

@@ -1296,5 +1296,40 @@ describe("section classification edge cases", () => {
         section: "Refunds on Revenue Tax",
       }).bucket,
     ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region SlashRef",
+        amount: 500,
+        section: "CURRENT ASSETS / Refunds on Retail/Wholesale Revenue",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region CurlyRef",
+        amount: 500,
+        section: "CURRENT ASSETS / Customer’s Refunds on Revenue",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region TaxPrepRef",
+        amount: 500,
+        section: "CURRENT ASSETS / Refunds on Tax Preparation Revenue",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region TaxAdvRef",
+        amount: 500,
+        section: "CURRENT ASSETS / Refunds on Tax Advisory Sales",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region CostPay",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Cost of Services Payable",
+      }).bucket,
+    ).toBe("current-liability");
   });
 });

@@ -22,6 +22,8 @@ import {
   LENDER_LOAN_VETO_PART,
   STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_PART,
   TAX_REFUND_HEADING_PART,
+  isContraRevenueText,
+  isTaxRefundText,
   stripCollateralClauses,
   stripDeductionClauses,
   stripFundingSourceSuffix,
@@ -221,6 +223,8 @@ export type RatioSectionRule = {
  * even when nothing in the label itself does.
  */
 export {
+  isContraRevenueText,
+  isTaxRefundText,
   stripCollateralClauses,
   stripDeductionClauses,
   stripFundingSourceSuffix,

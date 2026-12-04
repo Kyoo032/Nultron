@@ -271,15 +271,46 @@ const TAX_REFUND_WORD_PART =
   "(?:vat|gst|ppn|pph|tax(?:es|ation)?|pajak|customs?|dut(?:y|ies)|excise|withholding|income\\s+tax|sales\\s+tax|value[\\s-]+added\\s+tax)";
 const TAX_REFUND_PREFIX_PART = `${TAX_REFUND_WORD_PART}\\s+`;
 const TAX_OBJECT_FOLLOW_PART = "(?:tax(?:es|ation)?|dut(?:y|ies)|lev(?:y|ies)|pajak|ppn|pph)";
+const HEADING_TOKEN_PART = "[a-z0-9'’-]+";
 
 const CONTRA_ITEM_PART = "(?:refunds?|rebates?|returns?|allowances?|discounts?|chargebacks?)";
 const COORDINATED_CONTRA_PART = `(?:refunds?|rebates?|returns?)(?:(?:\\s*,\\s*(?:(?:and|&|or)\\s+)?|\\s+(?:and|&|or)\\s+)${CONTRA_ITEM_PART}){0,2}`;
-const NON_REV_OR_TAX_PREFIX_PART = `(?:(?!(?:revenues?|sales|pendapatan|penjualan|${TAX_REFUND_WORD_PART})\\b)[a-z0-9-]+\\s+){0,3}`;
-const NON_TAX_WORD_PART = `(?:(?!${TAX_REFUND_WORD_PART}\\b)[a-z0-9-]+\\s+)`;
+const NON_REV_OR_TAX_PREFIX_PART = `(?:(?!(?:revenues?|sales|pendapatan|penjualan|${TAX_REFUND_WORD_PART})\\b)${HEADING_TOKEN_PART}\\s+){0,3}`;
+const CONTRA_OBJECT_MODIFIER_PART = `(?:(?!${TAX_REFUND_WORD_PART}\\s+(?:of|on|for|from|atas)\\b)${HEADING_TOKEN_PART}\\s+)`;
 
-export const TAX_REFUND_HEADING_PART = `^(?:(?:total|jumlah)\\s+)?(?:(?:[a-z0-9-]+\\s+){0,2}${TAX_REFUND_PREFIX_PART}(?:refunds?|rebates?|returns?|credits?|claims?)|${NON_REV_OR_TAX_PREFIX_PART}${COORDINATED_CONTRA_PART}\\s+(?:of|on|for|from)\\s+(?:[a-z0-9-]+\\s+){0,3}(?:(?:sales|income|revenue)\\s+)?${TAX_OBJECT_FOLLOW_PART})\\b`;
+export const TAX_REFUND_HEADING_PART = `^(?:(?:total|jumlah)\\s+)?(?:(?:${HEADING_TOKEN_PART}\\s+){0,2}${TAX_REFUND_PREFIX_PART}(?:refunds?|rebates?|returns?|credits?|claims?)|${NON_REV_OR_TAX_PREFIX_PART}${COORDINATED_CONTRA_PART}\\s+(?:of|on|for|from)\\s+(?:${HEADING_TOKEN_PART}\\s+){0,3}(?:(?:sales|income|revenue)\\s+)?${TAX_OBJECT_FOLLOW_PART}(?!\\s+(?:${HEADING_TOKEN_PART}\\s+){0,2}(?:revenues?|sales|services?|fees?|advisory|consulting|preparation)\\b))\\b`;
 
-export const CONTRA_REVENUE_SECTION_PART = `^(?:(?:total|jumlah)\\s+)?(?!${TAX_REFUND_PREFIX_PART})(?:(?:(?:[a-z0-9-]+\\s+){0,3}(?:revenues?|sales|incomes?|customers?)\\s+${COORDINATED_CONTRA_PART})|(?:${NON_REV_OR_TAX_PREFIX_PART}${COORDINATED_CONTRA_PART}\\s+(?:of|on|for|from)\\s+${NON_TAX_WORD_PART}{0,4}(?:revenues?|incomes?|sales)(?!\\s+${TAX_OBJECT_FOLLOW_PART}\\b))|(?:(?:retur|potongan|pengembalian)\\s+(?!${TAX_REFUND_PREFIX_PART})(?:(?:atas|dari)\\s+)?${NON_TAX_WORD_PART}{0,3}(?:penjualan|pendapatan)(?!\\s+${TAX_OBJECT_FOLLOW_PART}\\b)))\\b`;
+export const CONTRA_REVENUE_SECTION_PART = `^(?:(?:total|jumlah)\\s+)?(?!${TAX_REFUND_PREFIX_PART})(?:(?:(?:${HEADING_TOKEN_PART}\\s+){0,3}(?:revenues?|sales|incomes?|customers?(?:['’]s?)?)\\s+${COORDINATED_CONTRA_PART})|(?:${NON_REV_OR_TAX_PREFIX_PART}${COORDINATED_CONTRA_PART}\\s+(?:of|on|for|from)\\s+${CONTRA_OBJECT_MODIFIER_PART}{0,4}(?:revenues?|incomes?|sales)(?!\\s+${TAX_OBJECT_FOLLOW_PART}\\b))|(?:(?:retur|potongan|pengembalian)\\s+(?!${TAX_REFUND_PREFIX_PART})(?:(?:atas|dari)\\s+)?${CONTRA_OBJECT_MODIFIER_PART}{0,3}(?:penjualan|pendapatan)(?!\\s+${TAX_OBJECT_FOLLOW_PART}\\b)))\\b`;
+
+const CONTRA_REVENUE_SECTION_RE_SHARED = new RegExp(CONTRA_REVENUE_SECTION_PART, "i");
+const TAX_REFUND_HEADING_RE_SHARED = new RegExp(TAX_REFUND_HEADING_PART, "i");
+
+/**
+ * Normalize slash-separated activity pairs (`Retail/Wholesale`) and curly possessives
+ * (`Customer’s`) while preserving commas and parentheses so comma-list contra-revenue headings and
+ * parenthesized net-revenue qualifiers (`Net Revenue (Adjusted for ...)`) match consistently.
+ */
+function normalizeContraRevenueText(segment: string): string {
+  return segment
+    .replace(/[’']/g, "'")
+    .replace(/\s*\/\s*/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function isContraRevenueText(segment: string): boolean {
+  return (
+    CONTRA_REVENUE_SECTION_RE_SHARED.test(segment) ||
+    CONTRA_REVENUE_SECTION_RE_SHARED.test(normalizeContraRevenueText(segment))
+  );
+}
+
+export function isTaxRefundText(segment: string): boolean {
+  return (
+    TAX_REFUND_HEADING_RE_SHARED.test(segment) ||
+    TAX_REFUND_HEADING_RE_SHARED.test(normalizeContraRevenueText(segment))
+  );
+}
 
 const REVENUE_HEAD_RE = /\b(?:revenues?|sales|pendapatan|penjualan)\b/i;
 const REVENUE_SOURCE_VALUE_PART = "(?:[^,;:–—()\\n-]|(?<=\\S)-(?=\\S))+";
