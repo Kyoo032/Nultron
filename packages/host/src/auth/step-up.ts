@@ -35,7 +35,9 @@ export async function verifyActionStepUp(
     });
     if (response.status === 429) throw new ApiError("reauth_rate_limited", "Too many attempts.", 429);
     if (response.status >= 500) throw new Error("Portal verification unavailable");
-    return response.ok && (await response.json()).action === action;
+    if (!response.ok) return false;
+    const payload: unknown = await response.json();
+    return payload !== null && typeof payload === "object" && "action" in payload && payload.action === action;
   } catch (error) {
     if (error instanceof ApiError) throw error;
     throw new ApiError("portal_unavailable", "Could not reach the sign-in service.", 503);
