@@ -15,6 +15,7 @@
  * Confidences are a statement about the *evidence*, not about the company: a rule that keys off an
  * unambiguous term ("persediaan") scores higher than one that keys off a prefix ("beban ...").
  */
+import { INVESTMENT_CLASS_QUALIFIER_PART, stripCollateralClauses, stripDeductionClauses } from "../section-heading";
 import type { RatioBucket } from "./buckets";
 
 export type RatioLabelRule = {
@@ -206,26 +207,7 @@ export type RatioSectionRule = {
  * the second-best evidence there is: it says which half of the statement a row was printed under
  * even when nothing in the label itself does.
  */
-const INVESTMENT_CLASS_QUALIFIER_PART =
-  "held\\s+(?:to\\s+maturity|for\\s+trading|as\\s+investments?)|available\\s+for\\s+sale|dimiliki\\s+hingga\\s+jatuh\\s+tempo|tersedia\\s+untuk\\s+dijual";
-const CLAUSE_BOUNDARY_AFTER_LIST_PART = `(?:(?:(?:net\\s+of|less|exclud(?:ing|ed)|minus|after\\s+deducting|setelah\\s+dikurangi|dikurangi|tidak\\s+termasuk)\\s+(?:(?:the|its|their|any|all)\\s+)?)?(?:(?:non[\\s-]?current|current|long[\\s-]?term|short[\\s-]?term)\\s+(?:portion|maturit)|bagian\\s+(?:lancar|jangka))|${INVESTMENT_CLASS_QUALIFIER_PART})`;
-const COLLATERAL_CLAUSE_RE = new RegExp(
-  `\\b(?:(?:secured|collaterali[sz]ed|backed|pledged|guaranteed)\\s+(?:by|against|with|on)\\b|(?:secured|collaterali[sz]ed|collateral)\\s*:|pledged\\s+(?:as\\s+collateral(?:\\s+for)?|to\\s+secure|for\\b)|dijamin(?:\\s+(?:dengan|oleh))?\\b|dengan\\s+jaminan\\b)(?:[^();,\\n–—-]|(?<=\\S)-(?=\\S)|[,;](?!\\s*${CLAUSE_BOUNDARY_AFTER_LIST_PART}))*`,
-  "gi",
-);
-const EMPTY_PARENS_RE = /\s*\(\s*[,;:\s]*\)\s*/g;
-
-/**
- * Remove collateral/pledge clauses (`(Secured by Receivables)`, `(Secured Against Trade
- * Receivables)`, `(Secured by Stock; Receivables)`, `(Secured: Trade Receivables)`, `Secured by
- * Long-Term Debt Securities`, `(Pledged as Collateral for Borrowings)`, `(Dijamin Piutang Usaha)`)
- * up to the next clause boundary so the heading's primary subject and any explicit maturity or
- * investment-classification qualifiers (`Current Portion`, `Net of Current Portion`, `Held to
- * Maturity`) stay intact.
- */
-export function stripCollateralClauses(segment: string): string {
-  return segment.replace(COLLATERAL_CLAUSE_RE, " ").replace(EMPTY_PARENS_RE, " ").trim();
-}
+export { stripCollateralClauses, stripDeductionClauses };
 
 const DEBT_INSTRUMENT_SECTION_PART =
   "(?:debts?|borrowings?|loans?|bonds?|notes? payable|lease liabilit(?:y|ies)|securities (?:issued(?! by\\b)|payable))";
@@ -234,8 +216,6 @@ const ASSET_HEAD_PART = `assets?(?!\\s+${COLLATERAL_MODIFIER_FOLLOW}\\b)`;
 const ASET_HEAD_PART = "aset(?!\\s+(?:berbasis|dijamin)\\b)";
 const NON_CURRENT_MATURITY_PART = "\\bnon ?current (?:portion|maturit(?:y|ies))\\b";
 export const NON_CURRENT_MATURITY_RE = new RegExp(NON_CURRENT_MATURITY_PART);
-export const SUBTRACTED_CURRENT_MATURITY_RE =
-  /\b(?:net of|less|exclud(?:ing|ed)|minus|after deducting|setelah dikurangi|dikurangi|tidak termasuk)\s+(?:(?:the|its|their|any|all)\s+)?(?:current (?:portion|maturit(?:y|ies))|bagian (?:lancar|jangka pendek))\b/g;
 const LENDER_OR_ASSET_SECTION_VETO_PART =
   `\\breceivables?(?!\\s+${COLLATERAL_MODIFIER_FOLLOW}\\b)|\\bpiutang\\b|\\binvestment|\\binvestasi\\b|\\bholdings?\\b|\\b(?:${INVESTMENT_CLASS_QUALIFIER_PART})\\b|(?<!\\bissued\\s+)(?<!\\bissued\\s+debt\\s+)\\bsecurities\\b(?!\\s+(?:issued(?!\\s+by\\b)|payable)\\b)|\\bportfolio\\b|\\bmarketable\\b|\\b${ASSET_HEAD_PART}|\\b${ASET_HEAD_PART}|\\bloans?\\s+(?:to|receivable|granted|advanced|made)\\b|\\badvances?\\s+to\\b|\\bdue\\s+from\\b|\\bpinjaman\\s+kepada\\b`;
 export const LENDER_OR_ASSET_SECTION_VETO_RE = new RegExp(LENDER_OR_ASSET_SECTION_VETO_PART);

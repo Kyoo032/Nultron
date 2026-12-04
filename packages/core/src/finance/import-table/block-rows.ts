@@ -6,6 +6,11 @@
  * This lived inside the wide/narrow writer until the register reader needed exactly the same facts.
  * Nothing here writes a figures line; it only reads the block.
  */
+import {
+  INVESTMENT_CLASS_QUALIFIER_PART,
+  MATURITY_QUALIFIER_AFTER_LIST_PART,
+  stripCollateralClauses,
+} from "../section-heading";
 import { markDerivedRows } from "./derived";
 import { headingDepth, isNoteRow, isSectionHeading, pushHeading } from "./layout";
 import type { FinanceImportWarning } from "./limits";
@@ -49,11 +54,6 @@ const CASHFLOW_DIRECTION_HEADING_RE =
  * P&L headings (`Revenue`, `Cost of Services`) are deliberately excluded from nesting parents so
  * unrecognized expense headings can never inherit `[Revenue / ...]`.
  */
-const INVESTMENT_CLASS_QUALIFIER_PART =
-  "held\\s+(?:to\\s+maturity|for\\s+trading|as\\s+investments?)|available\\s+for\\s+sale|dimiliki\\s+hingga\\s+jatuh\\s+tempo|tersedia\\s+untuk\\s+dijual";
-const MATURITY_QUALIFIER_AFTER_LIST_PART =
-  "(?:(?:(?:net\\s+of|less|exclud(?:ing|ed)|minus|after\\s+deducting|setelah\\s+dikurangi|dikurangi|tidak\\s+termasuk)\\s+(?:(?:the|its|their|any|all)\\s+)?)?(?:(?:non[\\s-]?current|current|long[\\s-]?term|short[\\s-]?term)\\s+(?:portion|maturit)|bagian\\s+(?:lancar|jangka)))";
-const CLAUSE_BOUNDARY_AFTER_LIST_PART = `(?:${MATURITY_QUALIFIER_AFTER_LIST_PART}|${INVESTMENT_CLASS_QUALIFIER_PART})`;
 const SECTION_BOUNDARY_PART = `(?=$|\\s*[-–—:(]|\\s*[,;]\\s*${MATURITY_QUALIFIER_AFTER_LIST_PART})`;
 
 const BALANCE_SHEET_SECTION_RE = new RegExp(
@@ -61,11 +61,6 @@ const BALANCE_SHEET_SECTION_RE = new RegExp(
   "i",
 );
 
-const COLLATERAL_CLAUSE_RE = new RegExp(
-  `\\b(?:(?:secured|collaterali[sz]ed|backed|pledged|guaranteed)\\s+(?:by|against|with|on)\\b|(?:secured|collaterali[sz]ed|collateral)\\s*:|pledged\\s+(?:as\\s+collateral(?:\\s+for)?|to\\s+secure|for\\b)|dijamin(?:\\s+(?:dengan|oleh))?\\b|dengan\\s+jaminan\\b)(?:[^();,\\n–—-]|(?<=\\S)-(?=\\S)|[,;](?!\\s*${CLAUSE_BOUNDARY_AFTER_LIST_PART}))*`,
-  "gi",
-);
-const EMPTY_PARENS_RE = /\s*\(\s*[,;:\s]*\)\s*/g;
 const ASSET_ROOT_RE =
   /\b(?:assets?(?!\s+(?:based|backed|financing|finance|lending|securiti[sz]ed)\b)|aset(?!\s+(?:berbasis|dijamin)\b))\b/i;
 const ASSET_ROOT_DEBT_VETO_RE =
@@ -79,21 +74,17 @@ const LIABILITY_PEER_ASSET_VETO_RE = new RegExp(
   "i",
 );
 
-function stripHeadingCollateral(heading: string): string {
-  return heading.replace(COLLATERAL_CLAUSE_RE, " ").replace(EMPTY_PARENS_RE, " ").trim();
-}
-
 function isBalanceSheetSectionHeading(heading: string): boolean {
-  return BALANCE_SHEET_SECTION_RE.test(stripHeadingCollateral(heading));
+  return BALANCE_SHEET_SECTION_RE.test(stripCollateralClauses(heading));
 }
 
 function isAssetRootHeading(heading: string): boolean {
-  const subject = stripHeadingCollateral(heading);
+  const subject = stripCollateralClauses(heading);
   return ASSET_ROOT_RE.test(subject) && !ASSET_ROOT_DEBT_VETO_RE.test(subject);
 }
 
 function isExplicitLiabilityOrEquityPeer(heading: string): boolean {
-  const withoutCollateral = stripHeadingCollateral(heading);
+  const withoutCollateral = stripCollateralClauses(heading);
   return (
     EXPLICIT_LIABILITY_OR_EQUITY_PEER_RE.test(withoutCollateral) &&
     !LIABILITY_PEER_ASSET_VETO_RE.test(withoutCollateral)

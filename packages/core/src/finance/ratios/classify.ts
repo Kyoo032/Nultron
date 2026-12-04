@@ -22,8 +22,8 @@ import {
   RATIO_SECTION_CONFIDENCE,
   RATIO_SECTION_RULES,
   RATIO_UNKNOWN_CONFIDENCE,
-  SUBTRACTED_CURRENT_MATURITY_RE,
   stripCollateralClauses,
+  stripDeductionClauses,
 } from "./classify-rules";
 
 export const RATIO_CLASSIFY_SOURCES = [
@@ -117,10 +117,7 @@ const STANDALONE_ASSET_SECTION_RE =
   /^(?:total )?(?:(?:financial|other|operating|intangible|tangible|contract)\s+)?(?:assets?|aset)$/;
 
 function sectionSubject(segment: string): string {
-  return normalizeRatioLabel(stripCollateralClauses(segment))
-    .replace(SUBTRACTED_CURRENT_MATURITY_RE, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  return normalizeRatioLabel(stripDeductionClauses(stripCollateralClauses(segment)));
 }
 
 function matchSectionSegment(segment: string): RatioClassification | null {

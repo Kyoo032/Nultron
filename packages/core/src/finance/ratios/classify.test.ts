@@ -407,6 +407,41 @@ describe("section classification edge cases", () => {
     ).toBe("other-current-asset");
     expect(
       classifyRatioRow({
+        label: "Series HTM Paren Outside",
+        amount: 125,
+        section: "CURRENT ASSETS / Current Portion of Debt (Secured by Land); Held to Maturity",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Facility HTM Collateral",
+        amount: 125,
+        section: "Long-Term Debt (Secured by Securities, Held to Maturity)",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Coord Deductions",
+        amount: 125,
+        section: "Long-Term Debt, Less Current Portion and Current Maturities",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility List Deductions",
+        amount: 125,
+        section: "Long-Term Debt, Less Current Portion, Current Maturities, and Unamortized Fees",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Discount Comma Current",
+        amount: 125,
+        section: "Long-Term Debt, Net of Discount, Current Portion",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
         label: "Facility NonCurrent Cross",
         amount: 210,
         section: "NON-CURRENT BORROWINGS SECURED BY CURRENT DEBT SECURITIES",
