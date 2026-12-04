@@ -342,6 +342,11 @@ describe("parseRatiosFigures", () => {
         ["Facility MixedDebt", "155"],
         ["Current Assets", ""],
         ["Escrow balance", "150"],
+        ["Current Maturities of Long-Term Bonds, Net of Discount", ""],
+        ["Series Alpha", "125"],
+        ["Current Maturities of Bonds Payable, Net of Discount", ""],
+        ["Series Beta", "125"],
+        ["Current Assets", ""],
         ["Long-Term Debt Secured by Stock, Current Portion", ""],
         ["Facility CommaPeer", "125"],
         ["CURRENT ASSETS", ""],
@@ -376,6 +381,10 @@ describe("parseRatiosFigures", () => {
         ["Facility NetFeesCur", "125"],
         ["Long-Term Debt, Less Current Portion and Current Maturities", ""],
         ["Facility CoordDeduct", "125"],
+        ["Long-Term Debt, Less Discount, Current Portion, & Fees", ""],
+        ["Facility AmpLess", "125"],
+        ["Long-Term Debt, Less: Discount, Current Portion, Fees", ""],
+        ["Facility ColonLess", "125"],
         ["Non-Current Maturities of Long-Term Debt", ""],
         ["Facility NonCurNamed", "125"],
         ["LONG-TERM DEBT", ""],
@@ -415,6 +424,14 @@ describe("parseRatiosFigures", () => {
     expect(parsed.buckets.find((row) => row.label === "Staff Loan Mixed")?.bucket).toBe("other-current-asset");
     expect(parsed.buckets.find((row) => row.label === "Facility MixedDebt")?.bucket).toBe("current-portion-ltd");
     expect(parsed.buckets.find((row) => row.label === "Escrow balance")?.bucket).toBe("other-current-asset");
+    expect(parsed.buckets.find((row) => row.label === "Series Alpha")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "Current Assets / Current Maturities of Long-Term Bonds, Net of Discount",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Series Beta")).toMatchObject({
+      bucket: "current-portion-ltd",
+      section: "Current Maturities of Bonds Payable, Net of Discount",
+    });
     expect(parsed.buckets.find((row) => row.label === "Facility CommaPeer")).toMatchObject({
       bucket: "current-portion-ltd",
       section: "Long-Term Debt Secured by Stock, Current Portion",
@@ -474,6 +491,14 @@ describe("parseRatiosFigures", () => {
     expect(parsed.buckets.find((row) => row.label === "Facility CoordDeduct")).toMatchObject({
       bucket: "long-term-debt",
       section: "NON-CURRENT LIABILITIES / Long-Term Debt, Less Current Portion and Current Maturities",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Facility AmpLess")).toMatchObject({
+      bucket: "long-term-debt",
+      section: "NON-CURRENT LIABILITIES / Long-Term Debt, Less Discount, Current Portion, & Fees",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Facility ColonLess")).toMatchObject({
+      bucket: "long-term-debt",
+      section: "NON-CURRENT LIABILITIES / Long-Term Debt, Less: Discount, Current Portion, Fees",
     });
     expect(parsed.buckets.find((row) => row.label === "Facility NonCurNamed")).toMatchObject({
       bucket: "long-term-debt",

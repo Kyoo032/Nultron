@@ -8,7 +8,7 @@ const COLLATERAL_INTRO_PART =
   "(?:(?:secured|collaterali[sz]ed|backed|pledged|guaranteed)\\s+(?:by|against|with|on)\\b|(?:secured|collaterali[sz]ed|collateral)\\s*:|pledged\\s+(?:as\\s+collateral(?:\\s+for)?|to\\s+secure|for\\b)|dijamin(?:\\s+(?:dengan|oleh))?\\b|dengan\\s+jaminan\\b)";
 
 const DEDUCTION_INTRO_PART =
-  "(?:net[\\s-]+of\\b|less\\b(?![\\s-]+than\\b)\\s*:?|exclud(?:ing|ed)\\b|minus\\b|after[\\s-]+deducting\\b|setelah[\\s-]+dikurangi\\b|dikurangi\\b|tidak[\\s-]+termasuk\\b)";
+  "(?:net[\\s-]+of\\b\\s*:?|less\\b(?![\\s-]+than\\b)\\s*:?|exclud(?:ing|ed)\\b\\s*:?|minus\\b\\s*:?|after[\\s-]+deducting\\b\\s*:?|setelah[\\s-]+dikurangi\\b\\s*:?|dikurangi\\b\\s*:?|tidak[\\s-]+termasuk\\b\\s*:?)";
 
 export const INVESTMENT_CLASS_QUALIFIER_PART =
   "held[\\s-]+(?:to[\\s-]+maturity|for[\\s-]+trading|as[\\s-]+investments?)|available[\\s-]+for[\\s-]+sale|dimiliki[\\s-]+hingga[\\s-]+jatuh[\\s-]+tempo|tersedia[\\s-]+untuk[\\s-]+dijual";
@@ -76,7 +76,8 @@ const DEDUCTION_CLAUSE_RE = new RegExp(
 const STANDALONE_INVESTMENT_CLAUSE_RE = new RegExp(`^\\s*(?:${INVESTMENT_CLASS_QUALIFIER_PART})\\b`, "i");
 const STANDALONE_MATURITY_CLAUSE_RE =
   /^\s*(?:(?:non[\s-]?current|current|long[\s-]?term|short[\s-]?term)\s+(?:portion|maturit(?:y|ies))|bagian\s+(?:lancar|jangka\s+(?:pendek|panjang)))\b/i;
-const CONTINUES_LIST_RE = /^\s*(?:and|or|dan|atau)\b/i;
+const COLON_DEDUCTION_RE =
+  /^\s*(?:net[\s-]+of|less|exclud(?:ing|ed)|minus|after[\s-]+deducting|setelah[\s-]+dikurangi|dikurangi|tidak[\s-]+termasuk)\s*:/i;
 const HAS_MATURITY_WORD_RE = /\b(?:portion|maturit(?:y|ies)|bagian\s+(?:lancar|jangka))\b/i;
 
 export function stripDeductionClauses(segment: string): string {
@@ -85,6 +86,7 @@ export function stripDeductionClauses(segment: string): string {
       const parts = match.split(",");
       const kept: string[] = [];
       let inDeduction = true;
+      const isColonList = COLON_DEDUCTION_RE.test(parts[0] ?? "");
       let deductionMentionsMaturity = HAS_MATURITY_WORD_RE.test(parts[0] ?? "");
       for (let i = 1; i < parts.length; i += 1) {
         const part = (parts[i] ?? "").trim();
@@ -102,9 +104,10 @@ export function stripDeductionClauses(segment: string): string {
         }
         const nextPart = parts.slice(i + 1).find((entry) => entry.trim() !== "") ?? "";
         const isPositiveMaturity =
+          !isColonList &&
           STANDALONE_MATURITY_CLAUSE_RE.test(part) &&
           !deductionMentionsMaturity &&
-          !CONTINUES_LIST_RE.test(nextPart);
+          (nextPart === "" || STANDALONE_INVESTMENT_CLAUSE_RE.test(nextPart));
         if (isPositiveMaturity) {
           inDeduction = false;
           kept.push(part);

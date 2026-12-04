@@ -484,6 +484,27 @@ describe("section classification edge cases", () => {
     ).toBe("long-term-debt");
     expect(
       classifyRatioRow({
+        label: "Facility Ampersand Less",
+        amount: 125,
+        section: "Long-Term Debt, Less Discount, Current Portion, & Fees",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Colon List Less",
+        amount: 125,
+        section: "Long-Term Debt, Less: Discount, Current Portion, Fees",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Colon Two-Item Less",
+        amount: 125,
+        section: "Long-Term Debt, Less: Discount, Current Portion",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
         label: "Facility NonCurrent Cross",
         amount: 210,
         section: "NON-CURRENT BORROWINGS SECURED BY CURRENT DEBT SECURITIES",

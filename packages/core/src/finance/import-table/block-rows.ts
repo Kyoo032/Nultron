@@ -219,9 +219,12 @@ function nextHeadingPath(path: ReadonlyArray<string>, label: string): string[] {
   ) {
     return pushHeading(path, segment);
   }
+  const segmentReplacesRoot = isAssetRootHeading(root)
+    ? isAssetRootHeading(segment) || isExplicitLiabilityOrEquityPeer(segment)
+    : isBalanceSheetSectionHeading(segment);
   if (
     isBalanceSheetSectionHeading(root) &&
-    !isBalanceSheetSectionHeading(segment) &&
+    !segmentReplacesRoot &&
     !PNL_SECTION_RE.test(segment) &&
     !isUnambiguousCashflowDirectionHeading(segment)
   ) {
