@@ -29,7 +29,9 @@ const EXPLICIT_OUTFLOW_SECTION_RE =
   /\b(?:kas[\s-]+keluar|pengeluaran|cash[\s-]+out(?:flows?)?|outflows?|disbursements?)\b|\bpayments?\b(?!\s+(?:received|from\s+(?:customers?|clients?)))/i;
 /** Generic accounting direction words used when no heading in the path names an explicit cash direction. */
 const GENERIC_INFLOW_SECTION_RE =
-  /\bpendapatan\b|\bincomes?\b(?!\s+(?:tax(?:es|ation)?|statement)\b)|\brevenues?\b(?!\s+(?:tax(?:es)?|shar(?:e|ing))\b)/i;
+  /\bpendapatan\b|\bincomes?\b(?!\s+(?:tax(?:es|ation)?|statement|refunds?|rebates?|returns?|adjustments?|shar(?:e|ing)|fees?|payouts?)\b)|\brevenues?\b(?!\s+(?:tax(?:es)?|shar(?:e|ing)|refunds?|rebates?|returns?|discounts?|chargebacks?|clawbacks?|reversals?|adjustments?|credits?|allowances?|deductions?|payouts?|fees?|costs?|expenses?)\b)/i;
+const CONTRA_REVENUE_HEADING_RE =
+  /\b(?:refunds?|rebates?|returns?|chargebacks?|clawbacks?|reversals?)\s+(?:of|on|for)\s+(?:revenues?|incomes?|sales)\b/i;
 const GENERIC_OUTFLOW_SECTION_RE = /\b(?:expenses?|beban|biaya)\b/i;
 /** Shorthand headings that name both sides without repeating the prefix ("Cash In and Out", "Kas Masuk dan Keluar"). */
 const DUAL_DIRECTION_SECTION_RE =
@@ -39,6 +41,25 @@ const DUAL_DIRECTION_SECTION_RE =
 const CASHFLOW_DIRECTION_HEADING_RE =
   /^(?:(?:operating|investing|financing)\s+)?(?:cash[\s-]*(?:in|out|inflows?|outflows?|receipts?|disbursements?|payments?)|kas[\s-]*(?:masuk|keluar)|arus\s+kas[\s-]*(?:masuk|keluar)|pemasukan|penerimaan|pengeluaran|receipts?|disbursements?|payments?|expenses?|beban|biaya|inflows?|outflows?)(?=$|[\s\-:(])/i;
 
+/**
+ * Recognized balance-sheet peer sections (`Current Assets`, `Non-Current Assets`, `Current
+ * Liabilities`, `Non-Current Liabilities`, `Equity`, and Indonesian equivalents). Peer sections
+ * replace each other so balance-sheet sections stay flat, while non-peer subheadings beneath them
+ * (`Other balances`, `Accrued Expenses`) nest so ratio classification keeps the parent context.
+ * P&L headings (`Revenue`, `Cost of Services`) are deliberately excluded from nesting parents so
+ * unrecognized expense headings can never inherit `[Revenue / ...]`.
+ */
+const BALANCE_SHEET_SECTION_RE =
+  /^(?:(?:total\s+)?(?:(?:other\s+)?(?:non[\s-]?current|current|fixed|short[\s-]?term|long[\s-]?term)\s+(?:assets?|liabilit(?:y|ies))|assets?|aset(?:\s+(?:lancar|tidak\s+lancar|tetap))?|liabilit(?:y|ies)(?:\s+(?:and|&)\s+(?:(?:shareholders?|stockholders?|owners?|members?|partners?)['’]?\s+)?(?:equity|deficit))?|liabilitas(?:\s+(?:lancar|tidak\s+lancar|jangka\s+(?:pendek|panjang)))?(?:\s+dan\s+ekuitas)?|kewajiban(?:\s+(?:lancar|tidak\s+lancar|jangka\s+(?:pendek|panjang)))?|utang\s+jangka\s+(?:pendek|panjang)|(?:(?:shareholders?|stockholders?|owners?|members?|partners?)['’]?\s+)?(?:equity|deficit)|ekuitas|modal))(?=$|\s*[-–—:(])/i;
+
+/**
+ * Recognized income-statement (P&L) section headings (`Revenue`, `Cost of Services`, `Cost of
+ * Goods Sold`, `Operating Expenses`, `Finance Costs`, `Income Taxes`) that must replace an open
+ * balance-sheet or cash-flow parent rather than nesting beneath it.
+ */
+const PNL_SECTION_RE =
+  /^(?:(?:total\s+)?(?:(?:operating|net|gross|other)\s+(?:revenues?|sales|incomes?|profits?|loss(?:es)?|margins?)|revenues?|sales|pendapatan(?:\s+(?:usaha|operasi(?:onal)?|lain(?:[\s-]+lain)?))?|penjualan(?:\s+bersih)?|cost\s+of\s+\S.*|direct\s+costs?|cogs|harga\s+pokok(?:\s+(?:penjualan|produksi))?|beban\s+pokok(?:\s+(?:penjualan|pendapatan))?|hpp|(?:(?:operating|other|general|admin(?:istrative)?|selling|sg&a|non[\s-]?operating|finance|financial|interest)(?:\s+(?:and|&)\s+(?:general|admin(?:istrative)?|selling))?\s+)?(?:expenses?|costs?)|beban(?:\s+(?:usaha|operasi(?:onal)?|keuangan|bunga|pajak|lain(?:[\s-]+lain)?))?|biaya(?:\s+(?:usaha|operasi(?:onal)?))?|income\s+statement|profit\s+(?:and|&)\s+loss|laba\s+(?:kotor|usaha|bersih|rugi)))(?=$|\s*[-–—:(])/i;
+
 type SegmentDirection = "inflow" | "outflow" | "both" | null;
 type SegmentDirections = { readonly explicit: SegmentDirection; readonly generic: SegmentDirection };
 
@@ -46,7 +67,7 @@ function segmentDirections(text: string): SegmentDirections {
   const hasDual = DUAL_DIRECTION_SECTION_RE.test(text);
   const hasExplicitIn = EXPLICIT_INFLOW_SECTION_RE.test(text);
   const hasExplicitOut = EXPLICIT_OUTFLOW_SECTION_RE.test(text);
-  const hasGenericIn = GENERIC_INFLOW_SECTION_RE.test(text);
+  const hasGenericIn = GENERIC_INFLOW_SECTION_RE.test(text) && !CONTRA_REVENUE_HEADING_RE.test(text);
   const hasGenericOut = GENERIC_OUTFLOW_SECTION_RE.test(text);
   if (hasDual || ((hasExplicitIn || hasGenericIn) && (hasExplicitOut || hasGenericOut))) {
     return { explicit: "both", generic: "both" };
@@ -133,16 +154,32 @@ function nextHeadingPath(path: ReadonlyArray<string>, label: string): string[] {
   if (headingDepth(root) === 1) {
     return pushHeading(path, segment);
   }
-  // Only nest a neutral mixed-case subheading beneath an explicit cash-flow direction parent
-  // (`Cash In` -> `Card Settlements`). Peer mixed-case headings (`Current Assets` -> `Current
-  // Liabilities`, `Cash In` -> `Cash Out`) replace each other so balance-sheet sections stay flat.
+  // Mixed-case parent/child nesting:
+  // 1. Beneath an explicit cash-flow direction parent (`Cash In`, `Cash Out`), nest neutral or
+  //    contra-revenue subheadings (`Card Settlements`, `Revenue Refunds`) while letting peer
+  //    direction headings (`Cash Out`, `Expenses`, `Revenue`) or financial-statement sections
+  //    (`Cost of Services`, `Current Assets`) replace the parent.
+  // 2. Beneath a recognized balance-sheet section (`Current Assets`, `Current Liabilities`,
+  //    `Equity`), nest non-peer subheadings (`Other balances`, `Accrued Expenses`) while letting
+  //    peer balance-sheet sections, P&L sections, or cash-flow headings replace it. P&L headings
+  //    (`Revenue`) never nest arbitrary subsequent mixed-case headings (`Cost of Services`).
   const rootDir = segmentDirections(root);
   const segDir = segmentDirections(segment);
+  const segmentIsDirectionPeer =
+    segDir.explicit !== null || segDir.generic !== null || CASHFLOW_DIRECTION_HEADING_RE.test(segment);
   if (
     (rootDir.explicit === "inflow" || rootDir.explicit === "outflow") &&
-    segDir.explicit === null &&
-    segDir.generic === null &&
-    !CASHFLOW_DIRECTION_HEADING_RE.test(segment)
+    !segmentIsDirectionPeer &&
+    !BALANCE_SHEET_SECTION_RE.test(segment) &&
+    !PNL_SECTION_RE.test(segment)
+  ) {
+    return pushHeading(path, segment);
+  }
+  if (
+    BALANCE_SHEET_SECTION_RE.test(root) &&
+    !BALANCE_SHEET_SECTION_RE.test(segment) &&
+    !PNL_SECTION_RE.test(segment) &&
+    !isUnambiguousCashflowDirectionHeading(segment)
   ) {
     return pushHeading(path, segment);
   }

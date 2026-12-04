@@ -56,12 +56,26 @@ const ACCOUNT_HOLDER_NAME_RE =
   /\b(?:account\s+holder|pemilik\s+rekening|beneficiary\s+name|nama\s+penerima|nama\s+pemilik)\b/i;
 
 /**
+ * Non-identifying organizational attribute columns owned by a person (`Employee Department`,
+ * `Staff Role`, `Departemen Karyawan`, `Jabatan Pegawai`), where the column holds a department,
+ * division, branch, or job title rather than a person's name. Qualified person headers placed in
+ * the opposite order (`Project Staff`, `Department Employee`, `Branch Staff`, `Karyawan Proyek`)
+ * still identify people and remain `"name"` (fail-closed for PII).
+ */
+const ORG_ATTRIBUTE_EN_PART = "(?:department|division|cost\\s*center|role|position|title|branch|location|team|unit)";
+const ORG_ATTRIBUTE_ID_PART = "(?:departemen|divisi|cost\\s*center|jabatan|posisi|cabang|lokasi|tim|unit)";
+const PERSON_ATTRIBUTE_HEADER_RE = new RegExp(
+  `^(?:(?:employee|staff|payee)(?:['’]s|s['’])?\\s+${ORG_ATTRIBUTE_EN_PART}|${ORG_ATTRIBUTE_ID_PART}\\s+(?:karyawan|pegawai|penerima))$`,
+  "i",
+);
+
+/**
  * "Nama Akun", "Account Name", "Nama Barang", "Expense Name", "Revenue Name" title a ledger line,
  * not a person. Deliberately excludes `sales` / `penjualan` so person-name columns such as
  * `Sales Name` still pseudonymize people.
  */
 const NAME_HEADER_VETO_RE =
-  /\b(?:akun|account|perkiraan|barang|item|produk|product|jasa|service|proyek|project|bank|pos|kategori|category|sheet|kolom|column|file|berkas|dokumen|document|periode|period|mata\s*uang|currency|beban|biaya|expense|cost|pendapatan|revenue|aset|asset|liabilitas|liability|ekuitas|equity|modal|anggaran|budget|laba|profit|rugi|loss|komponen|component|line|gl|ledger|coa|departemen|department|divisi|division|cost\s*center)\b/i;
+  /\b(?:akun|account|perkiraan|barang|item|produk|product|jasa|service|proyek|project|bank|pos|kategori|category|sheet|kolom|column|file|berkas|dokumen|document|periode|period|mata\s*uang|currency|beban|biaya|expense|cost|pendapatan|revenue|aset|asset|liabilitas|liability|ekuitas|equity|modal|anggaran|budget|laba|profit|rugi|loss|komponen|component|line|gl|ledger|coa|departemen|department|divisi|division|cost\s*center|role|jabatan|posisi|position|title|branch|cabang|lokasi|location|team|tim)\b/i;
 
 /**
  * An account NUMBER, never a bank's name. "Bank" on its own titles the column that says where the
@@ -311,7 +325,10 @@ export function classifyFinanceHeader(header: string): FinanceColumnKind | null 
   if (ACCOUNT_HEADER_RE.test(text) && !isAccountBalanceHeader(text)) {
     return "account";
   }
-  if (PERSON_NOUN_RE.test(text) || (EXPLICIT_NAME_WORD_RE.test(text) && !NAME_HEADER_VETO_RE.test(text))) {
+  if (
+    (PERSON_NOUN_RE.test(text) && !PERSON_ATTRIBUTE_HEADER_RE.test(text)) ||
+    (EXPLICIT_NAME_WORD_RE.test(text) && !NAME_HEADER_VETO_RE.test(text))
+  ) {
     return "name";
   }
   return null;

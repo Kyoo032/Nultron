@@ -149,22 +149,71 @@ describe("parseRatiosFigures", () => {
     expect(parsed.modelAssist?.error).toBeTruthy();
   });
 
-  it("keeps consecutive mixed-case balance-sheet headings separate so liabilities stay liabilities", async () => {
+  it("keeps consecutive mixed-case balance-sheet headings separate while nesting subheadings under their parent", async () => {
     const sheet: FinanceSheet = {
       name: "Balance Sheet",
       rows: [
         ["Account", "2024"],
         ["Current Assets", ""],
-        ["Cash", "300"],
+        ["Other balances", ""],
+        ["Escrow balance", "200"],
         ["Current Liabilities", ""],
+        ["Accrued Expenses", ""],
         ["Vendor Accruals", "120"],
+        ["Equity", ""],
+        ["Other reserves", ""],
+        ["Statutory reserve", "500"],
       ],
     };
     const guarded = guardFinanceInput({ sheet });
-    expect(guarded.figuresText).toContain("[Current Liabilities] Vendor Accruals");
+    expect(guarded.figuresText).toContain("[Current Assets / Other balances] Escrow balance");
+    expect(guarded.figuresText).toContain("[Current Liabilities / Accrued Expenses] Vendor Accruals");
+    expect(guarded.figuresText).toContain("[Equity / Other reserves] Statutory reserve");
     expect(guarded.figuresText).not.toContain("[Current Assets / Current Liabilities]");
     const parsed = await parseRatiosFigures(tenant, { figures: guarded.figuresText });
-    const accruals = parsed.buckets.find((row) => row.label === "Vendor Accruals");
-    expect(accruals).toMatchObject({ bucket: "current-liability", section: "Current Liabilities" });
+    expect(parsed.buckets.find((row) => row.label === "Escrow balance")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "Current Assets / Other balances",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Vendor Accruals")).toMatchObject({
+      bucket: "current-liability",
+      section: "Current Liabilities / Accrued Expenses",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Statutory reserve")).toMatchObject({
+      bucket: "equity",
+      section: "Equity / Other reserves",
+    });
+  });
+
+  it("never nests expense sections such as Cost of Services beneath a preceding Revenue heading", async () => {
+    const sheet: FinanceSheet = {
+      name: "Income Statement",
+      rows: [
+        ["Item", "2024"],
+        ["Revenue", ""],
+        ["Product Sales", "500"],
+        ["Cost of Services", ""],
+        ["Hosting", "100"],
+      ],
+    };
+    const guarded = guardFinanceInput({ sheet });
+    expect(guarded.figuresText).toContain("[Cost of Services] Hosting");
+    expect(guarded.figuresText).not.toContain("[Revenue / Cost of Services]");
+    const parsed = await parseRatiosFigures(tenant, { figures: guarded.figuresText });
+    const hosting = parsed.buckets.find((row) => row.label === "Hosting");
+    expect(hosting?.section).toBe("Cost of Services");
+    expect(hosting?.bucket).not.toBe("revenue");
+  });
+
+  it("reads Reporting currency declarations on bare ratio figures", async () => {
+    const parsed = await parseRatiosFigures(tenant, {
+      figures: "Reporting currency: EUR\nCurrent assets (Jan): 300\nCurrent liabilities (Jan): 100",
+    });
+    expect(parsed.items.every((item) => item.currency === "EUR")).toBe(true);
+
+    const parsedId = await parseRatiosFigures(tenant, {
+      figures: "Mata uang pelaporan: IDR\nAset lancar (2024): 300\nLiabilitas lancar (2024): 100",
+    });
+    expect(parsedId.items.every((item) => item.currency === "IDR")).toBe(true);
   });
 });

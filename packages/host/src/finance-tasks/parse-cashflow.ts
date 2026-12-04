@@ -54,7 +54,7 @@ const ISO_DAY = /^(\d{4}-\d{1,2})-\d{1,2}$/;
 const SKIP_LINE = /^(sheet|ledger|note)\s*:/i;
 const CURRENCY_TOKEN_PART = "(?:IDR|Rp\\.?|USD|\\$|EUR|€|GBP|£|SGD)";
 const CURRENCY_DECLARATION = new RegExp(
-  `^(?:currency|mata\\s+uang|unit|denomination)\\s*:\\s*(${CURRENCY_TOKEN_PART})(?:\\s*\\(\\s*(${CURRENCY_TOKEN_PART})\\s*\\))?\\s*$`,
+  `^(?:(?:(?:reporting|presentation|functional|statement|base|local|home|accounting|primary|default)\\s+)?(?:currency|unit|denomination)|mata\\s+uang(?:\\s+(?:pelaporan|penyajian|fungsional|utama|dasar))?)\\s*:\\s*(${CURRENCY_TOKEN_PART})(?:\\s*\\(\\s*(${CURRENCY_TOKEN_PART})\\s*\\))?\\s*$`,
   "i",
 );
 const CASHFLOW_CURRENCY_CODES: ReadonlySet<string> = new Set(["IDR", "USD", "EUR", "GBP", "SGD"]);
@@ -68,13 +68,13 @@ const TOTAL_OUT_LABEL = /^(total (kas )?keluar|operating cash out|cash out|total
 const SHEET_LINE = /^sheet\s*:/i;
 const LEDGER_LINE = /^ledger\s*:/i;
 const EXPLICIT_CURRENCY_MARK: ReadonlyArray<readonly [RegExp, string]> = Object.freeze([
-  [/\bIDR\b|Rp\s?-?\d/i, "IDR"],
+  [/\bIDR\b|Rp\s?[-+]?\d/i, "IDR"],
   [/\bUSD\b/i, "USD"],
-  [/\bEUR\b|€\s?-?\d/i, "EUR"],
-  [/\bGBP\b|£\s?-?\d/i, "GBP"],
+  [/\bEUR\b|€\s?[-+]?\d/i, "EUR"],
+  [/\bGBP\b|£\s?[-+]?\d/i, "GBP"],
   [/\bSGD\b/i, "SGD"],
 ]);
-const DOLLAR_SIGN_MARK = /\$\s?-?\d/;
+const DOLLAR_SIGN_MARK = /\$\s?[-+]?\d/;
 const CURRENCY_MARK: ReadonlyArray<readonly [RegExp, string]> = Object.freeze([
   ...EXPLICIT_CURRENCY_MARK,
   [DOLLAR_SIGN_MARK, "USD"],
@@ -83,7 +83,17 @@ const CURRENCY_MARK: ReadonlyArray<readonly [RegExp, string]> = Object.freeze([
 const EXPLICIT_PLUS_AMOUNT =
   /^(?:(?:rp|idr|usd|eur|gbp|sgd|\$|€|£)\s*)?\+\s*(?:(?:rp|idr|usd|eur|gbp|sgd|\$|€|£)\s*)?\d/i;
 
-type Cell = { readonly period: string; readonly amount: number; readonly explicitPlus?: boolean };
+type Cell = {
+  readonly period: string;
+  /** Net sum across all entries for this period (`unsignedSum + plusSum + negativeSum`). */
+  readonly amount: number;
+  /** Sum of unsigned positive entries (`200`). */
+  readonly unsignedSum: number;
+  /** Sum of explicitly `+`-signed positive entries (`+50`). */
+  readonly plusSum: number;
+  /** Sum of negative entries (`-20`, `-100`). */
+  readonly negativeSum: number;
+};
 type SourceRow = {
   readonly label: string;
   readonly section: string;
@@ -191,6 +201,16 @@ function wideHeaderAt(lines: readonly string[]): number {
   });
 }
 
+function makeCell(period: string, amount: number, explicitPlus: boolean): Cell {
+  return {
+    period,
+    amount,
+    unsignedSum: amount > 0 && !explicitPlus ? amount : 0,
+    plusSum: amount > 0 && explicitPlus ? amount : 0,
+    negativeSum: amount < 0 ? amount : 0,
+  };
+}
+
 function wideRows(lines: readonly string[], headerAt: number, style: NumberStyle, signedSource: boolean): SourceRow[] {
   const header = (lines[headerAt] ?? "").split("|").map((cell) => cell.trim());
   const columns = header.flatMap((cell, index) => (index > 0 && isPeriodLabel(cell) ? [{ index, period: cell }] : []));
@@ -203,9 +223,7 @@ function wideRows(lines: readonly string[], headerAt: number, style: NumberStyle
     const values = columns.flatMap((column) => {
       const rawCell = cells[column.index] ?? "";
       const amount = readAmount(rawCell, style);
-      return amount === null
-        ? []
-        : [{ period: column.period, amount, ...(EXPLICIT_PLUS_AMOUNT.test(rawCell) ? { explicitPlus: true } : {}) }];
+      return amount === null ? [] : [makeCell(column.period, amount, EXPLICIT_PLUS_AMOUNT.test(rawCell))];
     });
     return values.length === 0 || tags.label === "" ? [] : [{ ...tags, signedSource, cells: values }];
   });
@@ -230,7 +248,7 @@ function narrowRows(lines: readonly string[], style: NumberStyle, signedSource: 
           {
             ...tags,
             signedSource,
-            cells: [{ period, amount, ...(EXPLICIT_PLUS_AMOUNT.test(rawAmount) ? { explicitPlus: true } : {}) }],
+            cells: [makeCell(period, amount, EXPLICIT_PLUS_AMOUNT.test(rawAmount))],
           },
         ];
   });
@@ -242,11 +260,28 @@ function addCell(cells: readonly Cell[], cell: Cell): Cell[] {
   if (!existing) {
     return [...cells, cell];
   }
-  const amount = existing.amount + cell.amount;
-  const explicitPlus = amount > 0 && (existing.explicitPlus === true || cell.explicitPlus === true);
-  return cells.map((entry, index) =>
-    index === at ? { period: cell.period, amount, ...(explicitPlus ? { explicitPlus: true } : {}) } : entry,
-  );
+  const merged: Cell = {
+    period: cell.period,
+    amount: existing.amount + cell.amount,
+    unsignedSum: existing.unsignedSum + cell.unsignedSum,
+    plusSum: existing.plusSum + cell.plusSum,
+    negativeSum: existing.negativeSum + cell.negativeSum,
+  };
+  return cells.map((entry, index) => (index === at ? merged : entry));
+}
+
+/**
+ * Commutative per-period split for unsigned sheets: negative adjustments (`-20`) offset unsigned
+ * entries first (`200 - 20 = 180`), with any remainder offsetting explicitly `+`-signed entries
+ * (`+100 - 100 = 0`), regardless of input row order.
+ */
+function splitUnsignedCell(cell: Cell): { readonly unsignedNet: number; readonly plusNet: number } {
+  const offset = Math.max(0, -cell.negativeSum);
+  const usedOnUnsigned = Math.min(cell.unsignedSum, offset);
+  return {
+    unsignedNet: cell.unsignedSum - usedOnUnsigned,
+    plusNet: cell.plusSum - (offset - usedOnUnsigned),
+  };
 }
 
 /** Rows with the same label and section, summed per period — the answer for an un-aggregated ledger. */
@@ -316,16 +351,17 @@ function normalizeCurrencyToken(raw: string): string {
 }
 
 function declaredCurrencyOf(line: string): string | null {
-  if (line.includes("|")) {
+  if (line.includes("|") || SKIP_LINE.test(line)) {
     return null;
   }
   const match = CURRENCY_DECLARATION.exec(line);
-  if (!match?.[1]) {
-    return null;
+  if (match?.[1]) {
+    const primary = normalizeCurrencyToken(match[1]);
+    const secondary = match[2] ? normalizeCurrencyToken(match[2]) : null;
+    return secondary !== null && secondary !== primary && match[2] !== "$" ? null : primary;
   }
-  const primary = normalizeCurrencyToken(match[1]);
-  const secondary = match[2] ? normalizeCurrencyToken(match[2]) : null;
-  return secondary !== null && secondary !== primary && match[2] !== "$" ? null : primary;
+  const declared = parseDenominationStatement(line);
+  return declared !== null && CASHFLOW_CURRENCY_CODES.has(declared) ? declared : null;
 }
 
 function noteDenominationCurrencyOf(line: string): string | null {
@@ -496,22 +532,57 @@ export const parseCashflowInput: FinanceTaskParser = async (_tenant: TenantConte
   const anyNegativeOperating = categoryRows.some(
     (row) => !isFinancingCategory(row.label) && row.cells.some((cell) => cell.amount < 0),
   );
-  const categories: CashflowCategory[] = categoryRows.map((row) => {
-    const explicitPlusAmount = row.cells.find((cell) => cell.explicitPlus && cell.amount > 0)?.amount;
-    const amountHint = row.signedSource
-      ? (row.cells.find((cell) => cell.amount < 0)?.amount ??
+  const categories: CashflowCategory[] = categoryRows.flatMap((row) => {
+    if (row.signedSource) {
+      const amountHint =
+        row.cells.find((cell) => cell.amount < 0)?.amount ??
         row.cells.find((cell) => cell.amount !== 0)?.amount ??
-        row.cells[0]?.amount)
-      : explicitPlusAmount;
+        row.cells[0]?.amount;
+      const classified = classifyCashflowLabel(row.label, { section: row.section, amount: amountHint });
+      return [{ ...classified, amounts: row.cells.map((cell) => ({ period: cell.period, amount: cell.amount })) }];
+    }
+    const split = row.cells.map((cell) => ({ period: cell.period, ...splitUnsignedCell(cell) }));
+    const plusAmounts = split.filter((entry) => entry.plusNet > 0);
+    const hasNonZeroUnsigned = split.some((entry) => entry.unsignedNet !== 0);
+    if (plusAmounts.length > 0 && hasNonZeroUnsigned) {
+      const baseClassified = classifyCashflowLabel(row.label, { section: row.section });
+      const plusClassified = classifyCashflowLabel(row.label, {
+        section: row.section,
+        amount: plusAmounts[0]?.plusNet,
+      });
+      if (baseClassified.kind !== plusClassified.kind) {
+        const negateBase = anyNegativeOperating && baseClassified.kind === "outflow";
+        const negatePlus = anyNegativeOperating && plusClassified.kind === "outflow";
+        return [
+          {
+            ...baseClassified,
+            amounts: split.map((entry) => ({
+              period: entry.period,
+              amount: negateBase ? -Math.abs(entry.unsignedNet) : entry.unsignedNet,
+            })),
+          },
+          {
+            ...plusClassified,
+            amounts: plusAmounts.map((entry) => ({
+              period: entry.period,
+              amount: negatePlus ? -Math.abs(entry.plusNet) : entry.plusNet,
+            })),
+          },
+        ];
+      }
+    }
+    const amountHint = plusAmounts.length > 0 && !hasNonZeroUnsigned ? plusAmounts[0]?.plusNet : undefined;
     const classified = classifyCashflowLabel(row.label, { section: row.section, amount: amountHint });
-    const negateForSignedFold = anyNegativeOperating && !row.signedSource && classified.kind === "outflow";
-    return {
-      ...classified,
-      amounts: row.cells.map((cell) => ({
-        period: cell.period,
-        amount: negateForSignedFold ? -Math.abs(cell.amount) : cell.amount,
-      })),
-    };
+    const negateForSignedFold = anyNegativeOperating && classified.kind === "outflow";
+    return [
+      {
+        ...classified,
+        amounts: row.cells.map((cell) => ({
+          period: cell.period,
+          amount: negateForSignedFold ? -Math.abs(cell.amount) : cell.amount,
+        })),
+      },
+    ];
   });
   const folds = foldCategories(categories, isSignedBook(categories));
   const order = foldPeriodOrder(categories);
