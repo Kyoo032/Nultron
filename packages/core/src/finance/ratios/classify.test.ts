@@ -309,6 +309,62 @@ describe("section classification edge cases", () => {
     ).toBe("long-term-debt");
     expect(
       classifyRatioRow({
+        label: "Facility Net of Current",
+        amount: 125,
+        section: "NON-CURRENT LIABILITIES / Long-Term Debt, Net of Current Portion",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Less Current",
+        amount: 125,
+        section: "Long-Term Debt, Less Current Maturities",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Excl Current",
+        amount: 125,
+        section: "Long-Term Debt (Excluding Current Portion)",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Ancestor Net of Current",
+        amount: 125,
+        section: "LONG-TERM DEBT / Net of Current Portion",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Net of Discount Current",
+        amount: 125,
+        section: "Long-Term Debt, Net of Discount – Current Portion",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility Semi Collateral",
+        amount: 125,
+        section: "CURRENT LIABILITIES / Current Borrowings (Secured by Stock; Receivables)",
+      }).bucket,
+    ).toBe("short-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Semi Maturity",
+        amount: 125,
+        section: "Long-Term Borrowings (Secured by Receivables; Current Portion)",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility Semi Net of Current",
+        amount: 125,
+        section: "Long-Term Debt Secured by Stock; Net of Current Portion",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
         label: "Facility NonCurrent Cross",
         amount: 210,
         section: "NON-CURRENT BORROWINGS SECURED BY CURRENT DEBT SECURITIES",

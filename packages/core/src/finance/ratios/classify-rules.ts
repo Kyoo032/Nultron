@@ -206,16 +206,20 @@ export type RatioSectionRule = {
  * the second-best evidence there is: it says which half of the statement a row was printed under
  * even when nothing in the label itself does.
  */
-const COLLATERAL_CLAUSE_RE =
-  /\b(?:(?:secured|collaterali[sz]ed|backed|pledged|guaranteed)\s+(?:by|against|with|on)\b|(?:secured|collaterali[sz]ed|collateral)\s*:|pledged\s+(?:as\s+collateral(?:\s+for)?|to\s+secure|for\b)|dijamin(?:\s+(?:dengan|oleh))?\b|dengan\s+jaminan\b)(?:[^();,\n–—-]|(?<=\S)-(?=\S)|,(?!\s*(?:(?:non[\s-]?current|current|long[\s-]?term|short[\s-]?term)\s+(?:portion|maturit)|bagian\s+(?:lancar|jangka))))*/gi;
+const MATURITY_BOUNDARY_AFTER_LIST_PART =
+  "(?:(?:(?:net\\s+of|less|exclud(?:ing|ed)|minus|after\\s+deducting|setelah\\s+dikurangi|dikurangi|tidak\\s+termasuk)\\s+(?:(?:the|its|their|any|all)\\s+)?)?(?:(?:non[\\s-]?current|current|long[\\s-]?term|short[\\s-]?term)\\s+(?:portion|maturit)|bagian\\s+(?:lancar|jangka)))";
+const COLLATERAL_CLAUSE_RE = new RegExp(
+  `\\b(?:(?:secured|collaterali[sz]ed|backed|pledged|guaranteed)\\s+(?:by|against|with|on)\\b|(?:secured|collaterali[sz]ed|collateral)\\s*:|pledged\\s+(?:as\\s+collateral(?:\\s+for)?|to\\s+secure|for\\b)|dijamin(?:\\s+(?:dengan|oleh))?\\b|dengan\\s+jaminan\\b)(?:[^();,\\n–—-]|(?<=\\S)-(?=\\S)|[,;](?!\\s*${MATURITY_BOUNDARY_AFTER_LIST_PART}))*`,
+  "gi",
+);
 const EMPTY_PARENS_RE = /\s*\(\s*[,;:\s]*\)\s*/g;
 
 /**
  * Remove collateral/pledge clauses (`(Secured by Receivables)`, `(Secured Against Trade
- * Receivables)`, `(Secured: Trade Receivables)`, `Secured by Long-Term Debt Securities`,
- * `(Pledged as Collateral for Borrowings)`, `(Dijamin Piutang Usaha)`) up to the next clause
- * boundary so the heading's primary subject and any explicit maturity qualifiers (`Current Portion`)
- * before or after the collateral phrase stay intact.
+ * Receivables)`, `(Secured by Stock; Receivables)`, `(Secured: Trade Receivables)`, `Secured by
+ * Long-Term Debt Securities`, `(Pledged as Collateral for Borrowings)`, `(Dijamin Piutang Usaha)`)
+ * up to the next clause boundary so the heading's primary subject and any explicit maturity
+ * qualifiers (`Current Portion`, `Net of Current Portion`) stay intact.
  */
 export function stripCollateralClauses(segment: string): string {
   return segment.replace(COLLATERAL_CLAUSE_RE, " ").replace(EMPTY_PARENS_RE, " ").trim();
@@ -226,6 +230,9 @@ const DEBT_INSTRUMENT_SECTION_PART =
 const COLLATERAL_MODIFIER_FOLLOW = "(?:based|backed|financing|finance|lending|securiti[sz]ed)";
 const ASSET_HEAD_PART = `assets?(?!\\s+${COLLATERAL_MODIFIER_FOLLOW}\\b)`;
 const ASET_HEAD_PART = "aset(?!\\s+(?:berbasis|dijamin)\\b)";
+const EXCLUDED_CURRENT_MATURITY_PART =
+  "\\b(?:non ?current (?:portion|maturit)|(?:net of|less|exclud(?:ing|ed)|minus|after deducting|setelah dikurangi|dikurangi|tidak termasuk)\\s+(?:(?:the|its|their|any|all)\\s+)?(?:current (?:portion|maturit(?:y|ies))|bagian (?:lancar|jangka pendek)))\\b";
+export const EXCLUDED_CURRENT_MATURITY_RE = new RegExp(EXCLUDED_CURRENT_MATURITY_PART);
 const LENDER_OR_ASSET_SECTION_VETO_PART =
   `\\breceivables?(?!\\s+${COLLATERAL_MODIFIER_FOLLOW}\\b)|\\bpiutang\\b|\\binvestment|\\binvestasi\\b|\\bholdings?\\b|\\bheld\\s+(?:for\\s+trading|to\\s+maturity|as\\s+investments?)\\b|(?<!\\bissued\\s+)(?<!\\bissued\\s+debt\\s+)\\bsecurities\\b(?!\\s+(?:issued(?!\\s+by\\b)|payable)\\b)|\\bportfolio\\b|\\bmarketable\\b|\\b${ASSET_HEAD_PART}|\\b${ASET_HEAD_PART}|\\bloans?\\s+(?:to|receivable|granted|advanced|made)\\b|\\badvances?\\s+to\\b|\\bdue\\s+from\\b|\\bpinjaman\\s+kepada\\b`;
 export const LENDER_OR_ASSET_SECTION_VETO_RE = new RegExp(LENDER_OR_ASSET_SECTION_VETO_PART);
@@ -239,7 +246,7 @@ export const RATIO_SECTION_RULES: readonly RatioSectionRule[] = Object.freeze([
     pattern: new RegExp(
       `(?:^|\\b)(?:bagian (?:lancar|jangka pendek)\\s+(?:utang|hutang|pinjaman|liabilitas)|current (?:portion|maturit(?:y|ies))\\s+(?:of\\s+)?(?:[a-z0-9]+\\s+){0,4}${DEBT_INSTRUMENT_SECTION_PART}|${DEBT_INSTRUMENT_SECTION_PART}(?:\\s+[a-z0-9]+){0,4}\\s+(?:(?<!\\bnon )current (?:portion|maturit(?:y|ies))|bagian (?:lancar|jangka pendek)))`,
     ),
-    veto: new RegExp(`\\bnon ?current (?:portion|maturit)|${LENDER_OR_ASSET_SECTION_VETO_PART}`),
+    veto: new RegExp(`${EXCLUDED_CURRENT_MATURITY_PART}|${LENDER_OR_ASSET_SECTION_VETO_PART}`),
   },
   {
     id: "section-noncurrent-asset",

@@ -15,6 +15,7 @@ import { DERIVED_TAG } from "../import-table";
 import type { LineItemCategory } from "../types";
 import { isRatioBucket, ratioBucketSchema, type RatioBucket } from "./buckets";
 import {
+  EXCLUDED_CURRENT_MATURITY_RE,
   LENDER_OR_ASSET_SECTION_VETO_RE,
   RATIO_CATEGORY_CONFIDENCE,
   RATIO_LABEL_RULES,
@@ -109,7 +110,6 @@ function byLabel(label: string): RatioClassification | null {
 
 const CURRENT_MATURITY_SEGMENT_RE = /\b(?:bagian (?:lancar|jangka pendek)|current (?:portion|maturit(?:y|ies)))\b/;
 const MATURITY_QUALIFIER_RE = /\b(?:portion|maturit(?:y|ies)|bagian (?:lancar|jangka pendek))\b/;
-const NON_CURRENT_MATURITY_RE = /\bnon ?current (?:portion|maturit)/;
 const DEBT_CONTEXT_RE =
   /\b(?:debts?|borrowings?|loans?|bonds?|utang|hutang|pinjaman|notes? payable|lease liabilit(?:y|ies)|securities (?:issued(?! by\b)|payable))\b/;
 const STANDALONE_ASSET_SECTION_RE =
@@ -175,7 +175,7 @@ function bySection(section: string): RatioClassification | null {
     if (
       !hasAssetAncestor &&
       CURRENT_MATURITY_SEGMENT_RE.test(subjectFlat) &&
-      !NON_CURRENT_MATURITY_RE.test(subjectFlat) &&
+      !EXCLUDED_CURRENT_MATURITY_RE.test(subjectFlat) &&
       !LENDER_OR_ASSET_SECTION_VETO_RE.test(subjectFlat) &&
       rawAncestors.some((ancestor) => {
         const ancestorSubject = normalizeRatioLabel(stripCollateralClauses(ancestor));
