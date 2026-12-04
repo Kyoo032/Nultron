@@ -1,3 +1,2 @@
-ALTER TABLE audit_events ADD COLUMN client_ip text;
---> statement-breakpoint
-ALTER TABLE audit_events ADD COLUMN user_agent text;
+-- ensureAuditTables adds client_ip and user_agent after the journal runs.
+-- SQLite cannot replay ADD COLUMN on a database whose journal was rewound.

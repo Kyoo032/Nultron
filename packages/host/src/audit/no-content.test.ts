@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
+import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { auditEventInput } from "@agentforge/core";
+import { ensureSchema } from "@agentforge/db/ensure-schema";
 import { COLUMNS_FOR_TEST } from "./store";
 
 /**
@@ -16,13 +18,22 @@ describe("audit content prohibition", () => {
   });
 
   it("the migration's CREATE TABLE names the same columns — no column slipped in unlisted", () => {
-    const sql = ["0026_audit_events", "0034_audit_request_metadata"]
-      .map((migration) => readFileSync(new URL(`../../../db/drizzle/${migration}.sql`, import.meta.url), "utf8"))
-      .join("\n");
-    for (const column of COLUMNS_FOR_TEST) {
+    const sql = readFileSync(new URL("../../../db/drizzle/0026_audit_events.sql", import.meta.url), "utf8");
+    for (const column of COLUMNS_FOR_TEST.filter((name) => name !== "client_ip" && name !== "user_agent")) {
       expect(sql).toContain(column);
     }
     expect(sql).not.toMatch(/content|body|message|prompt|payload/i);
+  });
+
+  it("the migrated audit table has no columns outside the metadata allowlist", () => {
+    const db = new Database(":memory:");
+    try {
+      ensureSchema(db);
+      const columns = db.prepare("PRAGMA table_info(audit_events)").all() as Array<{ name: string }>;
+      expect(columns.map(({ name }) => name).sort()).toEqual([...COLUMNS_FOR_TEST].sort());
+    } finally {
+      db.close();
+    }
   });
 
   it("the input schema refuses a content-shaped extra key on every event name", () => {
