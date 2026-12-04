@@ -50,7 +50,40 @@ const CASHFLOW_DIRECTION_HEADING_RE =
  * unrecognized expense headings can never inherit `[Revenue / ...]`.
  */
 const BALANCE_SHEET_SECTION_RE =
-  /^(?:(?:total\s+)?(?:(?:other\s+)?(?:(?:non[\s-]?current|current|fixed|short[\s-]?term|long[\s-]?term)\s+assets?|(?:non[\s-]?current|current|short[\s-]?term|long[\s-]?term)\s+(?:liabilit(?:y|ies)|debt|borrowings?))|(?:non[\s-]?current|current|long[\s-]?term)\s+(?:portion|maturit(?:y|ies))(?:\s+of\s+|\s*[-–—:]\s*|\s+)(?:(?:long[\s-]?term|non[\s-]?current|term|bank|senior|subordinated|lease|finance)\s+)*(?:debts?|borrowings?|loans?|bonds?|notes?\s+payable|lease\s+liabilit(?:y|ies))|bagian\s+(?:lancar|jangka\s+pendek)\s+(?:utang|hutang|pinjaman|liabilitas)\b.*|assets?|aset(?:\s+(?:lancar|tidak\s+lancar|tetap|jangka\s+(?:pendek|panjang)))?|liabilit(?:y|ies)(?:\s+(?:and|&)\s+(?:(?:shareholders?|stockholders?|owners?|members?|partners?)['’]?\s+)?(?:equity|deficit))?|liabilitas(?:\s+(?:lancar|tidak\s+lancar|jangka\s+(?:pendek|panjang)))?(?:\s+dan\s+ekuitas)?|kewajiban(?:\s+(?:lancar|tidak\s+lancar|jangka\s+(?:pendek|panjang)))?|(?:utang|hutang|pinjaman)\s+jangka\s+(?:pendek|panjang)|(?:(?:shareholders?|stockholders?|owners?|members?|partners?)['’]?\s+)?(?:equity|deficit)|ekuitas|modal))(?=$|\s*[-–—:(])/i;
+  /^(?:(?:total\s+)?(?:(?:other\s+)?(?:(?:non[\s-]?current|current|short[\s-]?term|long[\s-]?term)\s+(?:(?:financial|other|operating|intangible|tangible|contract|loan|lease|biological|deferred|tax)\s+){0,2}assets?|fixed\s+assets?|(?:non[\s-]?current|current|short[\s-]?term|long[\s-]?term)\s+(?:liabilit(?:y|ies)|debts?(?:\s+securities\s+(?:issued(?!\s+by\b)|payable))?|borrowings?))|(?:non[\s-]?current|current|long[\s-]?term)\s+(?:portion|maturit(?:y|ies))(?:\s+of\s+|\s*[-–—:]\s*|\s+)(?:(?:long[\s-]?term|non[\s-]?current|term|bank|senior|subordinated|lease|finance|asset[\s-]?backed|receivables?[\s-]?backed)\s+)*(?:issued\s+(?:debt\s+)?securities|debts?(?:\s+securities\s+(?:issued(?!\s+by\b)|payable))?|borrowings?|loans?|bonds?|notes?\s+payable|lease\s+liabilit(?:y|ies)|securities\s+(?:issued(?!\s+by\b)|payable))|bagian\s+(?:lancar|jangka\s+pendek)\s+(?:utang|hutang|pinjaman|liabilitas)\b.*|assets?|aset(?:\s+(?:lancar|tidak\s+lancar|tetap|jangka\s+(?:pendek|panjang)))?|liabilit(?:y|ies)(?:\s+(?:and|&)\s+(?:(?:shareholders?|stockholders?|owners?|members?|partners?)['’]?\s+)?(?:equity|deficit))?|liabilitas(?:\s+(?:lancar|tidak\s+lancar|jangka\s+(?:pendek|panjang)))?(?:\s+dan\s+ekuitas)?|kewajiban(?:\s+(?:lancar|tidak\s+lancar|jangka\s+(?:pendek|panjang)))?|(?:utang|hutang|pinjaman)\s+jangka\s+(?:pendek|panjang)|(?:(?:shareholders?|stockholders?|owners?|members?|partners?)['’]?\s+)?(?:equity|deficit)|ekuitas|modal))(?=$|\s*[-–—:(])/i;
+
+const COLLATERAL_CLAUSE_PAREN_RE =
+  /\([^)]*\b(?:secured|collaterali[sz]ed|backed|pledged|guaranteed|dijamin|dengan\s+jaminan)\b[^)]*\)/gi;
+const COLLATERAL_CLAUSE_TRAIL_RE =
+  /\b(?:(?:secured|collaterali[sz]ed|backed|pledged|guaranteed)\s+by|dijamin(?:\s+(?:dengan|oleh))?|dengan\s+jaminan)\b.*$/i;
+const ASSET_ROOT_RE =
+  /\b(?:assets?(?!\s+(?:based|backed|financing|finance|lending|securiti[sz]ed)\b)|aset(?!\s+(?:berbasis|dijamin)\b))\b/i;
+const ASSET_ROOT_DEBT_VETO_RE =
+  /\b(?:debts?(?!\s+(?:securities|instruments?|investments?|holdings?)\b)|borrowings?|financing|lending|loans?(?!\s+(?:assets?|receivables?|to|granted|advanced|made|portfolio)\b)|utang|hutang|pinjaman(?!\s+(?:kepada|aset)\b)|liabilit(?:y|ies)|liabilitas|kewajiban|obligations?)\b/i;
+const EXPLICIT_LIABILITY_OR_EQUITY_PEER_RE =
+  /^(?:(?:total\s+)?(?:(?:non[\s-]?current|current|short[\s-]?term|long[\s-]?term)\s+)?(?:liabilit(?:y|ies)|liabilitas(?:\s+(?:lancar|tidak\s+lancar|jangka\s+(?:pendek|panjang)))?|kewajiban(?:\s+(?:lancar|tidak\s+lancar|jangka\s+(?:pendek|panjang)))?)|(?:total\s+)?(?:non[\s-]?current|current|short[\s-]?term|long[\s-]?term)\s+(?:debts?(?:\s+securities\s+(?:issued(?!\s+by\b)|payable))?|borrowings?)|(?:utang|hutang|pinjaman)\s+jangka\s+(?:pendek|panjang)|(?:non[\s-]?current|current|long[\s-]?term)\s+(?:portion|maturit(?:y|ies))(?:\s+of\s+|\s*[-–—:]\s*|\s+)(?:(?:long[\s-]?term|non[\s-]?current|term|bank|senior|subordinated|lease|finance|asset[\s-]?backed|receivables?[\s-]?backed)\s+)*(?:issued\s+(?:debt\s+)?securities|debts?(?:\s+securities\s+(?:issued(?!\s+by\b)|payable))?|borrowings?|bank\s+loans?|notes?\s+payable|lease\s+liabilit(?:y|ies)|bonds?\s+(?:payable|issued(?!\s+by\b))|loans?\s+payable|securities\s+(?:issued(?!\s+by\b)|payable))|bagian\s+(?:lancar|jangka\s+pendek)\s+(?:utang|hutang|liabilitas)\b.*|(?:(?:shareholders?|stockholders?|owners?|members?|partners?)['’]?\s+)?(?:equity|deficit)|ekuitas)(?=$|\s*[-–—:(])/i;
+const LIABILITY_PEER_ASSET_VETO_RE =
+  /\breceivables?(?!\s+(?:based|backed|financing|finance|lending|securiti[sz]ed)\b)|\bpiutang\b|\binvestments?\b|\binvestasi\b|\bholdings?\b|\bheld\s+(?:for\s+trading|to\s+maturity|as\s+investments?)\b|(?<!\bissued\s+)(?<!\bissued\s+debt\s+)\bsecurities\b(?!\s+(?:issued(?!\s+by\b)|payable)\b)|\bportfolio\b|\bmarketable\b|\bloans?\s+(?:to|receivable|granted|advanced|made)\b/i;
+
+function stripHeadingCollateral(heading: string): string {
+  return heading.replace(COLLATERAL_CLAUSE_PAREN_RE, " ").replace(COLLATERAL_CLAUSE_TRAIL_RE, " ").trim();
+}
+
+function isBalanceSheetSectionHeading(heading: string): boolean {
+  return BALANCE_SHEET_SECTION_RE.test(stripHeadingCollateral(heading));
+}
+
+function isAssetRootHeading(heading: string): boolean {
+  return ASSET_ROOT_RE.test(heading) && !ASSET_ROOT_DEBT_VETO_RE.test(heading);
+}
+
+function isExplicitLiabilityOrEquityPeer(heading: string): boolean {
+  const withoutCollateral = stripHeadingCollateral(heading);
+  return (
+    EXPLICIT_LIABILITY_OR_EQUITY_PEER_RE.test(withoutCollateral) &&
+    !LIABILITY_PEER_ASSET_VETO_RE.test(withoutCollateral)
+  );
+}
 
 /**
  * Recognized income-statement (P&L) section headings (`Revenue`, `Cost of Services`, `Cost of
@@ -152,6 +185,9 @@ function nextHeadingPath(path: ReadonlyArray<string>, label: string): string[] {
     return [segment];
   }
   if (headingDepth(root) === 1) {
+    if (isAssetRootHeading(root) && isExplicitLiabilityOrEquityPeer(segment)) {
+      return [segment];
+    }
     return pushHeading(path, segment);
   }
   // Mixed-case parent/child nesting:
@@ -170,14 +206,14 @@ function nextHeadingPath(path: ReadonlyArray<string>, label: string): string[] {
   if (
     (rootDir.explicit === "inflow" || rootDir.explicit === "outflow") &&
     !segmentIsDirectionPeer &&
-    !BALANCE_SHEET_SECTION_RE.test(segment) &&
+    !isBalanceSheetSectionHeading(segment) &&
     !PNL_SECTION_RE.test(segment)
   ) {
     return pushHeading(path, segment);
   }
   if (
-    BALANCE_SHEET_SECTION_RE.test(root) &&
-    !BALANCE_SHEET_SECTION_RE.test(segment) &&
+    isBalanceSheetSectionHeading(root) &&
+    !isBalanceSheetSectionHeading(segment) &&
     !PNL_SECTION_RE.test(segment) &&
     !isUnambiguousCashflowDirectionHeading(segment)
   ) {

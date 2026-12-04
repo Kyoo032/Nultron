@@ -21,6 +21,7 @@ import {
   RATIO_SECTION_CONFIDENCE,
   RATIO_SECTION_RULES,
   RATIO_UNKNOWN_CONFIDENCE,
+  stripCollateralClauses,
 } from "./classify-rules";
 
 export const RATIO_CLASSIFY_SOURCES = [
@@ -110,7 +111,7 @@ const CURRENT_MATURITY_SEGMENT_RE = /\b(?:bagian (?:lancar|jangka pendek)|curren
 const MATURITY_QUALIFIER_RE = /\b(?:portion|maturit(?:y|ies)|bagian (?:lancar|jangka pendek))\b/;
 const NON_CURRENT_MATURITY_RE = /\bnon ?current (?:portion|maturit)/;
 const DEBT_CONTEXT_RE =
-  /\b(?:debts?|borrowings?|loans?|bonds?|utang|hutang|pinjaman|notes? payable|lease liabilit(?:y|ies))\b/;
+  /\b(?:debts?|borrowings?|loans?|bonds?|utang|hutang|pinjaman|notes? payable|lease liabilit(?:y|ies)|securities (?:issued(?! by\b)|payable))\b/;
 const STANDALONE_ASSET_SECTION_RE =
   /^(?:total )?(?:(?:financial|other|operating|intangible|tangible|contract)\s+)?(?:assets?|aset)$/;
 
@@ -119,7 +120,10 @@ function matchSectionSegment(segment: string): RatioClassification | null {
   if (flat === "") {
     return null;
   }
-  const rule = RATIO_SECTION_RULES.find((entry) => entry.pattern.test(flat) && !(entry.veto?.test(flat) ?? false));
+  const vetoFlat = normalizeRatioLabel(stripCollateralClauses(segment));
+  const rule = RATIO_SECTION_RULES.find(
+    (entry) => entry.pattern.test(flat) && !(entry.veto?.test(entry.stripCollateralForVeto ? vetoFlat : flat) ?? false),
+  );
   return rule
     ? { bucket: rule.bucket, confidence: RATIO_SECTION_CONFIDENCE, source: "section", reason: rule.id }
     : null;
@@ -158,6 +162,7 @@ function bySection(section: string): RatioClassification | null {
     const rawAncestors = segments.slice(0, index);
     const hasAssetAncestor = rawAncestors.some(isAssetSectionSegment);
     const flat = normalizeRatioLabel(segment);
+    const vetoFlat = normalizeRatioLabel(stripCollateralClauses(segment));
     const matched = matchSectionSegment(segment);
     if (
       matched &&
@@ -173,10 +178,11 @@ function bySection(section: string): RatioClassification | null {
       !hasAssetAncestor &&
       CURRENT_MATURITY_SEGMENT_RE.test(flat) &&
       !NON_CURRENT_MATURITY_RE.test(flat) &&
-      !LENDER_OR_ASSET_SECTION_VETO_RE.test(flat) &&
+      !LENDER_OR_ASSET_SECTION_VETO_RE.test(vetoFlat) &&
       rawAncestors.some((ancestor) => {
         const ancestorFlat = normalizeRatioLabel(ancestor);
-        return DEBT_CONTEXT_RE.test(ancestorFlat) && !LENDER_OR_ASSET_SECTION_VETO_RE.test(ancestorFlat);
+        const ancestorVetoFlat = normalizeRatioLabel(stripCollateralClauses(ancestor));
+        return DEBT_CONTEXT_RE.test(ancestorFlat) && !LENDER_OR_ASSET_SECTION_VETO_RE.test(ancestorVetoFlat);
       })
     ) {
       return {

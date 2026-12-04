@@ -204,6 +204,76 @@ describe("section classification edge cases", () => {
     ).toBe("excluded");
     expect(
       classifyRatioRow({
+        label: "Series Issued",
+        amount: 115,
+        section: "CURRENT MATURITIES OF DEBT SECURITIES ISSUED",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "ABS Issued",
+        amount: 115,
+        section: "CURRENT MATURITIES OF ASSET-BACKED SECURITIES ISSUED",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Sovereign Holding",
+        amount: 115,
+        section: "CURRENT MATURITIES OF DEBT SECURITIES ISSUED BY GOVERNMENT",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Commercial Paper Issued",
+        amount: 110,
+        section: "CURRENT DEBT SECURITIES ISSUED",
+      }).bucket,
+    ).toBe("short-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Rec",
+        amount: 125,
+        section: "CURRENT BORROWINGS (SECURED BY RECEIVABLES)",
+      }).bucket,
+    ).toBe("short-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Rec Trailing",
+        amount: 125,
+        section: "CURRENT BORROWINGS SECURED BY ACCOUNTS RECEIVABLE",
+      }).bucket,
+    ).toBe("short-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Term Facility Collateralized",
+        amount: 250,
+        section: "LONG-TERM DEBT (COLLATERALIZED BY INVESTMENT PORTFOLIO)",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Counterparty M",
+        amount: 90,
+        section: "CURRENT PORTION OF LOAN RECEIVABLES (SECURED BY REAL ESTATE)",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Facility Rec Maturity",
+        amount: 60,
+        section: "LONG-TERM BORROWINGS (SECURED BY RECEIVABLES) / Current Portion",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Note Issuance Maturity",
+        amount: 65,
+        section: "LONG-TERM DEBT SECURITIES ISSUED / Current Portion",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
         label: "Series C Holding",
         amount: 90,
         section: "BOND HOLDINGS / Current Portion",

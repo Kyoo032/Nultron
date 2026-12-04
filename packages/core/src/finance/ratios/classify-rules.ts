@@ -199,6 +199,8 @@ export type RatioSectionRule = {
   readonly bucket: RatioBucket;
   readonly pattern: RegExp;
   readonly veto?: RegExp;
+  /** Strip collateral clauses (`(Secured by Receivables)`) before testing `veto`. */
+  readonly stripCollateralForVeto?: boolean;
 };
 
 /**
@@ -206,12 +208,27 @@ export type RatioSectionRule = {
  * the second-best evidence there is: it says which half of the statement a row was printed under
  * even when nothing in the label itself does.
  */
+const PAREN_COLLATERAL_CLAUSE_RE =
+  /\([^)]*\b(?:secured|collaterali[sz]ed|backed|pledged|guaranteed|dijamin|dengan\s+jaminan)\b[^)]*\)/gi;
+const TRAILING_COLLATERAL_CLAUSE_RE =
+  /\b(?:(?:secured|collaterali[sz]ed|backed|pledged|guaranteed)\s+by|dijamin(?:\s+(?:dengan|oleh))?|dengan\s+jaminan)\b.*$/i;
+
+/**
+ * Remove collateral clauses (`(Secured by Receivables)`, `Collateralized by Investment Portfolio`,
+ * `(Dijamin Piutang Usaha)`) before testing lender/asset vetoes on debt headings, while leaving
+ * the heading's subject intact (`Loan Receivables (Secured by Real Estate)` keeps `Loan Receivables`).
+ */
+export function stripCollateralClauses(segment: string): string {
+  return segment.replace(PAREN_COLLATERAL_CLAUSE_RE, " ").replace(TRAILING_COLLATERAL_CLAUSE_RE, " ");
+}
+
 const DEBT_INSTRUMENT_SECTION_PART =
-  "(?:debts?|borrowings?|loans?|bonds?|notes? payable|lease liabilit(?:y|ies))";
-const ASSET_HEAD_PART = "assets?(?!\\s+(?:based|backed|financing|finance|lending|securiti[sz]ed)\\b)";
+  "(?:debts?|borrowings?|loans?|bonds?|notes? payable|lease liabilit(?:y|ies)|securities (?:issued(?! by\\b)|payable))";
+const COLLATERAL_MODIFIER_FOLLOW = "(?:based|backed|financing|finance|lending|securiti[sz]ed)";
+const ASSET_HEAD_PART = `assets?(?!\\s+${COLLATERAL_MODIFIER_FOLLOW}\\b)`;
 const ASET_HEAD_PART = "aset(?!\\s+(?:berbasis|dijamin)\\b)";
 const LENDER_OR_ASSET_SECTION_VETO_PART =
-  `\\breceivable|\\bpiutang\\b|\\binvestment|\\binvestasi\\b|\\bholdings?\\b|\\bsecurities\\b|\\bportfolio\\b|\\bmarketable\\b|\\b${ASSET_HEAD_PART}|\\b${ASET_HEAD_PART}|\\bloans?\\s+(?:to|receivable|granted|advanced|made)\\b|\\badvances?\\s+to\\b|\\bdue\\s+from\\b|\\bpinjaman\\s+kepada\\b`;
+  `\\breceivables?(?!\\s+${COLLATERAL_MODIFIER_FOLLOW}\\b)|\\bpiutang\\b|\\binvestment|\\binvestasi\\b|\\bholdings?\\b|\\bheld\\s+(?:for\\s+trading|to\\s+maturity|as\\s+investments?)\\b|(?<!\\bissued\\s+)(?<!\\bissued\\s+debt\\s+)\\bsecurities\\b(?!\\s+(?:issued(?!\\s+by\\b)|payable)\\b)|\\bportfolio\\b|\\bmarketable\\b|\\b${ASSET_HEAD_PART}|\\b${ASET_HEAD_PART}|\\bloans?\\s+(?:to|receivable|granted|advanced|made)\\b|\\badvances?\\s+to\\b|\\bdue\\s+from\\b|\\bpinjaman\\s+kepada\\b`;
 export const LENDER_OR_ASSET_SECTION_VETO_RE = new RegExp(LENDER_OR_ASSET_SECTION_VETO_PART);
 const ASSET_SECTION_DEBT_VETO_RE =
   /\b(?:debts?(?!\s+(?:securities|instruments?|investments?|holdings?)\b)|borrowings?|financing|lending|loans?(?!\s+(?:assets?|receivables?|to|granted|advanced|made|portfolio)\b)|utang|hutang|pinjaman(?!\s+(?:kepada|aset)\b)|liabilit(?:y|ies)|liabilitas|kewajiban|obligations?)\b/;
@@ -224,6 +241,7 @@ export const RATIO_SECTION_RULES: readonly RatioSectionRule[] = Object.freeze([
       `(?:^|\\b)(?:bagian (?:lancar|jangka pendek)\\s+(?:utang|hutang|pinjaman|liabilitas)|current (?:portion|maturit(?:y|ies))\\s+(?:of\\s+)?(?:[a-z0-9]+\\s+){0,4}${DEBT_INSTRUMENT_SECTION_PART})`,
     ),
     veto: new RegExp(`\\bnon ?current (?:portion|maturit)|${LENDER_OR_ASSET_SECTION_VETO_PART}`),
+    stripCollateralForVeto: true,
   },
   {
     id: "section-noncurrent-asset",
@@ -248,12 +266,14 @@ export const RATIO_SECTION_RULES: readonly RatioSectionRule[] = Object.freeze([
       `long ?term (?:debt|borrowing)|non ?current (?:debt|borrowing)|(?:utang|hutang|pinjaman) jangka panjang|(?:non ?current|long ?term) (?:portion|maturit(?:y|ies))\\s+(?:of\\s+)?(?:[a-z0-9]+\\s+){0,4}${DEBT_INSTRUMENT_SECTION_PART}`,
     ),
     veto: LENDER_OR_ASSET_SECTION_VETO_RE,
+    stripCollateralForVeto: true,
   },
   {
     id: "section-short-term-debt",
     bucket: "short-term-debt",
     pattern: /(?:short ?term|(?<!\bnon )current) (?:debt|borrowing)|pinjaman jangka pendek/,
     veto: LENDER_OR_ASSET_SECTION_VETO_RE,
+    stripCollateralForVeto: true,
   },
   {
     id: "section-noncurrent-liability",

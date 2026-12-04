@@ -327,6 +327,19 @@ describe("parseRatiosFigures", () => {
         ["CURRENT FINANCIAL ASSETS", ""],
         ["Current Portion of Employee Loans", ""],
         ["Staff Loan Counterparty", "95"],
+        ["Current Portion of Long-Term Debt", ""],
+        ["Facility PeerAfterAsset", "145"],
+        ["CURRENT FINANCIAL ASSETS", ""],
+        ["Current Maturities of Debt Securities Issued", ""],
+        ["Series Issued Peer", "125"],
+        ["CURRENT FINANCIAL ASSETS", ""],
+        ["Current Borrowings (Secured by Receivables)", ""],
+        ["Facility RecSecured", "135"],
+        ["Current Financial Assets", ""],
+        ["Current Portion of Employee Loans", ""],
+        ["Staff Loan Mixed", "85"],
+        ["Current Portion of Long-Term Debt", ""],
+        ["Facility MixedDebt", "155"],
         ["Current Assets", ""],
         ["Escrow balance", "150"],
         ["NON-CURRENT LIABILITIES", ""],
@@ -355,6 +368,11 @@ describe("parseRatiosFigures", () => {
       "other-noncurrent-asset",
     );
     expect(parsed.buckets.find((row) => row.label === "Staff Loan Counterparty")?.bucket).toBe("other-current-asset");
+    expect(parsed.buckets.find((row) => row.label === "Facility PeerAfterAsset")?.bucket).toBe("current-portion-ltd");
+    expect(parsed.buckets.find((row) => row.label === "Series Issued Peer")?.bucket).toBe("current-portion-ltd");
+    expect(parsed.buckets.find((row) => row.label === "Facility RecSecured")?.bucket).toBe("short-term-debt");
+    expect(parsed.buckets.find((row) => row.label === "Staff Loan Mixed")?.bucket).toBe("other-current-asset");
+    expect(parsed.buckets.find((row) => row.label === "Facility MixedDebt")?.bucket).toBe("current-portion-ltd");
     expect(parsed.buckets.find((row) => row.label === "Escrow balance")?.bucket).toBe("other-current-asset");
     expect(parsed.buckets.find((row) => row.label === "Vendor Accruals")?.bucket).toBe("current-liability");
     expect(parsed.buckets.find((row) => row.label === "Facility Y")?.bucket).toBe("current-portion-ltd");
