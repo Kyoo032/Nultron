@@ -904,6 +904,10 @@ describe("parseRatiosFigures", () => {
         ["Region Closing30DayProv", "500"],
         ["Operating Expenses (Closing Cost Overrun Provisions)", ""],
         ["Region ClosingCostOverrun", "500"],
+        ["Operating Expenses (Closing 31-Dec-2025 Provisions)", ""],
+        ["Region ClosingDateProv", "500"],
+        ["Operating Expenses (Closing at Year-End Provisions)", ""],
+        ["Region ClosingAtYearEnd", "500"],
         ["Operating Expenses (Closing Costs and Warranty Provisions)", ""],
         ["Region ClosingCostsOpex", "500"],
         ["CURRENT LIABILITIES", ""],
@@ -1170,6 +1174,14 @@ describe("parseRatiosFigures", () => {
     expect(parsed.buckets.find((row) => row.label === "Region ClosingCostOverrun")).toMatchObject({
       bucket: "current-liability",
       section: "CURRENT LIABILITIES / Operating Expenses (Closing Cost Overrun Provisions)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region ClosingDateProv")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Operating Expenses (Closing 31-Dec-2025 Provisions)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region ClosingAtYearEnd")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Operating Expenses (Closing at Year-End Provisions)",
     });
     expect(parsed.buckets.find((row) => row.label === "Region ClosingCostsOpex")).toMatchObject({
       bucket: "opex",

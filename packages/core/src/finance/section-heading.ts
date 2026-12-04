@@ -280,8 +280,14 @@ const DATE_OR_PERIOD_TOKEN_PART =
   "(?:(?:[a-z0-9'’]+[-‐‑])*(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|q[1-4]|h[12]|fy\\d*|(?:19|20)\\d{2})(?:[-‐‑][a-z0-9'’]+)*|\\d+(?:[-‐‑]\\d+)*)";
 const NON_PROVISION_MODIFIER_TOKEN_PART =
   "(?:and|or|with|without|plus|includ(?:ing|es?)|exclud(?:ing|es?)|less|minus|for|of|on|in|to|from|by|at|as|vs|versus|dan|atau|dengan|termasuk|untuk|atas|costs|expenses|fees|charges)";
+const CLOSING_OR_OPENING_AT_PART = `(?:(?:at|as\\s+at|as\\s+of)\\s+(?:(?:year[\\s-]?end|period[\\s-]?end|quarter[\\s-]?end|month[\\s-]?end|balance[\\s-]?sheet\\s+date)\\b|${DATE_OR_PERIOD_TOKEN_PART}(?:,?\\s+${DATE_OR_PERIOD_TOKEN_PART}){0,2}(?=\\s))\\s+)?`;
+const CLOSING_OR_OPENING_MODIFIER_PART = `(?:(?!${NON_PROVISION_MODIFIER_TOKEN_PART}(?=\\s))[a-z0-9'’]+(?:[-‐‑][a-z0-9'’]+)*\\s+){0,3}`;
+const ENDING_OR_BEGINNING_MODIFIER_PART = `(?:(?!(?:${NON_PROVISION_MODIFIER_TOKEN_PART}|${DATE_OR_PERIOD_TOKEN_PART})(?=\\s))[a-z0-9'’]+(?:[-‐‑][a-z0-9'’]+)*\\s+){0,3}`;
+const PROVISION_BALANCE_NOUN_PART = "(?:provisions?|reserves?|allowances?|provisi|cadangan|penyisihan)";
+const CLOSING_CLOSURE_PREFIX_LOOKBEHIND =
+  "(?<!\\b(?:store|plant|branch|office|facility|factory|site|shop|location|warehouse|deal|loan|transaction|project|contract|account)\\s+)";
 const BALANCE_SHEET_DETAIL_BALANCE_RE = new RegExp(
-  `\\b(?:balances?|carried[\\s-]+forward|carry[\\s-]?forward|carrying\\s+(?:amount|value)|saldo)\\b|(?<!\\b(?:store|plant|branch|office|facility|factory|site|shop|location|warehouse|deal|loan|transaction|project|contract|account)\\s+)\\b(?:closing|opening|ending|beginning)\\s+(?:(?!(?:${NON_PROVISION_MODIFIER_TOKEN_PART}|${DATE_OR_PERIOD_TOKEN_PART})(?=\\s))[a-z0-9'’]+(?:[-‐‑][a-z0-9'’]+)*\\s+){0,3}(?:provisions?|reserves?|allowances?|provisi|cadangan|penyisihan)\\b`,
+  `\\b(?:balances?|carried[\\s-]+forward|carry[\\s-]?forward|carrying\\s+(?:amount|value)|saldo)\\b|${CLOSING_CLOSURE_PREFIX_LOOKBEHIND}\\b(?:closing|opening)\\s+${CLOSING_OR_OPENING_AT_PART}${CLOSING_OR_OPENING_MODIFIER_PART}${PROVISION_BALANCE_NOUN_PART}\\b|\\b(?:ending|beginning)\\s+${ENDING_OR_BEGINNING_MODIFIER_PART}${PROVISION_BALANCE_NOUN_PART}\\b`,
   "i",
 );
 

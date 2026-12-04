@@ -1648,6 +1648,20 @@ describe("section classification edge cases", () => {
     ).toBe("current-liability");
     expect(
       classifyRatioRow({
+        label: "Region ClosingDateProv",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Operating Expenses (Closing 31-Dec-2025 Provisions)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region ClosingAtYearEnd",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Operating Expenses (Closing at Year-End Provisions)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
         label: "Region ClosingCostsOpex",
         amount: 500,
         section: "CURRENT LIABILITIES / Operating Expenses (Closing Costs and Warranty Provisions)",
