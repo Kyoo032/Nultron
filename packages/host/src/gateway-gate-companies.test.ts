@@ -21,6 +21,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("./auth/step-up", () => ({ verifyActionStepUp: async () => true }));
 import type { AgentRuntime, TenantContext } from "@agentforge/core";
 import { ROUTER_IMPORT_BUDGET_MS } from "./__fixtures__/test-budgets";
 
@@ -149,6 +151,7 @@ async function saveKey(company: Company, key: string, confirmKeyReplace = false)
   return (
     await json<{ gateway: GateBody }>(company, "POST", "/api/v1/settings", {
       openaiApiKey: key,
+      password: "fixture password",
       ...(confirmKeyReplace ? { confirmKeyReplace: true } : {}),
     })
   ).gateway;
@@ -343,6 +346,7 @@ describe("two companies under one partner: each gate follows its own key", () =>
     const out = await json<{ gateway: GateBody }>(b, "POST", "/api/v1/settings/reset", {
       scope: "key",
       confirmKeyReplace: true,
+      password: "fixture password",
     });
     expect(out.gateway).toMatchObject({ status: "needs_key", allowed: false });
 
