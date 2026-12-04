@@ -1001,6 +1001,27 @@ describe("parseRatiosFigures", () => {
         ["Net Revenue (After Discounts on Orders Placed in Advance)", ""],
         ["Region NetRevOrdAdv", "500"],
         ["CURRENT LIABILITIES", ""],
+        ["Net Revenue (After Fees for Collection of Receivables)", ""],
+        ["Region NetRevColRec", "500"],
+        ["CURRENT LIABILITIES", ""],
+        ["Net Revenue (After Fees on Rent Paid Monthly in Advance)", ""],
+        ["Region NetRevMoAdv", "445"],
+        ["Net Revenue (After Fees on Rent Paid a Month in Advance)", ""],
+        ["Region NetRevLeadAdv", "440"],
+        ["Net Revenue (After Deductions for Customer Refund Payables)", ""],
+        ["Region NetRevRefBkt", "435"],
+        ["Net Revenue (Setelah Potongan atas Utang Usaha)", ""],
+        ["Region NetRevIdUtg", "430"],
+        ["Net Revenue (After Fees on Balance of Liabilities)", ""],
+        ["Region NetRevBalA", "425"],
+        ["CURRENT ASSETS", ""],
+        ["Net Revenue (After Deductions for Tax Receivables)", ""],
+        ["Region NetRevDuesBkt", "420"],
+        ["Net Revenue (Setelah Potongan atas Piutang Usaha)", ""],
+        ["Region NetRevIdPiu", "415"],
+        ["Net Revenue (After Fees on Balance of Receivables)", ""],
+        ["Region NetRevBalB", "410"],
+        ["CURRENT LIABILITIES", ""],
         ["Revenue from Collection of Receivables Payable", ""],
         ["Region CollPay", "450"],
         ["Operating Expenses (Warranty Provisions)", ""],
@@ -1440,6 +1461,42 @@ describe("parseRatiosFigures", () => {
     expect(parsed.buckets.find((row) => row.label === "Region NetRevOrdAdv")).toMatchObject({
       bucket: "revenue",
       section: "Net Revenue (After Discounts on Orders Placed in Advance)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevColRec")).toMatchObject({
+      bucket: "revenue",
+      section: "Net Revenue (After Fees for Collection of Receivables)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevMoAdv")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Net Revenue (After Fees on Rent Paid Monthly in Advance)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevLeadAdv")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Net Revenue (After Fees on Rent Paid a Month in Advance)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevRefBkt")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Net Revenue (After Deductions for Customer Refund Payables)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevIdUtg")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Net Revenue (Setelah Potongan atas Utang Usaha)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevBalA")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Net Revenue (After Fees on Balance of Liabilities)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevDuesBkt")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "CURRENT ASSETS / Net Revenue (After Deductions for Tax Receivables)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevIdPiu")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "CURRENT ASSETS / Net Revenue (Setelah Potongan atas Piutang Usaha)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevBalB")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "CURRENT ASSETS / Net Revenue (After Fees on Balance of Receivables)",
     });
     expect(parsed.buckets.find((row) => row.label === "Region CollPay")).toMatchObject({
       bucket: "current-liability",

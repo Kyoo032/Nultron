@@ -2038,5 +2038,68 @@ describe("section classification edge cases", () => {
         section: "CURRENT LIABILITIES / Net Revenue (After Fees for Servicing Receivables Payable)",
       }).bucket,
     ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevMoAdv",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees on Rent Paid Monthly in Advance)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevLeadAdv",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees on Rent Paid a Month in Advance)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevRefBkt",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Deductions for Customer Refund Payables)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevDuesBkt",
+        amount: 500,
+        section: "CURRENT ASSETS / Net Revenue (After Deductions for Tax Receivables)",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevIdUtg",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (Setelah Potongan atas Utang Usaha)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevIdPiu",
+        amount: 500,
+        section: "CURRENT ASSETS / Net Revenue (Setelah Potongan atas Piutang Usaha)",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevBalA",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees on Balance of Liabilities)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevBalB",
+        amount: 500,
+        section: "CURRENT ASSETS / Net Revenue (After Fees on Balance of Receivables)",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevColRec",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees for Collection of Receivables)",
+      }).bucket,
+    ).toBe("revenue");
   });
 });
