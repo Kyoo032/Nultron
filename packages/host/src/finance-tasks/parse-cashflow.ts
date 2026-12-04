@@ -80,12 +80,16 @@ const CURRENCY_MARK: ReadonlyArray<readonly [RegExp, string]> = Object.freeze([
   [DOLLAR_SIGN_MARK, "USD"],
 ]);
 
+const EXPLICIT_PLUS_AMOUNT =
+  /^(?:(?:rp|idr|usd|eur|gbp|sgd|\$|€|£)\s*)?\+\s*(?:(?:rp|idr|usd|eur|gbp|sgd|\$|€|£)\s*)?\d/i;
+
 type Cell = { readonly period: string; readonly amount: number };
 type SourceRow = {
   readonly label: string;
   readonly section: string;
   readonly derived: boolean;
   readonly signedSource: boolean;
+  readonly explicitPlus: boolean;
   readonly cells: Cell[];
 };
 
@@ -197,11 +201,16 @@ function wideRows(lines: readonly string[], headerAt: number, style: NumberStyle
     }
     const cells = line.split("|").map((cell) => cell.trim());
     const tags = stripTags(cells[0] ?? "");
+    let explicitPlus = false;
     const values = columns.flatMap((column) => {
-      const amount = readAmount(cells[column.index] ?? "", style);
+      const rawCell = cells[column.index] ?? "";
+      const amount = readAmount(rawCell, style);
+      if (amount !== null && EXPLICIT_PLUS_AMOUNT.test(rawCell)) {
+        explicitPlus = true;
+      }
       return amount === null ? [] : [{ period: column.period, amount }];
     });
-    return values.length === 0 || tags.label === "" ? [] : [{ ...tags, signedSource, cells: values }];
+    return values.length === 0 || tags.label === "" ? [] : [{ ...tags, signedSource, explicitPlus, cells: values }];
   });
 }
 
@@ -215,9 +224,12 @@ function narrowRows(lines: readonly string[], style: NumberStyle, signedSource: 
     const plain = withPeriod ? null : PLAIN_LINE.exec(line);
     const raw = withPeriod?.[1] ?? plain?.[1] ?? "";
     const period = monthOfPeriod(withPeriod?.[2] ?? "");
-    const amount = readAmount(withPeriod?.[3] ?? plain?.[2] ?? "", style);
+    const rawAmount = (withPeriod?.[3] ?? plain?.[2] ?? "").trim();
+    const amount = readAmount(rawAmount, style);
     const tags = stripTags(raw);
-    return amount === null || tags.label === "" ? [] : [{ ...tags, signedSource, cells: [{ period, amount }] }];
+    return amount === null || tags.label === ""
+      ? []
+      : [{ ...tags, signedSource, explicitPlus: EXPLICIT_PLUS_AMOUNT.test(rawAmount), cells: [{ period, amount }] }];
   });
 }
 
@@ -245,7 +257,11 @@ function mergeRows(rows: readonly SourceRow[]): SourceRow[] {
       merged.push({ ...row, cells: [...row.cells] });
       continue;
     }
-    merged[at] = { ...current, cells: row.cells.reduce<Cell[]>((all, cell) => addCell(all, cell), current.cells) };
+    merged[at] = {
+      ...current,
+      explicitPlus: current.explicitPlus || row.explicitPlus,
+      cells: row.cells.reduce<Cell[]>((all, cell) => addCell(all, cell), current.cells),
+    };
   }
   return merged;
 }
@@ -425,7 +441,10 @@ function sourceRows(text: string): SourceRow[] {
         !isFinancingCategory(row.label) &&
         row.cells.some((cell) => cell.amount < 0),
     );
-    const signedSource = isLedgerBlock || hasNegativeOperating;
+    const hasExplicitSignedOperating = mergedBlockRows.some(
+      (row) => !row.derived && !OPENING_LABEL.test(row.label) && !isFinancingCategory(row.label) && row.explicitPlus,
+    );
+    const signedSource = isLedgerBlock || hasNegativeOperating || hasExplicitSignedOperating;
     collected.push(...mergedBlockRows.map((row) => ({ ...row, signedSource })));
   }
   return mergeRows(collected);
