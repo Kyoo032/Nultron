@@ -23,7 +23,7 @@ import {
   RATIO_SECTION_CONFIDENCE,
   RATIO_SECTION_RULES,
   RATIO_UNKNOWN_CONFIDENCE,
-  STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_RE,
+  hasStrictBalanceSheetAccountModifier,
   isContraRevenueText,
   isTaxRefundText,
   stripCollateralClauses,
@@ -162,6 +162,9 @@ function matchSectionSegment(segment: string): RatioClassification | null {
     if (flat === "" || !entry.pattern.test(flat) || (entry.veto?.test(flat) ?? false)) {
       return false;
     }
+    if (entry.subjectKind === "opex" && hasStrictBalanceSheetAccountModifier(base)) {
+      return false;
+    }
     if (
       entry.subjectKind === "revenue" &&
       (isContraRevenueText(revenueRaw) ||
@@ -240,7 +243,7 @@ function bySection(section: string): RatioClassification | null {
         (hasBalanceSheetAncestor &&
           (matched.bucket === "opex" || matched.bucket === "revenue") &&
           (!EXPLICIT_PNL_SECTION_RAW_RE.test(baseSubject) ||
-            STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_RE.test(revenueFlat)))
+            hasStrictBalanceSheetAccountModifier(revenueRaw)))
       )
     ) {
       return matched;
@@ -249,7 +252,7 @@ function bySection(section: string): RatioClassification | null {
       hasBalanceSheetAncestor &&
       !(isTaxRefundText(revenueRaw) || isTaxRefundText(revenueFlat)) &&
       (isContraRevenueText(revenueRaw) || isContraRevenueText(revenueFlat)) &&
-      !STRICT_BALANCE_SHEET_ACCOUNT_MODIFIER_RE.test(revenueFlat)
+      !hasStrictBalanceSheetAccountModifier(revenueRaw)
     ) {
       return null;
     }

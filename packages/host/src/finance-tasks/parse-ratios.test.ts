@@ -876,6 +876,24 @@ describe("parseRatiosFigures", () => {
         ["NON-CURRENT ASSETS", ""],
         ["Cost of Fixed Assets", ""],
         ["Region CapCost", "600"],
+        ["CURRENT ASSETS", ""],
+        ["Revenue from Collection of Receivables", ""],
+        ["Region CollRec", "500"],
+        ["CURRENT LIABILITIES", ""],
+        ["Revenue from Collection of Receivables Payable", ""],
+        ["Region CollPay", "450"],
+        ["Operating Expenses (Warranty Provisions)", ""],
+        ["Region WarOpex", "500"],
+        ["CURRENT LIABILITIES", ""],
+        ["Operating Expenses (Accrued)", ""],
+        ["Region AccOpex", "320"],
+        ["Operating Expense Provisions", ""],
+        ["Region ProvOpexHead", "280"],
+        ["INCOME STATEMENT", ""],
+        ["Refunds of Gross Revenue Tax 2025", ""],
+        ["Region TaxYearBare", "500"],
+        ["Refunds of Gross Revenue Tax (2025)", ""],
+        ["Region TaxYearParen", "400"],
       ],
     };
     const guarded = guardFinanceInput({ sheet });
@@ -1078,6 +1096,32 @@ describe("parseRatiosFigures", () => {
     expect(parsed.buckets.find((row) => row.label === "Region CapCost")).toMatchObject({
       bucket: "other-noncurrent-asset",
       section: "NON-CURRENT ASSETS / Cost of Fixed Assets",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region CollRec")).toMatchObject({
+      bucket: "revenue",
+      section: "Revenue from Collection of Receivables",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region CollPay")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Revenue from Collection of Receivables Payable",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region WarOpex")).toMatchObject({
+      bucket: "opex",
+      section: "Operating Expenses (Warranty Provisions)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region AccOpex")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Operating Expenses (Accrued)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region ProvOpexHead")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Operating Expense Provisions",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region TaxYearBare")).toMatchObject({
+      bucket: "excluded",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region TaxYearParen")).toMatchObject({
+      bucket: "excluded",
     });
   });
 
