@@ -795,6 +795,39 @@ describe("a bank export", () => {
     expect(rowAt(samePeriodUnsignedAndPlus.items, "Operating cash out", "Jan")?.amount).toBe(200);
     expect(rowAt(samePeriodUnsignedAndPlus.items, "Operating cash in", "Jan")?.amount).toBe(50);
 
+    // Same-period unsigned expenses, explicit credits, and negative refunds must allocate
+    // commutatively across all six input row permutations.
+    const mixedTriples: ReadonlyArray<readonly [string, string, string]> = [
+      ["200", "+50", "-20"],
+      ["200", "-20", "+50"],
+      ["+50", "200", "-20"],
+      ["+50", "-20", "200"],
+      ["-20", "200", "+50"],
+      ["-20", "+50", "200"],
+    ];
+    for (const [first, second, third] of mixedTriples) {
+      const permuted = (await parse(`Rent (Jan): ${first}\nRent (Jan): ${second}\nRent (Jan): ${third}`)) as {
+        items: CashflowItem[];
+      };
+      expect(rowAt(permuted.items, "Operating cash out", "Jan")?.amount).toBe(180);
+      expect(rowAt(permuted.items, "Operating cash in", "Jan")?.amount).toBe(50);
+    }
+
+    // Mixed-case `Cash Out` keeps `Income Tax` nested so tax items stay cash outflows.
+    const mixedCaseCashOutIncomeTax: FinanceSheet = {
+      name: "Cash Flow",
+      rows: [
+        ["Item", "Jan", "Feb"],
+        ["Cash Out"],
+        ["Income Tax"],
+        ["Tax settlement", "100", "200"],
+      ],
+    };
+    const guardedIncomeTax = guardFinanceInput({ sheet: mixedCaseCashOutIncomeTax });
+    const parsedIncomeTax = (await parse(guardedIncomeTax.figuresText)) as { items: CashflowItem[] };
+    expect(rowAt(parsedIncomeTax.items, "Operating cash out", "Jan")?.amount).toBe(100);
+    expect(rowAt(parsedIncomeTax.items, "Operating cash in", "Jan")?.amount).toBe(0);
+
     // Mixed-case `Cash Out` keeps contra-revenue child headings (`Revenue Refunds`) on cash out
     // while a standalone peer `Revenue` heading still opens an inflow section.
     const cashOutRevenueRefundsSheet: FinanceSheet = {

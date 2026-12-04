@@ -185,6 +185,26 @@ describe("parseRatiosFigures", () => {
     });
   });
 
+  it("never nests expense sections such as Cost of Services beneath a preceding Revenue heading", async () => {
+    const sheet: FinanceSheet = {
+      name: "Income Statement",
+      rows: [
+        ["Item", "2024"],
+        ["Revenue", ""],
+        ["Product Sales", "500"],
+        ["Cost of Services", ""],
+        ["Hosting", "100"],
+      ],
+    };
+    const guarded = guardFinanceInput({ sheet });
+    expect(guarded.figuresText).toContain("[Cost of Services] Hosting");
+    expect(guarded.figuresText).not.toContain("[Revenue / Cost of Services]");
+    const parsed = await parseRatiosFigures(tenant, { figures: guarded.figuresText });
+    const hosting = parsed.buckets.find((row) => row.label === "Hosting");
+    expect(hosting?.section).toBe("Cost of Services");
+    expect(hosting?.bucket).not.toBe("revenue");
+  });
+
   it("reads Reporting currency declarations on bare ratio figures", async () => {
     const parsed = await parseRatiosFigures(tenant, {
       figures: "Reporting currency: EUR\nCurrent assets (Jan): 300\nCurrent liabilities (Jan): 100",

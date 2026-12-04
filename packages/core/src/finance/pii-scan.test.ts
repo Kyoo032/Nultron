@@ -1114,6 +1114,28 @@ describe("amount-looking PII regressions", () => {
     ]) {
       expect(classifyFinanceHeader(nonPersonHeader)).toBeNull();
     }
+    for (const qualifiedPersonHeader of [
+      "Project Staff",
+      "Department Employee",
+      "Branch Staff",
+      "Division Employee",
+      "Account Payee",
+      "Karyawan Proyek",
+      "Pegawai Departemen",
+    ]) {
+      expect(classifyFinanceHeader(qualifiedPersonHeader)).toBe("name");
+    }
+    expect(
+      scanFinanceTablePii({
+        rows: [
+          ["Project Staff", "Employee Department", "Net Pay"],
+          ["Budi Santoso", "Engineering", "9000000"],
+        ],
+      }).redacted,
+    ).toEqual([
+      ["Project Staff", "Employee Department", "Net Pay"],
+      ["Karyawan 1", "Engineering", "9000000"],
+    ]);
 
     const phoneBillsAndExplicitNumbers = scanFinanceTablePii({
       rows: [
