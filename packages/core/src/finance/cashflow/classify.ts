@@ -19,13 +19,17 @@ const DEFAULTED = 0.6;
 /** The side came from the sheet's own section heading or from the sign, not from the words. */
 const FROM_CONTEXT = 0.9;
 
-/** Customer/sales invoice or payment receipts where the receivable itself is paid/collected, never fees on it. */
-const CUSTOMER_RECEIPT_LABEL =
-  /\b(?:(?:customer|client|sales|receivable)\s+invoices?|(?:customer|client)\s+payments?)(?:\s+(?:paid|settled|collected|received))?\s*$/i;
+/** Customer/sales invoice or payment receipts (excluding labels where they modify a fee, cost, or vendor). */
+const CUSTOMER_RECEIPT_LABEL = /\b(?:(?:customer|client|sales|receivable)\s+invoices?|(?:customer|client)\s+payments?)\b/i;
+const FEE_OR_COST_NOUN_RE = /\b(?:fees?|charges?|costs?|expenses?|commissions?|tax(?:es)?|discounts?|refunds?)\b/i;
+const VENDOR_NOUN_RE = /\b(?:suppliers?|vendors?)\b/i;
 const EXPLICIT_OUTFLOW_LABEL =
-  /\b(?:(?:supplier|vendor|contractor|utility|tax)\s+(?:invoices?|bills?|payments?)|(?:processing|transaction|merchant|payment|bank|admin(?:istration)?|service|platform|brokerage|collection|late)\s+fees?|(?:invoices?|bills?|fees?|expenses?|tax(?:es)?|rent|salaries|wages|payroll|refunds?)\s+(?:paid|settled|disbursed|issued)|payments?\s+(?:to\s+(?:suppliers?|vendors?)|made))\b/i;
+  /\b(?:(?:supplier|vendor|contractor|utility|tax)\s+(?:invoices?|bills?|payments?)|(?:invoices?|bills?|fees?|expenses?|tax(?:es)?|rent|salaries|wages|payroll|refunds?)\s+(?:paid|settled|disbursed|issued)|payments?\s+(?:to\s+(?:suppliers?|vendors?)|made))\b/i;
 const EXPLICIT_INFLOW_LABEL =
   /\b(?:(?:fees?|invoices?|payments?|grants?|refunds?|subscriptions?|retainers?|royalties|commissions?)\s+(?:received|collected)|(?:received|collected)\s+from\s+(?:customers?|clients?))\b/i;
+/** Bare fee-type expenses evaluated after explicit receipt phrases (`Service fees received` stays inflow). */
+const BARE_FEE_OUTFLOW_LABEL =
+  /\b(?:processing|transaction|merchant|payment|bank|admin(?:istration)?|service|platform|brokerage|collection|late)\s+fees?\b/i;
 
 const INFLOW_LABEL =
   /\b(?:penjualan|pendapatan|omzet|bunga|hibah|grants?|refunds?|pengembalian|invoices?|receipts?|penerimaan|pemasukan|cash[\s-]+in(?:flows?)?|kas[\s-]+masuk|inflows?)\b|\binterest\b(?!\s+(?:expense|paid|cost|charge|payment)s?\b)|\bincomes?\b(?!\s+tax(?:es|ation)?\b)|\brevenues?\b(?!\s+(?:tax(?:es)?|shar(?:e|ing))\b)|\bsales\b(?!\s+tax(?:es)?\b)|\bsubscriptions?\b(?!\s+fees?\b)/i;
@@ -90,10 +94,12 @@ function kindOf(label: string, hint: CashflowClassifyHint): { kind: CashflowRowK
   if (hint.amount !== undefined && hint.amount !== 0) {
     return { kind: hint.amount < 0 ? "outflow" : "inflow", confidence: FROM_CONTEXT };
   }
-  if (CUSTOMER_RECEIPT_LABEL.test(label) || (EXPLICIT_INFLOW_LABEL.test(label) && !EXPLICIT_OUTFLOW_LABEL.test(label))) {
+  const isCustomerReceipt =
+    CUSTOMER_RECEIPT_LABEL.test(label) && !FEE_OR_COST_NOUN_RE.test(label) && !VENDOR_NOUN_RE.test(label);
+  if (isCustomerReceipt || (EXPLICIT_INFLOW_LABEL.test(label) && !EXPLICIT_OUTFLOW_LABEL.test(label))) {
     return { kind: "inflow", confidence: STRONG };
   }
-  if (EXPLICIT_OUTFLOW_LABEL.test(label)) {
+  if (EXPLICIT_OUTFLOW_LABEL.test(label) || BARE_FEE_OUTFLOW_LABEL.test(label)) {
     return { kind: "outflow", confidence: DEFAULTED };
   }
   if (INFLOW_LABEL.test(label)) {

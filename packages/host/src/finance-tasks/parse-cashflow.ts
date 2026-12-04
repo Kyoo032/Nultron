@@ -83,13 +83,12 @@ const CURRENCY_MARK: ReadonlyArray<readonly [RegExp, string]> = Object.freeze([
 const EXPLICIT_PLUS_AMOUNT =
   /^(?:(?:rp|idr|usd|eur|gbp|sgd|\$|€|£)\s*)?\+\s*(?:(?:rp|idr|usd|eur|gbp|sgd|\$|€|£)\s*)?\d/i;
 
-type Cell = { readonly period: string; readonly amount: number };
+type Cell = { readonly period: string; readonly amount: number; readonly explicitPlus?: boolean };
 type SourceRow = {
   readonly label: string;
   readonly section: string;
   readonly derived: boolean;
   readonly signedSource: boolean;
-  readonly explicitPlus: boolean;
   readonly cells: Cell[];
 };
 
@@ -201,16 +200,14 @@ function wideRows(lines: readonly string[], headerAt: number, style: NumberStyle
     }
     const cells = line.split("|").map((cell) => cell.trim());
     const tags = stripTags(cells[0] ?? "");
-    let explicitPlus = false;
     const values = columns.flatMap((column) => {
       const rawCell = cells[column.index] ?? "";
       const amount = readAmount(rawCell, style);
-      if (amount !== null && EXPLICIT_PLUS_AMOUNT.test(rawCell)) {
-        explicitPlus = true;
-      }
-      return amount === null ? [] : [{ period: column.period, amount }];
+      return amount === null
+        ? []
+        : [{ period: column.period, amount, ...(EXPLICIT_PLUS_AMOUNT.test(rawCell) ? { explicitPlus: true } : {}) }];
     });
-    return values.length === 0 || tags.label === "" ? [] : [{ ...tags, signedSource, explicitPlus, cells: values }];
+    return values.length === 0 || tags.label === "" ? [] : [{ ...tags, signedSource, cells: values }];
   });
 }
 
@@ -229,16 +226,27 @@ function narrowRows(lines: readonly string[], style: NumberStyle, signedSource: 
     const tags = stripTags(raw);
     return amount === null || tags.label === ""
       ? []
-      : [{ ...tags, signedSource, explicitPlus: EXPLICIT_PLUS_AMOUNT.test(rawAmount), cells: [{ period, amount }] }];
+      : [
+          {
+            ...tags,
+            signedSource,
+            cells: [{ period, amount, ...(EXPLICIT_PLUS_AMOUNT.test(rawAmount) ? { explicitPlus: true } : {}) }],
+          },
+        ];
   });
 }
 
 function addCell(cells: readonly Cell[], cell: Cell): Cell[] {
   const at = cells.findIndex((entry) => entry.period === cell.period);
   const existing = cells[at];
-  return existing
-    ? cells.map((entry, index) => (index === at ? { period: cell.period, amount: entry.amount + cell.amount } : entry))
-    : [...cells, cell];
+  if (!existing) {
+    return [...cells, cell];
+  }
+  const amount = existing.amount + cell.amount;
+  const explicitPlus = amount > 0 && (existing.explicitPlus === true || cell.explicitPlus === true);
+  return cells.map((entry, index) =>
+    index === at ? { period: cell.period, amount, ...(explicitPlus ? { explicitPlus: true } : {}) } : entry,
+  );
 }
 
 /** Rows with the same label and section, summed per period — the answer for an un-aggregated ledger. */
@@ -259,7 +267,6 @@ function mergeRows(rows: readonly SourceRow[]): SourceRow[] {
     }
     merged[at] = {
       ...current,
-      explicitPlus: current.explicitPlus || row.explicitPlus,
       cells: row.cells.reduce<Cell[]>((all, cell) => addCell(all, cell), current.cells),
     };
   }
@@ -441,10 +448,7 @@ function sourceRows(text: string): SourceRow[] {
         !isFinancingCategory(row.label) &&
         row.cells.some((cell) => cell.amount < 0),
     );
-    const hasExplicitSignedOperating = mergedBlockRows.some(
-      (row) => !row.derived && !OPENING_LABEL.test(row.label) && !isFinancingCategory(row.label) && row.explicitPlus,
-    );
-    const signedSource = isLedgerBlock || hasNegativeOperating || hasExplicitSignedOperating;
+    const signedSource = isLedgerBlock || hasNegativeOperating;
     collected.push(...mergedBlockRows.map((row) => ({ ...row, signedSource })));
   }
   return mergeRows(collected);
@@ -493,11 +497,12 @@ export const parseCashflowInput: FinanceTaskParser = async (_tenant: TenantConte
     (row) => !isFinancingCategory(row.label) && row.cells.some((cell) => cell.amount < 0),
   );
   const categories: CashflowCategory[] = categoryRows.map((row) => {
+    const explicitPlusAmount = row.cells.find((cell) => cell.explicitPlus && cell.amount > 0)?.amount;
     const amountHint = row.signedSource
       ? (row.cells.find((cell) => cell.amount < 0)?.amount ??
         row.cells.find((cell) => cell.amount !== 0)?.amount ??
         row.cells[0]?.amount)
-      : undefined;
+      : explicitPlusAmount;
     const classified = classifyCashflowLabel(row.label, { section: row.section, amount: amountHint });
     const negateForSignedFold = anyNegativeOperating && !row.signedSource && classified.kind === "outflow";
     return {
