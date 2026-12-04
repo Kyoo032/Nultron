@@ -1786,5 +1786,33 @@ describe("section classification edge cases", () => {
         section: "CURRENT LIABILITIES / Operating Expenses (Changes to Opening Provision Balance)",
       }).bucket,
     ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevAfterAllow",
+        amount: 500,
+        section: "CURRENT ASSETS / Net Revenue (After Sales Allowances for Returns)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region OxfordAllow",
+        amount: 500,
+        section: "CURRENT ASSETS / Sales Returns, Refunds, and Allowances for Damaged Goods",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region InsProvRev",
+        amount: 500,
+        section: "INCOME STATEMENT / Revenue from Insurance Provision to Policyholders",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region WaterProvRev",
+        amount: 500,
+        section: "INCOME STATEMENT / Revenue from Water Provision",
+      }).bucket,
+    ).toBe("revenue");
   });
 });

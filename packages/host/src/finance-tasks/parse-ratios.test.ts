@@ -913,6 +913,17 @@ describe("parseRatiosFigures", () => {
         ["Region ClosingAllowClaims", "500"],
         ["Operating Expenses (Changes to Opening Provision Balance)", ""],
         ["Region OpeningProvAdj", "500"],
+        ["CURRENT ASSETS", ""],
+        ["Net Revenue (After Sales Allowances for Returns)", ""],
+        ["Region NetRevAfterAllow", "500"],
+        ["CURRENT ASSETS", ""],
+        ["Sales Returns, Refunds, and Allowances for Damaged Goods", ""],
+        ["Region OxfordAllow", "500"],
+        ["INCOME STATEMENT", ""],
+        ["Revenue from Insurance Provision to Policyholders", ""],
+        ["Region InsProvRev", "500"],
+        ["Revenue from Water Provision", ""],
+        ["Region WaterProvRev", "350"],
         ["CURRENT LIABILITIES", ""],
         ["Revenue from Collection of Receivables Payable", ""],
         ["Region CollPay", "450"],
@@ -1221,6 +1232,20 @@ describe("parseRatiosFigures", () => {
     expect(parsed.buckets.find((row) => row.label === "Region OpeningProvAdj")).toMatchObject({
       bucket: "current-liability",
       section: "CURRENT LIABILITIES / Operating Expenses (Changes to Opening Provision Balance)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevAfterAllow")).toMatchObject({
+      bucket: "revenue",
+      section: "Net Revenue (After Sales Allowances for Returns)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region OxfordAllow")).toMatchObject({
+      bucket: "excluded",
+      section: "Sales Returns, Refunds, and Allowances for Damaged Goods",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region InsProvRev")).toMatchObject({
+      bucket: "revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region WaterProvRev")).toMatchObject({
+      bucket: "revenue",
     });
     expect(parsed.buckets.find((row) => row.label === "Region CollPay")).toMatchObject({
       bucket: "current-liability",
