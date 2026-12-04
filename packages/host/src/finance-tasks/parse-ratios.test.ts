@@ -346,9 +346,13 @@ describe("parseRatiosFigures", () => {
         ["Vendor deposits", "125"],
         ["Non-Current Assets", ""],
         ["Long deposit", "140"],
+        ["Assets Held for Sale", ""],
+        ["Disposal Group A", "125"],
         ["Aset Lancar", ""],
         ["Bagian Lancar Pinjaman Kepada Karyawan", ""],
         ["Pinjaman Staf", "80"],
+        ["Bagian Lancar Pinjaman Bank kepada Nasabah", ""],
+        ["Fasilitas Nasabah", "125"],
         ["Bagian Lancar Pinjaman dari Bank", ""],
         ["Fasilitas A", "125"],
         ["Current Assets", ""],
@@ -442,9 +446,17 @@ describe("parseRatiosFigures", () => {
       bucket: "other-noncurrent-asset",
       section: "Non-Current Assets",
     });
+    expect(parsed.buckets.find((row) => row.label === "Disposal Group A")).toMatchObject({
+      bucket: "excluded",
+      section: "Assets Held for Sale",
+    });
     expect(parsed.buckets.find((row) => row.label === "Pinjaman Staf")).toMatchObject({
       bucket: "other-current-asset",
       section: "Aset Lancar / Bagian Lancar Pinjaman Kepada Karyawan",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Fasilitas Nasabah")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "Aset Lancar / Bagian Lancar Pinjaman Bank kepada Nasabah",
     });
     expect(parsed.buckets.find((row) => row.label === "Fasilitas A")).toMatchObject({
       bucket: "current-portion-ltd",

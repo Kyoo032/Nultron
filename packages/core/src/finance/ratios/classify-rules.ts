@@ -15,7 +15,12 @@
  * Confidences are a statement about the *evidence*, not about the company: a rule that keys off an
  * unambiguous term ("persediaan") scores higher than one that keys off a prefix ("beban ...").
  */
-import { INVESTMENT_CLASS_QUALIFIER_PART, stripCollateralClauses, stripDeductionClauses } from "../section-heading";
+import {
+  INVESTMENT_CLASS_QUALIFIER_PART,
+  LENDER_LOAN_VETO_PART,
+  stripCollateralClauses,
+  stripDeductionClauses,
+} from "../section-heading";
 import type { RatioBucket } from "./buckets";
 
 export type RatioLabelRule = {
@@ -217,7 +222,7 @@ const ASET_HEAD_PART = "aset(?!\\s+(?:berbasis|dijamin)\\b)";
 const NON_CURRENT_MATURITY_PART = "\\bnon ?current (?:portion|maturit(?:y|ies))\\b";
 export const NON_CURRENT_MATURITY_RE = new RegExp(NON_CURRENT_MATURITY_PART);
 const LENDER_OR_ASSET_SECTION_VETO_PART =
-  `\\breceivables?(?!\\s+${COLLATERAL_MODIFIER_FOLLOW}\\b)|\\bpiutang\\b|\\binvestment|\\binvestasi\\b|\\bholdings?\\b|\\b(?:${INVESTMENT_CLASS_QUALIFIER_PART})\\b|(?<!\\bissued\\s+)(?<!\\bissued\\s+debt\\s+)\\bsecurities\\b(?!\\s+(?:issued(?!\\s+by\\b)|payable)\\b)|\\bportfolio\\b|\\bmarketable\\b|\\b${ASSET_HEAD_PART}|\\b${ASET_HEAD_PART}|\\bloans?\\s+(?:to|receivable|granted|advanced|made)\\b|\\badvances?\\s+to\\b|\\bdue\\s+from\\b|\\bpinjaman(?:\\s+jangka\\s+panjang)?\\s+kepada\\b`;
+  `\\breceivables?(?!\\s+${COLLATERAL_MODIFIER_FOLLOW}\\b)|\\bpiutang\\b|\\binvestment|\\binvestasi\\b|\\bholdings?\\b|\\b(?:${INVESTMENT_CLASS_QUALIFIER_PART})\\b|(?<!\\bissued\\s+)(?<!\\bissued\\s+debt\\s+)\\bsecurities\\b(?!\\s+(?:issued(?!\\s+by\\b)|payable)\\b)|\\bportfolio\\b|\\bmarketable\\b|\\b${ASSET_HEAD_PART}|\\b${ASET_HEAD_PART}|${LENDER_LOAN_VETO_PART}`;
 export const LENDER_OR_ASSET_SECTION_VETO_RE = new RegExp(LENDER_OR_ASSET_SECTION_VETO_PART);
 const ASSET_SECTION_DEBT_VETO_RE =
   /\b(?:debts?(?!\s+(?:securities|instruments?|investments?|holdings?)\b)|borrowings?|financing|lending|loans?(?!\s+(?:assets?|receivables?|to|granted|advanced|made|portfolio)\b)|utang|hutang|pinjaman(?!\s+(?:kepada|aset)\b)|liabilit(?:y|ies)|liabilitas|kewajiban|obligations?)\b/;
