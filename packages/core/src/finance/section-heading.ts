@@ -445,19 +445,19 @@ const NET_OR_GROSS_REVENUE_HEAD_RE =
 const NET_REVENUE_DEDUCTION_NOUN_PART =
   "(?:discounts?|returns?|refunds?|rebates?|allowances?|chargebacks?|deductions?|credits?|fees?|commissions?|charges?|potongan|retur|diskon|pengembalian|biaya|komisi)";
 const NET_REVENUE_DEDUCTION_NOUN_RE = new RegExp(`\\b${NET_REVENUE_DEDUCTION_NOUN_PART}\\b`, "i");
-const DEDUCTION_WITH_TRAILING_PREPOSITION_RE = new RegExp(
-  `\\b${NET_REVENUE_DEDUCTION_NOUN_PART}\\b.*\\s(?:on|for|of|from|atas)\\s`,
+const DEDUCTION_HEAD_AND_PREP_RE = new RegExp(
+  `^(.*?\\b${NET_REVENUE_DEDUCTION_NOUN_PART}\\b.*?)\\s+(?:on|for|of|from|atas)\\s+(.+)$`,
   "i",
 );
 const TRAILING_DEDUCTION_WITH_MODIFIER_RE = new RegExp(
   `\\S+\\s+(?:\\S+\\s+)*${NET_REVENUE_DEDUCTION_NOUN_PART}\\b`,
   "i",
 );
-const EARLY_PAYMENT_DISCOUNT_PHRASE_RE =
-  /\b((?:discounts?|rebates?|allowances?)\s+(?:on|for|atas)\s+)advance\s+(?:payments?|receipts?|billings?)\b/gi;
+const TRAILING_OBJECT_BS_STATUS_RE =
+  /(?:\b(?:received|paid)\s+in\s+advance|\bditerima[\s-]+di[\s-]?muka|\bdibayar[\s-]+di[\s-]?muka|(?<!\b(?:accounts?|notes?|trade|bills?|bonds?|loans?)\s+)\b(?:payables?|accrued|unpaid|unbilled|tangguhan|belum\s+ditagih|masih\s+harus\s+(?:dibayar|diterima)))(?=$|\s+(?:to|from|by|at|as)\b)/i;
 const PREPAID_OR_ADVANCE_PREMODIFIER_RE = /^(?:prepaid|advance(?:\s+payment)?)$/i;
 const INDEPENDENT_BS_QUALIFIER_IN_DEDUCTION_RE =
-  /\b(?:deferred|unearned|unbilled|accrued|accruals?|unpaid|payables?|receivables?|liabilit(?:y|ies)|liabilitas|kewajiban|utang|hutang|piutang|obligations?|prepayments?|prepaid(?=$|\s+(?:expenses?|costs?|balances?|accounts?|assets?|liabilit(?:y|ies)|amounts?|revenues?)\b)|advances(?=$|\s+(?:from|by|to|of|on|for|balances?|accounts?|liabilit(?:y|ies)|assets?|received|paid)\b)|advance(?=$|\s+(?:payments?|receipts?|billings?|deposits?|fees?|balances?|accounts?|liabilit(?:y|ies)|assets?|revenues?|incomes?)\b(?!\s+(?:discounts?|rebates?|allowances?|commissions?|charges?)\b))|deposits?(?!\s+(?:accounts?|banking|services?|products?|cards?)\b)|assets?(?!\s+(?:management|servicing|administration|custody|advisory)\b)|aset(?!\s+kelolaan\b)|provisions?(?!\s+of\b)|reserves?(?!\s+(?:bank|management|servicing|services?|operations?|advisory|consulting)\b)|provisi\s+(?:untuk|atas|retur|pengembalian|garansi|jangka\s+(?:pendek|panjang)|liabilitas|kewajiban)|(?:cadangan|penyisihan)\s+(?:untuk|atas|retur|pengembalian|kerugian|piutang|garansi)|received\s+in\s+advance|paid\s+in\s+advance|in\s+advance|dibayar[\s-]+di[\s-]?muka|diterima[\s-]+di[\s-]?muka|tangguhan|yang\s+ditangguhkan|belum\s+ditagih|masih\s+harus\s+(?:dibayar|diterima))\b/i;
+  /\b(?:deferred|unearned|unbilled|accrued|accruals?|unpaid|payables?|receivables?|liabilit(?:y|ies)|liabilitas|kewajiban|utang|hutang|piutang|obligations?|prepayments?|prepaid(?!\s+(?:cards?|vouchers?|coupons?|tokens?|tickets?|passes?|pins?|sims?|phones?|mobiles?|wireless|plans?|packages?|bundles?|minutes?|airtime|meters?|tolls?|gift|reloadable|debit)\b(?!\s+(?:balances?|liabilit(?:y|ies)|assets?|accounts?|payables?|receivables?|obligations?)\b))|advances(?=$|\s+(?:from|by|to|of|on|for|balances?|accounts?|liabilit(?:y|ies)|assets?|received|paid)\b)|advance(?!\s+(?:(?:payments?|receipts?|billings?|deposits?|bookings?|orders?|purchases?|tickets?|reservations?|sales|registrations?|renewals?|notice)\s+)?(?:discounts?|rebates?|allowances?|commissions?|charges?)\b)(?!\s+(?:bookings?|orders?|purchases?|tickets?|reservations?|sales|registrations?|shipments?|deliver(?:y|ies)|renewals?|notice)\b(?!\s+(?:balances?|liabilit(?:y|ies)|assets?|accounts?|deposits?|payments?|receipts?|billings?|payables?|receivables?|obligations?)\b))|deposits|deposit(?!\s+(?:accounts?|banking|services?|products?|cards?|withdrawals?|transfers?|transactions?|processing|activity|operations?|handling|slips?|checks?|cheques?|boxes?|safe)\b)|assets?(?!\s+(?:under\s+management|management|servicing|administration|custody|advisory)\b)|aset(?!\s+kelolaan\b)|provisions?(?!\s+of\b)|reserves?(?!\s+(?:bank|management|servicing|services?|operations?|advisory|consulting)\b)|provisi\s+(?:untuk|atas|retur|pengembalian|garansi|jangka\s+(?:pendek|panjang)|liabilitas|kewajiban)|(?:cadangan|penyisihan)\s+(?:untuk|atas|retur|pengembalian|kerugian|piutang|garansi)|received\s+in\s+advance|paid\s+in\s+advance|in\s+advance|dibayar[\s-]+di[\s-]?muka|diterima[\s-]+di[\s-]?muka|tangguhan|yang\s+ditangguhkan|belum\s+ditagih|masih\s+harus\s+(?:dibayar|diterima))\b/i;
 const NET_REVENUE_DEDUCTION_CLAUSE_RE =
   /\b(?:after|adjusted\s+for|setelah)\s+((?:[^();:–—\n-]|(?<=\S)-(?=\S))+)/gi;
 const NET_REVENUE_DEDUCTION_ITEM_SPLIT_RE = /\s*,\s*(?:(?:and|&|dan)\s+)?|\s+(?:and|&|dan)\s+/i;
@@ -503,12 +503,15 @@ export function stripRevenueSourceSuffix(segment: string): string {
               .filter((item) => item !== "");
             const analyzed = items.map((item) => {
               const isDeduction = NET_REVENUE_DEDUCTION_NOUN_RE.test(item);
-              const hasIndependentBs = INDEPENDENT_BS_QUALIFIER_IN_DEDUCTION_RE.test(
-                item.replace(EARLY_PAYMENT_DISCOUNT_PHRASE_RE, "$1"),
-              );
+              const prepMatch = isDeduction ? DEDUCTION_HEAD_AND_PREP_RE.exec(item) : null;
+              const hasIndependentBs = prepMatch
+                ? INDEPENDENT_BS_QUALIFIER_IN_DEDUCTION_RE.test(prepMatch[1] ?? "") ||
+                  TRAILING_OBJECT_BS_STATUS_RE.test(prepMatch[2] ?? "")
+                : INDEPENDENT_BS_QUALIFIER_IN_DEDUCTION_RE.test(item);
               return {
                 item,
                 isDeduction,
+                hasTrailingPrep: prepMatch !== null,
                 hasIndependentBs,
                 isCleanDeduction: isDeduction && !hasIndependentBs,
                 isPremodifierCandidate:
@@ -538,7 +541,7 @@ export function stripRevenueSourceSuffix(segment: string): string {
                 continue;
               }
               if (entry.isCleanDeduction) {
-                inDeductionPrepositionObject = DEDUCTION_WITH_TRAILING_PREPOSITION_RE.test(entry.item);
+                inDeductionPrepositionObject = entry.hasTrailingPrep;
               } else if (entry.isPremodifierCandidate && isCoordinatedDeductionPremodifier(i)) {
                 inDeductionPrepositionObject = false;
               } else if (entry.hasIndependentBs) {

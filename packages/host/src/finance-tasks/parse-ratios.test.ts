@@ -972,6 +972,18 @@ describe("parseRatiosFigures", () => {
         ["CURRENT ASSETS", ""],
         ["Net Revenue (After Discounts for Advance Payments)", ""],
         ["Region NetRevEarlyPay", "500"],
+        ["CURRENT ASSETS", ""],
+        ["Net Revenue (After Discounts on Sales and Prepaid Rent)", ""],
+        ["Region NetRevSpaceMix", "500"],
+        ["CURRENT ASSETS", ""],
+        ["Net Revenue (After Custody Fees on Assets Under Management)", ""],
+        ["Region NetRevFeeAum", "500"],
+        ["CURRENT LIABILITIES", ""],
+        ["Net Revenue (After Fees on Deposit Withdrawals)", ""],
+        ["Region NetRevFeeWdr", "500"],
+        ["CURRENT LIABILITIES", ""],
+        ["Net Revenue (After Fees Payable on Deposit Withdrawals)", ""],
+        ["Region NetRevFeeLiab", "500"],
         ["CURRENT LIABILITIES", ""],
         ["Revenue from Collection of Receivables Payable", ""],
         ["Region CollPay", "450"],
@@ -1368,6 +1380,22 @@ describe("parseRatiosFigures", () => {
     expect(parsed.buckets.find((row) => row.label === "Region NetRevEarlyPay")).toMatchObject({
       bucket: "revenue",
       section: "Net Revenue (After Discounts for Advance Payments)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevSpaceMix")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "CURRENT ASSETS / Net Revenue (After Discounts on Sales and Prepaid Rent)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevFeeAum")).toMatchObject({
+      bucket: "revenue",
+      section: "Net Revenue (After Custody Fees on Assets Under Management)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevFeeWdr")).toMatchObject({
+      bucket: "revenue",
+      section: "Net Revenue (After Fees on Deposit Withdrawals)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region NetRevFeeLiab")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Net Revenue (After Fees Payable on Deposit Withdrawals)",
     });
     expect(parsed.buckets.find((row) => row.label === "Region CollPay")).toMatchObject({
       bucket: "current-liability",

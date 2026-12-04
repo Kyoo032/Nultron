@@ -1954,5 +1954,40 @@ describe("section classification edge cases", () => {
         section: "CURRENT LIABILITIES / Net Revenue (After Discounts on Sales and Customer Deposits)",
       }).bucket,
     ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevSpaceMix",
+        amount: 500,
+        section: "CURRENT ASSETS / Net Revenue (After Discounts on Sales and Prepaid Rent)",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevDepFee",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees on Deposit Withdrawals)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevAumFee",
+        amount: 500,
+        section: "CURRENT ASSETS / Net Revenue (After Custody Fees on Assets Under Management)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevChkDepFee",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees on Checking and Deposit Withdrawals)",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region NetRevDepFeeLiab",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Net Revenue (After Fees Payable on Deposit Withdrawals)",
+      }).bucket,
+    ).toBe("current-liability");
   });
 });
