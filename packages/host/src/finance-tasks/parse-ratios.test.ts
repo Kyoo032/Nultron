@@ -831,6 +831,10 @@ describe("parseRatiosFigures", () => {
         ["Region South", "500"],
         ["Returns on Tax Filing Software Licenses (Royalty Revenue)", ""],
         ["Region North", "500"],
+        ["Refunds of Sales Tax Collected on Retail Revenue", ""],
+        ["Region RetailTaxRef", "500"],
+        ["Tax Creditability Consulting Revenue", ""],
+        ["Region Creditability", "400"],
         ["CURRENT ASSETS", ""],
         ["Refunds on Tax Filing Service Revenue", ""],
         ["Region FilingSvc", "225"],
@@ -982,6 +986,12 @@ describe("parseRatiosFigures", () => {
       bucket: "excluded",
     });
     expect(parsed.buckets.find((row) => row.label === "Region North")).toMatchObject({
+      bucket: "revenue",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region RetailTaxRef")).toMatchObject({
+      bucket: "excluded",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region Creditability")).toMatchObject({
       bucket: "revenue",
     });
     expect(parsed.buckets.find((row) => row.label === "Region FilingSvc")).toMatchObject({

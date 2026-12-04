@@ -1380,5 +1380,33 @@ describe("section classification edge cases", () => {
         section: "Returns on Tax Filing Software Licenses (Royalty Revenue)",
       }).bucket,
     ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region RetailTaxRef",
+        amount: 500,
+        section: "INCOME STATEMENT / Refunds of Sales Tax Collected on Retail Revenue",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region ForeignTaxRef",
+        amount: 500,
+        section: "Refunds of Income Tax Paid on Foreign Revenue",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region Creditability",
+        amount: 500,
+        section: "Tax Creditability Consulting Revenue",
+      }).bucket,
+    ).toBe("revenue");
+    expect(
+      classifyRatioRow({
+        label: "Region TaxCreditSvc",
+        amount: 500,
+        section: "Tax Credit Consulting Revenue",
+      }).bucket,
+    ).toBe("revenue");
   });
 });
