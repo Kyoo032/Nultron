@@ -12,14 +12,19 @@
  */
 import { z } from "zod";
 import { DERIVED_TAG } from "../import-table";
+import { HELD_FOR_SALE_ASSET_PART } from "../section-heading";
 import type { LineItemCategory } from "../types";
 import { isRatioBucket, ratioBucketSchema, type RatioBucket } from "./buckets";
 import {
+  LENDER_OR_ASSET_SECTION_VETO_RE,
+  NON_CURRENT_MATURITY_RE,
   RATIO_CATEGORY_CONFIDENCE,
   RATIO_LABEL_RULES,
   RATIO_SECTION_CONFIDENCE,
   RATIO_SECTION_RULES,
   RATIO_UNKNOWN_CONFIDENCE,
+  stripCollateralClauses,
+  stripDeductionClauses,
 } from "./classify-rules";
 
 export const RATIO_CLASSIFY_SOURCES = [
@@ -105,15 +110,94 @@ function byLabel(label: string): RatioClassification | null {
   return null;
 }
 
-function bySection(section: string): RatioClassification | null {
-  const flat = normalizeRatioLabel(section);
-  if (flat === "") {
+const CURRENT_MATURITY_SEGMENT_RE = /\b(?:bagian (?:lancar|jangka pendek)|current (?:portion|maturit(?:y|ies)))\b/;
+const MATURITY_QUALIFIER_RE = /\b(?:portion|maturit(?:y|ies)|bagian (?:lancar|jangka pendek))\b/;
+const DEBT_CONTEXT_RE =
+  /\b(?:debts?|borrowings?|loans?|bonds?|utang|hutang|pinjaman|notes? payable|lease liabilit(?:y|ies)|securities (?:issued(?! by\b)|payable))\b/;
+const STANDALONE_ASSET_SECTION_RE = new RegExp(
+  `^(?:total )?(?:(?:(?:financial|other|operating|intangible|tangible|contract)\\s+)?(?:assets?|aset)|${HELD_FOR_SALE_ASSET_PART})$`,
+);
+
+function sectionSubject(segment: string): string {
+  return normalizeRatioLabel(stripDeductionClauses(stripCollateralClauses(segment)));
+}
+
+function matchSectionSegment(segment: string): RatioClassification | null {
+  const subjectFlat = sectionSubject(segment);
+  if (subjectFlat === "") {
     return null;
   }
-  const rule = RATIO_SECTION_RULES.find((entry) => entry.pattern.test(flat));
+  const rule = RATIO_SECTION_RULES.find(
+    (entry) => entry.pattern.test(subjectFlat) && !(entry.veto?.test(subjectFlat) ?? false),
+  );
   return rule
     ? { bucket: rule.bucket, confidence: RATIO_SECTION_CONFIDENCE, source: "section", reason: rule.id }
     : null;
+}
+
+function isAssetSectionSegment(segment: string): boolean {
+  const subjectFlat = sectionSubject(segment);
+  if (STANDALONE_ASSET_SECTION_RE.test(subjectFlat)) {
+    return true;
+  }
+  const matched = matchSectionSegment(segment);
+  return matched?.bucket === "other-current-asset" || matched?.bucket === "other-noncurrent-asset";
+}
+
+/**
+ * Resolve section rules from the innermost heading segment outward so an explicit child section
+ * (`NON-CURRENT ASSETS / Current Assets`) beats its parent while an unrecognized subheading
+ * (`Current Assets / Other balances`) still inherits its parent's bucket. A bare `Current Portion`
+ * subheading promotes to `current-portion-ltd` only when an ancestor heading supplies debt context,
+ * and maturity subheadings nested beneath an actual asset section (`CURRENT ASSETS`, `NON-CURRENT
+ * ASSETS`) stay on the asset side without blocking borrowing parents like `ASSET FINANCING`.
+ */
+function bySection(section: string): RatioClassification | null {
+  const trimmed = section.trim();
+  if (trimmed === "") {
+    return null;
+  }
+  const segments = trimmed.includes(" / ")
+    ? trimmed
+        .split(" / ")
+        .map((part) => part.trim())
+        .filter((part) => part !== "")
+    : [trimmed];
+  for (let index = segments.length - 1; index >= 0; index -= 1) {
+    const segment = segments[index] ?? "";
+    const rawAncestors = segments.slice(0, index);
+    const hasAssetAncestor = rawAncestors.some(isAssetSectionSegment);
+    const subjectFlat = sectionSubject(segment);
+    const matched = matchSectionSegment(segment);
+    if (
+      matched &&
+      !(
+        hasAssetAncestor &&
+        (matched.bucket === "current-portion-ltd" ||
+          (matched.bucket === "long-term-debt" && MATURITY_QUALIFIER_RE.test(subjectFlat)))
+      )
+    ) {
+      return matched;
+    }
+    if (
+      !hasAssetAncestor &&
+      CURRENT_MATURITY_SEGMENT_RE.test(subjectFlat) &&
+      !NON_CURRENT_MATURITY_RE.test(subjectFlat) &&
+      !LENDER_OR_ASSET_SECTION_VETO_RE.test(subjectFlat) &&
+      rawAncestors.some((ancestor) => {
+        const ancestorSubject = sectionSubject(ancestor);
+        return DEBT_CONTEXT_RE.test(ancestorSubject) && !LENDER_OR_ASSET_SECTION_VETO_RE.test(ancestorSubject);
+      })
+    ) {
+      return {
+        bucket: "current-portion-ltd",
+        confidence: RATIO_SECTION_CONFIDENCE,
+        source: "section",
+        reason: "section-current-portion-ltd",
+      };
+    }
+  }
+  return null;
 }
 
 /** The brief's nine categories are coarser than these buckets, so this is evidence of last resort. */

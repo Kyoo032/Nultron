@@ -143,3 +143,526 @@ describe("bucket membership", () => {
     expect(bucketAmount("other-income", -48_000_000)).toBe(-48_000_000);
   });
 });
+
+describe("section classification edge cases", () => {
+  it("separates debt financing with asset collateral from asset and holdings sections", () => {
+    expect(
+      classifyRatioRow({
+        label: "Facility Y2",
+        amount: 130,
+        section: "LONG-TERM DEBT (FIXED ASSET FINANCING) / Current Portion of Long-Term Debt",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility Y3",
+        amount: 120,
+        section: "LONG-TERM DEBT (FIXED ASSET FINANCING) / Current Portion",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Staff Loan Counterparty",
+        amount: 95,
+        section: "CURRENT FINANCIAL ASSETS / Current Portion of Employee Loans",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Staff Loan Counterparty",
+        amount: 95,
+        section: "CURRENT LOAN ASSETS / Current Portion of Employee Loans",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Staff Loan Counterparty",
+        amount: 95,
+        section: "ASSETS (CURRENT) / Current Portion of Employee Loans",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Series A Holding",
+        amount: 105,
+        section: "CURRENT MATURITIES OF ASSET-BACKED BOND HOLDINGS",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Series B Issuance",
+        amount: 115,
+        section: "CURRENT MATURITIES OF ASSET-BACKED BONDS",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Treasury Note Holding",
+        amount: 80,
+        section: "CURRENT DEBT SECURITIES",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Series Issued",
+        amount: 115,
+        section: "CURRENT MATURITIES OF DEBT SECURITIES ISSUED",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "ABS Issued",
+        amount: 115,
+        section: "CURRENT MATURITIES OF ASSET-BACKED SECURITIES ISSUED",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Sovereign Holding",
+        amount: 115,
+        section: "CURRENT MATURITIES OF DEBT SECURITIES ISSUED BY GOVERNMENT",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Commercial Paper Issued",
+        amount: 110,
+        section: "CURRENT DEBT SECURITIES ISSUED",
+      }).bucket,
+    ).toBe("short-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Rec",
+        amount: 125,
+        section: "CURRENT BORROWINGS (SECURED BY RECEIVABLES)",
+      }).bucket,
+    ).toBe("short-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Rec Trailing",
+        amount: 125,
+        section: "CURRENT BORROWINGS SECURED BY ACCOUNTS RECEIVABLE",
+      }).bucket,
+    ).toBe("short-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Cross Maturity",
+        amount: 125,
+        section: "CURRENT BORROWINGS SECURED BY LONG-TERM DEBT SECURITIES",
+      }).bucket,
+    ).toBe("short-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Secured Against",
+        amount: 125,
+        section: "CURRENT LIABILITIES / Current Borrowings (Secured Against Trade Receivables)",
+      }).bucket,
+    ).toBe("short-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Secured Colon",
+        amount: 125,
+        section: "CURRENT LIABILITIES / Current Borrowings (Secured: Trade Receivables)",
+      }).bucket,
+    ).toBe("short-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Comma Collateral",
+        amount: 125,
+        section: "Current Borrowings (Secured by Inventory, Trade Receivables, and Equipment)",
+      }).bucket,
+    ).toBe("short-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Dash CP",
+        amount: 125,
+        section: "Long-Term Borrowings Secured by Receivables — Current Portion of Long-Term Debt",
+      }),
+    ).toMatchObject({ bucket: "current-portion-ltd", source: "section" });
+    expect(
+      classifyRatioRow({
+        label: "Facility Paren Before Collateral",
+        amount: 125,
+        section: "Long-Term Borrowings (Current Portion, Secured by Receivables)",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility Paren After Collateral",
+        amount: 125,
+        section: "Long-Term Borrowings (Secured by Receivables, Current Portion)",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility Trailing Paren Current",
+        amount: 125,
+        section: "Long-Term Borrowings Secured by Receivables (Current Portion)",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility Paren NonCurrent",
+        amount: 125,
+        section: "Long-Term Borrowings (Non-Current Portion, Secured by Receivables)",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Net of Current",
+        amount: 125,
+        section: "NON-CURRENT LIABILITIES / Long-Term Debt, Net of Current Portion",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Less Current",
+        amount: 125,
+        section: "Long-Term Debt, Less Current Maturities",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Excl Current",
+        amount: 125,
+        section: "Long-Term Debt (Excluding Current Portion)",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Ancestor Net of Current",
+        amount: 125,
+        section: "LONG-TERM DEBT / Net of Current Portion",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Net of Discount Current",
+        amount: 125,
+        section: "Long-Term Debt, Net of Discount – Current Portion",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility Semi Collateral",
+        amount: 125,
+        section: "CURRENT LIABILITIES / Current Borrowings (Secured by Stock; Receivables)",
+      }).bucket,
+    ).toBe("short-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Semi Maturity",
+        amount: 125,
+        section: "Long-Term Borrowings (Secured by Receivables; Current Portion)",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility Semi Net of Current",
+        amount: 125,
+        section: "Long-Term Debt Secured by Stock; Net of Current Portion",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility NC1",
+        amount: 125,
+        section: "Non-Current Maturities of Long-Term Debt",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility NC2",
+        amount: 125,
+        section: "LONG-TERM DEBT / Non-Current Maturities",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility CN1",
+        amount: 125,
+        section: "LONG-TERM DEBT / Current Portion, Less Current Portion of Leases",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility CN2",
+        amount: 125,
+        section: "Current Portion of Long-Term Debt, Less Current Portion of Leases",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Series HTM Standalone",
+        amount: 125,
+        section: "Current Portion of Debt Secured by Land; Held to Maturity",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Series HTM Asset",
+        amount: 125,
+        section: "CURRENT ASSETS / Current Portion of Debt Secured by Land; Held to Maturity",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Series HTM Paren Outside",
+        amount: 125,
+        section: "CURRENT ASSETS / Current Portion of Debt (Secured by Land); Held to Maturity",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Facility HTM Collateral",
+        amount: 125,
+        section: "Long-Term Debt (Secured by Securities, Held to Maturity)",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Coord Deductions",
+        amount: 125,
+        section: "Long-Term Debt, Less Current Portion and Current Maturities",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility List Deductions",
+        amount: 125,
+        section: "Long-Term Debt, Less Current Portion, Current Maturities, and Unamortized Fees",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Discount Comma Current",
+        amount: 125,
+        section: "Long-Term Debt, Net of Discount, Current Portion",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Series Net Discount HTM",
+        amount: 125,
+        section: "CURRENT ASSETS / Long-Term Debt, Net of Discount, Held to Maturity",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Facility Net Discount Current Secured",
+        amount: 125,
+        section: "NON-CURRENT LIABILITIES / Long-Term Debt, Net of Discount, Current Portion, Secured by Land",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility Less Discount List",
+        amount: 125,
+        section: "Long-Term Debt, Less Discount, Current Portion, and Unamortized Fees",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Hyphen NetOf",
+        amount: 125,
+        section: "Long-Term Debt (Net-of Current Portion)",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Hyphen AfterDeduct",
+        amount: 125,
+        section: "Long-Term Debt (After-Deducting Current Portion)",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Colon Less",
+        amount: 125,
+        section: "Long-Term Debt, Less: Current Portion",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Ampersand Less",
+        amount: 125,
+        section: "Long-Term Debt, Less Discount, Current Portion, & Fees",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Colon List Less",
+        amount: 125,
+        section: "Long-Term Debt, Less: Discount, Current Portion, Fees",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Colon Two-Item Less",
+        amount: 125,
+        section: "Long-Term Debt, Less: Discount, Current Portion",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Staff HFS Loan",
+        amount: 125,
+        section: "Assets Held for Sale / Current Portion of Employee Loans",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Staff Disposal Loan",
+        amount: 125,
+        section: "Disposal Groups Held for Sale / Current Portion of Employee Loans",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Fasilitas Mandiri",
+        amount: 125,
+        section: "Bagian Lancar Pinjaman Bank yang Diberikan oleh Bank Mandiri",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Fasilitas Nasabah Diberikan",
+        amount: 125,
+        section: "Aset Lancar / Bagian Lancar Pinjaman Bank yang Diberikan kepada Nasabah",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Facility Granted By Citi",
+        amount: 125,
+        section: "Current Portion of Bank Loans Granted by Citi",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility Granted By Group",
+        amount: 125,
+        section: "Current Assets / Current Portion of Bank Loans Granted by the Group",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Facility Parent Lender",
+        amount: 125,
+        section: "Current Liabilities / Current Portion of Loans Granted by the Parent Company",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Fasilitas Entitas Induk",
+        amount: 125,
+        section: "Liabilitas Lancar / Bagian Lancar Pinjaman yang Diberikan oleh Entitas Induk",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility Extended Under Agreement",
+        amount: 125,
+        section: "Current Liabilities / Current Portion of Loans Extended under Credit Agreement",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility Extended To Staff",
+        amount: 125,
+        section: "Current Assets / Current Portion of Loans Extended to Employees",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Fasilitas Bare Diberikan",
+        amount: 125,
+        section: "Aset Lancar / Bagian Lancar Pinjaman Jangka Panjang yang Diberikan",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Fasilitas Paren Kepada",
+        amount: 125,
+        section: "Aset Lancar / Bagian Lancar Pinjaman Bank yang Diberikan (kepada Nasabah)",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Facility NonCurrent Cross",
+        amount: 210,
+        section: "NON-CURRENT BORROWINGS SECURED BY CURRENT DEBT SECURITIES",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility AssetCollateral Maturity",
+        amount: 75,
+        section: "LONG-TERM BORROWINGS SECURED BY CURRENT ASSETS / Current Portion",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Restricted Deposit",
+        amount: 100,
+        section: "CURRENT FINANCIAL ASSETS (PLEDGED AS COLLATERAL FOR BORROWINGS)",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Restricted Deposit Plain",
+        amount: 100,
+        section: "CURRENT FINANCIAL ASSETS PLEDGED AS COLLATERAL FOR BORROWINGS",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Staff Loan Pledged",
+        amount: 85,
+        section: "CURRENT ASSETS PLEDGED AS COLLATERAL FOR LONG-TERM DEBT / Current Portion of Employee Loans",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Term Facility Collateralized",
+        amount: 250,
+        section: "LONG-TERM DEBT (COLLATERALIZED BY INVESTMENT PORTFOLIO)",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Counterparty M",
+        amount: 90,
+        section: "CURRENT PORTION OF LOAN RECEIVABLES (SECURED BY REAL ESTATE)",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Facility Rec Maturity",
+        amount: 60,
+        section: "LONG-TERM BORROWINGS (SECURED BY RECEIVABLES) / Current Portion",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Note Issuance Maturity",
+        amount: 65,
+        section: "LONG-TERM DEBT SECURITIES ISSUED / Current Portion",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Series C Holding",
+        amount: 90,
+        section: "BOND HOLDINGS / Current Portion",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Staff Counterparty",
+        amount: 70,
+        section: "LOANS TO EMPLOYEES / Current Portion",
+      }).bucket,
+    ).toBe("excluded");
+  });
+});
