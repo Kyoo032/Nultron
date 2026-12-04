@@ -67,11 +67,11 @@ const ASSET_ROOT_RE =
 const ASSET_ROOT_DEBT_VETO_RE =
   /\b(?:debts?(?!\s+(?:securities|instruments?|investments?|holdings?)\b)|borrowings?|financing|lending|loans?(?!\s+(?:assets?|receivables?|to|granted|advanced|made|portfolio)\b)|utang|hutang|pinjaman(?!\s+(?:kepada|aset)\b)|liabilit(?:y|ies)|liabilitas|kewajiban|obligations?)\b/i;
 const EXPLICIT_LIABILITY_OR_EQUITY_PEER_RE = new RegExp(
-  `^(?:(?:total\\s+)?(?:(?:non[\\s-]?current|current|short[\\s-]?term|long[\\s-]?term)\\s+)?(?:liabilit(?:y|ies)|liabilitas(?:\\s+(?:lancar|tidak\\s+lancar|jangka\\s+(?:pendek|panjang)))?|kewajiban(?:\\s+(?:lancar|tidak\\s+lancar|jangka\\s+(?:pendek|panjang)))?)|(?:total\\s+)?(?:non[\\s-]?current|current|short[\\s-]?term|long[\\s-]?term)\\s+(?:debts?(?:\\s+securities\\s+(?:issued(?!\\s+by\\b)|payable))?|borrowings?)|(?:utang|hutang|pinjaman)\\s+jangka\\s+(?:pendek|panjang)|(?:non[\\s-]?current|current|long[\\s-]?term)\\s+(?:portion|maturit(?:y|ies))(?:\\s+of\\s+|\\s*[-–—:]\\s*|\\s+)(?:(?:long[\\s-]?term|non[\\s-]?current|term|bank|senior|subordinated|lease|finance|asset[\\s-]?backed|receivables?[\\s-]?backed)\\s+)*(?:issued\\s+(?:debt\\s+)?securities|debts?(?:\\s+securities\\s+(?:issued(?!\\s+by\\b)|payable))?|borrowings?|bank\\s+loans?|notes?\\s+payable|lease\\s+liabilit(?:y|ies)|bonds?\\s+(?:payable|issued(?!\\s+by\\b))|loans?\\s+payable|securities\\s+(?:issued(?!\\s+by\\b)|payable))|bagian\\s+(?:lancar|jangka\\s+pendek)\\s+(?:utang|hutang|liabilitas)\\b.*|(?:(?:shareholders?|stockholders?|owners?|members?|partners?)['’]?\\s+)?(?:equity|deficit)|ekuitas)${SECTION_BOUNDARY_PART}`,
+  `^(?:(?:total\\s+)?(?:(?:non[\\s-]?current|current|short[\\s-]?term|long[\\s-]?term)\\s+)?(?:liabilit(?:y|ies)|liabilitas(?:\\s+(?:lancar|tidak\\s+lancar|jangka\\s+(?:pendek|panjang)))?|kewajiban(?:\\s+(?:lancar|tidak\\s+lancar|jangka\\s+(?:pendek|panjang)))?)|(?:total\\s+)?(?:non[\\s-]?current|current|short[\\s-]?term|long[\\s-]?term)\\s+(?:debts?(?:\\s+securities\\s+(?:issued(?!\\s+by\\b)|payable))?|borrowings?)|(?:utang|hutang|pinjaman)\\s+jangka\\s+(?:pendek|panjang)|(?:non[\\s-]?current|current|long[\\s-]?term)\\s+(?:portion|maturit(?:y|ies))(?:\\s+of\\s+|\\s*[-–—:]\\s*|\\s+)(?:(?:long[\\s-]?term|non[\\s-]?current|term|bank|senior|subordinated|lease|finance|asset[\\s-]?backed|receivables?[\\s-]?backed)\\s+)*(?:issued\\s+(?:debt\\s+)?securities|debts?(?:\\s+securities\\s+(?:issued(?!\\s+by\\b)|payable))?|borrowings?|bank\\s+loans?|notes?\\s+payable|lease\\s+liabilit(?:y|ies)|bonds?\\s+(?:payable|issued(?!\\s+by\\b))|loans?\\s+payable|securities\\s+(?:issued(?!\\s+by\\b)|payable))|bagian\\s+(?:lancar|jangka\\s+pendek)\\s+(?:utang|hutang|liabilitas|pinjaman\\s+(?:bank|dari\\s+\\S+|jangka\\s+panjang))\\b.*|(?:(?:shareholders?|stockholders?|owners?|members?|partners?)['’]?\\s+)?(?:equity|deficit)|ekuitas)${SECTION_BOUNDARY_PART}`,
   "i",
 );
 const LIABILITY_PEER_ASSET_VETO_RE = new RegExp(
-  `\\breceivables?(?!\\s+(?:based|backed|financing|finance|lending|securiti[sz]ed)\\b)|\\bpiutang\\b|\\binvestments?\\b|\\binvestasi\\b|\\bholdings?\\b|\\b(?:${INVESTMENT_CLASS_QUALIFIER_PART})\\b|(?<!\\bissued\\s+)(?<!\\bissued\\s+debt\\s+)\\bsecurities\\b(?!\\s+(?:issued(?!\\s+by\\b)|payable)\\b)|\\bportfolio\\b|\\bmarketable\\b|\\bloans?\\s+(?:to|receivable|granted|advanced|made)\\b`,
+  `\\breceivables?(?!\\s+(?:based|backed|financing|finance|lending|securiti[sz]ed)\\b)|\\bpiutang\\b|\\binvestments?\\b|\\binvestasi\\b|\\bholdings?\\b|\\b(?:${INVESTMENT_CLASS_QUALIFIER_PART})\\b|(?<!\\bissued\\s+)(?<!\\bissued\\s+debt\\s+)\\bsecurities\\b(?!\\s+(?:issued(?!\\s+by\\b)|payable)\\b)|\\bportfolio\\b|\\bmarketable\\b|\\bloans?\\s+(?:to|receivable|granted|advanced|made)\\b|\\bpinjaman(?:\\s+jangka\\s+panjang)?\\s+kepada\\b`,
   "i",
 );
 
@@ -220,7 +220,7 @@ function nextHeadingPath(path: ReadonlyArray<string>, label: string): string[] {
     return pushHeading(path, segment);
   }
   const segmentReplacesRoot = isAssetRootHeading(root)
-    ? isAssetRootHeading(segment) || isExplicitLiabilityOrEquityPeer(segment)
+    ? (isBalanceSheetSectionHeading(segment) && isAssetRootHeading(segment)) || isExplicitLiabilityOrEquityPeer(segment)
     : isBalanceSheetSectionHeading(segment);
   if (
     isBalanceSheetSectionHeading(root) &&

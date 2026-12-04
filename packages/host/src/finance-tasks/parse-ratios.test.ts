@@ -342,6 +342,16 @@ describe("parseRatiosFigures", () => {
         ["Facility MixedDebt", "155"],
         ["Current Assets", ""],
         ["Escrow balance", "150"],
+        ["Other Assets", ""],
+        ["Vendor deposits", "125"],
+        ["Non-Current Assets", ""],
+        ["Long deposit", "140"],
+        ["Aset Lancar", ""],
+        ["Bagian Lancar Pinjaman Kepada Karyawan", ""],
+        ["Pinjaman Staf", "80"],
+        ["Bagian Lancar Pinjaman dari Bank", ""],
+        ["Fasilitas A", "125"],
+        ["Current Assets", ""],
         ["Current Maturities of Long-Term Bonds, Net of Discount", ""],
         ["Series Alpha", "125"],
         ["Current Maturities of Bonds Payable, Net of Discount", ""],
@@ -424,6 +434,22 @@ describe("parseRatiosFigures", () => {
     expect(parsed.buckets.find((row) => row.label === "Staff Loan Mixed")?.bucket).toBe("other-current-asset");
     expect(parsed.buckets.find((row) => row.label === "Facility MixedDebt")?.bucket).toBe("current-portion-ltd");
     expect(parsed.buckets.find((row) => row.label === "Escrow balance")?.bucket).toBe("other-current-asset");
+    expect(parsed.buckets.find((row) => row.label === "Vendor deposits")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "Current Assets / Other Assets",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Long deposit")).toMatchObject({
+      bucket: "other-noncurrent-asset",
+      section: "Non-Current Assets",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Pinjaman Staf")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "Aset Lancar / Bagian Lancar Pinjaman Kepada Karyawan",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Fasilitas A")).toMatchObject({
+      bucket: "current-portion-ltd",
+      section: "Bagian Lancar Pinjaman dari Bank",
+    });
     expect(parsed.buckets.find((row) => row.label === "Series Alpha")).toMatchObject({
       bucket: "other-current-asset",
       section: "Current Assets / Current Maturities of Long-Term Bonds, Net of Discount",
