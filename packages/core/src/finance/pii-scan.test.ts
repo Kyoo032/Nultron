@@ -1111,6 +1111,10 @@ describe("amount-looking PII regressions", () => {
       "Employee Role",
       "Jabatan Karyawan",
       "Employee Branch",
+      "Branch Name",
+      "Team Name",
+      "Location Name",
+      "Role Name",
     ]) {
       expect(classifyFinanceHeader(nonPersonHeader)).toBeNull();
     }

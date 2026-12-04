@@ -318,6 +318,7 @@ export {
   FINANCE_IMPORT_MAX_ROWS,
   FINANCE_IMPORT_MAX_SHEETS,
   FinanceImportError,
+  NON_USD_DOLLAR_CODES,
   cellValue,
   financeFiguresFromSheet,
   financeImportExtension,

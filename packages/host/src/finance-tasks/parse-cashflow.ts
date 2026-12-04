@@ -22,6 +22,7 @@ import {
   CASHFLOW_CONFIRM_BELOW,
   CASHFLOW_ROW_NAMES,
   EMPTY_FOLD,
+  NON_USD_DOLLAR_CODES,
   cashflowRowsFromFolds,
   cellValue,
   classifyCashflowLabel,
@@ -415,13 +416,13 @@ function currencyOf(text: string, language: "id" | "en"): string {
   if (fromNoteDenomination) {
     return fromNoteDenomination;
   }
-  if (DOLLAR_SIGN_MARK.test(amountText) || DOLLAR_SIGN_MARK.test(structuralText)) {
-    return "USD";
-  }
   const fromFunctional = lines
     .filter((line) => !line.includes("|"))
     .map((line) => parseFunctionalCurrencyStatement(line))
     .find((code) => code !== null && CASHFLOW_CURRENCY_CODES.has(code));
+  if (DOLLAR_SIGN_MARK.test(amountText) || DOLLAR_SIGN_MARK.test(structuralText)) {
+    return fromFunctional && NON_USD_DOLLAR_CODES.has(fromFunctional) ? fromFunctional : "USD";
+  }
   if (fromFunctional) {
     return fromFunctional;
   }

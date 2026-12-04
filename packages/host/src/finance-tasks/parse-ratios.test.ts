@@ -212,14 +212,21 @@ describe("parseRatiosFigures", () => {
         ["Account", "2024"],
         ["Current Liabilities", ""],
         ["Accrued Charges", "120"],
+        ["Short-Term Obligations", ""],
+        ["Vendor A", "250"],
         ["Long-Term Debt", ""],
         ["Term Note A", "500"],
       ],
     };
     const guarded = guardFinanceInput({ sheet });
+    expect(guarded.figuresText).toContain("[Current Liabilities / Short-Term Obligations] Vendor A");
     expect(guarded.figuresText).toContain("[Long-Term Debt] Term Note A");
     expect(guarded.figuresText).not.toContain("[Current Liabilities / Long-Term Debt]");
     const parsed = await parseRatiosFigures(tenant, { figures: guarded.figuresText });
+    expect(parsed.buckets.find((row) => row.label === "Vendor A")).toMatchObject({
+      bucket: "current-liability",
+      section: "Current Liabilities / Short-Term Obligations",
+    });
     expect(parsed.buckets.find((row) => row.label === "Term Note A")).toMatchObject({
       bucket: "long-term-debt",
       section: "Long-Term Debt",
