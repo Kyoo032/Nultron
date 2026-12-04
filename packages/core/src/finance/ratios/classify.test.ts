@@ -540,6 +540,20 @@ describe("section classification edge cases", () => {
     ).toBe("current-portion-ltd");
     expect(
       classifyRatioRow({
+        label: "Fasilitas Bare Diberikan",
+        amount: 125,
+        section: "Aset Lancar / Bagian Lancar Pinjaman Jangka Panjang yang Diberikan",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Fasilitas Paren Kepada",
+        amount: 125,
+        section: "Aset Lancar / Bagian Lancar Pinjaman Bank yang Diberikan (kepada Nasabah)",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
         label: "Facility NonCurrent Cross",
         amount: 210,
         section: "NON-CURRENT BORROWINGS SECURED BY CURRENT DEBT SECURITIES",

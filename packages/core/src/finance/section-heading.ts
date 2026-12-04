@@ -17,7 +17,7 @@ export const HELD_FOR_SALE_ASSET_PART =
   "(?:assets?\\s+(?:classified\\s+as\\s+)?held\\s+for\\s+sale|disposal\\s+groups?\\s+(?:classified\\s+as\\s+)?held\\s+for\\s+sale|aset\\s+(?:yang\\s+diklasifikasikan\\s+sebagai\\s+)?dimiliki\\s+untuk\\s+dijual)";
 
 export const LENDER_LOAN_VETO_PART =
-  "\\bloans?\\s+(?:(?:(?:extended|granted|advanced|made)\\s+)?(?:to|receivable)\\b|(?:granted|advanced|made)\\b(?!\\s+by\\b))|\\bpinjaman(?:\\s+(?:bank|jangka\\s+(?:pendek|panjang)|usaha|komersial|sindikasi))?\\s+(?:yang\\s+diberikan\\s+)?kepada\\b|\\badvances?\\s+to\\b|\\bdue\\s+from\\b";
+  "\\bloans?\\s+(?:(?:(?:extended|granted|advanced|made)\\s+)?(?:\\(\\s*)?(?:to|receivable)\\b|(?:extended|granted|advanced|made)\\b(?!\\s+by\\b))|\\bpinjaman(?:\\s+(?:bank|jangka\\s+(?:pendek|panjang)|usaha|komersial|sindikasi))?\\s+(?:(?:yang\\s+diberikan\\s+)?(?:\\(\\s*)?kepada\\b|yang\\s+diberikan\\b(?!\\s+oleh\\b))|\\badvances?\\s+to\\b|\\bdue\\s+from\\b";
 
 export const MATURITY_QUALIFIER_AFTER_LIST_PART = `(?:(?:${DEDUCTION_INTRO_PART}\\s+(?:(?:the|its|their|any|all)\\s+)?)?(?:(?:non[\\s-]?current|current|long[\\s-]?term|short[\\s-]?term)\\s+(?:portion|maturit)|bagian\\s+(?:lancar|jangka)))`;
 

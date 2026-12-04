@@ -350,9 +350,18 @@ describe("parseRatiosFigures", () => {
         ["Disposal Group A", "125"],
         ["Current Portion of Employee Loans", ""],
         ["Staff HfsLoan", "125"],
+        ["Current Portion of Long-Term Borrowings from Citi", ""],
+        ["Facility CitiHfs", "125"],
+        ["Disposal Groups Held for Sale", ""],
+        ["Current Portion of Long-Term Borrowings from Citi", ""],
+        ["Facility CitiDisp", "125"],
         ["Aset Lancar", ""],
         ["Bagian Lancar Pinjaman Kepada Karyawan", ""],
         ["Pinjaman Staf", "80"],
+        ["Bagian Lancar Pinjaman Jangka Panjang yang Diberikan", ""],
+        ["Fasilitas BareDib", "125"],
+        ["Bagian Lancar Pinjaman Bank yang Diberikan (kepada Nasabah)", ""],
+        ["Fasilitas ParenKep", "125"],
         ["Bagian Lancar Pinjaman Bank kepada Nasabah", ""],
         ["Fasilitas Nasabah", "125"],
         ["Bagian Lancar Pinjaman Bank yang Diberikan kepada Nasabah", ""],
@@ -461,9 +470,25 @@ describe("parseRatiosFigures", () => {
       bucket: "excluded",
       section: "Assets Held for Sale / Current Portion of Employee Loans",
     });
+    expect(parsed.buckets.find((row) => row.label === "Facility CitiHfs")).toMatchObject({
+      bucket: "current-portion-ltd",
+      section: "Current Portion of Long-Term Borrowings from Citi",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Facility CitiDisp")).toMatchObject({
+      bucket: "current-portion-ltd",
+      section: "Current Portion of Long-Term Borrowings from Citi",
+    });
     expect(parsed.buckets.find((row) => row.label === "Pinjaman Staf")).toMatchObject({
       bucket: "other-current-asset",
       section: "Aset Lancar / Bagian Lancar Pinjaman Kepada Karyawan",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Fasilitas BareDib")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "Aset Lancar / Bagian Lancar Pinjaman Jangka Panjang yang Diberikan",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Fasilitas ParenKep")).toMatchObject({
+      bucket: "other-current-asset",
+      section: "Aset Lancar / Bagian Lancar Pinjaman Bank yang Diberikan (kepada Nasabah)",
     });
     expect(parsed.buckets.find((row) => row.label === "Fasilitas Nasabah")).toMatchObject({
       bucket: "other-current-asset",
