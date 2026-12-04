@@ -34,7 +34,7 @@ import {
   type FinanceColumnKind,
 } from "./pii-columns";
 import { isDerivedLabel } from "./import-table/derived";
-import { findHeaderIndex, splitBlocks } from "./import-table/layout";
+import { cellKind, findHeaderIndex, splitBlocks } from "./import-table/layout";
 import { cellValue } from "./import-table/numbers";
 import { isPeriodHeader, isPeriodLabel } from "./import-table/periods";
 import { roleOf } from "./line-item-normalise";
@@ -133,20 +133,98 @@ function columnRules(header: ReadonlyArray<string>): ColumnRules {
   return { header, kinds: header.map((cell) => classifyFinanceHeader(cell)) };
 }
 
+type RowRuleInfo = {
+  readonly rules: ColumnRules | null;
+  readonly isHeader: boolean;
+};
+
+const SHORT_NUMERIC_HEADER_RE = /^\d{1,4}$/;
+
+/**
+ * True when `row` is genuinely a column-header row above `body` rather than a headerless
+ * key-value data row (`["BCA", "1234567890"]`, `["Employee Name", "Budi Santoso"]`). Genuine
+ * header rows never hold account/ID-length digit runs; multi-column tables with at least one
+ * recognized period/amount/identifier column heading may still carry short numeric column labels
+ * (such as `Item | 2024 | 2025 | 1` or `Item | Actual | 1`).
+ */
+function looksLikeHeaderRow(
+  row: ReadonlyArray<string>,
+  body: ReadonlyArray<ReadonlyArray<string>>,
+): boolean {
+  if (body.length === 0) {
+    return false;
+  }
+  const filled = row.filter((cell) => cell.trim() !== "");
+  if (filled.length < 2) {
+    return false;
+  }
+  if (
+    row.some(
+      (cell) => !isPeriodLabel(cell) && !isPeriodHeader(cell) && isBankAccountDigits(cell),
+    )
+  ) {
+    return false;
+  }
+  const hasNamedColumnHeader = row.some(
+    (cell) =>
+      financeHeaderIsAmount(cell) ||
+      classifyFinanceHeader(cell) !== null ||
+      isPeriodHeader(cell) ||
+      isPeriodLabel(cell),
+  );
+  if (filled.length >= 3) {
+    const numericCells = filled.filter((cell) => cellKind(cell) === "number");
+    if (numericCells.length === 0) {
+      return true;
+    }
+    return (
+      hasNamedColumnHeader &&
+      filled.length - numericCells.length >= 2 &&
+      numericCells.every((cell) => SHORT_NUMERIC_HEADER_RE.test(cell.trim()))
+    );
+  }
+  const [labelCell = "", valueCell = ""] = filled;
+  if (cellKind(valueCell) === "number") {
+    return false;
+  }
+  if (
+    financeHeaderIsAmount(valueCell) ||
+    classifyFinanceHeader(valueCell) !== null ||
+    isPeriodHeader(valueCell) ||
+    isPeriodLabel(valueCell)
+  ) {
+    return true;
+  }
+  return maskCuedValue(labelCell, valueCell).kinds.length === 0;
+}
+
 /**
  * One entry per row: the rules of the block that row sits in, or `null` for a row that has no
- * columns of its own — anything above the first header, and every header row itself. A header names
- * the columns, so it is never read as one of them and never carries a pseudonym.
+ * columns of its own — anything above the first header, and every header row itself. A genuine
+ * header names the columns, so it is never read as one of them, never pairs adjacent headers as
+ * label+value PII cues, and never carries a pseudonym.
  */
-function rulesByRow(rows: ReadonlyArray<ReadonlyArray<string>>): Array<ColumnRules | null> {
+function rowRuleInfo(rows: ReadonlyArray<ReadonlyArray<string>>): RowRuleInfo[] {
   const headerAt = findHeaderIndex(rows);
   const blocks = splitBlocks(rows[headerAt] ?? [], rows.slice(headerAt + 1));
-  const below = blocks.flatMap((block, at) => {
-    const rules = columnRules(block.header);
+  const firstHeaderIsReal = looksLikeHeaderRow(
+    rows[headerAt] ?? [],
+    blocks[0]?.body ?? [],
+  );
+  const below: RowRuleInfo[] = blocks.flatMap((block, at) => {
+    const headerIsReal = at === 0 ? firstHeaderIsReal : looksLikeHeaderRow(block.header, block.body);
+    const rules = headerIsReal ? columnRules(block.header) : null;
     // Every block after the first opens with a header row of its own, which the split consumed.
-    return [...(at === 0 ? [] : [null]), ...block.body.map(() => rules)];
+    return [
+      ...(at === 0 ? [] : [{ rules: null, isHeader: headerIsReal }]),
+      ...block.body.map(() => ({ rules, isHeader: false })),
+    ];
   });
-  return [...rows.slice(0, headerAt + 1).map(() => null), ...below];
+  return [
+    ...rows.slice(0, headerAt).map(() => ({ rules: null, isHeader: false })),
+    ...(headerAt < rows.length ? [{ rules: null, isHeader: firstHeaderIsReal }] : []),
+    ...below,
+  ];
 }
 
 const TRAILING_PAREN_RE = /\s*\(([^()]+)\)\s*$/;
@@ -334,10 +412,12 @@ function identifierHeaderMaskKind(header: string): PiiKind | null {
  * redaction has to still hold it after — whatever a later change to a pattern in here decides.
  */
 export function financeIdentifierCells(rows: ReadonlyArray<ReadonlyArray<string>>): boolean[][] {
-  const rules = rulesByRow(rows);
+  const infos = rowRuleInfo(rows);
   return rows.map((row, index) =>
     row.map((cell, column) => {
-      const rule = rules[index];
+      const info = infos[index];
+      const rule = info?.rules ?? null;
+      const isHeader = info?.isHeader === true;
       if (rule && ((rule.kinds[column] ?? null) !== null || financeHeaderNamesIdentifier(rule.header[column] ?? ""))) {
         return true;
       }
@@ -361,10 +441,11 @@ export function financeIdentifierCells(rows: ReadonlyArray<ReadonlyArray<string>
       ) {
         return true;
       }
-      if (rowSlotIdentifierKind(rule, header, rowLabel, cell) !== null) {
+      if (!isHeader && rowSlotIdentifierKind(rule, header, rowLabel, cell) !== null) {
         return true;
       }
       if (
+        !isHeader &&
         allowsRowBankCue(rule, header) &&
         (maskCuedValue(rowLabel, cell, { ignoreSignedSpacePhone }).kinds.length > 0 ||
           (prevCell !== rowLabel && maskCuedValue(prevCell, cell, { ignoreSignedSpacePhone }).kinds.length > 0) ||
@@ -420,13 +501,14 @@ function isFinanceLineLabel(label: string): boolean {
  * section heading) stay masked before `narrowLines` strips formatting into bare digits.
  */
 export function financeAmountCells(rows: ReadonlyArray<ReadonlyArray<string>>): boolean[][] {
-  const rules = rulesByRow(rows);
+  const infos = rowRuleInfo(rows);
   return rows.map((row, index) =>
     row.map((_cell, column) => {
-      const header = rules[index]?.header[column] ?? "";
+      const rule = infos[index]?.rules ?? null;
+      const header = rule?.header[column] ?? "";
       const rowLabel = rowLabelText(row, column);
       return (
-        rules[index] !== null &&
+        rule !== null &&
         financeHeaderIsAmount(header) &&
         !financeHeaderNamesIdentifier(header) &&
         isFinanceLineLabel(rowLabel)
@@ -456,11 +538,12 @@ export function isSignedSpaceGroupedAmount(value: string): boolean {
 
 type RowContext = {
   readonly rules: ColumnRules | null;
+  readonly isHeader: boolean;
   readonly pseudonym: (name: string) => string;
 };
 
 function scanRow(row: ReadonlyArray<string>, rowIndex: number, context: RowContext, hits: FinancePiiHit[]): string[] {
-  const { rules, pseudonym } = context;
+  const { rules, isHeader, pseudonym } = context;
   return row.map((cell, column) => {
     const where = { row: rowIndex, column, header: rules?.header[column] ?? "" };
     const kind = rules?.kinds[column] ?? null;
@@ -526,8 +609,8 @@ function scanRow(row: ReadonlyArray<string>, rowIndex: number, context: RowConte
       return PII_MASK.account;
     }
     const prevCell = column > 0 ? (row[column - 1] ?? "") : "";
-    const rowCueAllowed = kind === null && allowsRowBankCue(rules, headerText);
-    const rowSlotKind = kind === null ? rowSlotIdentifierKind(rules, headerText, rowLabel, cell) : null;
+    const rowCueAllowed = !isHeader && kind === null && allowsRowBankCue(rules, headerText);
+    const rowSlotKind = !isHeader && kind === null ? rowSlotIdentifierKind(rules, headerText, rowLabel, cell) : null;
     if (rowSlotKind !== null) {
       hits.push({ kind: rowSlotKind, cell: where, preview: PII_MASK[rowSlotKind] });
       return PII_MASK[rowSlotKind];
@@ -583,10 +666,13 @@ function scanRow(row: ReadonlyArray<string>, rowIndex: number, context: RowConte
 
 /** One allocator for the whole sheet, so a person who reappears in a later block keeps their number. */
 function scanRows(rows: ReadonlyArray<ReadonlyArray<string>>): FinancePiiScan<string[][]> {
-  const rules = rulesByRow(rows);
+  const infos = rowRuleInfo(rows);
   const pseudonym = pseudonymAllocator();
   const hits: FinancePiiHit[] = [];
-  const redacted = rows.map((row, index) => scanRow(row, index, { rules: rules[index] ?? null, pseudonym }, hits));
+  const redacted = rows.map((row, index) => {
+    const info = infos[index];
+    return scanRow(row, index, { rules: info?.rules ?? null, isHeader: info?.isHeader === true, pseudonym }, hits);
+  });
   return { hits, redacted };
 }
 
@@ -860,10 +946,19 @@ function redactLabelledLine(line: string): { text: string; kind: FinanceColumnKi
   if (kind === "account" && isProtectedAccountMoney(label, value)) {
     return null;
   }
-  if (kind === "name" || kind === "email" ? parsesAsAmount(value) : !fitsDigitRange(value, kind)) {
-    return null;
+  if (kind === "name" || kind === "email") {
+    return parsesAsAmount(value) ? null : { text: `${line.slice(0, at + 1)} ${PII_MASK[kind]}`, kind };
   }
-  return { text: `${line.slice(0, at + 1)} ${PII_MASK[kind]}`, kind };
+  if (fitsDigitRange(value, kind)) {
+    return { text: `${line.slice(0, at + 1)} ${PII_MASK[kind]}`, kind };
+  }
+  // Combined labels such as `Employee Name / Account No.: Budi Santoso` or
+  // `Account Holder Name & ID: Budi Santoso` classify as `"account"` for numeric protection, but
+  // when a pasted prose line carries a non-numeric name value it must still be masked as `[name]`.
+  if (kind === "account" && /\b(?:nama|name)\b/i.test(label) && !parsesAsAmount(value)) {
+    return { text: `${line.slice(0, at + 1)} ${PII_MASK.name}`, kind: "name" };
+  }
+  return null;
 }
 
 function fitsDigitRange(value: string, kind: FinanceColumnKind | "card" | "id"): boolean {

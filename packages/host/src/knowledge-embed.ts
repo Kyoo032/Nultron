@@ -835,6 +835,104 @@ export type VectorSearch = { hits: VectorHit[]; model: string | null };
  * cannot tell them apart. Stub hits stay only when the query and the passage also share a word.
  * A live model's rows are unchanged: cosine alone, floor 0.12.
  */
+function hasStaleVisibleSources(tenant: TenantContext, targetModel: string): boolean {
+  const ws = workspaceId(tenant);
+  const visible = andVisibleSource(tenant);
+  const row = sql
+    .prepare(
+      `SELECT 1
+       FROM knowledge_sources
+       JOIN knowledge_vectors
+         ON knowledge_vectors.source_id = knowledge_sources.id
+        AND knowledge_vectors.workspace_id = knowledge_sources.workspace_id
+       WHERE knowledge_sources.workspace_id = ?
+         AND knowledge_vectors.model != ?
+         AND knowledge_vectors.model NOT LIKE ?${visible.sql}
+         AND NOT EXISTS (
+           SELECT 1 FROM knowledge_vectors existing
+           WHERE existing.workspace_id = knowledge_sources.workspace_id
+             AND existing.source_id = knowledge_sources.id
+             AND existing.model = ?
+         )
+       LIMIT 1`,
+    )
+    .get(ws, targetModel, `${STAGING_MODEL_PREFIX}%`, ...visible.params, targetModel);
+  return row !== undefined;
+}
+
+/**
+ * Resolves the query embedding and searchable vector model for a workspace. When the workspace
+ * currently relies on stub or older-model vectors, admits and embeds the question FIRST before
+ * attempting live migration so a tight one-batch spend cap never deletes searchable stub vectors
+ * before the query itself can be embedded.
+ */
+export async function prepareVectorQuery(
+  tenant: TenantContext,
+  trimmed: string,
+  models: KnowledgeModels,
+  preferredModel?: string | null,
+  deps: {
+    readonly embedQuery?: typeof embedQuery;
+    readonly resolveVectorModel?: typeof resolveVectorModel;
+  } = {},
+): Promise<{ queryVec: number[]; model: string } | null> {
+  const runEmbedQuery = deps.embedQuery ?? embedQuery;
+  const runResolveVectorModel = deps.resolveVectorModel ?? resolveVectorModel;
+  let preferred = preferredModel === undefined ? runResolveVectorModel(tenant, models.embeddingModel) : preferredModel;
+  if (preferred === STUB_EMBED_MODEL && models.embeddingModel !== STUB_EMBED_MODEL) {
+    // When searchable local stub vectors exist and a live model is configured, admit and embed
+    // the question BEFORE attempting live migration so a tight one-batch spend cap never deletes
+    // searchable stub vectors before the query itself can be embedded.
+    let gatewayAllowed = true;
+    try {
+      requireGatewayAllowedFor(tenant);
+    } catch {
+      gatewayAllowed = false;
+    }
+    if (!gatewayAllowed || !hasStaleVisibleSources(tenant, models.embeddingModel)) {
+      const stubQuery = await runEmbedQuery(trimmed, STUB_EMBED_MODEL, tenant);
+      return countVectorsForModel(tenant, stubQuery.model) > 0
+        ? { queryVec: stubQuery.vector, model: stubQuery.model }
+        : null;
+    }
+    const liveQuery = await runEmbedQuery(trimmed, models.embeddingModel, tenant);
+    if (liveQuery.model === models.embeddingModel) {
+      await reembedStaleVisibleSources(tenant, models.embeddingModel);
+      if (countVectorsForModel(tenant, models.embeddingModel) > 0) {
+        return { queryVec: liveQuery.vector, model: liveQuery.model };
+      }
+      if (countVectorsForModel(tenant, STUB_EMBED_MODEL) > 0) {
+        const stubFallback = await runEmbedQuery(trimmed, STUB_EMBED_MODEL, tenant);
+        return { queryVec: stubFallback.vector, model: stubFallback.model };
+      }
+      return null;
+    }
+    if (countVectorsForModel(tenant, liveQuery.model) > 0) {
+      return { queryVec: liveQuery.vector, model: liveQuery.model };
+    }
+    return null;
+  }
+  let checkedStale = false;
+  if (!preferred) {
+    checkedStale = true;
+    const migrated = await reembedStaleVisibleSources(tenant, models.embeddingModel);
+    if (migrated > 0) {
+      preferred = runResolveVectorModel(tenant, models.embeddingModel);
+    }
+  }
+  if (!preferred) {
+    return null;
+  }
+  const { vector: queryVec, model } = await runEmbedQuery(trimmed, preferred, tenant);
+  if (!checkedStale && model === preferred && model === models.embeddingModel) {
+    await reembedStaleVisibleSources(tenant, model);
+  }
+  if (model !== preferred && countVectorsForModel(tenant, model) === 0) {
+    return null;
+  }
+  return { queryVec, model };
+}
+
 export async function searchVectors(
   tenant: TenantContext,
   query: string,
@@ -847,27 +945,11 @@ export async function searchVectors(
   if (!trimmed) {
     return { hits: [], model: null };
   }
-  let preferred = preferredModel === undefined ? resolveVectorModel(tenant, models.embeddingModel) : preferredModel;
-  let checkedStale = false;
-  if (!preferred || (preferred === STUB_EMBED_MODEL && models.embeddingModel !== STUB_EMBED_MODEL)) {
-    checkedStale = true;
-    const migrated = await reembedStaleVisibleSources(tenant, models.embeddingModel);
-    if (migrated > 0) {
-      preferred = resolveVectorModel(tenant, models.embeddingModel);
-    }
-  }
-  if (!preferred) {
+  const prepared = await prepareVectorQuery(tenant, trimmed, models, preferredModel);
+  if (!prepared) {
     return { hits: [], model: null };
   }
-  const { vector: queryVec, model } = await embedQuery(trimmed, preferred, tenant);
-  if (!checkedStale && model === preferred && model === models.embeddingModel) {
-    await reembedStaleVisibleSources(tenant, model);
-  }
-  // The embedder fell back (or was already down) while this workspace holds rows of another model:
-  // there is nothing here this vector can be compared against, so the answer is "no vector hits".
-  if (model !== preferred && countVectorsForModel(tenant, model) === 0) {
-    return { hits: [], model: null };
-  }
+  const { queryVec, model } = prepared;
   // Built once. Null means this query was embedded by a live model, so cosine is the only gate.
   const stubQuery = model === STUB_EMBED_MODEL ? stubTerms(trimmed) : null;
   const skip =

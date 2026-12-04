@@ -1071,5 +1071,159 @@ describe("restoreFinanceAmounts PII safety", () => {
     };
     const guardedAllAmounts = guardFinanceInput({ sheet: allAmountsSheet });
     expect(guardedAllAmounts.figuresText).not.toContain("ALL 200000");
+
+    // 14. Payroll imports with `Department Employee Name`, `Mobile Allowance`, and
+    //     `Mobile Phone Number` pseudonymize employee names, preserve mobile allowances in
+    //     register output, and mask explicit phone numbers.
+    const mobileAllowancePayroll: FinanceSheet = {
+      name: "Payroll Allowances",
+      rows: [
+        ["Department Employee Name", "Mobile Allowance", "Mobile Phone Number", "Net Pay"],
+        ["Budi Santoso", "100000", "081234567890", "9000000"],
+        ["Siti Aminah", "200000", "081298765432", "12000000"],
+        ["Andi Kurniawan", "150000", "081355556666", "10500000"],
+      ],
+    };
+    const guardedMobilePayroll = guardFinanceInput({ sheet: mobileAllowancePayroll });
+    expect(guardedMobilePayroll.figuresText).not.toContain("Budi Santoso");
+    expect(guardedMobilePayroll.figuresText).not.toContain("Siti Aminah");
+    expect(guardedMobilePayroll.figuresText).not.toContain("081234567890");
+    expect(guardedMobilePayroll.figuresText).toContain("Mobile Allowance=100000");
+    expect(guardedMobilePayroll.figuresText).toContain("Mobile Allowance=200000");
+    const parsedMobilePayroll = readFiguresText(guardedMobilePayroll.figuresText);
+    const mobileReading = readRegister(lineItemsFromRows(parsedMobilePayroll.rows).items);
+    expect(mobileReading?.columns.find((col) => col.label === "Mobile Allowance")?.total).toBe(450000);
+
+    // 15. `Employee Account Number` columns redact bare account digits before narrowLines can
+    //     emit them as labels, and tables with a short numeric column heading (`Item | 2024 |
+    //     2025 | 1`) preserve signed space-grouped financial amounts under their period columns.
+    const employeeAccountSheet: FinanceSheet = {
+      name: "Payouts",
+      rows: [
+        ["Employee Account Number", "Bank Account Holder #", "Bank Account Holder ID", "Amount"],
+        ["1234567890", "884422110", "773311990", "9000000"],
+      ],
+    };
+    const guardedEmployeeAccount = guardFinanceInput({ sheet: employeeAccountSheet });
+    expect(guardedEmployeeAccount.pii.kinds).toContain("account");
+    expect(guardedEmployeeAccount.figuresText).not.toContain("1234567890");
+    expect(guardedEmployeeAccount.figuresText).not.toContain("884422110");
+    expect(guardedEmployeeAccount.figuresText).not.toContain("773311990");
+    expect(guardedEmployeeAccount.figuresText).toContain("[account]: 9000000");
+
+    const pastedAccountHolderName = guardFinanceInput({
+      figuresText: "Account Holder Name (as on ID): Budi Santoso\nPlease review this payout.",
+    });
+    expect(pastedAccountHolderName.pii.kinds).toContain("name");
+    expect(pastedAccountHolderName.figuresText).not.toContain("Budi Santoso");
+    expect(pastedAccountHolderName.figuresText).toContain("Account Holder Name (as on ID): [name]");
+
+    const numberedColumnSheet: FinanceSheet = {
+      name: "Summary",
+      rows: [
+        ["Item", "2024", "2025", "1"],
+        ["Revenue", "+23 960 123 456", "5000000", "2"],
+      ],
+    };
+    const guardedNumbered = guardFinanceInput({ sheet: numberedColumnSheet });
+    expect(guardedNumbered.pii).toEqual(EMPTY_FINANCE_PII);
+    expect(guardedNumbered.figuresText).toContain("23960123456");
+    expect(guardedNumbered.figuresText).not.toContain("[phone]");
+
+    // 16. Ratio currency inference ignores scoped prior-year currency notes (`AMOUNTS IN IDR,
+    //     PRIOR YEAR ONLY.`) when current figures are USD, while still honoring whole-statement
+    //     denomination notes (`All amounts are in IDR.`).
+    const ratioWithPriorYearIdr: FinanceSheet = {
+      name: "Balance Sheet",
+      rows: [
+        ["Item", "Period", "Amount USD"],
+        ["Current Assets", "Jan", "300"],
+        ["AMOUNTS IN IDR, PRIOR YEAR ONLY."],
+      ],
+    };
+    const guardedRatioScoped = guardFinanceInput({ sheet: ratioWithPriorYearIdr });
+    const parsedRatioScoped = readRatioRows(guardedRatioScoped.figuresText);
+    expect(parsedRatioScoped.currency).toBe("USD");
+    expect(parsedRatioScoped.rows.find((row) => row.label === "Current Assets")?.currency).toBe("USD");
+
+    const ratioWithWholeStatementIdr: FinanceSheet = {
+      name: "Balance Sheet",
+      rows: [
+        ["Item", "Period", "Amount"],
+        ["USD Cash Account", "Jan", "300"],
+        ["All amounts are in IDR."],
+      ],
+    };
+    const guardedRatioWhole = guardFinanceInput({ sheet: ratioWithWholeStatementIdr });
+    expect(readRatioRows(guardedRatioWhole.figuresText).currency).toBe("IDR");
+
+    const ratioWithContinuityEur = readRatioRows(
+      "Sheet: Balance Sheet\nCurrent Assets (Jan): 300\nNote: The reporting currency remains EUR, unchanged from last year.",
+    );
+    expect(ratioWithContinuityEur.currency).toBe("EUR");
+
+    const ratioWithHistoricalComparativeEur = readRatioRows(
+      "Sheet: Balance Sheet\nCurrent Assets (Jan): 300\nNote: The comparative figures were reported in EUR last year.",
+    );
+    expect(ratioWithHistoricalComparativeEur.currency).toBe("");
+
+    const ratioWithPastedTitleEur = readRatioRows(
+      "Balance Sheet (EUR)\nCurrent assets (Jan): 300\nCurrent liabilities (Jan): 100",
+    );
+    expect(ratioWithPastedTitleEur.currency).toBe("EUR");
+    expect(ratioWithPastedTitleEur.rows.every((row) => row.currency === "EUR")).toBe(true);
+
+    // Introductory prose mentioning USD must never override a EUR table header or inject USD into
+    // an unmarked table.
+    const ratioWithProseAndEurHeader = readRatioRows(
+      "USD subsidiary balances were translated for consolidation.\nAccount (EUR) | Jan | Feb\nCurrent Assets | 300 | 400",
+    );
+    expect(ratioWithProseAndEurHeader.currency).toBe("EUR");
+    expect(ratioWithProseAndEurHeader.rows.every((row) => row.currency === "EUR")).toBe(true);
+
+    const ratioWithProseAndUnmarkedHeader = readRatioRows(
+      "USD subsidiary balances were translated for consolidation.\nAccount | Jan | Feb\nCurrent Assets | 300 | 400",
+    );
+    expect(ratioWithProseAndUnmarkedHeader.currency).toBe("");
+
+    const ratioWithNonStatementCaption = readRatioRows(
+      "Foreign subsidiaries (USD)\nAccount | Jan | Feb\nCurrent Assets | 300 | 400",
+    );
+    expect(ratioWithNonStatementCaption.currency).toBe("");
+
+    const ratioWithTitleAndStrongerHeader = readRatioRows(
+      "Balance Sheet (USD)\nAccount (EUR) | Jan | Feb\nCurrent Assets | 300 | 400",
+    );
+    expect(ratioWithTitleAndStrongerHeader.currency).toBe("EUR");
+
+    // Heading modifiers (`Consolidated`) and conventional accounting scale notations (`'000`,
+    // `in 000s`, `in thousands of EUR`) on statement titles retain EUR even above a conflicting
+    // USD note, while introductory prose (`See the separate balance sheet prepared in USD`) is ignored.
+    for (const title of [
+      "Consolidated Balance Sheet (EUR)",
+      "Consolidated Balance Sheet Prepared Under IFRS (EUR)",
+      "Balance Sheet (EUR '000)",
+      "Balance Sheet (EUR in 000s)",
+      "Balance Sheet - EUR in 000s",
+      "Balance Sheet (in thousands of EUR)",
+    ]) {
+      const parsedTitle = readRatioRows(
+        `${title}\nAccount | Jan | Feb\nCurrent Assets | 300 | 400\nNote: USD equivalents not shown`,
+      );
+      expect(parsedTitle.currency).toBe("EUR");
+      expect(parsedTitle.rows.every((row) => row.currency === "EUR")).toBe(true);
+    }
+
+    const ratioWithPreparedProseAboveTitle = readRatioRows(
+      "See the separate balance sheet prepared in USD\nBalance Sheet (EUR)\nCurrent Assets (Jan): 300",
+    );
+    expect(ratioWithPreparedProseAboveTitle.currency).toBe("EUR");
+    expect(ratioWithPreparedProseAboveTitle.rows.every((row) => row.currency === "EUR")).toBe(true);
+
+    const ratioWithScaledPreparedProseAboveTitle = readRatioRows(
+      "Separate balance sheet prepared in thousands of USD\nConsolidated Balance Sheet (EUR)\nCurrent Assets (Jan): 300",
+    );
+    expect(ratioWithScaledPreparedProseAboveTitle.currency).toBe("EUR");
+    expect(ratioWithScaledPreparedProseAboveTitle.rows.every((row) => row.currency === "EUR")).toBe(true);
   });
 });

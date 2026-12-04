@@ -28,8 +28,11 @@ import {
   foldCategories,
   foldPeriodOrder,
   cashflowLedgerFromSentence,
+  isFinancingCategory,
   isPeriodLabel,
+  isScopedCurrencyNote,
   isSignedBook,
+  parseDenominationStatement,
   sheetNumberStyle,
   type CashflowCategory,
   type CashflowFold,
@@ -54,6 +57,7 @@ const CURRENCY_DECLARATION = new RegExp(
   `^(?:currency|mata\\s+uang|unit|denomination)\\s*:\\s*(${CURRENCY_TOKEN_PART})(?:\\s*\\(\\s*(${CURRENCY_TOKEN_PART})\\s*\\))?\\s*$`,
   "i",
 );
+const CASHFLOW_CURRENCY_CODES: ReadonlySet<string> = new Set(["IDR", "USD", "EUR", "GBP", "SGD"]);
 const OPENING_LABEL = /saldo\s*awal|kas\s*awal|opening\s*(cash|balance)|beginning\s*(cash|balance)/i;
 /** Indonesian markers in the source decide which language the confirmed rows are named in. */
 const INDONESIAN = /kas masuk|kas keluar|saldo|pemasukan|pengeluaran|penjualan|pendapatan|biaya|beban|bulan|jumlah/i;
@@ -61,19 +65,30 @@ const INDONESIAN = /kas masuk|kas keluar|saldo|pemasukan|pengeluaran|penjualan|p
 const TOTAL_IN_LABEL = /^(total (kas )?masuk|operating cash in|cash in|total pemasukan)$/i;
 const TOTAL_OUT_LABEL = /^(total (kas )?keluar|operating cash out|cash out|total pengeluaran)$/i;
 
-const CURRENCY_MARK: ReadonlyArray<readonly [RegExp, string]> = Object.freeze([
-  [/\bIDR\b|Rp\s?\d/i, "IDR"],
-  [/\bUSD\b|\$\s?\d/, "USD"],
-  [/\bEUR\b|€\s?\d/, "EUR"],
-  [/\bGBP\b|£\s?\d/, "GBP"],
+const SHEET_LINE = /^sheet\s*:/i;
+const LEDGER_LINE = /^ledger\s*:/i;
+const EXPLICIT_CURRENCY_MARK: ReadonlyArray<readonly [RegExp, string]> = Object.freeze([
+  [/\bIDR\b|Rp\s?-?\d/i, "IDR"],
+  [/\bUSD\b/i, "USD"],
+  [/\bEUR\b|€\s?-?\d/i, "EUR"],
+  [/\bGBP\b|£\s?-?\d/i, "GBP"],
   [/\bSGD\b/i, "SGD"],
 ]);
+const DOLLAR_SIGN_MARK = /\$\s?-?\d/;
+const CURRENCY_MARK: ReadonlyArray<readonly [RegExp, string]> = Object.freeze([
+  ...EXPLICIT_CURRENCY_MARK,
+  [DOLLAR_SIGN_MARK, "USD"],
+]);
 
-type Cell = { readonly period: string; readonly amount: number };
+const EXPLICIT_PLUS_AMOUNT =
+  /^(?:(?:rp|idr|usd|eur|gbp|sgd|\$|€|£)\s*)?\+\s*(?:(?:rp|idr|usd|eur|gbp|sgd|\$|€|£)\s*)?\d/i;
+
+type Cell = { readonly period: string; readonly amount: number; readonly explicitPlus?: boolean };
 type SourceRow = {
   readonly label: string;
   readonly section: string;
   readonly derived: boolean;
+  readonly signedSource: boolean;
   readonly cells: Cell[];
 };
 
@@ -88,38 +103,61 @@ export type CashflowParseResult = {
   readonly pii: FinancePiiSummary;
 };
 
+/** Split pasted or imported figures text into per-sheet blocks so `Ledger:` markers stay scoped. */
+function splitSheetBlocks(lines: readonly string[]): string[][] {
+  const blocks: string[][] = [];
+  let current: string[] = [];
+  for (const line of lines) {
+    if (SHEET_LINE.test(line) && current.length > 0) {
+      blocks.push(current);
+      current = [line];
+      continue;
+    }
+    current.push(line);
+  }
+  if (current.length > 0) {
+    blocks.push(current);
+  }
+  return blocks;
+}
+
 /** Extract only the amount-column / value fields the cash-flow reader consumes, excluding titles and notes. */
 function amountFieldTexts(text: string): string[] {
-  const lines = text
+  const allLines = text
     .split(/\r?\n/)
     .map((line) => line.trim())
-    .filter((line) => line !== "" && !SKIP_LINE.test(line));
-  const headerAt = wideHeaderAt(lines);
-  const wide =
-    headerAt >= 0
-      ? (() => {
-          const header = (lines[headerAt] ?? "").split("|").map((cell) => cell.trim());
-          const indices = header.flatMap((cell, index) => (index > 0 && isPeriodLabel(cell) ? [index] : []));
-          return lines.slice(headerAt + 1).flatMap((line) => {
-            if (!line.includes("|")) {
-              return [];
-            }
-            const cells = line.split("|").map((cell) => cell.trim());
-            return indices.map((index) => cells[index] ?? "");
-          });
-        })()
-      : [];
-  const above = headerAt >= 0 ? lines.slice(0, headerAt) : lines;
-  const narrow = above.flatMap((line) => {
-    if (line.includes("|")) {
-      return [];
+    .filter((line) => line !== "");
+  const fields: string[] = [];
+  for (const block of splitSheetBlocks(allLines)) {
+    const lines = block.filter((line) => !SKIP_LINE.test(line));
+    const headerAt = wideHeaderAt(lines);
+    if (headerAt >= 0) {
+      const header = (lines[headerAt] ?? "").split("|").map((cell) => cell.trim());
+      const indices = header.flatMap((cell, index) => (index > 0 && isPeriodLabel(cell) ? [index] : []));
+      for (const line of lines.slice(headerAt + 1)) {
+        if (!line.includes("|")) {
+          continue;
+        }
+        const cells = line.split("|").map((cell) => cell.trim());
+        for (const index of indices) {
+          fields.push(cells[index] ?? "");
+        }
+      }
     }
-    const withPeriod = NARROW_LINE.exec(line);
-    const plain = withPeriod ? null : PLAIN_LINE.exec(line);
-    const raw = withPeriod?.[3] ?? plain?.[2];
-    return raw ? [raw.trim()] : [];
-  });
-  return [...wide, ...narrow].filter((cell) => cell !== "");
+    const above = headerAt >= 0 ? lines.slice(0, headerAt) : lines;
+    for (const line of above) {
+      if (line.includes("|")) {
+        continue;
+      }
+      const withPeriod = NARROW_LINE.exec(line);
+      const plain = withPeriod ? null : PLAIN_LINE.exec(line);
+      const raw = withPeriod?.[3] ?? plain?.[2];
+      if (raw) {
+        fields.push(raw.trim());
+      }
+    }
+  }
+  return fields.filter((cell) => cell !== "");
 }
 
 /** Decide point and comma separator roles from parsed amount fields alone, never notes or prose. */
@@ -153,7 +191,7 @@ function wideHeaderAt(lines: readonly string[]): number {
   });
 }
 
-function wideRows(lines: readonly string[], headerAt: number, style: NumberStyle): SourceRow[] {
+function wideRows(lines: readonly string[], headerAt: number, style: NumberStyle, signedSource: boolean): SourceRow[] {
   const header = (lines[headerAt] ?? "").split("|").map((cell) => cell.trim());
   const columns = header.flatMap((cell, index) => (index > 0 && isPeriodLabel(cell) ? [{ index, period: cell }] : []));
   return lines.slice(headerAt + 1).flatMap((line) => {
@@ -163,15 +201,18 @@ function wideRows(lines: readonly string[], headerAt: number, style: NumberStyle
     const cells = line.split("|").map((cell) => cell.trim());
     const tags = stripTags(cells[0] ?? "");
     const values = columns.flatMap((column) => {
-      const amount = readAmount(cells[column.index] ?? "", style);
-      return amount === null ? [] : [{ period: column.period, amount }];
+      const rawCell = cells[column.index] ?? "";
+      const amount = readAmount(rawCell, style);
+      return amount === null
+        ? []
+        : [{ period: column.period, amount, ...(EXPLICIT_PLUS_AMOUNT.test(rawCell) ? { explicitPlus: true } : {}) }];
     });
-    return values.length === 0 || tags.label === "" ? [] : [{ ...tags, cells: values }];
+    return values.length === 0 || tags.label === "" ? [] : [{ ...tags, signedSource, cells: values }];
   });
 }
 
 /** `Label (period): amount`, and `Label: amount` for a line that carries no period of its own. */
-function narrowRows(lines: readonly string[], style: NumberStyle): SourceRow[] {
+function narrowRows(lines: readonly string[], style: NumberStyle, signedSource: boolean): SourceRow[] {
   return lines.flatMap((line) => {
     if (SKIP_LINE.test(line) || line.includes("|")) {
       return [];
@@ -180,18 +221,32 @@ function narrowRows(lines: readonly string[], style: NumberStyle): SourceRow[] {
     const plain = withPeriod ? null : PLAIN_LINE.exec(line);
     const raw = withPeriod?.[1] ?? plain?.[1] ?? "";
     const period = monthOfPeriod(withPeriod?.[2] ?? "");
-    const amount = readAmount(withPeriod?.[3] ?? plain?.[2] ?? "", style);
+    const rawAmount = (withPeriod?.[3] ?? plain?.[2] ?? "").trim();
+    const amount = readAmount(rawAmount, style);
     const tags = stripTags(raw);
-    return amount === null || tags.label === "" ? [] : [{ ...tags, cells: [{ period, amount }] }];
+    return amount === null || tags.label === ""
+      ? []
+      : [
+          {
+            ...tags,
+            signedSource,
+            cells: [{ period, amount, ...(EXPLICIT_PLUS_AMOUNT.test(rawAmount) ? { explicitPlus: true } : {}) }],
+          },
+        ];
   });
 }
 
 function addCell(cells: readonly Cell[], cell: Cell): Cell[] {
   const at = cells.findIndex((entry) => entry.period === cell.period);
   const existing = cells[at];
-  return existing
-    ? cells.map((entry, index) => (index === at ? { period: cell.period, amount: entry.amount + cell.amount } : entry))
-    : [...cells, cell];
+  if (!existing) {
+    return [...cells, cell];
+  }
+  const amount = existing.amount + cell.amount;
+  const explicitPlus = amount > 0 && (existing.explicitPlus === true || cell.explicitPlus === true);
+  return cells.map((entry, index) =>
+    index === at ? { period: cell.period, amount, ...(explicitPlus ? { explicitPlus: true } : {}) } : entry,
+  );
 }
 
 /** Rows with the same label and section, summed per period — the answer for an un-aggregated ledger. */
@@ -199,14 +254,21 @@ function mergeRows(rows: readonly SourceRow[]): SourceRow[] {
   const merged: SourceRow[] = [];
   for (const row of rows) {
     const at = merged.findIndex(
-      (entry) => entry.label === row.label && entry.section === row.section && entry.derived === row.derived,
+      (entry) =>
+        entry.label === row.label &&
+        entry.section === row.section &&
+        entry.derived === row.derived &&
+        entry.signedSource === row.signedSource,
     );
     const current = merged[at];
     if (!current) {
       merged.push({ ...row, cells: [...row.cells] });
       continue;
     }
-    merged[at] = { ...current, cells: row.cells.reduce<Cell[]>((all, cell) => addCell(all, cell), current.cells) };
+    merged[at] = {
+      ...current,
+      cells: row.cells.reduce<Cell[]>((all, cell) => addCell(all, cell), current.cells),
+    };
   }
   return merged;
 }
@@ -263,19 +325,39 @@ function declaredCurrencyOf(line: string): string | null {
   }
   const primary = normalizeCurrencyToken(match[1]);
   const secondary = match[2] ? normalizeCurrencyToken(match[2]) : null;
-  return secondary !== null && secondary !== primary ? null : primary;
+  return secondary !== null && secondary !== primary && match[2] !== "$" ? null : primary;
+}
+
+function noteDenominationCurrencyOf(line: string): string | null {
+  if (!SKIP_LINE.test(line) || SHEET_LINE.test(line)) {
+    return null;
+  }
+  const declared = parseDenominationStatement(line);
+  return declared !== null && CASHFLOW_CURRENCY_CODES.has(declared) ? declared : null;
 }
 
 function currencyOf(text: string, language: "id" | "en"): string {
-  // Prefer explicit currency marks carried by valid parsed amount cells over standalone currency
-  // declarations (`Currency: EUR`), sheet/header/note metadata, or non-numeric placeholders
-  // (`Pending EUR conversion`). Fall back to full prose only when no structured rows existed
-  // (e.g. "Jan in €20,000, out €26,000").
+  // Priority order:
+  // 1. Explicit unambiguous currency marks on valid parsed amount cells (`IDR`/`Rp`, `USD`,
+  //    `EUR`/`€`, `GBP`/`£`, `SGD`).
+  // 2. Standalone currency declarations (`Currency: EUR (€)`).
+  // 3. Explicit unambiguous currency codes on structural `Sheet:` titles or wide table headers
+  //    (so `Sheet: SGD` with `Amount ($)` resolves to `SGD` rather than `USD`).
+  // 4. Explicit denomination statements in `Note:` lines (`Note: All amounts are in SGD`) so
+  //    explicit currency footnotes beat unqualified `$` while incidental mentions (`Note: Pending
+  //    EUR conversion`) do not.
+  // 5. Unqualified `$` on valid parsed amount cells or structural titles/headers (`Amount ($)`
+  //    on a USD sheet with Indonesian row labels resolves to `USD` rather than `IDR`, and still
+  //    beats incidental `Note:` lines such as `Note: Pending EUR conversion`).
+  // 6. Remaining currency cues in `Note:` / `Ledger:` metadata lines.
+  // 7. Full-prose fallback when no structured rows existed ("Jan in €20,000, out €26,000").
+  // 8. Document language default (`id` -> `IDR`, `en` -> `USD`).
   const style = numberStyle(text);
   const parsedAmountCells = amountFieldTexts(text).filter((cell) => readAmount(cell, style) !== null);
-  const fromAmounts = CURRENCY_MARK.find(([pattern]) => pattern.test(parsedAmountCells.join("\n")))?.[1];
-  if (fromAmounts) {
-    return fromAmounts;
+  const amountText = parsedAmountCells.join("\n");
+  const fromExplicitAmounts = EXPLICIT_CURRENCY_MARK.find(([pattern]) => pattern.test(amountText))?.[1];
+  if (fromExplicitAmounts) {
+    return fromExplicitAmounts;
   }
   const lines = text
     .split(/\r?\n/)
@@ -286,10 +368,23 @@ function currencyOf(text: string, language: "id" | "en"): string {
     return fromDeclared;
   }
   const headerAt = wideHeaderAt(lines);
-  const metadataLines = lines.filter((line, index) => SKIP_LINE.test(line) || index === headerAt);
-  const fromMetadata = CURRENCY_MARK.find(([pattern]) => pattern.test(metadataLines.join("\n")))?.[1];
-  if (fromMetadata) {
-    return fromMetadata;
+  const structuralLines = lines.filter((line, index) => SHEET_LINE.test(line) || index === headerAt);
+  const structuralText = structuralLines.join("\n");
+  const fromStructural = EXPLICIT_CURRENCY_MARK.find(([pattern]) => pattern.test(structuralText))?.[1];
+  if (fromStructural) {
+    return fromStructural;
+  }
+  const fromNoteDenomination = lines.map(noteDenominationCurrencyOf).find((code) => code !== null);
+  if (fromNoteDenomination) {
+    return fromNoteDenomination;
+  }
+  if (DOLLAR_SIGN_MARK.test(amountText) || DOLLAR_SIGN_MARK.test(structuralText)) {
+    return "USD";
+  }
+  const noteLines = lines.filter((line) => SKIP_LINE.test(line) && !SHEET_LINE.test(line) && !isScopedCurrencyNote(line));
+  const fromNotes = CURRENCY_MARK.find(([pattern]) => pattern.test(noteLines.join("\n")))?.[1];
+  if (fromNotes) {
+    return fromNotes;
   }
   if (parsedAmountCells.length === 0) {
     const fromProse = CURRENCY_MARK.find(([pattern]) => pattern.test(text))?.[1];
@@ -337,9 +432,26 @@ function sourceRows(text: string): SourceRow[] {
     .map((line) => line.trim())
     .filter((line) => line !== "");
   const style = numberStyle(text);
-  const headerAt = wideHeaderAt(lines);
-  const above = headerAt >= 0 ? lines.slice(0, headerAt) : lines;
-  return mergeRows([...(headerAt >= 0 ? wideRows(lines, headerAt, style) : []), ...narrowRows(above, style)]);
+  const collected: SourceRow[] = [];
+  for (const block of splitSheetBlocks(lines)) {
+    const isLedgerBlock = block.some((line) => LEDGER_LINE.test(line));
+    const headerAt = wideHeaderAt(block);
+    const above = headerAt >= 0 ? block.slice(0, headerAt) : block;
+    const mergedBlockRows = mergeRows([
+      ...(headerAt >= 0 ? wideRows(block, headerAt, style, isLedgerBlock) : []),
+      ...narrowRows(above, style, isLedgerBlock),
+    ]);
+    const hasNegativeOperating = mergedBlockRows.some(
+      (row) =>
+        !row.derived &&
+        !OPENING_LABEL.test(row.label) &&
+        !isFinancingCategory(row.label) &&
+        row.cells.some((cell) => cell.amount < 0),
+    );
+    const signedSource = isLedgerBlock || hasNegativeOperating;
+    collected.push(...mergedBlockRows.map((row) => ({ ...row, signedSource })));
+  }
+  return mergeRows(collected);
 }
 
 function readFigures(body: unknown): string {
@@ -377,10 +489,30 @@ export const parseCashflowInput: FinanceTaskParser = async (_tenant: TenantConte
   const language: "id" | "en" = INDONESIAN.test(typed) ? "id" : "en";
   // Each category keeps its own figure per period, so the studio can move it between variable, fixed
   // and one-off later and have every derived number fold again from the same place.
-  const categories: CashflowCategory[] = categoryRows.map((row) => ({
-    ...classifyCashflowLabel(row.label, { section: row.section, amount: row.cells[0]?.amount }),
-    amounts: row.cells.map((cell) => ({ period: cell.period, amount: cell.amount })),
-  }));
+  // Honor transaction signs per source sheet block (`Ledger:` marker or negative operating amounts
+  // within that block). Unsigned blocks rely on section and label rules; if the combined workbook
+  // also contains signed negative rows, unsigned outflow amounts are stored negatively so both
+  // initial folding and later studio refolding (`isSignedBook`) keep them on the cash-out side.
+  const anyNegativeOperating = categoryRows.some(
+    (row) => !isFinancingCategory(row.label) && row.cells.some((cell) => cell.amount < 0),
+  );
+  const categories: CashflowCategory[] = categoryRows.map((row) => {
+    const explicitPlusAmount = row.cells.find((cell) => cell.explicitPlus && cell.amount > 0)?.amount;
+    const amountHint = row.signedSource
+      ? (row.cells.find((cell) => cell.amount < 0)?.amount ??
+        row.cells.find((cell) => cell.amount !== 0)?.amount ??
+        row.cells[0]?.amount)
+      : explicitPlusAmount;
+    const classified = classifyCashflowLabel(row.label, { section: row.section, amount: amountHint });
+    const negateForSignedFold = anyNegativeOperating && !row.signedSource && classified.kind === "outflow";
+    return {
+      ...classified,
+      amounts: row.cells.map((cell) => ({
+        period: cell.period,
+        amount: negateForSignedFold ? -Math.abs(cell.amount) : cell.amount,
+      })),
+    };
+  });
   const folds = foldCategories(categories, isSignedBook(categories));
   const order = foldPeriodOrder(categories);
   const currency = currencyOf(typed, language);

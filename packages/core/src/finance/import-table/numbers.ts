@@ -23,6 +23,8 @@ const CURRENCY_MARK = /^(rp|\$|€|£|¥)\s*/i;
 const PERCENT_SUFFIX = /%\s*$/;
 /** "Rp" and "IDR" are how a sheet says its points are thousands, whatever else it does with commas. */
 const RUPIAH = /^(rp|idr)$/i;
+/** `1.234` / `-1.234` — three-decimal output that `cellValue("IDR 1.234")` would re-read as thousands. */
+const AMBIGUOUS_THREE_DECIMAL_RE = /^-?[1-9]\d{0,2}\.\d{3}$/;
 const NUMERIC_BODY = /^[-+]?[\d.,]*\d[\d.,]*$/;
 
 type Parts = { readonly inner: string; readonly body: string; readonly code: string; readonly mark: string };
@@ -208,7 +210,17 @@ export function normalizeAmount(raw: string, style: PointStyle | NumberStyle = "
   }
   const signed = negated && value !== 0 ? -value : value;
   const prefix = parts.code ? `${parts.code.toUpperCase()} ` : parts.mark ? `${parts.mark} ` : "";
-  return `${prefix}${formatPlain(signed)}${PERCENT_SUFFIX.test(parts.inner) ? "%" : ""}`;
+  const plain = formatPlain(signed);
+  // Preserve the sheet's decimal convention when padding a three-decimal rupiah value (`1,2340`
+  // for comma-decimal / point-thousands sheets, `1.2340` for point-decimal sheets) so downstream
+  // readers neither inflate the fraction 1,000x nor flip separator inference for pasted figures.
+  const safePlain =
+    rupiah && AMBIGUOUS_THREE_DECIMAL_RE.test(plain)
+      ? sheet.point === "thousands"
+        ? `${plain.replace(".", ",")}0`
+        : `${plain}0`
+      : plain;
+  return `${prefix}${safePlain}${PERCENT_SUFFIX.test(parts.inner) ? "%" : ""}`;
 }
 
 /** The value a cell carries, with no currency mark or percent sign in the way. */

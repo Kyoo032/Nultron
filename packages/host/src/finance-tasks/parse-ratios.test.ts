@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TenantContext } from "@agentforge/core";
+import type { FinanceSheet } from "@agentforge/core/finance";
+import { guardFinanceInput } from "../finance-privacy";
 import { parseRatiosFigures } from "./parse-ratios";
 import { parseRatiosInput } from "./parse-ratios";
 
@@ -145,5 +147,24 @@ describe("parseRatiosFigures", () => {
     // No gateway in a unit run, so the assist is reported as attempted and failed, never as a placement.
     expect(parsed.modelAssist).toMatchObject({ asked: 1, placed: 0 });
     expect(parsed.modelAssist?.error).toBeTruthy();
+  });
+
+  it("keeps consecutive mixed-case balance-sheet headings separate so liabilities stay liabilities", async () => {
+    const sheet: FinanceSheet = {
+      name: "Balance Sheet",
+      rows: [
+        ["Account", "2024"],
+        ["Current Assets", ""],
+        ["Cash", "300"],
+        ["Current Liabilities", ""],
+        ["Vendor Accruals", "120"],
+      ],
+    };
+    const guarded = guardFinanceInput({ sheet });
+    expect(guarded.figuresText).toContain("[Current Liabilities] Vendor Accruals");
+    expect(guarded.figuresText).not.toContain("[Current Assets / Current Liabilities]");
+    const parsed = await parseRatiosFigures(tenant, { figures: guarded.figuresText });
+    const accruals = parsed.buckets.find((row) => row.label === "Vendor Accruals");
+    expect(accruals).toMatchObject({ bucket: "current-liability", section: "Current Liabilities" });
   });
 });

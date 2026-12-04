@@ -1068,6 +1068,152 @@ describe("amount-looking PII regressions", () => {
       ["Kas Cadangan", "Rp 250000000", "[account]"],
     ]);
 
+    // 11. Explicit person nouns (`Department Employee Name`, `Project Staff Name`) always
+    //     pseudonymize even alongside org qualifiers while `Department Name` stays intact, and
+    //     phone compensation columns (`Mobile Allowance`, `Telephone Allowance`) stay amounts while
+    //     explicit phone-number columns (`Mobile Phone Number`) mask to `[phone]`.
+    const deptAndMobileAllowance = scanFinanceTablePii({
+      rows: [
+        ["Department Name", "Department Employee Name", "Mobile Allowance", "Telephone Allowance", "Mobile Phone Number", "Net Pay"],
+        ["Finance", "Budi Santoso", "100000", "150000", "081234567890", "9000000"],
+        ["Engineering", "Siti Aminah", "200000", "250000", "081298765432", "12000000"],
+      ],
+    });
+    expect(deptAndMobileAllowance.redacted).toEqual([
+      ["Department Name", "Department Employee Name", "Mobile Allowance", "Telephone Allowance", "Mobile Phone Number", "Net Pay"],
+      ["Finance", "Karyawan 1", "100000", "150000", "[phone]", "9000000"],
+      ["Engineering", "Karyawan 2", "200000", "250000", "[phone]", "12000000"],
+    ]);
+
+    const phoneBillsAndExplicitNumbers = scanFinanceTablePii({
+      rows: [
+        ["Department Employee Name", "Mobile Bill", "Tagihan Telepon", "Billing Mobile Number"],
+        ["Budi Santoso", "175000", "225000", "081234567890"],
+      ],
+    });
+    expect(phoneBillsAndExplicitNumbers.redacted).toEqual([
+      ["Department Employee Name", "Mobile Bill", "Tagihan Telepon", "Billing Mobile Number"],
+      ["Karyawan 1", "175000", "225000", "[phone]"],
+    ]);
+
+    // Headerless two-row key-value tables must still mask row 0 identifiers (both bank account
+    // rows and person-name rows) rather than treating row 0 as an inert table header.
+    expect(
+      scanFinanceTablePii({
+        rows: [
+          ["BCA", "1234567890"],
+          ["Mandiri", "9876543210"],
+        ],
+      }).redacted,
+    ).toEqual([
+      ["BCA", "[account]"],
+      ["Mandiri", "[account]"],
+    ]);
+    expect(
+      scanFinanceTablePii({
+        rows: [
+          ["Employee Name", "Budi Santoso"],
+          ["Account", "1234567890"],
+        ],
+      }).redacted,
+    ).toEqual([
+      ["Employee Name", "[name]"],
+      ["Account", "[account]"],
+    ]);
+    expect(
+      scanFinanceTablePii({
+        rows: [
+          ["Nama Karyawan", "Jabatan"],
+          ["Budi Santoso", "Manager"],
+        ],
+      }).redacted,
+    ).toEqual([
+      ["Nama Karyawan", "Jabatan"],
+      ["Karyawan 1", "Manager"],
+    ]);
+
+    // Employee account-number columns must classify as `"account"` (never `"name"`) so bare
+    // account digits are masked as `[account]` instead of preserved, while explicit
+    // account-holder name columns (`Employee Bank Account Name`, `Payee Account Name`,
+    // `Account Holder Name`, `Nama Pemilik Rekening`) classify as `"name"` so payee payouts keep
+    // distinct pseudonyms instead of `[account]`.
+    for (const header of [
+      "Employee Account Number",
+      "Rekening Karyawan",
+      "Staff Bank Account",
+      "Payee Account No.",
+      "Bank Account Holder #",
+      "Bank Account Holder ID",
+      "Account Holder #",
+      "Account Holder ID",
+    ]) {
+      expect(classifyFinanceHeader(header)).toBe("account");
+    }
+    for (const header of [
+      "Employee Bank Account Name",
+      "Bank Account Holder Name",
+      "Payee Account Name",
+      "Account Holder Name",
+      "Account Holder Name (as on ID)",
+      "Nama Pemilik Rekening",
+      "Nama Pemilik Rekening (sesuai KTP)",
+    ]) {
+      expect(classifyFinanceHeader(header)).toBe("name");
+    }
+    expect(
+      scanFinanceTablePii({
+        figuresText: [
+          "Account Holder Name (as on ID): Budi Santoso",
+          "Nama Pemilik Rekening (sesuai KTP): Siti Aminah",
+          "Account Holder Name & ID: Andi Wijaya",
+          "Account Holder Name & ID: 1234567890",
+        ].join("\n"),
+      }).redacted,
+    ).toBe(
+      [
+        "Account Holder Name (as on ID): [name]",
+        "Nama Pemilik Rekening (sesuai KTP): [name]",
+        "Account Holder Name & ID: [name]",
+        "Account Holder Name & ID: [account]",
+      ].join("\n"),
+    );
+    expect(
+      scanFinanceTablePii({
+        rows: [
+          ["Employee Bank Account Name", "Employee Account Number", "Bank Account Holder #", "Bank Account Holder ID", "Net Pay"],
+          ["Budi Santoso", "1234567890", "884422110", "773311990", "9000000"],
+        ],
+      }).redacted,
+    ).toEqual([
+      ["Employee Bank Account Name", "Employee Account Number", "Bank Account Holder #", "Bank Account Holder ID", "Net Pay"],
+      ["Karyawan 1", "[account]", "[account]", "[account]", "9000000"],
+    ]);
+
+    // Genuine tables with a short numeric heading (`1`) beside period/amount columns keep their
+    // column rules so signed space-grouped amounts on financial rows are not masked as phones.
+    expect(
+      scanFinanceTablePii({
+        rows: [
+          ["Item", "2024", "2025", "1"],
+          ["Revenue", "+23 960 123 456", "5000000", "2"],
+        ],
+      }).redacted,
+    ).toEqual([
+      ["Item", "2024", "2025", "1"],
+      ["Revenue", "+23 960 123 456", "5000000", "2"],
+    ]);
+    expect(
+      scanFinanceTablePii({
+        rows: [
+          ["Item", "Actual", "1"],
+          ["Revenue", "+23 960 123 456", "2"],
+        ],
+      }).redacted,
+    ).toEqual([
+      ["Item", "Actual", "1"],
+      ["Revenue", "+23 960 123 456", "2"],
+    ]);
+
     const payrollTakeHome = scanFinanceTablePii({
       rows: [
         ["Employee", "Gross Pay", "Bank", "Take Home", "Custom Net"],

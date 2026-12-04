@@ -3,11 +3,10 @@ import type { KnowledgeModels, TenantContext } from "@agentforge/core";
 import {
   STAGING_MODEL_PREFIX,
   STUB_EMBED_MODEL,
-  countVectorsForModel,
   deleteVectorsForSource,
   embedQuery,
   embedTextsWithModel,
-  reembedStaleVisibleSources,
+  prepareVectorQuery,
   resolveVectorModel,
 } from "../../knowledge-embed";
 import { getKnowledgeModels } from "../../knowledge";
@@ -546,25 +545,14 @@ export class SqliteBuiltinBackend implements KnowledgeBackend {
     if (!trimmed) {
       return { chunks: [], model: null };
     }
-    let preferred = preferredModel === undefined ? resolveVectorModel(tenant, models.embeddingModel) : preferredModel;
-    let checkedStale = false;
-    if (!preferred || (preferred === STUB_EMBED_MODEL && models.embeddingModel !== STUB_EMBED_MODEL)) {
-      checkedStale = true;
-      const migrated = await reembedStaleVisibleSources(tenant, models.embeddingModel);
-      if (migrated > 0) {
-        preferred = resolveVectorModel(tenant, models.embeddingModel);
-      }
-    }
-    if (!preferred) {
+    const prepared = await prepareVectorQuery(tenant, trimmed, models, preferredModel, {
+      embedQuery,
+      resolveVectorModel,
+    });
+    if (!prepared) {
       return { chunks: [], model: null };
     }
-    const { vector: queryVec, model } = await embedQuery(trimmed, preferred, tenant);
-    if (!checkedStale && model === preferred && model === models.embeddingModel) {
-      await reembedStaleVisibleSources(tenant, model);
-    }
-    if (model !== preferred && countVectorsForModel(tenant, model) === 0) {
-      return { chunks: [], model: null };
-    }
+    const { queryVec, model } = prepared;
     const stubQuery = model === STUB_EMBED_MODEL ? stubTerms(trimmed) : null;
     const ws = tenant.workspaceId;
     const visible = andVisibleSource(tenant);
