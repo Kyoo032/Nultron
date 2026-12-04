@@ -442,6 +442,48 @@ describe("section classification edge cases", () => {
     ).toBe("current-portion-ltd");
     expect(
       classifyRatioRow({
+        label: "Series Net Discount HTM",
+        amount: 125,
+        section: "CURRENT ASSETS / Long-Term Debt, Net of Discount, Held to Maturity",
+      }).bucket,
+    ).toBe("other-current-asset");
+    expect(
+      classifyRatioRow({
+        label: "Facility Net Discount Current Secured",
+        amount: 125,
+        section: "NON-CURRENT LIABILITIES / Long-Term Debt, Net of Discount, Current Portion, Secured by Land",
+      }).bucket,
+    ).toBe("current-portion-ltd");
+    expect(
+      classifyRatioRow({
+        label: "Facility Less Discount List",
+        amount: 125,
+        section: "Long-Term Debt, Less Discount, Current Portion, and Unamortized Fees",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Hyphen NetOf",
+        amount: 125,
+        section: "Long-Term Debt (Net-of Current Portion)",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Hyphen AfterDeduct",
+        amount: 125,
+        section: "Long-Term Debt (After-Deducting Current Portion)",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
+        label: "Facility Colon Less",
+        amount: 125,
+        section: "Long-Term Debt, Less: Current Portion",
+      }).bucket,
+    ).toBe("long-term-debt");
+    expect(
+      classifyRatioRow({
         label: "Facility NonCurrent Cross",
         amount: 210,
         section: "NON-CURRENT BORROWINGS SECURED BY CURRENT DEBT SECURITIES",

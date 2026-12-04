@@ -10,6 +10,7 @@ import {
   INVESTMENT_CLASS_QUALIFIER_PART,
   MATURITY_QUALIFIER_AFTER_LIST_PART,
   stripCollateralClauses,
+  stripDeductionClauses,
 } from "../section-heading";
 import { markDerivedRows } from "./derived";
 import { headingDepth, isNoteRow, isSectionHeading, pushHeading } from "./layout";
@@ -74,21 +75,22 @@ const LIABILITY_PEER_ASSET_VETO_RE = new RegExp(
   "i",
 );
 
+function headingSubject(heading: string): string {
+  return stripDeductionClauses(stripCollateralClauses(heading));
+}
+
 function isBalanceSheetSectionHeading(heading: string): boolean {
-  return BALANCE_SHEET_SECTION_RE.test(stripCollateralClauses(heading));
+  return BALANCE_SHEET_SECTION_RE.test(headingSubject(heading));
 }
 
 function isAssetRootHeading(heading: string): boolean {
-  const subject = stripCollateralClauses(heading);
+  const subject = headingSubject(heading);
   return ASSET_ROOT_RE.test(subject) && !ASSET_ROOT_DEBT_VETO_RE.test(subject);
 }
 
 function isExplicitLiabilityOrEquityPeer(heading: string): boolean {
-  const withoutCollateral = stripCollateralClauses(heading);
-  return (
-    EXPLICIT_LIABILITY_OR_EQUITY_PEER_RE.test(withoutCollateral) &&
-    !LIABILITY_PEER_ASSET_VETO_RE.test(withoutCollateral)
-  );
+  const subject = headingSubject(heading);
+  return EXPLICIT_LIABILITY_OR_EQUITY_PEER_RE.test(subject) && !LIABILITY_PEER_ASSET_VETO_RE.test(subject);
 }
 
 /**
