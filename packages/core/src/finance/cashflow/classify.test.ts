@@ -86,6 +86,8 @@ describe("a bank export with no sections", () => {
     expect(classifyCashflowLabel("Sales invoices paid")).toMatchObject({ kind: "inflow" });
     expect(classifyCashflowLabel("Sales invoices paid by customers")).toMatchObject({ kind: "inflow" });
     expect(classifyCashflowLabel("Customer payments via Stripe")).toMatchObject({ kind: "inflow" });
+    expect(classifyCashflowLabel("Customer payments net of fees")).toMatchObject({ kind: "inflow" });
+    expect(classifyCashflowLabel("Customer payments net of processing fees")).toMatchObject({ kind: "inflow" });
     expect(classifyCashflowLabel("Sales invoice processing fees paid")).toMatchObject({ kind: "outflow" });
     expect(classifyCashflowLabel("Sales invoice processing fees")).toMatchObject({ kind: "outflow" });
     expect(classifyCashflowLabel("Service fees received")).toMatchObject({ kind: "inflow" });

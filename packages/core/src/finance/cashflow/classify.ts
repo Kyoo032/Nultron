@@ -27,6 +27,9 @@ const EXPLICIT_OUTFLOW_LABEL =
   /\b(?:(?:supplier|vendor|contractor|utility|tax)\s+(?:invoices?|bills?|payments?)|(?:invoices?|bills?|fees?|expenses?|tax(?:es)?|rent|salaries|wages|payroll|refunds?)\s+(?:paid|settled|disbursed|issued)|payments?\s+(?:to\s+(?:suppliers?|vendors?)|made))\b/i;
 const EXPLICIT_INFLOW_LABEL =
   /\b(?:(?:fees?|invoices?|payments?|grants?|refunds?|subscriptions?|retainers?|royalties|commissions?)\s+(?:received|collected)|(?:received|collected)\s+from\s+(?:customers?|clients?))\b/i;
+/** Trailing net/deduction qualifier on a receipt or payment ("Customer payments net of fees"). */
+const NET_DEDUCTION_QUALIFIER_RE =
+  /(?:\s*,\s*|\s*\(\s*|\s+)\b(?:net\s+of|after|less|excluding|minus)\s+[\s\S]*$/i;
 /** Bare fee-type expenses evaluated after explicit receipt phrases (`Service fees received` stays inflow). */
 const BARE_FEE_OUTFLOW_LABEL =
   /\b(?:processing|transaction|merchant|payment|bank|admin(?:istration)?|service|platform|brokerage|collection|late)\s+fees?\b/i;
@@ -94,18 +97,19 @@ function kindOf(label: string, hint: CashflowClassifyHint): { kind: CashflowRowK
   if (hint.amount !== undefined && hint.amount !== 0) {
     return { kind: hint.amount < 0 ? "outflow" : "inflow", confidence: FROM_CONTEXT };
   }
+  const head = label.replace(NET_DEDUCTION_QUALIFIER_RE, "").trim() || label.trim();
   const isCustomerReceipt =
-    CUSTOMER_RECEIPT_LABEL.test(label) && !FEE_OR_COST_NOUN_RE.test(label) && !VENDOR_NOUN_RE.test(label);
-  if (isCustomerReceipt || (EXPLICIT_INFLOW_LABEL.test(label) && !EXPLICIT_OUTFLOW_LABEL.test(label))) {
+    CUSTOMER_RECEIPT_LABEL.test(head) && !FEE_OR_COST_NOUN_RE.test(head) && !VENDOR_NOUN_RE.test(head);
+  if (isCustomerReceipt || (EXPLICIT_INFLOW_LABEL.test(head) && !EXPLICIT_OUTFLOW_LABEL.test(head))) {
     return { kind: "inflow", confidence: STRONG };
   }
-  if (EXPLICIT_OUTFLOW_LABEL.test(label) || BARE_FEE_OUTFLOW_LABEL.test(label)) {
+  if (EXPLICIT_OUTFLOW_LABEL.test(head) || BARE_FEE_OUTFLOW_LABEL.test(head)) {
     return { kind: "outflow", confidence: DEFAULTED };
   }
-  if (INFLOW_LABEL.test(label)) {
+  if (INFLOW_LABEL.test(head)) {
     return { kind: "inflow", confidence: STRONG };
   }
-  return SUMMARY_OUTFLOW_LABEL.test(label.trim())
+  return SUMMARY_OUTFLOW_LABEL.test(head)
     ? { kind: "outflow", confidence: STRONG }
     : { kind: "outflow", confidence: DEFAULTED };
 }
