@@ -1751,5 +1751,40 @@ describe("section classification edge cases", () => {
         section: "INCOME STATEMENT / Operating Expenses (Warranty Provisions (US))",
       }).bucket,
     ).toBe("opex");
+    expect(
+      classifyRatioRow({
+        label: "Region OnerousProvBal",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Revenue from Services Onerous Contract Provision Balance",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region CostProvBal",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Cost of Services Provision Balance",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region RevSalesAllow",
+        amount: 500,
+        section: "Revenue - Sales Allowances for Damaged Goods",
+      }).bucket,
+    ).toBe("excluded");
+    expect(
+      classifyRatioRow({
+        label: "Region ClosingAllowClaims",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Operating Expenses (Closing Allowance for Claims)",
+      }).bucket,
+    ).toBe("current-liability");
+    expect(
+      classifyRatioRow({
+        label: "Region OpeningProvAdj",
+        amount: 500,
+        section: "CURRENT LIABILITIES / Operating Expenses (Changes to Opening Provision Balance)",
+      }).bucket,
+    ).toBe("current-liability");
   });
 });

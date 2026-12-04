@@ -902,6 +902,17 @@ describe("parseRatiosFigures", () => {
         ["Region ChangeProvOpex", "500"],
         ["Operating Expenses (Warranty Provisions (US))", ""],
         ["Region NestedParenOpex", "500"],
+        ["Revenue - Sales Allowances for Damaged Goods", ""],
+        ["Region RevSalesAllow", "500"],
+        ["CURRENT LIABILITIES", ""],
+        ["Revenue from Services Onerous Contract Provision Balance", ""],
+        ["Region OnerousProvBal", "500"],
+        ["Cost of Services Provision Balance", ""],
+        ["Region CostProvBal", "500"],
+        ["Operating Expenses (Closing Allowance for Claims)", ""],
+        ["Region ClosingAllowClaims", "500"],
+        ["Operating Expenses (Changes to Opening Provision Balance)", ""],
+        ["Region OpeningProvAdj", "500"],
         ["CURRENT LIABILITIES", ""],
         ["Revenue from Collection of Receivables Payable", ""],
         ["Region CollPay", "450"],
@@ -1191,6 +1202,25 @@ describe("parseRatiosFigures", () => {
     });
     expect(parsed.buckets.find((row) => row.label === "Region NestedParenOpex")).toMatchObject({
       bucket: "opex",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region RevSalesAllow")).toMatchObject({
+      bucket: "excluded",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region OnerousProvBal")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Revenue from Services Onerous Contract Provision Balance",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region CostProvBal")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Cost of Services Provision Balance",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region ClosingAllowClaims")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Operating Expenses (Closing Allowance for Claims)",
+    });
+    expect(parsed.buckets.find((row) => row.label === "Region OpeningProvAdj")).toMatchObject({
+      bucket: "current-liability",
+      section: "CURRENT LIABILITIES / Operating Expenses (Changes to Opening Provision Balance)",
     });
     expect(parsed.buckets.find((row) => row.label === "Region CollPay")).toMatchObject({
       bucket: "current-liability",
