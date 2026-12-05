@@ -24,6 +24,10 @@ On the Dell, connect through Tailscale SSH as `kyo`. Use the dedicated checkout 
 4. Run `pnpm ci:local`. Read `summary.md` and the failed step logs under `.ci-local/<timestamp>/`.
 5. Before promoting `dev` to `main`, run `pnpm ci:local --formal` without `--only` or `--skip`. It needs Java 11 or later.
 
+## Formal skill maintenance only
+
+With dependencies and pinned TLC available, run `pnpm formal:sync-check`, `pnpm formal:settle`, `pnpm formal:settle --hazard`, and `pnpm verify:paid-gate`. The last two are the standalone commands for `formal:settle:hazard` and `formal:paid-gate`; those names are `ci:local` steps, not package scripts. These commands do not replace the full promotion gate.
+
 ## Gotchas
 
 - Run as a normal user. The portal suite starts embedded PostgreSQL, which cannot run as root.
