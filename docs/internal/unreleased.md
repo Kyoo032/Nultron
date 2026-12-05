@@ -101,6 +101,10 @@ Lanes: enterprise, tester. Topic PRs target `dev`; production promotions target 
 
 Append below, newest first.
 
+## Host CI test isolation, 2026-12-04
+
+Lanes: enterprise, tester. Each document format mismatch is tested separately, and run-cap tests seed their Chat thread without booting the full router. No runtime limits or test timeouts changed.
+
 ## Security invariant hardening (`SR-268`–`SR-273`), property tests, and hot-path performance wins, 2026-12-03 (target `nultron-enterprise`)
 
 Lanes: enterprise
