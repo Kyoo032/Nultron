@@ -3,7 +3,7 @@ import { identifyAccount, verifyPasswordStep } from "../flows/password-sign-in";
 import { authenticate, readBearer } from "../flows/session";
 import { checkPasswordFactor } from "../flows/totp";
 import { deliverLoginOtp } from "../otp/send";
-import { verifyLoginOtp } from "../otp/verify";
+import { verifyActionOtp } from "../otp/verify";
 import { sourceBucket } from "../security/client-ip";
 import type { PortalRequest, PortalResponse, PortalRoute } from "../server";
 import { jsonResponse, limit, readJson, requestContext } from "./support";
@@ -49,10 +49,6 @@ async function stepUp(runtime: PortalRuntime, request: PortalRequest): Promise<P
   if (!user) return jsonResponse(401, { error: "step_up_refused" });
 
   if (sendCode === true || typeof emailCode === "string") {
-    if (user.role !== "owner" && await runtime.store.tx(user.tenantId, async (ops) =>
-      (await ops.orgs.findById(user.orgId))?.ssoRequired)) {
-      return jsonResponse(403, { error: "step_up_refused" });
-    }
     const hasTotp = () => runtime.store.tx(user.tenantId, async (ops) => {
       const factor = await ops.totp.get(user.id);
       return !!factor?.sealed && factor.pendingUntil === null;
@@ -69,8 +65,8 @@ async function stepUp(runtime: PortalRuntime, request: PortalRequest): Promise<P
       if (result.kind === "delivery_failed") return jsonResponse(503, { error: "step_up_delivery_failed" });
       return jsonResponse(429, { error: "step_up_rate_limited" }, { "retry-after": String(result.retryAfter) });
     }
-    const proof = await verifyLoginOtp(runtime, {
-      account: user, email: user.email, code: emailCode as string, purpose, ip: context.ip, userAgent: context.userAgent,
+    const proof = await verifyActionOtp(runtime, user, action, {
+      code: emailCode as string, ip: context.ip, userAgent: context.userAgent,
     });
     if (!proof.ok || !(await liveUser()) || await hasTotp()) return jsonResponse(401, { error: "step_up_refused" });
     return jsonResponse(200, { action });

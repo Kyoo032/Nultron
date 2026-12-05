@@ -1,5 +1,7 @@
 # Map — Portal service (`apps/portal`)
 
+Last verified for SR-282/SR-283 (topic branch): `apps/portal/src/routes/step-up.ts` and `apps/portal/src/otp/verify.ts` separate authenticated action OTPs from the required-SSO sign-in policy. `apps/portal/src/routes/password-flow.ts` and `apps/portal/src/views/pages.ts` preserve the validated factor action on retry without preserving the password or code.
+
 Last verified for SR-278 (topic branch only): password-mode `GET /auth/activity` reads the 50 latest counted password/MFA failure and lockout rows for the live owner's tenant and organization. The host proxies to the configured Portal with a server-side bearer; this panel is separate from desk hash-chain verification and exports. Unresolved identifiers never enter the tenant database: refusal metadata remains in the Portal application audit log without the typed identifier.
 
 Product: both · Instance: hosted (review :3443 for live proof; no :3000 drive)

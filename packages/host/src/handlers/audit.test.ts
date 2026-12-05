@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { ROUTER_IMPORT_BUDGET_MS } from "../__fixtures__/test-budgets";
 import { notifyWorkspaceOwner, sanitizeNoticeDetail } from "../channels/email/notices";
 import type { EmailChannelRow, EmailStore } from "../channels/email/store";
@@ -39,6 +39,52 @@ describe("SEC-10 audit handler actorId fallback", () => {
       headers: {},
     });
     expect(response.status).toBe(404);
+  });
+
+  it("discloses hosted request metadata only with fresh Portal ownership", async () => {
+    const { db, sql, ensurePortalOwner } = await import("@agentforge/db");
+    const { hostPortalCheck, hostSessionStore } = await import("../auth");
+    const { createSession } = await import("../auth/session");
+    const { PortalError } = await import("../auth/portal-client");
+    const { appendAuditEvent } = await import("../audit/store");
+    const { withAuditRequestMetadata } = await import("../audit/request-metadata");
+    const { handleGetAuditEvents } = await import("./audit");
+    const identity = { tenantId: "audit-tenant", orgId: "audit-org", userId: "audit-owner" };
+    await ensurePortalOwner(db, { ...identity, role: "owner" });
+    const session = createSession(identity);
+    await hostSessionStore().create(session);
+    withAuditRequestMetadata("192.0.2.30", "Audit test", () => appendAuditEvent(sql, {
+      ...identity, actorKind: "user", event: "settings.reset", outcome: "ok",
+    }));
+    const request: HostRequest = {
+      method: "GET", path: "/api/v1/audit/events", session, query: { event: "settings.reset" },
+      params: {}, headers: {},
+    };
+    const tokens = { accessToken: "fixture-access", refreshToken: "fixture-refresh", deviceId: null };
+    const refresh = vi.spyOn(hostPortalCheck(), "refresh");
+    vi.stubEnv("AGENTFORGE_SERVER", "1");
+    try {
+      refresh.mockResolvedValueOnce({ kind: "rotated", role: "owner", tokens });
+      const owner = await handleGetAuditEvents(request);
+      expect(owner).toMatchObject({
+        status: 200, body: { events: [expect.objectContaining({ client_ip: "192.0.2.30", user_agent: "Audit test" })] },
+      });
+      refresh.mockResolvedValueOnce({ kind: "rotated", role: "auditor", tokens });
+      refresh.mockResolvedValueOnce({ kind: "unanswered", error: new PortalError("portal_unavailable", 503) });
+      for (const response of [await handleGetAuditEvents(request), await handleGetAuditEvents(request)]) {
+        expect(response).toMatchObject({ status: 200, body: { events: [expect.objectContaining({ event: "settings.reset" })] } });
+        expect(JSON.stringify(response)).not.toMatch(/client_ip|user_agent/);
+      }
+      const apiUser = { ...identity, userId: "apikey-audit-owner" };
+      await ensurePortalOwner(db, { ...apiUser, role: "owner" });
+      const apiResponse = await handleGetAuditEvents({ ...request, session: { ...session, ...apiUser } });
+      expect(apiResponse).toMatchObject({ status: 200, body: { events: [expect.objectContaining({ event: "settings.reset" })] } });
+      expect(JSON.stringify(apiResponse)).not.toMatch(/client_ip|user_agent/);
+      expect(refresh).toHaveBeenCalledTimes(3);
+    } finally {
+      refresh.mockRestore();
+      vi.unstubAllEnvs();
+    }
   });
 
   it("falls back to tenant.userId on audit.read and audit.export when request.session is absent", async () => {

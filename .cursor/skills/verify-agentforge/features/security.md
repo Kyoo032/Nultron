@@ -39,6 +39,9 @@ Product: both · Instance: main :3000
 
 Preconditions:
 
+- For SR-282/SR-283, run `pnpm --filter @agentforge/portal test src/routes/oidc.test.ts src/routes/totp.test.ts src/routes/step-up.test.ts`. Check that required SSO still blocks sign-in email codes, that a live SSO admin session without TOTP can use a single-use gateway action code, and that the retry page retains enrollment or disablement after a wrong factor code.
+- For SR-284, run `pnpm --filter @agentforge/host test src/handlers/audit.test.ts src/auth/portal-check.test.ts`. Check that a cached owner gets redacted Activity after a Portal demotion or no Portal answer, a confirmed owner still sees metadata, and API-key reads never show it.
+
 - For PR #329 review coverage, include `src/config.test.ts` and `src/routes/totp.test.ts`: required MFA refuses an ephemeral signing key; optional enrollment is blocked with one; reset invalidates in-flight password proof; locked requests do not duplicate counted Activity failures; and a live bearer with a stale role cannot authorize owner/admin operations after demotion.
 - Doctor exits 0.
 - Do **not** paste or save a gateway key unless the operator asked.

@@ -299,6 +299,40 @@ describe("OIDC sign-in (F8b)", () => {
 });
 
 describe("sso_required", () => {
+  it("allows action-bound email proof after SSO without allowing email sign-in", async () => {
+    const admin = await addUser(portal.store.store, fixture, "step-up-admin@pilot.test");
+    await portal.store.store.tx(fixture.tenant.id, async (ops) => {
+      await ops.users.setRole(admin.id, "admin");
+      await ops.orgs.setSsoRequired(fixture.org.id, true);
+    });
+    try {
+      expect((await emailStep(browserAt(portal), "st-sso", admin.email)).status).toBe(403);
+      verifyAs(admin.email, "step-up-admin");
+      const agent = browserAt(portal);
+      const state = await startRoundTrip(agent);
+      const reply = await agent.get(`/auth/oidc/google/callback?state=${encodeURIComponent(state)}&code=abc`);
+      expect(reply.status).toBe(302);
+      const tokens = await agent.postJson("/auth/token", {
+        grant_type: "authorization_code",
+        code: new URL(reply.location!).searchParams.get("code"),
+        redirect_uri: REDIRECT,
+        client_id: CLIENT_ID,
+        client_secret: fixture.clientSecret,
+      });
+      expect(tokens.status).toBe(200);
+      const headers = { authorization: `Bearer ${tokens.json<{ access_token: string }>().access_token}` };
+      const action = "gateway_key_change";
+      expect((await agent.postJson("/auth/step-up", { action, sendCode: true })).status).toBe(401);
+      expect((await agent.postJson("/auth/step-up", { action, sendCode: true }, { headers })).json()).toEqual({ sent: true });
+      const emailCode = otpMails(portal).at(-1)?.code;
+      expect(emailCode).toBeTruthy();
+      expect((await agent.postJson("/auth/step-up", { action, emailCode }, { headers })).json()).toEqual({ action });
+      expect((await agent.postJson("/auth/step-up", { action, emailCode }, { headers })).status).toBe(401);
+    } finally {
+      await portal.store.store.tx(fixture.tenant.id, (ops) => ops.orgs.setSsoRequired(fixture.org.id, false));
+    }
+  });
+
   it("turns the e-mailed code off for non-owners and says so", async () => {
     const member = await addUser(portal.store.store, fixture, "member@pilot.test");
     await portal.store.store.tx(fixture.tenant.id, (ops) => ops.orgs.setSsoRequired(fixture.org.id, true));

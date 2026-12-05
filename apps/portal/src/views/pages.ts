@@ -152,11 +152,12 @@ export interface PasswordSignInScreen extends ScreenBase {
   readonly identifier?: string;
   readonly error?: string;
   readonly factor?: FactorResult;
+  readonly factorAction?: "enroll" | "disable";
   /** The "Sign in with …" links (F8b): provider id + start URL, one per configured provider. */
   readonly sso?: readonly { readonly provider: string; readonly href: string }[];
 }
 
-function factorFields(t: ScreenBase["t"], factor: FactorResult | undefined) {
+function factorFields(t: ScreenBase["t"], factor: FactorResult | undefined, action?: "enroll" | "disable") {
   if (factor?.kind === "factor_setup") {
     return html`<p>${t("mfa.setup")}</p><p><code>${factor.setupKey}</code></p>
 <input type="hidden" name="factor_action" value="enroll">
@@ -172,8 +173,8 @@ function factorFields(t: ScreenBase["t"], factor: FactorResult | undefined) {
 <label for="factor_action">${t("mfa.action")}</label>
 <select name="factor_action" id="factor_action">
 <option value="">${t("mfa.signIn")}</option>
-<option value="enroll">${t("mfa.enroll")}</option>
-<option value="disable">${t("mfa.disable")}</option>
+<option value="enroll"${action === "enroll" ? raw(" selected") : raw("")}>${t("mfa.enroll")}</option>
+<option value="disable"${action === "disable" ? raw(" selected") : raw("")}>${t("mfa.disable")}</option>
 </select>`;
 }
 
@@ -201,7 +202,7 @@ ${hiddenFields({ ...screen.hidden, csrf_token: screen.csrfToken })}
 <label for="password">${t("password.passwordLabel")}</label>
 <input id="password" name="password" type="password" autocomplete="current-password" required
  maxlength="200">
-${factorFields(t, screen.factor)}
+${factorFields(t, screen.factor, screen.factorAction)}
 <button type="submit">${t("password.submit")}</button>
 </form>${ssoSection(screen)}`,
   });
@@ -217,6 +218,7 @@ export interface ChangePasswordScreen extends ScreenBase {
   readonly minLength: number;
   readonly error?: string;
   readonly factor?: FactorResult;
+  readonly factorAction?: "enroll";
 }
 
 /**
@@ -246,7 +248,7 @@ ${hiddenFields({ ...screen.hidden, csrf_token: screen.csrfToken, identifier: scr
 <input id="confirm_password" name="confirm_password" type="password" autocomplete="new-password" required
  minlength="${screen.minLength}" maxlength="200">
 <p class="hint">${t("change.hint", { min: screen.minLength })}</p>
-${factorFields(t, screen.factor)}
+${factorFields(t, screen.factor, screen.factorAction)}
 <button type="submit">${t("change.submit")}</button>
 </form>`,
   });
