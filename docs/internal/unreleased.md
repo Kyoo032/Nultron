@@ -1,5 +1,13 @@
 # Unreleased changes (web / OPC desk)
 
+### Fix hosted security follow-ups (SR-282–SR-284)
+
+Lanes: enterprise, tester
+
+- Code-mode admins in required-SSO organizations can use an action-bound email code after sign-in if they have no enrolled authenticator. Email sign-in remains blocked.
+- Authenticator retries retain the selected enrollment or disable action.
+- Hosted Activity only shows request IP and user agent after Portal confirms current ownership.
+
 ### Read the current desk wrapping key after any rewrite (SR-281)
 
 Lanes: enterprise, tester

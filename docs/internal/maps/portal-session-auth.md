@@ -1,5 +1,7 @@
 # Map — Portal browser session (hosted server)
 
+Last verified for SR-284 (topic branch): `packages/host/src/auth/portal-check.ts` returns the Portal role on successful refresh as well as reconciling local membership. The hosted Activity handler uses the role from that response, not the potentially stale local write, to authorize request metadata.
+
 Last verified for SR-276 (topic branch only): password-mode browser cookies carry MFA proof under the existing signature. `apps/portal/src/routes/authorize.ts` and `apps/portal/src/flows/web-session.ts` reject resumed cookies missing that proof when the current account requires an authenticator. Enrollment and disable revoke browser versions and per-user API sessions (`apps/portal/src/flows/totp.ts`); existing browser expiry and API refresh rotation remain in force. Existing API sessions can live until their normal expiry unless revoked; the sensitive mutation gate must always verify fresh credentials.
 
 Product: both · Instance: hosted (review :3443 for live proof; no :3000 drive)
