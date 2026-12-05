@@ -1,5 +1,11 @@
 # Unreleased changes (web / OPC desk)
 
+### Run required PR validation on GitHub-hosted Ubuntu
+
+Lanes: enterprise, tester
+
+- Run every PR's required `checks` job on `ubuntu-24.04`, not on the self-hosted Dell. Keep the preview and production rollout runners unchanged.
+
 ### Read the current desk wrapping key after any rewrite (SR-281)
 
 Lanes: enterprise, tester

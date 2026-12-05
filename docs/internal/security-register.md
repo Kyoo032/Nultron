@@ -8429,9 +8429,9 @@ Gate: `pnpm ci:local --only audit:deployed` and the host tests, including the vo
 
 **Same-repo PR checks could run on the Dell deploy runner.** Medium. Fixed on December 3, 2026 (raised by Devin Review on PR #310).
 
-`PR validation` routed same-repository PRs to `[self-hosted, linux, dell-g15]`. Both Dell runners carry those labels, so a PR's unreviewed code could be scheduled on `dell-g15-nultron-deploy`, whose `nultron-deploy` user may run the preview rollout and verify scripts as root (`/etc/sudoers.d`, `NOPASSWD` for `/opt/nultron-preview/lib/preview-{rollout,verify}.sh`). The CI runner `dell-g15-nultron` (user `gh-runner`) now also carries `nultron-ci`, and the job requires it (`.github/workflows/pr-validation.yml:21`). The deploy runner does not have that label, so PR code can no longer reach it. Fork PRs still run on GitHub-hosted runners and need approval (`all_external_contributors`).
+`PR validation` originally routed same-repository PRs to `[self-hosted, linux, dell-g15]`. Both Dell runners carry those labels, so a PR's unreviewed code could be scheduled on `dell-g15-nultron-deploy`, whose `nultron-deploy` user may run the preview rollout and verify scripts as root (`/etc/sudoers.d`, `NOPASSWD` for `/opt/nultron-preview/lib/preview-{rollout,verify}.sh`). The initial fix required the CI-only `nultron-ci` label. Now `.github/workflows/pr-validation.yml:20` pins all PR checks to GitHub-hosted `ubuntu-24.04`, with no self-hosted runner eligible. Fork approval (`all_external_contributors`) is unchanged.
 
-Gate: the `checks` job of a same-repo PR reports `Runner name: dell-g15-nultron`.
+Gate: the `checks` job of a same-repo PR shows the GitHub-hosted `ubuntu-24.04` image; the self-hosted deploy workflow remains separate.
 
 
 ### SR-268 {#sr-268}

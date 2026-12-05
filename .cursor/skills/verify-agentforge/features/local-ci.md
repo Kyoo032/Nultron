@@ -1,8 +1,8 @@
 # Local CI
 
-Run the same `pnpm ci:local` checks on Windows and the Dell Ubuntu runner. This does not start or deploy the hosted app.
+Run the same `pnpm ci:local` checks locally that PR validation runs on GitHub-hosted `ubuntu-24.04`. This does not start or deploy the hosted app.
 
-Product: nultron-enterprise · Instance: Windows checkout or Ubuntu runner
+Product: nultron-enterprise · Instance: local Windows or Linux checkout, or GitHub-hosted Ubuntu runner
 
 ## Sub-features
 
@@ -14,7 +14,7 @@ Product: nultron-enterprise · Instance: Windows checkout or Ubuntu runner
 
 ## How to get to it (user POV)
 
-On the Dell, connect through Tailscale SSH as `kyo`. Use the dedicated checkout at `~/ci/nultron` and check its revision and local changes before the run. Prefix the `pnpm` commands below with `corepack` on the Dell so they use the version pinned by the repo. Run `pnpm where` before any repository edits.
+On GitHub, open the PR's required `checks` job and confirm it uses the GitHub-hosted `ubuntu-24.04` runner. For a local run, check the checkout's revision and local changes, and run `pnpm where` before any repository edits.
 
 ## Driving it with the Nultron harness
 

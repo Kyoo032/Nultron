@@ -19,8 +19,8 @@ The existing live Compose stack is under `/opt/nultron`. See the [deploy log](..
 1. Preserve uncommitted work and any branch tips not accounted for by `main` or `dev`. Verify merged PRs and linked worktrees before deleting topic branches. Do not delete or force-push `main` or `dev`.
 2. Fetch origin and verify that `origin/dev` is an ancestor of `origin/main`. Fast-forward `dev` to that baseline before the first topic PR. If the branches have diverged, reconcile them by PR instead of resetting either branch.
 3. Configure the private preview host and run a smoke test without production credentials or data. Test app sign-in, portal health, and database preparation before using preview results to approve a promotion.
-4. Verify strict local CI in the deployment runner. Missing Java or pinned TLC must fail the formal gate. A skipped proof or an unreachable audit registry is not a pass.
-5. Rizky configures `main` protection to require a reviewed PR and the `checks` job from `PR validation`, and to disallow force pushes and deletion. Verify the rule before enabling production automation. The workflow runs topic checks for PRs to `dev`. Promotion requires a successful preview rollout for the exact PR head SHA, `main` already in that candidate’s history, and passing formal checks.
+4. Verify the strict CI profile on GitHub-hosted Ubuntu. Missing Java or pinned TLC must fail the formal gate. A skipped proof or an unreachable audit registry is not a pass.
+5. Rizky configures `main` protection to require a reviewed PR and the `checks` job from `PR validation`, and to disallow force pushes and deletion. Verify the rule before enabling production automation. The workflow runs all PR checks on GitHub-hosted `ubuntu-24.04`, separate from the self-hosted rollout jobs. Promotion requires a successful preview rollout for the exact PR head SHA, `main` already in that candidate’s history, and passing formal checks.
 
 ## Connect the hosted environments
 
