@@ -28,7 +28,6 @@ import {
   type PricingCatalog,
   type TenantContext,
 } from "@agentforge/core";
-import { notifyWorkspaceOwner } from "./channels/email/notices";
 import { log } from "./log";
 import { gatewayFlatPrice } from "./media-price";
 import {
@@ -40,7 +39,8 @@ import {
   type RateLimiter,
 } from "./rate-limit";
 import { isApiKeyActor } from "./role-policy";
-import { tenantUsageTotals, type UsageQuery, type UsageTotals } from "./tenant-usage";
+import { gatewaySpendKey, withGatewaySpendKey } from "./spend-identity";
+import { spendUsageTotals, type UsageQuery, type UsageTotals } from "./tenant-usage";
 import type { HostJsonResult, HostRequest } from "./types";
 
 // ----------------------------------------------------------------------------- constants & env
@@ -63,6 +63,10 @@ export const DEFAULT_DAILY_SPEND_CAP_USD = 25;
 export const DEFAULT_MONTHLY_SPEND_CAP_USD = 250;
 export const DAILY_SPEND_CAP_ENV = "AGENTFORGE_DAILY_SPEND_CAP_USD";
 export const MONTHLY_SPEND_CAP_ENV = "AGENTFORGE_MONTHLY_SPEND_CAP_USD";
+export const DESK_DAILY_SPEND_CAP_ENV = "AGENTFORGE_DESK_DAILY_SPEND_CAP_USD";
+export const DESK_MONTHLY_SPEND_CAP_ENV = "AGENTFORGE_DESK_MONTHLY_SPEND_CAP_USD";
+export const KEY_DAILY_SPEND_CAP_ENV = "AGENTFORGE_KEY_DAILY_SPEND_CAP_USD";
+export const KEY_MONTHLY_SPEND_CAP_ENV = "AGENTFORGE_KEY_MONTHLY_SPEND_CAP_USD";
 
 /** Conservative reserve per call for unpriced / tiered models (e.g. `hy3`) so they cannot bypass caps. */
 export const FALLBACK_UNPRICED_RESERVE_USD = 0.05;
@@ -71,12 +75,13 @@ export const FALLBACK_UNPRICED_RESERVE_MICROS = Math.round(FALLBACK_UNPRICED_RES
 export const DEFAULT_HIGH_COST_CONFIRM_USD = 1.0;
 export const HIGH_COST_CONFIRM_ENV = "AGENTFORGE_HIGH_COST_CONFIRM_USD";
 
-export const SPEND_SPIKE_MIN_24H_USD = 1.0;
+export const SPEND_SPIKE_MIN_HOURLY_USD = 0;
 export const SPEND_SPIKE_MULTIPLIER = 3;
 export const SPEND_SPIKE_DEDUPE_MS = 24 * 60 * 60 * 1000;
 export const SPEND_SPIKE_MIN_USD_ENV = "AGENTFORGE_SPEND_SPIKE_MIN_USD";
 
 const MS_PER_DAY = 86_400_000;
+const MS_PER_HOUR = 3_600_000;
 const MICROS_PER_USD = 1_000_000;
 const MAX_SPIKE_DEDUPE_KEYS = 10_000;
 const OFF_WORDS: ReadonlySet<string> = new Set(["off", "none", "unlimited", "disabled"]);
@@ -347,7 +352,14 @@ export function spendQuotaCapsMicros(env: EnvLike = process.env, explicitActive?
   };
 }
 
-/** Active desk-wide in-flight spend reservations in integer micros, keyed by tenant+org. */
+function scopedCaps(env: EnvLike, dayName: string, monthName: string, active?: boolean): SpendQuotaCapsMicros {
+  return spendQuotaCapsMicros(
+    { ...env, [DAILY_SPEND_CAP_ENV]: env[dayName], [MONTHLY_SPEND_CAP_ENV]: env[monthName] },
+    active,
+  );
+}
+
+/** In-flight reservations in integer micros, for each configured org, desk and gateway-key scope. */
 const inFlightReservations = new Map<string, number>();
 
 export function inFlightSpendMicros(
@@ -380,7 +392,6 @@ export interface AdmitSpendOptions {
   readonly env?: EnvLike;
   readonly nowMs?: number;
   readonly active?: boolean;
-  readonly keyId?: string;
   /** Injectable ledger query seam for unit tests. Defaults to `tenantUsageTotals`. */
   readonly totalsFor?: (tenant: TenantContext, query: UsageQuery) => UsageTotals;
 }
@@ -399,6 +410,7 @@ function buildSpendQuotaRefusal(
   tenant: TenantContext,
   period: SpendQuotaPeriod,
   retryAfterSeconds: number,
+  scope: "org" | "desk" | "key",
 ): Extract<SpendAdmissionResult, { allowed: false }> {
   reportAuditEvent({
     tenantId: tenant.tenantId,
@@ -407,7 +419,7 @@ function buildSpendQuotaRefusal(
     actorKind: actorKindOf(tenant),
     actorId: tenant.userId ?? null,
     outcome: "denied",
-    rule: period === "day" ? "daily_spend_quota" : "monthly_spend_quota",
+    rule: `${scope === "org" ? "" : `${scope}_`}${period === "day" ? "daily" : "monthly"}_spend_quota`,
   });
   // DFIND-230: the customer is never quoted a dollar cap. The cap stays in the operator's
   // environment; the refusal says which window is full and when it reopens.
@@ -434,48 +446,47 @@ function admitGenerativeSpendMicros(
   options: Omit<AdmitSpendOptions, "estimatedUsd"> = {},
 ): SpendAdmissionResult {
   const env = options.env ?? process.env;
-  const caps = spendQuotaCapsMicros(env, options.active);
-  if (caps.day === null && caps.month === null) {
-    return { allowed: true, release: () => undefined, reservedMicros: 0 };
-  }
+  const deskCaps = scopedCaps(env, DESK_DAILY_SPEND_CAP_ENV, DESK_MONTHLY_SPEND_CAP_ENV, options.active);
+  const keyCaps = scopedCaps(env, KEY_DAILY_SPEND_CAP_ENV, KEY_MONTHLY_SPEND_CAP_ENV, options.active);
+  const org = tenantKey(tenant);
+  const key = keyCaps.day !== null || keyCaps.month !== null ? gatewaySpendKey(tenant) : null;
+  const scopes = [
+    { kind: "org", id: org, caps: spendQuotaCapsMicros(env, options.active), query: {} },
+    { kind: "desk", id: `${org}\0desk\0${tenant.workspaceId}`, caps: deskCaps, query: { workspaceId: tenant.workspaceId } },
+    ...(key === null ? [] : [{ kind: "key" as const, id: `${org}\0key\0${key}`, caps: keyCaps, query: { gatewayKeyScope: key } }]),
+  ] as const;
+  const enabled = scopes.filter(({ caps }) => caps.day !== null || caps.month !== null);
+  if (!enabled.length) return { allowed: true, release: () => undefined, reservedMicros: 0 };
   const nowMs = options.nowMs ?? Date.now();
-  const readTotals = options.totalsFor ?? tenantUsageTotals;
+  const readTotals = options.totalsFor ?? spendUsageTotals;
   const needed = Math.max(0, Math.round(reserveMicros));
-  // Track in-flight reservations desk-wide (`tenantKey(tenant)`) so concurrent browser sessions
-  // and API keys (`keyId`) on the same desk always sum together against the desk's daily/monthly caps.
-  const key = tenantKey(tenant);
-  const inFlight = inFlightReservations.get(key) ?? 0;
-
-  if (caps.day !== null) {
-    const day = utcDayWindow(nowMs);
-    const dayTotals = readTotals(tenant, { from: day.start, to: day.end });
-    if (effectiveSpendMicros(dayTotals) + inFlight + needed > caps.day) {
-      return buildSpendQuotaRefusal(tenant, "day", day.retryAfterSeconds);
-    }
-  }
-  if (caps.month !== null) {
-    const month = utcMonthWindow(nowMs);
-    const monthTotals = readTotals(tenant, { from: month.start, to: month.end });
-    if (effectiveSpendMicros(monthTotals) + inFlight + needed > caps.month) {
-      return buildSpendQuotaRefusal(tenant, "month", month.retryAfterSeconds);
+  const windows = { day: utcDayWindow(nowMs), month: utcMonthWindow(nowMs) };
+  for (const { kind, id, caps, query } of enabled) {
+    const inFlight = inFlightReservations.get(id) ?? 0;
+    for (const period of ["day", "month"] as const) {
+      const cap = caps[period];
+      if (cap === null) continue;
+      const { start, end, retryAfterSeconds } = windows[period];
+      if (effectiveSpendMicros(readTotals(tenant, { ...query, from: start, to: end })) + inFlight + needed > cap) {
+        return buildSpendQuotaRefusal(tenant, period, retryAfterSeconds, kind);
+      }
     }
   }
 
   if (needed === 0) {
     return { allowed: true, release: () => undefined, reservedMicros: 0 };
   }
-  inFlightReservations.set(key, inFlight + needed);
+  for (const { id } of enabled) inFlightReservations.set(id, (inFlightReservations.get(id) ?? 0) + needed);
   let released = false;
   const release = (): void => {
     if (released) {
       return;
     }
     released = true;
-    const remaining = (inFlightReservations.get(key) ?? 0) - needed;
-    if (remaining > 0) {
-      inFlightReservations.set(key, remaining);
-    } else {
-      inFlightReservations.delete(key);
+    for (const { id } of enabled) {
+      const remaining = (inFlightReservations.get(id) ?? 0) - needed;
+      if (remaining > 0) inFlightReservations.set(id, remaining);
+      else inFlightReservations.delete(id);
     }
   };
   return { allowed: true, release, reservedMicros: needed };
@@ -512,8 +523,8 @@ export interface SpendSpikeOptions {
 export interface SpendSpikeResult {
   readonly alerted: boolean;
   readonly reason: "spike" | "below_floor" | "within_baseline" | "deduped";
-  readonly last24hUsd: number;
-  readonly median7dUsd: number;
+  readonly lastHourUsd: number;
+  readonly median24hUsd: number;
 }
 
 function medianOf(values: readonly number[]): number {
@@ -540,11 +551,7 @@ function recordSpikeDedupe(key: string, nowMs: number): void {
 }
 
 /**
- * Compare rolling 24-hour desk spend against trailing 7-day daily median.
- *
- * Requires at least `$1.00` spent in the last 24h (floor), dedupes once per 24h per tenant,
- * emits `limit.hit` audit event (`rule: "spend_spike"`), and sends an owner notice via
- * `notifyWorkspaceOwner` (`kind: "spend_spike"`). Never throws.
+ * Compare the latest hour's spend with the median of the preceding 24 one-hour buckets.
  */
 export async function checkSpendSpike(
   tenant: TenantContext,
@@ -552,36 +559,36 @@ export async function checkSpendSpike(
 ): Promise<SpendSpikeResult> {
   const nowMs = options.nowMs ?? Date.now();
   const env = options.env ?? process.env;
-  const key = tenantKey(tenant);
+  const key = `${tenantKey(tenant)}\0${tenant.workspaceId}`;
   const previousAlert = spikeAlertedAt.get(key);
   if (previousAlert !== undefined && nowMs - previousAlert < SPEND_SPIKE_DEDUPE_MS) {
-    return { alerted: false, reason: "deduped", last24hUsd: 0, median7dUsd: 0 };
+    return { alerted: false, reason: "deduped", lastHourUsd: 0, median24hUsd: 0 };
   }
 
   const rawFloor = env[SPEND_SPIKE_MIN_USD_ENV]?.trim();
   const parsedFloor = rawFloor ? Number(rawFloor) : Number.NaN;
   const minFloorUsd =
-    options.minFloorUsd ?? (Number.isFinite(parsedFloor) && parsedFloor >= 0 ? parsedFloor : SPEND_SPIKE_MIN_24H_USD);
+    options.minFloorUsd ?? (Number.isFinite(parsedFloor) && parsedFloor >= 0 ? parsedFloor : SPEND_SPIKE_MIN_HOURLY_USD);
   const multiplier = options.multiplier ?? SPEND_SPIKE_MULTIPLIER;
-  const readTotals = options.totalsFor ?? tenantUsageTotals;
+  const readTotals = options.totalsFor ?? spendUsageTotals;
+  const totalsFor = (from: number, to: number) =>
+    effectiveSpendMicros(readTotals(tenant, { workspaceId: tenant.workspaceId, from, to })) / MICROS_PER_USD;
+  const currentStart = nowMs - MS_PER_HOUR + 1;
+  const lastHourUsd = totalsFor(currentStart, nowMs + 1);
 
-  const last24hTotals = readTotals(tenant, { from: nowMs - MS_PER_DAY, to: nowMs + 1 });
-  const last24hUsd = roundUsd(effectiveSpendMicros(last24hTotals) / MICROS_PER_USD);
-  if (last24hUsd < minFloorUsd) {
-    return { alerted: false, reason: "below_floor", last24hUsd, median7dUsd: 0 };
+  if (lastHourUsd < minFloorUsd) {
+    return { alerted: false, reason: "below_floor", lastHourUsd, median24hUsd: 0 };
   }
 
-  const dailyBaseline: number[] = [];
-  for (let day = 1; day <= 7; day += 1) {
-    const from = nowMs - (day + 1) * MS_PER_DAY;
-    const to = nowMs - day * MS_PER_DAY;
-    const totals = readTotals(tenant, { from, to });
-    dailyBaseline.push(effectiveSpendMicros(totals) / MICROS_PER_USD);
+  const baseline: number[] = [];
+  for (let hour = 1; hour <= 24; hour += 1) {
+    const from = currentStart - hour * MS_PER_HOUR;
+    baseline.push(totalsFor(from, from + MS_PER_HOUR));
   }
-  const median7dUsd = roundUsd(medianOf(dailyBaseline));
+  const median24hUsd = medianOf(baseline);
 
-  if (!(last24hUsd > multiplier * median7dUsd)) {
-    return { alerted: false, reason: "within_baseline", last24hUsd, median7dUsd };
+  if (!(lastHourUsd > multiplier * median24hUsd)) {
+    return { alerted: false, reason: "within_baseline", lastHourUsd, median24hUsd };
   }
 
   recordSpikeDedupe(key, nowMs);
@@ -597,23 +604,24 @@ export async function checkSpendSpike(
   log.warn("spend_spike_detected", {
     tenantId: tenant.tenantId,
     orgId: tenant.organizationId,
-    last24hUsd,
-    median7dUsd,
+    lastHourUsd,
+    median24hUsd,
   });
 
   try {
     // DFIND-230: the owner notice names the ratio, never a dollar figure; the amounts stay in the log above.
-    const detail = `Desk usage in the last 24 hours exceeded ${multiplier}x the trailing 7-day daily median.`;
+    const detail = `Desk spend in the last hour exceeded ${multiplier}x its median hourly spend over the preceding 24 hours.`;
     if (options.sendNotice) {
       await options.sendNotice({ workspaceId: tenant.workspaceId, kind: "spend_spike", detail });
     } else {
-      await notifyWorkspaceOwner({ workspaceId: tenant.workspaceId, kind: "spend_spike", detail });
+      const { notifySecurityOwner } = await import("./channels/security-notices");
+      await notifySecurityOwner(tenant, "spend_spike", detail, env);
     }
   } catch {
     // Owner notice failures must never disrupt metering.
   }
 
-  return { alerted: true, reason: "spike", last24hUsd, median7dUsd };
+  return { alerted: true, reason: "spike", lastHourUsd, median24hUsd };
 }
 
 // ----------------------------------------------------------------------------- (d) >$1 high-cost gate
@@ -806,12 +814,20 @@ export function requireHighCostConfirmation(input: HighCostCheckInput): HighCost
 
 type GuardScope = {
   readonly tenantKey: string;
+  readonly workspaceId: string;
+  readonly gatewayKey: string | null;
   readonly bucket: GenerativeBucket;
   /** Unclaimed outer reservation micros that a first nested child call may reuse without double-reserving. */
   availableOuterMicros: number;
 };
 
 const guardScope = new AsyncLocalStorage<GuardScope>();
+
+function matchingGuard(tenant: TenantContext): GuardScope | undefined {
+  const outer = guardScope.getStore();
+  return outer && outer.tenantKey === tenantKey(tenant) && outer.workspaceId === tenant.workspaceId
+    && outer.gatewayKey === gatewaySpendKey(tenant) ? outer : undefined;
+}
 
 export function withGenerativeGuardScope<T>(
   tenant: TenantContext,
@@ -823,7 +839,13 @@ export function withGenerativeGuardScope<T>(
     typeof options.reservedMicros === "number" && Number.isFinite(options.reservedMicros) && options.reservedMicros > 0
       ? Math.round(options.reservedMicros)
       : 0;
-  return guardScope.run({ tenantKey: tenantKey(tenant), bucket, availableOuterMicros: initial }, fn);
+  return withGatewaySpendKey(tenant, () => guardScope.run({
+    tenantKey: tenantKey(tenant),
+    workspaceId: tenant.workspaceId,
+    gatewayKey: gatewaySpendKey(tenant),
+    bucket,
+    availableOuterMicros: initial,
+  }, fn));
 }
 
 export function inferGenerativeBucket(path: string): GenerativeBucket {
@@ -903,7 +925,6 @@ export function enforceGenerativeRouteGuard(
     env: options.env,
     nowMs: options.nowMs,
     active: options.active,
-    keyId: options.keyId,
   });
   if (!spend.allowed) {
     const mergedHeaders = { ...rate.headers, ...spend.headers };
@@ -939,13 +960,9 @@ export function admitInternalGenerativeCall(
     readonly active?: boolean;
   } = {},
 ): () => void {
-  const outer = guardScope.getStore();
-  if (outer && outer.tenantKey === tenantKey(tenant)) {
+  const outer = matchingGuard(tenant);
+  if (outer) {
     const env = options.env ?? process.env;
-    const caps = spendQuotaCapsMicros(env, options.active);
-    if (caps.day === null && caps.month === null) {
-      return () => undefined;
-    }
     const reserveMicros =
       typeof options.estimatedUsd === "number" && Number.isFinite(options.estimatedUsd) && options.estimatedUsd > 0
         ? Math.max(1, Math.round(options.estimatedUsd * MICROS_PER_USD))
@@ -1008,8 +1025,7 @@ export function withInternalGenerativeRateScope<T>(
   fn: () => T,
   options: { readonly env?: EnvLike; readonly nowMs?: number; readonly active?: boolean } = {},
 ): T {
-  const outer = guardScope.getStore();
-  if (outer && outer.tenantKey === tenantKey(tenant)) {
+  if (matchingGuard(tenant)) {
     return fn();
   }
   const rate = checkGenerativeRateLimit(tenant, bucket, {
@@ -1040,8 +1056,8 @@ export function admitGenerativeSpendOnly(
     readonly active?: boolean;
   } = {},
 ): () => void {
-  const outer = guardScope.getStore();
-  if (outer && outer.tenantKey === tenantKey(tenant)) {
+  const outer = matchingGuard(tenant);
+  if (outer) {
     return admitInternalGenerativeCall(tenant, { bucket: outer.bucket, ...options });
   }
   const spend = admitGenerativeSpend(tenant, options);

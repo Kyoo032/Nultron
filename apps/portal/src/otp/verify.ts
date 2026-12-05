@@ -31,6 +31,8 @@ export interface VerifyLoginOtpInput {
   readonly requiredTenantId?: string | null;
   readonly purpose?: OtpPurpose;
   readonly ip?: string | null;
+  readonly userAgent?: string | null;
+  readonly account?: User;
 }
 
 export type VerifyLoginOtpOutcome =
@@ -48,7 +50,7 @@ export async function verifyLoginOtp(
   input: VerifyLoginOtpInput,
 ): Promise<VerifyLoginOtpOutcome> {
   const email = normaliseEmail(input.email);
-  const tenantId = await deps.store.resolve.byEmail(email);
+  const tenantId = input.account?.tenantId ?? await deps.store.resolve.byEmail(email);
   if (!tenantId || (input.requiredTenantId && input.requiredTenantId !== tenantId)) {
     return { ok: false, reason: "no_code", attemptsRemaining: 0 };
   }
@@ -58,6 +60,9 @@ export async function verifyLoginOtp(
     // `orgs.sso_required` retires the code door for non-owners at send time, and here at verify
     // time for codes minted before the switch was flipped: the Owner keeps them for recovery.
     const member = await ops.users.findByEmail(tenantId, email);
+    if (input.account && member?.id !== input.account.id) {
+      return { ok: false as const, reason: "no_code" as const, attemptsRemaining: 0 };
+    }
     if (member && member.role !== "owner" && (await ops.orgs.findById(member.orgId))?.ssoRequired) {
       return { ok: false as const, reason: "no_code" as const, attemptsRemaining: 0 };
     }
@@ -74,6 +79,7 @@ export async function verifyLoginOtp(
         targetKind: "login_otp",
         reasonCode: result.reason,
         ip: input.ip ?? null,
+        userAgent: input.userAgent ?? null,
       });
       return result;
     }
@@ -93,6 +99,7 @@ export async function verifyLoginOtp(
       targetKind: "login_otp",
       targetId: result.otp.id,
       ip: input.ip ?? null,
+      userAgent: input.userAgent ?? null,
     });
     return { ok: true as const, tenantId, user };
   });

@@ -278,7 +278,7 @@ routes and queries over a real Postgres, and the default mode's screens and rout
 | [SR-242](#sr-242) | Medium | `SEC-07`: API payloads (`/threads`, `/settings`, `/models`, `/usage`) exposed internal IDs (`organizationId`/`workspaceId`/`userId`), tool inventory/routes, unused provider fingerprints, gateway key names, and non-admin unavailable-model details | Closed in tree (2026-11-30): projected thread/messages/subagents; trimmed `/settings` and narrowed `probe`; role-gated `modelAvailability.unavailable` and `openaiKeyFingerprint` to `canAdminister`; stripped `thisKey.data.name` on `/settings` and `/usage` | `packages/host/src/handlers/threads.test.ts`, `settings.test.ts`, `models.test.ts`, `account-usage.test.ts` |
 | [SR-243](#sr-243) | Medium | `SEC-08`: Wildcard SPA fallback answered dotfile/config/API probes (`/.env`, `/.git/config`, `/package.json`, missing `.map`, `/api/`) with `200 text/html` | Closed in tree (2026-11-30): `isAllowedSpaPath` allowlist + dotfile pre-guard in `apps/web/server.ts` returns `404 text/plain` with `Cache-Control: no-store` and `X-Content-Type-Options: nosniff` | `apps/web/lib/spa-routes.test.ts`, E2E `security-and-prd.spec.ts` |
 | [SR-244](#sr-244) | Medium | `SEC-09` (extends [SR-32](#sr-32)): Product CSP carried `style-src 'unsafe-inline'` and `PreviewGate` login page carried inline script/style without hashes | Closed in tree (2026-11-30, `img-src 'self' data:` fix 2026-12-01 in [SR-262](#sr-262)): strict `style-src 'self'` across host & Caddy; SHA-256 hashed `PreviewGate.PAGE_CSP` with zero CSP violations | `packages/host/src/security-headers.test.ts`, `apps/web/server/preview-gate.test.ts`, E2E `security-and-prd.spec.ts` |
-| [SR-245](#sr-245) | Medium | `SEC-10`: Destructive/admin/auth mutations (`workspace.delete`, `thread.delete`, `knowledge.delete`, `resource.delete`, `settings.reset`, `gateway.key_rollback`, `channel.connect`/`disconnect`, `PreviewGate` auth) lacked F2 audit coverage | Closed in tree (2026-11-30, `orgId` propagation across 9+ call sites 2026-12-01 in [SR-255](#sr-255)) | `packages/host/src/handlers/{audit,threads,workspaces,meetings,knowledge,channels,customers,settings,api-keys}.test.ts`, `apps/web/lib/activity-log-page.test.ts` |
+| [SR-245](#sr-245) | Medium | `SEC-10`: Destructive/admin/auth mutations (`workspace.delete`, `thread.delete`, `knowledge.delete`, `resource.delete`, `settings.reset`, `gateway.key_rollback`, `channel.connect`/`disconnect`, `PreviewGate` auth) lacked F2 audit coverage | Closed in tree (2026-11-30, `orgId` propagation across 9+ call sites 2026-12-01 in [SR-255](#sr-255)) | `packages/host/src/handlers/{audit,threads,workspaces,meetings,knowledge,channels,customers,settings,api-keys}.test.ts`, `apps/web/lib/activity-log-page.test.tsx` |
 | [SR-246](#sr-246) | Medium | `SEC-11`: High-impact security mutations (provider key changes, resets, rollbacks, policy updates, API key lifecycle) lacked single-use replay protection beyond session CSRF | Closed in tree (2026-11-30, verified-session gate 2026-12-01 in [SR-257](#sr-257)): single-use 2-minute action nonces bound to verified active sessions | `packages/host/src/csrf.test.ts`, `http-adapter.test.ts`, `apps/web/lib/api-client.test.ts` |
 | [SR-247](#sr-247) | Medium | `SEC-12` (extends [SR-98](#sr-98)): Knowledge URL fetch returned upstream status/error details and lacked a dedicated per-user URL-fetch rate limit | Closed in tree (2026-11-30): genericized URL-fetch errors in `safe-fetch.ts` (`"Could not fetch this URL"`) and added per-tenant/user `10 rpm / burst 5` limiter (`429 rate_limited` + `Retry-After`) plus SSRF/redirect-hop route tests in `handlers/knowledge.test.ts` | `packages/core/src/security/safe-fetch.test.ts`, `packages/host/src/handlers/knowledge.test.ts` |
 | [SR-248](#sr-248) | Low | `SEC-13` (extends [SR-202](#sr-202), [SR-214](#sr-214), [SR-218](#sr-218)): Unsalted `sha256:` key fingerprints allowed cross-org/offline correlation of API key digests | Closed in tree (2026-11-30): per-org vault-keyed HMAC-SHA256 `saltedKeyFingerprint` (`key:<8 hex>`) with zero-downtime legacy `sha256:` dual-match in `gateway-gate.ts`, decoupled from PR `#287` endpoint slot tags, and role-gated to `canAdminister` in server mode | `packages/core/src/security/fingerprint.test.ts`, `packages/host/src/gateway-gate.test.ts`, `handlers/settings.test.ts` |
@@ -8203,7 +8203,7 @@ Evidence & fix:
 - `packages/core/src/audit/events.ts:9-37`: expanded `AUDIT_EVENTS` to 27 metadata-only events (`settings.reset`, `gateway.key_rollback`, `thread.delete`, `knowledge.delete`, `workspace.delete`, `resource.delete`, `channel.connect`, `channel.disconnect`).
 - Wired `reportAuditEvent` across `packages/host/src/handlers/{settings,threads,workspaces,meetings,knowledge,channels,customers,mcp,datasets,artifacts,media,legal}.ts`, `packages/host/src/channels/email/routes.ts`, and `apps/web/server.ts` (`PreviewGate` `onAuthEvent` fail-soft); added `tenant.userId` fallback in `packages/host/src/handlers/audit.ts`; synced `apps/web/components/activity-log-page.tsx` and EN/ID `settings.json` filters.
 
-Gate: `packages/host/src/handlers/{audit,threads,workspaces,meetings,knowledge,channels,customers,settings}.test.ts`, `apps/web/lib/activity-log-page.test.ts`, `apps/web/server/preview-gate.test.ts`.
+Gate: `packages/host/src/handlers/{audit,threads,workspaces,meetings,knowledge,channels,customers,settings}.test.ts`, `apps/web/lib/activity-log-page.test.tsx`, `apps/web/server/preview-gate.test.ts`.
 
 ### SR-246 {#sr-246}
 
@@ -8518,3 +8518,68 @@ Evidence & fix:
 - `packages/core/src/finance/pii-columns.ts:40-92,320-335`: replaced broad `NAME_HEADER_VETO_RE` suppression on bare person-noun columns with directional `PERSON_ATTRIBUTE_HEADER_RE` (`Employee Department`, `Employee Role`, `Employee Branch`, `Departemen Karyawan`, `Jabatan Karyawan`) so qualified person headers (`Project Staff`, `Department Employee`, `Branch Staff`, `Karyawan Proyek`, `Pegawai Departemen`) always stay fail-closed `"name"`; paired `PERSON_ROLE_WORD_RE` with `EXPLICIT_NAME_WORD_RE` guarded only by direct `NON_PERSON_HEAD_NAME_RE` (`Contractor Expense Name`, `Name of Contractor Expense`, `Nama Beban Kontraktor`) ahead of `NAME_HEADER_VETO_RE` so role-holder name headers and prose labels in any phrasing (`Branch Manager Name`, `Name of Branch Manager`, `Branch Manager (Full Name)`, `Department Manager Name`, `Project Contractor Name`, `Team Lead Name`, `Account Contact Name`, `Nama Manajer Cabang`) always redact/pseudonymize before reaching external inference (`askForCategories` / `categoryPrompt` / `parseFiguresProse`), while non-person entity and expense labels (`Branch Name`, `Team Name`, `Location Name`, `Role Name`, `Department Name`, `Contractor Expense Name`) remain unmasked.
 
 Gate: `packages/core/src/finance/pii-scan.test.ts` and `packages/host/src/finance-privacy.test.ts`.
+
+### SR-276 {#sr-276}
+
+**SEC-01: hosted password sign-in had no second factor.** High. Status: implemented on topic branch for `nultron-enterprise`; not deployed. Cross-store forwarding of Portal failures to desk Activity remains open.
+
+- `apps/portal/src/config.ts:424`, `apps/portal/src/flows/totp.ts:63`, and `apps/portal/migrations/0020_totp.sql`: production password mode defaults to required TOTP for owners; `PORTAL_TOTP_REQUIRED=administrators` also requires it for admins. Optional accounts may disable with password and a second factor. Enrollment is confirmed before sign-in; an authenticated, tenant/user-bound seal protects the seed, recovery codes are digested, and row locking serializes code consumption and failure counters.
+- `apps/portal/src/flows/web-session.ts:153` rejects old browser cookies without proof for accounts that now require it; enrollment and disable revoke both browser versions and per-user API sessions. Browser sessions expire after 30 days; API refresh rotation continues through the existing `exchangeRefreshToken`.
+- `apps/portal/src/flows/password-sign-in.ts:229` and `apps/portal/src/routes/password-flow.ts`: identified and counted password failures and failed MFA checks enter Portal audit with request IP, user agent and database timestamp. Password-form failures outside tenant audit scope go to the application log with a timestamp and no typed identifier or credential.
+- `apps/portal/src/routes/step-up.ts:14`: Portal validates a fresh password or TOTP against the authenticated session in the same HTTP call and returns the specific action name. The host must invoke this synchronously during the mutation, never cache the response or expose it as a browser assertion. Host enforcement is a separate SEC-02 change.
+- PR #329 review: `apps/portal/src/config.ts` requires a persistent signing key for required MFA, and `apps/portal/src/flows/totp.ts` refuses all new enrollment with ephemeral keys. It verifies the proved password hash while locking the credential row before touching the factor, rejecting a concurrent password reset without disabling an existing authenticator. Requests refused during MFA lockout go to the application log; counted factor failures still reach Activity.
+
+Gate: `pnpm --filter @agentforge/portal test src/routes/totp.test.ts src/security/totp.property.test.ts src/routes/password-sign-in.test.ts src/routes/api.test.ts`. Follow-up: integrate OIDC SSO with MFA policy; existing OIDC must not bypass a required or enrolled authenticator.
+
+### SR-277 {#sr-277}
+
+**SEC-02: hosted key mutations and tenant erase accepted recent sessions without fresh credentials.** High. Status: implemented on the `nultron-enterprise` topic branch; not deployed.
+
+- `packages/host/src/auth/step-up.ts:10` and `packages/host/src/handlers/settings.ts`: require same-request fresh proof for key save, rollback, clear and tenant erase. The host refreshes serially and sends only the server-side Portal bearer and proof to the action verifier. Confirmation, preflight, retention and rollback still apply.
+- PR #329 review: `apps/portal/src/routes/step-up.ts` checks the live Portal role before and after proof verification (owner/admin for gateway keys; owner for tenant erase), including when the host authorized the request with an older role.
+- PR #329 review: `packages/host/src/channels/email/notices.ts` treats `@portal.invalid` as unconfigured, never as SMTP delivery. Verified hosted-to-owner address resolution remains open.
+- In code sign-in mode, `apps/portal/src/routes/step-up.ts` requires TOTP if enrolled. Otherwise the same Portal mail and OTP store issue a rate-limited, five-minute code bound to the user and exact action (`apps/portal/migrations/0021_action_otps.sql`), consumed once during the mutation. `apps/web/components/action-step-up.tsx` asks the host to send the code; it never sees a Portal bearer. The first key save still requires proof, without replacement confirmation.
+- `apps/web/components/action-step-up.tsx:8`: shared localized credential dialog for hosted Settings, Onboarding and Erase Account. The form clears its fields after submit or cancel.
+- `packages/host/src/channels/security-notices.ts` and `channels/email/notices.ts`: send the owner a fingerprint transition and timestamp over configured SMTP. Optional operator-configured HTTPS webhook or Telegram also receive the sanitized notice. Activity records separate delivery statuses even without email. Set `AGENTFORGE_SECURITY_NOTICE_WEBHOOK_URL` and/or the `AGENTFORGE_SECURITY_NOTICE_TELEGRAM_TOKEN` and `AGENTFORGE_SECURITY_NOTICE_TELEGRAM_CHAT_ID` pair only when the destination is authorized to receive all this deployment's security notices.
+
+Gate: `packages/host/src/handlers/settings.test.ts`, `packages/host/src/channels/security-notices.test.ts`, `apps/web/lib/settings-locales.test.ts`.
+
+### SR-278 {#sr-278}
+
+**SEC-01: owners could not see Portal authentication failures in desk Activity.** Medium. Status: implemented on the `nultron-enterprise` topic branch; not deployed.
+
+- `apps/portal/src/routes/auth-activity.ts:11` reads the latest 50 password/MFA failure and lockout audit entries for the owner's current tenant and organization. It requires a live session and the current owner role.
+- `packages/host/src/handlers/audit.ts:21` proxies the read without revealing the Portal bearer. The owner Activity panel in `apps/web/components/activity-log-page.tsx` is separate from the desk's audit export and hash chain.
+- `apps/portal/src/routes/password-flow.ts:226`: unresolved refusals stay in Portal application logs with time, IP and user agent, without the submitted identifier. Rate-limited, uncounted, and malformed password refusals likewise remain operator-log-only rather than letting unauthenticated callers grow the tenant audit table without bound.
+
+Gate: `pnpm --filter @agentforge/portal test src/routes/totp.test.ts src/routes/code-mode-unchanged.test.ts src/routes/password-sign-in.test.ts`; `pnpm --filter @agentforge/host test src/handlers/audit.test.ts`; `pnpm --filter @agentforge/web test lib/activity-log-page.test.tsx lib/settings-locales.test.ts`.
+
+### SR-279 {#sr-279}
+
+**SEC-05: pooled spend caps did not isolate desks or gateway credentials.** High. Status: implemented on the `nultron-enterprise` topic branch; not deployed.
+
+- `packages/host/src/spend-guard.ts:445` reserves estimated spend in each enabled organization, desk and gateway-key UTC day/month scope. Operators can set `AGENTFORGE_{DESK,KEY}_{DAILY,MONTHLY}_SPEND_CAP_USD` separately from the existing organization settings. In hosted production each defaults to the existing $25/day and $250/month policy until specified.
+- `packages/db/drizzle/0033_usage_spend_scope.sql:1` adds gateway-key attribution; `packages/host/src/spend-identity.ts` derives a full-length HMAC for the current organization, never exposing the credential or identifier to the renderer. Pre-migration usage contributes only to organization and desk totals; an operator wrap-key rotation starts a new key attribution window.
+- `packages/host/src/spend-guard.ts` compares the latest hour with the median of the previous 24 hourly buckets. Spikes above 3× produce an Activity entry and use the same email/webhook/Telegram notice path as gateway changes. An operator may set a nonzero noise floor.
+
+Gate: `pnpm verify:paid-gate` and `pnpm --filter @agentforge/host test src/spend-guard.test.ts src/tenant-usage.test.ts src/finance-egress.test.ts`.
+
+### SR-280 {#sr-280}
+
+**SEC-10: Activity lacked client metadata on sensitive changes.** Medium. Status: implemented on the `nultron-enterprise` topic branch; not deployed.
+
+- `packages/host/src/http-adapter.ts` and `packages/host/src/audit/request-metadata.ts:8` bind validated edge client IP and bounded user agent to existing audit events for gateway change, rollback and deletion, desk reset, thread deletion, knowledge source deletion and channel/WhatsApp connect/disconnect.
+- `packages/db/drizzle/0034_audit_request_metadata.sql:1` and `packages/host/src/audit/store.ts` add and hash nullable request metadata without invalidating retained rows.
+- `packages/host/src/handlers/audit.ts` exposes it only to the organization owner. CSV/JSONL exports omit it for every role.
+
+Gate: `pnpm --filter @agentforge/host test src/audit src/handlers/audit.test.ts src/http-adapter-socket.test.ts`.
+
+### SR-281 {#sr-281}
+
+**A desk could continue using a stale wrapping key after a same-size rewrite.** Medium. Status: fixed on the `nultron-enterprise` topic branch; not deployed.
+
+- A rewrite of `.master-key` can change its bytes without changing its inode, size, mtime, or ctime. The old stat-keyed cache could keep returning the old key, so envelopes written after the rewrite could be unreadable after a restart.
+- `packages/db/src/vault-key.ts:163-174` reads and validates the current file, and `:209-213` derives its key directly on every file-backed call. Hosted and local environment-backed keys still use separate caches keyed by the exact environment value.
+- `packages/db/src/vault-key.property.test.ts:13` verifies that each same-size rewrite yields the current key even with identical stat results. The existing immediate rewrite, deletion, and corruption assertions remain in `packages/db/src/vault-key.test.ts`.
+
+Gate: `pnpm --filter @agentforge/db test` and `pnpm ci:local`.

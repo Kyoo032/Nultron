@@ -333,6 +333,14 @@ describe("PORTAL_SIGNIN_MODE", () => {
     expect(loadConfig({ ...BASE, PORTAL_SIGNIN_MODE: " password " }).signInMode).toBe("password");
   });
 
+  it("requires a persistent signing key when TOTP is required in development", () => {
+    const env = { ...BASE, PORTAL_SIGNIN_MODE: "password", PORTAL_TOTP_REQUIRED: "owners" };
+    expect(problemsOf(env)).toContain(
+      "PORTAL_SIGNING_KEY is required with PORTAL_TOTP_REQUIRED so authenticators survive restarts",
+    );
+    expect(loadConfig({ ...env, PORTAL_SIGNING_KEY: Buffer.alloc(32, 1).toString("hex") }).mfaRequired).toBe("owners");
+  });
+
   it("refuses to start on anything else, and names the variable and what it may be", () => {
     for (const value of ["Password", "CODE", "passwd", "totp", "password+totp", "1", "true", "email"]) {
       const message = problemsOf({ ...BASE, PORTAL_SIGNIN_MODE: value }).join();

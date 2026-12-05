@@ -66,6 +66,7 @@ const CODE_MODE_ROUTES = [
   "POST /auth/device/code",
   "POST /auth/device/token",
   "POST /auth/logout",
+  "POST /auth/step-up",
   "POST /auth/token",
   "POST /authorize/email",
   "POST /authorize/invite",
@@ -80,6 +81,7 @@ const PASSWORD_MODE_ROUTES = [
   "GET /activate",
   "GET /assets/dm-sans.woff2",
   "GET /assets/logo.png",
+  "GET /auth/activity",
   "GET /auth/session",
   "GET /auth/signin-mode",
   "GET /authorize",
@@ -91,6 +93,7 @@ const PASSWORD_MODE_ROUTES = [
   "POST /auth/device/code",
   "POST /auth/device/token",
   "POST /auth/logout",
+  "POST /auth/step-up",
   "POST /auth/token",
   "POST /authorize/password",
   "POST /authorize/password/change",
@@ -148,7 +151,7 @@ describe("the screens of the e-mailed-code sign-in", () => {
 });
 
 describe("the route table", () => {
-  it("is exactly main's in the default mode", () => {
+  it("preserves code-mode sign-in routes alongside the authenticated step-up endpoint", () => {
     expect(table(portal)).toEqual(CODE_MODE_ROUTES);
   });
 

@@ -17,7 +17,8 @@
  * `device-code-login.md` is explicit about that: the browser is a different party from the device,
  * and must not be able to restate what the device claimed.
  */
-import { html, type SafeHtml } from "./escape";
+import type { FactorResult } from "../flows/totp";
+import { html, raw, type SafeHtml } from "./escape";
 import type { PortalLocale, Translate } from "./i18n";
 import { page } from "./layout";
 
@@ -150,8 +151,30 @@ export interface PasswordSignInScreen extends ScreenBase {
   /** Re-shown after a refusal so a typo costs one field, not two. The password never is. */
   readonly identifier?: string;
   readonly error?: string;
+  readonly factor?: FactorResult;
   /** The "Sign in with …" links (F8b): provider id + start URL, one per configured provider. */
   readonly sso?: readonly { readonly provider: string; readonly href: string }[];
+}
+
+function factorFields(t: ScreenBase["t"], factor: FactorResult | undefined) {
+  if (factor?.kind === "factor_setup") {
+    return html`<p>${t("mfa.setup")}</p><p><code>${factor.setupKey}</code></p>
+<input type="hidden" name="factor_action" value="enroll">
+<label for="factor_code">${t("mfa.code")}</label>
+<input id="factor_code" name="factor_code" type="text" autocomplete="one-time-code" maxlength="40" required>`;
+  }
+  if (factor?.kind === "factor_enrolled") {
+    return html`<p>${t("mfa.recovery")}</p><ul>${factor.recoveryCodes.map((value) => html`<li><code>${value}</code></li>`)}</ul>`;
+  }
+  return html`<label for="factor_code">${t("mfa.code")}</label>
+<input id="factor_code" name="factor_code" type="text" autocomplete="one-time-code" maxlength="40"
+ ${factor?.kind === "factor_required" ? raw("required") : raw("")}>
+<label for="factor_action">${t("mfa.action")}</label>
+<select name="factor_action" id="factor_action">
+<option value="">${t("mfa.signIn")}</option>
+<option value="enroll">${t("mfa.enroll")}</option>
+<option value="disable">${t("mfa.disable")}</option>
+</select>`;
 }
 
 /**
@@ -178,6 +201,7 @@ ${hiddenFields({ ...screen.hidden, csrf_token: screen.csrfToken })}
 <label for="password">${t("password.passwordLabel")}</label>
 <input id="password" name="password" type="password" autocomplete="current-password" required
  maxlength="200">
+${factorFields(t, screen.factor)}
 <button type="submit">${t("password.submit")}</button>
 </form>${ssoSection(screen)}`,
   });
@@ -192,6 +216,7 @@ export interface ChangePasswordScreen extends ScreenBase {
   readonly identifier: string;
   readonly minLength: number;
   readonly error?: string;
+  readonly factor?: FactorResult;
 }
 
 /**
@@ -221,6 +246,7 @@ ${hiddenFields({ ...screen.hidden, csrf_token: screen.csrfToken, identifier: scr
 <input id="confirm_password" name="confirm_password" type="password" autocomplete="new-password" required
  minlength="${screen.minLength}" maxlength="200">
 <p class="hint">${t("change.hint", { min: screen.minLength })}</p>
+${factorFields(t, screen.factor)}
 <button type="submit">${t("change.submit")}</button>
 </form>`,
   });

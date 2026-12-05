@@ -10,7 +10,7 @@ import type Database from "better-sqlite3";
 import { maskPii, redactSecrets } from "@agentforge/core";
 import { sql } from "@agentforge/db";
 import { log } from "../../log";
-import { createMailer, type Mailer } from "./outbound";
+import { createMailer, fromDomain, type Mailer } from "./outbound";
 import type { EmailChannelRow, EmailStore } from "./store";
 import { emailStore } from "./db";
 
@@ -39,6 +39,27 @@ const NOTICE_SUBJECT: Record<OwnerNoticeKind, string> = {
 };
 
 const MAX_NOTICE_DETAIL_CHARS = 1_500;
+
+export type NoticeDelivery = "sent" | "failed" | "unconfigured";
+
+export async function sendSecurityNoticeEmail(workspaceId: string, kind: OwnerNoticeKind, detail: string, env: NodeJS.ProcessEnv): Promise<NoticeDelivery> {
+  try {
+    const mailer = createMailer(env);
+    const domain = fromDomain(env);
+    const to = ownerAddress(sql, workspaceId);
+    if (!mailer || !domain || !to) return "unconfigured";
+    if (to.toLowerCase().endsWith("@portal.invalid")) return "unconfigured";
+    await mailer.send({
+      to,
+      subject: NOTICE_SUBJECT[kind],
+      text: sanitizeNoticeDetail(detail),
+      fromAddress: ownerNoticeChannel(workspaceId)?.address ?? `security@${domain}`,
+    });
+    return "sent";
+  } catch {
+    return "failed";
+  }
+}
 
 function stripControlChars(input: string): string {
   let out = "";

@@ -35,6 +35,7 @@ const LEDGER_COLUMNS = [
   "at",
   // Phase 5 lane B (drizzle/0017_tenant_plan.sql): the billing period this row counted against.
   "billing_period_start",
+  "gateway_key_scope",
 ] as const;
 
 function tableNames(sqlite: Database.Database): string[] {

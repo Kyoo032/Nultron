@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ROUTER_IMPORT_BUDGET_MS } from "../__fixtures__/test-budgets";
 import type { GatewayGatePayload } from "@agentforge/core";
 import type { HostRequest, HostResult } from "../types";
@@ -378,7 +378,7 @@ describe("POST /api/v1/settings audit rows (F2)", () => {
 });
 
 describe("POST /api/v1/settings in server mode", () => {
-  const HOSTED = { isServerMode: () => true };
+  const HOSTED = { isServerMode: () => true, verifyStepUp: async () => true };
   const DESK = { isServerMode: () => false };
 
   async function freshHostedSession(): Promise<HostRequest["session"]> {
@@ -397,7 +397,7 @@ describe("POST /api/v1/settings in server mode", () => {
     const { handlePostSettings } = await import("./settings");
     const result = await handlePostSettings(
       request("POST", "/api/v1/settings", {
-        body,
+        body: deps.isServerMode() && body.openaiApiKey ? { ...body, password: "fixture-password" } : body,
         ...(deps.isServerMode() ? { session: await freshHostedSession() } : {}),
       }),
       deps,
@@ -678,7 +678,7 @@ describe("POST /api/v1/settings/reset", () => {
 describe("POST /api/v1/settings/reset in server mode", () => {
   // The switch is injected, never read from the environment here: a stray AGENTFORGE_SERVER in this
   // process would change every other test in the file.
-  const HOSTED = { isServerMode: () => true };
+  const HOSTED = { isServerMode: () => true, verifyStepUp: async () => true };
 
   async function reset(body: Record<string, unknown>, deps?: { isServerMode: () => boolean }): Promise<JsonResponse> {
     const { handleResetApp } = await import("./settings");
@@ -686,7 +686,7 @@ describe("POST /api/v1/settings/reset in server mode", () => {
     const local = deps?.isServerMode?.() ? await getTenant({}) : null;
     const result = await handleResetApp(
       request("POST", "/api/v1/settings/reset", {
-        body,
+        body: local && body.scope === "key" ? { ...body, password: "fixture-password" } : body,
         ...(local
           ? {
               session: {
@@ -779,7 +779,7 @@ describe("POST /api/v1/settings/reset in server mode", () => {
     const hostedSave = (body: Record<string, unknown>) =>
       handlePostSettings(
         request("POST", "/api/v1/settings", {
-          body,
+          body: body.openaiApiKey ? { ...body, password: "fixture-password" } : body,
           session: {
             id: "sess-hosted",
             tenantId: local.tenantId,
@@ -898,7 +898,7 @@ describe("SEC-02 rollback, PreviewGate re-auth, SEC-03/D8 policy, SEC-07/13 trim
     stubFetch(200);
     const { getTenant } = await import("../tenant");
     const { TENANT_ERASE_CONFIRM_WORD } = await import("@agentforge/core");
-    const { handleGatewayRollback, handleResetApp, SERVER_REAUTH_WINDOW_MS } = await import("./settings");
+    const { handleGatewayRollback, handleResetApp } = await import("./settings");
     const localTenant = await getTenant({});
     store.saveSettings({ openaiApiKey: "", previousOpenaiApiKey: "" }, localTenant);
     await json("POST", "/api/v1/settings", { openaiApiKey: KEY_A });
@@ -935,14 +935,14 @@ describe("SEC-02 rollback, PreviewGate re-auth, SEC-03/D8 policy, SEC-07/13 trim
     );
     expect(freshPreviewReauth.type === "json" && freshPreviewReauth.status).toBe(200);
 
-    // Hosted serverMode: stale session (>15m) is refused on both gateway rollback and scope:"tenant" full erase.
+    // A newly issued hosted session cannot stand in for proof on either mutation.
     const now = Date.now();
     const staleSession = {
       id: "sess_stale_reauth",
       tenantId: localTenant.tenantId,
       orgId: localTenant.organizationId,
       userId: localTenant.userId,
-      createdAt: now - SERVER_REAUTH_WINDOW_MS - 60_000,
+      createdAt: now,
       verifiedAt: now,
     };
     const staleHostedRollback = await handleGatewayRollback(
@@ -965,8 +965,56 @@ describe("SEC-02 rollback, PreviewGate re-auth, SEC-03/D8 policy, SEC-07/13 trim
     expect(staleTenantErase.type === "json" && staleTenantErase.status).toBe(403);
     expect(staleTenantErase.type === "json" && errorCode(staleTenantErase.body)).toBe("reauth_required");
 
+    const verifyStepUp = vi.fn(async () => false);
+    const hosted = { isServerMode: () => true, verifyStepUp };
+    const declinedRollback = await handleGatewayRollback(
+      request("POST", "/api/v1/settings/gateway/rollback", {
+        body: { totp: "123456" },
+        session: staleSession,
+      }),
+      hosted,
+    );
+    expect(declinedRollback.type === "json" && errorCode(declinedRollback.body)).toBe("reauth_required");
+    expect(verifyStepUp).toHaveBeenLastCalledWith(expect.anything(), "gateway_key_change", { totp: "123456" });
+    const declinedDelete = await handleResetApp(
+      request("POST", "/api/v1/settings/reset", {
+        body: { scope: "key", confirmKeyReplace: true, password: "fixture-password" },
+        session: staleSession,
+      }),
+      hosted,
+    );
+    expect(declinedDelete.type === "json" && errorCode(declinedDelete.body)).toBe("reauth_required");
+    expect(verifyStepUp).toHaveBeenLastCalledWith(expect.anything(), "gateway_key_delete", { password: "fixture-password" });
+    const declinedErase = await handleResetApp(
+      request("POST", "/api/v1/settings/reset", {
+        body: { scope: "tenant", confirm: TENANT_ERASE_CONFIRM_WORD, totp: "234567" },
+        session: staleSession,
+      }),
+      hosted,
+    );
+    expect(declinedErase.type === "json" && errorCode(declinedErase.body)).toBe("reauth_required");
+    expect(verifyStepUp).toHaveBeenLastCalledWith(expect.anything(), "data_reset", { totp: "234567" });
+
     // Clean up retained key.
     await json("POST", "/api/v1/settings/reset", { scope: "key", confirmKeyReplace: true });
+  });
+
+  it("requires Portal email-code proof during first-key onboarding in code mode", async () => {
+    stubFetch(200);
+    const { handlePostSettings } = await import("./settings");
+    const verifyStepUp = vi.fn<typeof import("../auth/step-up").verifyActionStepUp>(async (_request, action, proof) =>
+      action === "gateway_key_change" && "emailCode" in proof && proof.emailCode === "318204");
+    const deps = { isServerMode: () => true, verifyStepUp };
+    const save = (proof: object) => handlePostSettings(request("POST", "/api/v1/settings", {
+      body: { openaiApiKey: KEY_A, ...proof },
+    }), deps);
+    expect((await json("GET", "/api/v1/settings")).body.hasOpenai).toBe(false);
+    expect(await save({})).toMatchObject({ status: 403, body: { error: { code: "reauth_required" } } });
+    expect(await save({ sendCode: true })).toMatchObject({ status: 403 });
+    expect(verifyStepUp).not.toHaveBeenCalled();
+    expect(await save({ emailCode: "318205" })).toMatchObject({ status: 403 });
+    expect(await save({ emailCode: "318204" })).toMatchObject({ status: 200, body: { hasOpenai: true } });
+    expect(verifyStepUp).toHaveBeenLastCalledWith(expect.anything(), "gateway_key_change", { emailCode: "318204" });
   });
 
   it("enforces PreviewGate 5-minute previewReauthAt when mounted and skips when absent (SEC-02)", async () => {

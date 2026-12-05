@@ -23,6 +23,7 @@ import { useSession } from "@/lib/session";
 import { useWorkspaceScope } from "@/lib/workspace-scope";
 import { AccountPlanPanel } from "./account-plan-panel";
 import { AccountSessionRow } from "./account-session-row";
+import { useActionStepUp } from "./action-step-up";
 import { SettingsGuideCard } from "./settings-guide-card";
 import { availabilityFrom, SettingsModelsCard, type ModelAvailabilityWire } from "./settings-models-card";
 import { SettingsResetCard } from "./settings-reset-card";
@@ -176,6 +177,7 @@ export function SettingsPage() {
   const { productName, gatewayName, gatewayBaseUrl } = useProductBrand();
   const { name: workspaceName } = useWorkspaceScope();
   const { sessions } = useHostCapabilities();
+  const stepUp = useActionStepUp();
   const session = useSession();
   // Hosted only: the key is the company's, and the host refuses a member's write (M4). On a desk there
   // is no session, so this is always true and nothing below changes.
@@ -370,12 +372,14 @@ export function SettingsPage() {
       let latestPayload: SettingsPayload | null = null;
 
       if (wantsKeyWrite) {
+        const proof = sessions ? await stepUp.ask("gateway_key_change") : {};
+        if (!proof) return;
         const answer = await readSettingsAnswer(
           () =>
             apiFetch("/api/v1/settings", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(keyBody),
+              body: JSON.stringify({ ...keyBody, ...proof }),
             }),
           "settings.saveFailed",
         );
@@ -462,8 +466,12 @@ export function SettingsPage() {
     setMessage(null);
     setRollbackBusy(true);
     try {
+      const proof = sessions ? await stepUp.ask("gateway_key_change") : {};
+      if (!proof) return;
       const answer = await readSettingsAnswer(
-        () => apiFetch("/api/v1/settings/gateway/rollback", { method: "POST" }),
+        () => apiFetch("/api/v1/settings/gateway/rollback", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(proof),
+        }),
         "settings.keyRollbackFailed",
       );
       if (answer.kind !== "ok") {
@@ -589,6 +597,7 @@ export function SettingsPage() {
 
   return (
     <main className="mx-auto max-w-[var(--content-narrow)] space-y-6 px-6 py-7 text-[var(--text)]">
+      {stepUp.dialog}
       <div className="space-y-1.5">
         <p className="text-sm text-[var(--text-2)]" data-testid="settings-intro">
           {introText}

@@ -22,6 +22,7 @@
 import type { OidcSsoLink } from "./oidc";
 import { changePasswordAndSignIn, normaliseIdentifier, signInWithPassword } from "../flows/password-sign-in";
 import type { PortalRuntime } from "../flows/context";
+import { checkPasswordFactor, type FactorResult } from "../flows/totp";
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, type PasswordRefusal } from "../password/policy";
 import { boundedField } from "../security/body";
 import { sourceBucket } from "../security/client-ip";
@@ -48,7 +49,7 @@ type Fields = Readonly<Record<string, unknown>>;
 
 /** What a step ends in: a person who is in, or a page to send back. */
 export type PasswordStepResult =
-  | { readonly kind: "signed_in"; readonly tenantId: string; readonly user: User }
+  | { readonly kind: "signed_in"; readonly tenantId: string; readonly user: User; readonly mfa?: true }
   | { readonly kind: "response"; readonly response: PortalResponse };
 
 function respond(
@@ -78,6 +79,7 @@ export function passwordEntryResponse(
     readonly error?: string;
     readonly status?: number;
     readonly retryAfter?: number;
+    readonly factor?: FactorResult;
   } = {},
 ): PortalResponse {
   const csrf = ensureCsrf(runtime, context);
@@ -93,6 +95,7 @@ export function passwordEntryResponse(
       identifier: options.identifier,
       error: options.error,
       sso: spec.sso,
+      factor: options.factor,
     }),
     { status: options.status, retryAfter: options.retryAfter },
   );
@@ -107,6 +110,7 @@ function changeEntryResponse(
     readonly error?: string;
     readonly status?: number;
     readonly retryAfter?: number;
+    readonly factor?: FactorResult;
   },
 ): PortalResponse {
   const csrf = ensureCsrf(runtime, context);
@@ -122,6 +126,7 @@ function changeEntryResponse(
       identifier: options.identifier,
       minLength: PASSWORD_MIN_LENGTH,
       error: options.error,
+      factor: options.factor,
     }),
     { status: options.status, retryAfter: options.retryAfter },
   );
@@ -199,6 +204,34 @@ function passwordField(fields: Fields, name: string): string | null {
   return typeof value === "string" && value !== "" ? value : null;
 }
 
+function factorInput(context: RequestContext, fields: Fields, allowDisable: boolean) {
+  const action = fields.factor_action;
+  return {
+    code: boundedField(fields, "factor_code", 40) ?? "",
+    action: action === "enroll" || (allowDisable && action === "disable") ? action as "enroll" | "disable" : undefined,
+    ip: context.ip,
+    userAgent: context.userAgent,
+  };
+}
+
+function factorResponse(context: RequestContext, factor: FactorResult) {
+  return {
+    factor,
+    status: factor.kind === "factor_invalid" ? 400 : factor.kind === "factor_disable_forbidden" ? 403 : 200,
+    error: factor.kind === "factor_invalid" ? context.t("mfa.invalid")
+      : factor.kind === "factor_disable_forbidden" ? context.t("mfa.required") : undefined,
+  };
+}
+
+function logAuthRefusal(runtime: PortalRuntime, context: RequestContext, outcome: string): void {
+  runtime.log.warn("portal_password_auth_refused", {
+    outcome,
+    ip: context.ip,
+    userAgent: context.userAgent,
+    at: runtime.clock.now().toISOString(),
+  });
+}
+
 // ---------------------------------------------------------------------------
 // The two posts
 // ---------------------------------------------------------------------------
@@ -213,6 +246,7 @@ export async function handlePasswordStep(
   const identifier = boundedField(fields, "identifier", MAX_EMAIL_LENGTH);
   const password = passwordField(fields, "password");
   if (identifier === null || password === null) {
+    logAuthRefusal(runtime, context, "missing");
     return {
       kind: "response",
       response: passwordEntryResponse(runtime, context, spec, {
@@ -224,6 +258,7 @@ export async function handlePasswordStep(
   }
   const allowed = passwordStepAllowed(runtime, context, spec, identifier);
   if (!allowed.ok) {
+    logAuthRefusal(runtime, context, "rate_limited");
     return {
       kind: "response",
       response: passwordEntryResponse(runtime, context, spec, {
@@ -240,14 +275,25 @@ export async function handlePasswordStep(
     password,
     requiredTenantId: spec.requiredTenantId,
     ip: context.ip,
+    userAgent: context.userAgent,
     source: sourceOf(context),
-  });
+  }, (user, passwordHash) => checkPasswordFactor(runtime, user, { ...factorInput(context, fields, true), passwordHash }));
   switch (state.kind) {
+    case "factor_setup":
+    case "factor_invalid":
+    case "factor_required":
+    case "factor_enrolled":
+    case "factor_disable_forbidden":
+      if (state.kind === "factor_invalid" || state.kind === "factor_disable_forbidden") {
+        logAuthRefusal(runtime, context, state.kind);
+      }
+      return { kind: "response", response: passwordEntryResponse(runtime, context, spec, { identifier, ...factorResponse(context, state) }) };
     case "signed_in":
-      return { kind: "signed_in", tenantId: state.tenantId, user: state.user };
+      return state;
     case "change_required":
       return { kind: "response", response: changeEntryResponse(runtime, context, spec, { identifier }) };
     case "busy":
+      logAuthRefusal(runtime, context, state.kind);
       return {
         kind: "response",
         response: passwordEntryResponse(runtime, context, spec, {
@@ -258,6 +304,7 @@ export async function handlePasswordStep(
         }),
       };
     case "sso_required":
+      logAuthRefusal(runtime, context, state.kind);
       // `orgs.sso_required`: password is off for non-owners. Named, not the one refusal -- the
       // org's policy is the answer, and saying so sends them to the button on this page.
       return {
@@ -269,6 +316,7 @@ export async function handlePasswordStep(
         }),
       };
     case "refused":
+      logAuthRefusal(runtime, context, state.kind);
       return {
         kind: "response",
         response: passwordEntryResponse(runtime, context, spec, {
@@ -293,12 +341,14 @@ export async function handleChangeStep(
 ): Promise<PasswordStepResult> {
   const identifier = boundedField(fields, "identifier", MAX_EMAIL_LENGTH);
   if (identifier === null) {
+    logAuthRefusal(runtime, context, "missing");
     return { kind: "response", response: passwordEntryResponse(runtime, context, spec, { status: 400 }) };
   }
   const currentPassword = passwordField(fields, "current_password");
   const newPassword = passwordField(fields, "new_password");
   const confirmPassword = passwordField(fields, "confirm_password");
   if (currentPassword === null || newPassword === null || confirmPassword === null) {
+    logAuthRefusal(runtime, context, "missing");
     return {
       kind: "response",
       response: changeEntryResponse(runtime, context, spec, {
@@ -310,6 +360,7 @@ export async function handleChangeStep(
   }
   const allowed = passwordStepAllowed(runtime, context, spec, identifier);
   if (!allowed.ok) {
+    logAuthRefusal(runtime, context, "rate_limited");
     return {
       kind: "response",
       response: changeEntryResponse(runtime, context, spec, {
@@ -328,12 +379,23 @@ export async function handleChangeStep(
     confirmPassword,
     requiredTenantId: spec.requiredTenantId,
     ip: context.ip,
+    userAgent: context.userAgent,
     source: sourceOf(context),
-  });
+  }, (user, passwordHash) => checkPasswordFactor(runtime, user, { ...factorInput(context, fields, false), passwordHash }));
   switch (outcome.kind) {
+    case "factor_setup":
+    case "factor_invalid":
+    case "factor_required":
+    case "factor_enrolled":
+    case "factor_disable_forbidden":
+      if (outcome.kind === "factor_invalid" || outcome.kind === "factor_disable_forbidden") {
+        logAuthRefusal(runtime, context, outcome.kind);
+      }
+      return { kind: "response", response: changeEntryResponse(runtime, context, spec, { identifier, ...factorResponse(context, outcome) }) };
     case "signed_in":
-      return { kind: "signed_in", tenantId: outcome.tenantId, user: outcome.user };
+      return outcome;
     case "busy":
+      logAuthRefusal(runtime, context, outcome.kind);
       return {
         kind: "response",
         response: changeEntryResponse(runtime, context, spec, {
@@ -344,6 +406,7 @@ export async function handleChangeStep(
         }),
       };
     case "refused":
+      logAuthRefusal(runtime, context, outcome.reason);
       return {
         kind: "response",
         response: changeEntryResponse(runtime, context, spec, {
@@ -353,6 +416,7 @@ export async function handleChangeStep(
         }),
       };
     case "invalid":
+      logAuthRefusal(runtime, context, outcome.kind);
       return {
         kind: "response",
         response: changeEntryResponse(runtime, context, spec, {

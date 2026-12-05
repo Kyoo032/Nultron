@@ -1,5 +1,44 @@
 # Unreleased changes (web / OPC desk)
 
+### Read the current desk wrapping key after any rewrite (SR-281)
+
+Lanes: enterprise, tester
+
+- Re-read and validate the local `.master-key` file on every use so a same-size replacement cannot leave the desk using a stale key. Hosted environment keys are unchanged.
+
+### Owner-only client metadata in Activity (SEC-10, SR-280)
+
+Lanes: enterprise, tester
+
+- Record client IP and user agent alongside sensitive changes in the append-only Activity log. The owner view displays the metadata; auditor views and exports omit it.
+
+### Independent spend caps and hourly spike warnings (SEC-05, SR-279)
+
+Lanes: enterprise, tester
+
+- Check both desk and gateway-key UTC day/month limits in addition to the existing organization pool. Report unusual hourly spend in Activity and the configured security notification channels.
+
+### Owner Portal sign-in Activity (SEC-01, SR-278)
+
+Lanes: enterprise, tester
+
+- Show recent audited password and authenticator failures for resolved accounts to owners in hosted Activity. Unresolved failures remain in Portal operator logs.
+
+### Hosted sensitive settings proof and security notices (SEC-02, SR-277)
+
+Lanes: enterprise, tester
+
+- Require fresh Portal proof on each hosted key save (including the first), clear, rollback, or tenant erase. In code sign-in mode, require an enrolled authenticator or, if none, a five-minute, single-use action email code. Record email and optional webhook/Telegram notice delivery in Activity without exposing raw keys or credentials. Not deployed.
+- Check the current Portal role for the specific operation before honoring proof, so an old host role cannot authorize a sensitive mutation after demotion.
+
+### Hosted Portal authenticator (SEC-01, SR-276)
+
+Lanes: enterprise, tester
+
+- Hosted password owners must enroll TOTP by default; policy can also require it for admins. The Portal supports optional enrollment and disablement, sealed seeds, one-time recovery codes, and session revocation on factor changes. Portal audit rows for counted password failures and MFA failures contain request IP and user agent. No deployment performed.
+- Require a persistent signing key for enrollment, reject stale password proof after a reset, and log lockout refusals separately from counted authenticator failures.
+- Verification recipe: `.cursor/skills/verify-agentforge/features/security.md`. Portal-to-desk Activity forwarding and OIDC MFA integration are follow-ups.
+
 **Purpose:** append-only change log of what is on `main` for the hosted web app and OPC desk since the desktop app was retired on 2026-10-14. Every entry names its `Lanes:` and what was verified.
 
 **History (desktop installer era, retired 2026-10-14):** This file started over at the unpublished `0.16.0` desktop cut (2026-10-06, `4dd33fa` / `e7a17c2`, recorded in [`0.16.0-changelog.md`](0.16.0-changelog.md)). Earlier logs are at `de95267` (`git show de95267:docs/internal/unreleased.md`) and `e2e477e`. The desktop app was retired on 2026-10-14 (`Kyoo032/Nultron-Desktop` archived) and its code tree (`apps/desktop/**`) was removed on 2026-11-24 (DFIND-139).

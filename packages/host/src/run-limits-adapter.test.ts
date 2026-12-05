@@ -19,6 +19,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { AgentRuntime } from "@agentforge/core";
 import { ROUTER_IMPORT_BUDGET_MS } from "./__fixtures__/test-budgets";
 
+vi.mock("./auth/step-up", () => ({ verifyActionStepUp: async () => true }));
+
 const dataDir = mkdtempSync(join(tmpdir(), "agentforge-run-limits-adapter-"));
 process.env.AGENTFORGE_DATA_DIR = dataDir;
 process.env.MEDIA_ROOT = join(dataDir, "media");
@@ -219,6 +221,7 @@ beforeAll(async () => {
   sessionId = session.id;
   const saved = await viaRouter<{ gateway: { allowed: boolean } }>("POST", "/api/v1/settings", {
     openaiApiKey: "sk-adapter-test-aaaaaaaaaaaaaaaa",
+    password: "test proof",
   });
   expect(saved.gateway, "the gate did not open").toMatchObject({ allowed: true });
   const chat = await viaRouter<{ agent: { id: string } }>("GET", "/api/v1/chat");

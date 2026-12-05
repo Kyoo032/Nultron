@@ -40,6 +40,7 @@ import { RATE_LIMITED_CODE, RATE_LIMITED_MESSAGE, checkRequestRate, clientIp, se
 import { applySecurityHeaders } from "./security-headers";
 import type { HostCookie, HostFile, HostRequest, HostResult } from "./types";
 import { isPublicApiPath } from "./public-api/auth";
+import { withAuditRequestMetadata } from "./audit/request-metadata";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 /** Only paths matching `/api` or `/api/*` (case-insensitive) plus public API paths are answered here. */
@@ -879,7 +880,7 @@ export async function handleNodeRequest(
     ...(previewSession ? { previewReauthAt: previewSession.reauthAt ?? null } : {}),
     abortSignal: abort.signal,
   };
-  const result = await dispatchMasked(request, context);
+  const result = await withAuditRequestMetadata(context.ip, header(req, "user-agent"), () => dispatchMasked(request, context));
   let csrfHeaderSet = false;
   if (result.type === "json" && result.cookies) {
     const sessionKey = sessionCookieName({ secure: serverMode });

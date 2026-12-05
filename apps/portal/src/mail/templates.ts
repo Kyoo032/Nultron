@@ -18,6 +18,7 @@ export interface OtpMessageInput {
   readonly to: string;
   readonly code: string;
   readonly expiresInMinutes: number;
+  readonly action?: import("../store/entities").StepUpAction;
   readonly locale?: MailLocale;
   /**
    * The tenant's product name, e.g. "AIHub Metranet", from `otp/product-name.ts`. Unset when the
@@ -70,7 +71,19 @@ const COPY = {
 export function otpMessage(input: OtpMessageInput): MailMessage {
   const locale: MailLocale = input.locale === "id" ? "id" : "en";
   const product = input.productName?.trim() || defaultProductName(locale);
-  const { subject, lines } = COPY[locale](product, input.code, input.expiresInMinutes);
+  const action = input.action && ({
+    en: { gateway_key_change: "save or restore a gateway key", gateway_key_delete: "clear a gateway key", data_reset: "erase account data" },
+    id: { gateway_key_change: "menyimpan atau memulihkan kunci gateway", gateway_key_delete: "menghapus kunci gateway", data_reset: "menghapus data akun" },
+  })[locale][input.action];
+  const { subject, lines } = action ? (locale === "id"
+    ? { subject: `Konfirmasi tindakan di ${product}`, lines: [
+      `Gunakan kode ${input.code} untuk ${action}. Kode berlaku ${input.expiresInMinutes} menit dan hanya dapat digunakan sekali.`,
+      "Jangan bagikan kode ini. Abaikan email ini jika Anda tidak meminta tindakan tersebut.",
+    ] }
+    : { subject: `Confirm an action in ${product}`, lines: [
+      `Use code ${input.code} to ${action}. It expires in ${input.expiresInMinutes} minutes and can be used once.`,
+      "Do not share this code. Ignore this message if you did not request the action.",
+    ] }) : COPY[locale](product, input.code, input.expiresInMinutes);
 
   const html = [
     "<html><body style=\"font-family:system-ui,sans-serif;font-size:15px;line-height:1.5\">",

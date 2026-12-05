@@ -14,6 +14,8 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { ROUTER_IMPORT_BUDGET_MS } from "./__fixtures__/test-budgets";
 
+vi.mock("./auth/step-up", () => ({ verifyActionStepUp: async () => true }));
+
 const dataDir = mkdtempSync(join(tmpdir(), "agentforge-model-cache-routes-"));
 process.env.AGENTFORGE_DATA_DIR = dataDir;
 process.env.MEDIA_ROOT = join(dataDir, "media");
@@ -232,7 +234,7 @@ describe("a hosted tenant that upgraded with a key and no cache row", () => {
         query: {},
         params: {},
         headers: { cookie: `${SESSION_COOKIE_SECURE}=${sessionC.id}` },
-        body: { openaiApiKey: KEY_C },
+        body: { openaiApiKey: KEY_C, password: "test proof" },
       },
       { serverMode: true, sessionStore: store, now: () => T0 },
     );
