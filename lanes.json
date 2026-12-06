@@ -5,7 +5,6 @@
   "brandScope": {
     "include": ["apps/web/**", "packages/**"],
     "exclude": [
-      "apps/web/locales/**",
       "apps/web/public/**",
       "**/branding/**",
       "**/*.test.*",
