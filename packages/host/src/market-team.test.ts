@@ -5,7 +5,7 @@
  */
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { wrappingKeyFromSecret, type TenantContext } from "@agentforge/core";
+import { ApiError, wrappingKeyFromSecret, type TenantContext } from "@agentforge/core";
 import { UNVERIFIED_MARKER } from "@agentforge/core/finance";
 import type { JobEvent } from "@agentforge/core/jobs";
 import {
@@ -19,6 +19,7 @@ import {
 } from "@agentforge/core/market";
 import { ensureSchema } from "@agentforge/db/ensure-schema";
 import { createArtifactStore, type ArtifactStore } from "./artifacts";
+import { jsonError } from "./errors";
 import { FIXTURE_NOW, packet as packetFixture } from "./market/__fixtures__/watch";
 import { MARKET_TOOL_BINDINGS } from "./market-generate";
 import { generateMarketBriefing, type AskOptions, type MarketGenerateDeps } from "./market-generate";
@@ -371,5 +372,36 @@ describe("guardTeamNotes", () => {
     const guarded = guardTeamNotes(notes, [1000.26]);
     expect(guarded.bear.thesis).toBe(ANALYST_UNAVAILABLE);
     expect(guarded.risk.volatility).toBe(ANALYST_UNAVAILABLE);
+  });
+
+  it("reports a 502 server-side error (not 400 invalid_request) if guard rewriting pushes a note past schema limits", () => {
+    // 195-char key point with an unsupported "99%" expands past ANALYST_KEY_POINT_CHARS_MAX (200)
+    // once replaced with the unverified-figure marker.
+    const nearLimitPoint = `${"a".repeat(191)} 99%`;
+    expect(nearLimitPoint.length).toBe(195);
+    const oversizedAfterGuard = {
+      ...notes,
+      analysts: [
+        {
+          analyst: "technical" as const,
+          summary: "Valid summary.",
+          keyPoints: [nearLimitPoint],
+          confidence: "medium" as const,
+        },
+      ],
+    };
+
+    let thrown: unknown;
+    try {
+      guardTeamNotes(oversizedAfterGuard, [1000.26]);
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown).toBeInstanceOf(ApiError);
+    expect((thrown as ApiError).status).toBe(502);
+    const response = jsonError(thrown);
+    expect(response.status).toBe(502);
+    expect((response.body as { error: { code: string } }).error.code).toBe("market_output_invalid");
   });
 });
