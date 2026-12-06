@@ -27,6 +27,7 @@ import "./agent-tool-allowlist";
 import { hostAuthRoutes, hostPortalCheck, hostSessionStore, isSessionExemptPath, requireSessionFor } from "./auth";
 import type { PortalSessionCheck, SessionStore } from "./auth";
 import { jsonError, jsonOk } from "./errors";
+import { assertNoRouteConflicts } from "./route-conflicts";
 import { sessionLocale } from "./locale-boot";
 import { withLogContext } from "./log";
 import { withRequestLocale } from "./run-context";
@@ -631,6 +632,7 @@ const routes: Route[] = [
   compile("GET", "/api/v1/templates", handleGetTemplates),
   compile("GET", "/api/v1/organizations", handleGetOrganizations),
 ];
+assertNoRouteConflicts(routes, "host router");
 
 const API_PREFIX = "/api/";
 

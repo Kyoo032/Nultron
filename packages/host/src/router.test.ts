@@ -189,25 +189,44 @@ describe("host router", () => {
     }
   });
 
-  it("never shadows a literal route behind an earlier parameterized one", async () => {
-    // Regression (F5b): the table is first-match, so `GET /api/v1/channels/:channelId` answered
-    // `/api/v1/channels/email` as the channel id "email" before the list route was ever reached.
+  it("has no duplicate or shadowed routes in host or public API tables and detects both classes", async () => {
     const { routeRegistrations } = await import("./router");
-    const compile = (path: string) => new RegExp(`^${path.replace(/:([A-Za-z]+)/g, "[^/]+")}$`);
-    const shadowed: string[] = [];
-    const seen = routeRegistrations();
-    for (const [index, route] of seen.entries()) {
-      if (route.keys.length > 0) {
-        continue;
-      }
-      const earlier = seen
-        .slice(0, index)
-        .find((candidate) => candidate.method === route.method && compile(candidate.path).test(route.path));
-      if (earlier) {
-        shadowed.push(`${route.method} ${route.path} shadowed by ${earlier.method} ${earlier.path}`);
-      }
-    }
-    expect(shadowed).toEqual([]);
+    const { publicRouteRegistrations } = await import("./public-api/routes");
+    const { assertNoRouteConflicts, findRouteConflicts } = await import("./route-conflicts");
+
+    expect(findRouteConflicts(routeRegistrations())).toEqual([]);
+    expect(findRouteConflicts(publicRouteRegistrations())).toEqual([]);
+
+    // Replays pre-38d0a486 bug: `:channelId` registered before literal `/email`.
+    expect(
+      findRouteConflicts([
+        { method: "GET", path: "/api/v1/channels/:channelId" },
+        { method: "GET", path: "/api/v1/channels/email" },
+      ]),
+    ).toMatchObject([{ kind: "shadowed" }]);
+
+    // Parameterized route shadowed by an earlier broader parameterized route.
+    expect(
+      findRouteConflicts([
+        { method: "DELETE", path: "/api/v1/channels/:channelId/:subId" },
+        { method: "DELETE", path: "/api/v1/channels/email/:channelId" },
+      ]),
+    ).toMatchObject([{ kind: "shadowed" }]);
+
+    // Duplicate routes with identical shape (even with different param names).
+    expect(
+      findRouteConflicts([
+        { method: "GET", path: "/api/v1/items/:id" },
+        { method: "GET", path: "/api/v1/items/:itemId" },
+      ]),
+    ).toMatchObject([{ kind: "duplicate" }]);
+
+    expect(() =>
+      assertNoRouteConflicts([
+        { method: "GET", path: "/api/v1/channels/:channelId" },
+        { method: "GET", path: "/api/v1/channels/email" },
+      ]),
+    ).toThrow(/shadowed by earlier GET \/api\/v1\/channels\/:channelId/);
   });
 
   it("returns not_found JSON for unknown routes", async () => {
