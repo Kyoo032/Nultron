@@ -10,6 +10,8 @@ Last verified: 2026-10-21 for the greeting and the idea chips (driven on `:3200`
 
 ## Sub-features
 
+For the local parser mismatch and streamed execution-cap checks, run `pnpm --filter @agentforge/host exec vitest run src/file-extract/index.test.ts src/runs-execution-caps.test.ts`. Each mismatch has its own deadline; the cap checks seed a stub desk and drive the real run handler.
+
 ### Reasoning-stream retry regression (DFIND-66, PR #246)
 
 Last verified: 2026-11-19 at d793643b plus working tree, by real local HTTP runtime tests on Gemini and Responses; browser drive still owed. Lanes: enterprise, tester.

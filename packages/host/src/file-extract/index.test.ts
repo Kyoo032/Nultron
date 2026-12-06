@@ -105,12 +105,13 @@ describe("extractFile", () => {
     expect(error.localeKey).toBe("finance.upload.errors.needsOcr");
   });
 
-  it("refuses a file whose extension and bytes disagree", async () => {
-    const workbook = await xlsxFixture();
-    expect(await codeOf(extractFile({ bytes: workbook, filename: "figures.csv" }))).toBe("format_mismatch");
-    expect(await codeOf(extractFile({ bytes: workbook, filename: "report.pdf" }))).toBe("format_mismatch");
-    expect(await codeOf(extractFile({ bytes: csvFixture(), filename: "figures.xlsx" }))).toBe("format_mismatch");
-    expect(await codeOf(extractFile({ bytes: pdfFixture(), filename: "laporan.docx" }))).toBe("format_mismatch");
+  it.each([
+    { filename: "figures.csv", fixture: xlsxFixture },
+    { filename: "report.pdf", fixture: xlsxFixture },
+    { filename: "figures.xlsx", fixture: csvFixture },
+    { filename: "laporan.docx", fixture: pdfFixture },
+  ])("refuses $filename when its extension and bytes disagree", async ({ filename, fixture }) => {
+    expect(await codeOf(extractFile({ bytes: await fixture(), filename }))).toBe("format_mismatch");
   });
 
   it("refuses a format it does not read at all", async () => {
