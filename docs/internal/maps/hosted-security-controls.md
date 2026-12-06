@@ -1,5 +1,7 @@
 # Map — Hosted security controls
 
+Last verified for SR-285 (2026-12-06, `cursor/meeting-translate-spend-guard-and-test-2b34`): `packages/host/src/handlers/meeting-extra.ts:82-115` enforces pre-stream `enforceGenerativeRouteGuard`, `withGenerativeGuardScope`, `spendGuardErrorResult`, and SR-138 `streamJob(..., { tenant })` on `POST /api/v1/meetings/:meetingId/translate/stream`, backed by `packages/host/src/handlers/generative-guard-coverage.test.ts` across all gateway-gated host handlers.
+
 Last verified for SR-280 (topic branch): the HTTP adapter binds the transport's normalized client IP and bounded, redacted user-agent to audit writes for sensitive mutations. The metadata is hashed into new Activity rows. Only the organization owner can see it in the desk view; exports omit it for every role so files shared with auditors do not disclose it.
 
 Last verified on the SEC-02 topic branch (SR-277): hosted key writes, deletes, rollbacks, and confirmed tenant erase call Portal step-up inside the active request. No recent-session timestamp substitutes for credentials. The standalone PreviewGate check remains separate.

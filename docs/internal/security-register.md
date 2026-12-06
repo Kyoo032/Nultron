@@ -8604,3 +8604,10 @@ Gate: `pnpm --filter @agentforge/db test` and `pnpm ci:local`.
 
 - `packages/host/src/handlers/audit.ts:78-119` requires an identity-matched hosted session and a fresh owner role directly from Portal rotation before returning metadata. API keys and unconfirmed owners receive redacted events. Exports remain redacted.
 - Gate: `packages/host/src/handlers/audit.test.ts:44` keeps a stale local owner and exercises fresh owner, demotion, unavailable Portal and API-key responses.
+
+### SR-285 {#sr-285}
+
+**Meeting translation stream bypassed SEC-05 spend/RPM guard and SR-138 tenant run caps.** High. Status: fixed on the `nultron-enterprise` topic branch; not deployed.
+
+- `packages/host/src/handlers/meeting-extra.ts:59,82-115` now runs `enforceGenerativeRouteGuard(request, tenant, { bucket: "text" })`, wraps `translateStoredMinutes()` in `withGenerativeGuardScope(..., { reservedMicros })` with `finally` release on throw or stream settlement, returns `spendGuardErrorResult(error)` in `runForMeeting`, and passes `{ abortSignal: request.abortSignal, tenant }` to `streamJob()` so SR-138 per-tenant concurrent run caps apply.
+- Gate: `packages/host/src/handlers/meeting-extra.test.ts:173-227` verifies pre-stream 429 JSON (`spend_quota_exceeded` and `rate_limited`) with `Retry-After` / `RateLimit-*` headers and zero leaked `inFlightSpendMicros(tenant)`; `packages/host/src/handlers/generative-guard-coverage.test.ts` statically enforces SEC-05 and SR-138 `streamJob` tenant wiring across every gateway-gated host handler.
