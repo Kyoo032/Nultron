@@ -1,5 +1,12 @@
 # Unreleased changes (web / OPC desk)
 
+### Guard meeting minutes translation stream and cover all generative handlers (SR-285)
+
+Lanes: enterprise, tester
+
+- `POST /api/v1/meetings/:meetingId/translate/stream` now enforces SEC-05 daily spend caps / text RPM limits (`429` + `Retry-After` / `RateLimit-*` before streaming) and SR-138 per-tenant concurrent run caps.
+- Added a structural host handler coverage test (`generative-guard-coverage.test.ts`) so no future gateway-gated or streaming generative handler can ship without SEC-05 and SR-138 wiring.
+
 ### Fix hosted security follow-ups (SR-282–SR-284)
 
 Lanes: enterprise, tester
