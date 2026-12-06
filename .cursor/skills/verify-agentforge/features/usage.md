@@ -22,6 +22,8 @@ Product: both · Instance: main :3000
 
 ## Driving it with the Nultron harness
 
+**SEC-05 (SR-279):** give two fixture desks distinct daily/monthly headroom and reuse one gateway credential across them. A key exhausted on one desk must be exhausted on the other; changing the key does not clear the desk or organization pool. Verify `429 spend_quota_exceeded` with `Retry-After`. A fixture hour above three times the prior 24 hourly buckets' median should produce an Activity warning and a delivery-status notice. Run `pnpm verify:paid-gate` without paid calls.
+
 Preconditions:
 
 - Doctor exits 0.

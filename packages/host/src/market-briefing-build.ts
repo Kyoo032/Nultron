@@ -265,7 +265,7 @@ export function buildMarketBriefing(
     ...guarded.flatMap((entry, index) => entry.flagged.map((token) => ({ section: index, text: token }))),
   ];
   const adviceReplaced = guarded.reduce((sum, entry) => sum + entry.adviceReplaced, title.replaced);
-  const briefing = marketBriefingSchema.parse({
+  const parsedBriefing = marketBriefingSchema.safeParse({
     title: title.text,
     language: input.language,
     specialist: input.specialist ?? DEFAULT_MARKET_SPECIALIST,
@@ -278,6 +278,10 @@ export function buildMarketBriefing(
     guardedSections: guarded.filter((entry) => entry.adviceReplaced > 0).length,
     disclaimer: MARKET_DISCLAIMER,
   });
+  if (!parsedBriefing.success) {
+    throw new ApiError("market_output_invalid", "The generated market briefing could not be validated", 502);
+  }
+  const briefing = parsedBriefing.data;
   return { briefing, guard: { flagged, total: flagged.length, adviceReplaced } };
 }
 

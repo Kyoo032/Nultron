@@ -17,6 +17,7 @@
  */
 import { normaliseEmail } from "../crypto";
 import type { Logger } from "../log";
+import type { StepUpAction } from "../store/entities";
 import type { Clock, OtpPurpose, PortalStore, User } from "../store/types";
 
 export interface VerifyDeps {
@@ -29,8 +30,9 @@ export interface VerifyLoginOtpInput {
   readonly email: string;
   readonly code: string;
   readonly requiredTenantId?: string | null;
-  readonly purpose?: OtpPurpose;
+  readonly purpose?: "activate" | "portal_login";
   readonly ip?: string | null;
+  readonly userAgent?: string | null;
 }
 
 export type VerifyLoginOtpOutcome =
@@ -43,22 +45,39 @@ export type VerifyLoginOtpOutcome =
       readonly retryAfter?: number;
     };
 
-export async function verifyLoginOtp(
+export function verifyLoginOtp(deps: VerifyDeps, input: VerifyLoginOtpInput): Promise<VerifyLoginOtpOutcome> {
+  return verifyOtp(deps, input, input.purpose ?? "activate");
+}
+
+export function verifyActionOtp(
+  deps: VerifyDeps,
+  account: User,
+  action: StepUpAction,
+  input: Pick<VerifyLoginOtpInput, "code" | "ip" | "userAgent">,
+): Promise<VerifyLoginOtpOutcome> {
+  return verifyOtp(deps, { ...input, email: account.email }, `step_up:${action}:${account.id}`, account);
+}
+
+async function verifyOtp(
   deps: VerifyDeps,
   input: VerifyLoginOtpInput,
+  purpose: OtpPurpose,
+  account?: User,
 ): Promise<VerifyLoginOtpOutcome> {
   const email = normaliseEmail(input.email);
-  const tenantId = await deps.store.resolve.byEmail(email);
+  const tenantId = account?.tenantId ?? await deps.store.resolve.byEmail(email);
   if (!tenantId || (input.requiredTenantId && input.requiredTenantId !== tenantId)) {
     return { ok: false, reason: "no_code", attemptsRemaining: 0 };
   }
 
-  const purpose: OtpPurpose = input.purpose ?? "activate";
   return deps.store.tx(tenantId, async (ops) => {
     // `orgs.sso_required` retires the code door for non-owners at send time, and here at verify
     // time for codes minted before the switch was flipped: the Owner keeps them for recovery.
     const member = await ops.users.findByEmail(tenantId, email);
-    if (member && member.role !== "owner" && (await ops.orgs.findById(member.orgId))?.ssoRequired) {
+    if (account && member?.id !== account.id) {
+      return { ok: false as const, reason: "no_code" as const, attemptsRemaining: 0 };
+    }
+    if (!account && member && member.role !== "owner" && (await ops.orgs.findById(member.orgId))?.ssoRequired) {
       return { ok: false as const, reason: "no_code" as const, attemptsRemaining: 0 };
     }
     const result = await ops.loginOtps.verify({ tenantId, email, code: input.code, purpose });
@@ -74,6 +93,7 @@ export async function verifyLoginOtp(
         targetKind: "login_otp",
         reasonCode: result.reason,
         ip: input.ip ?? null,
+        userAgent: input.userAgent ?? null,
       });
       return result;
     }
@@ -93,6 +113,7 @@ export async function verifyLoginOtp(
       targetKind: "login_otp",
       targetId: result.otp.id,
       ip: input.ip ?? null,
+      userAgent: input.userAgent ?? null,
     });
     return { ok: true as const, tenantId, user };
   });

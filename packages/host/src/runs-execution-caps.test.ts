@@ -5,8 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { AgentRuntime, TenantContext } from "@agentforge/core";
-import type { HostRequest, HostResult } from "./types";
+import type { AgentRuntime } from "@agentforge/core";
 
 const dataDir = mkdtempSync(join(tmpdir(), "agentforge-run-caps-"));
 process.env.AGENTFORGE_DATA_DIR = dataDir;
@@ -30,19 +29,23 @@ vi.mock("@agentforge/core", async (importOriginal) => {
   };
 });
 
-let dispatch: (request: HostRequest) => Promise<HostResult>;
+const { handleRun } = await import("./handlers/runs");
+const { agentService, getTenant } = await import("./tenant");
+const { createThread } = await import("./threads");
+const { sql } = await import("@agentforge/db");
 let threadId = "";
 
-function request(method: string, path: string, extra: Partial<HostRequest> = {}): HostRequest {
-  return { method, path, query: {}, params: {}, headers: {}, ...extra };
-}
-
 async function collectStream(): Promise<string[]> {
-  const result = await dispatch(
-    request("POST", `/api/v1/threads/${threadId}/runs/text`, {
+  const result = await handleRun(
+    {
+      method: "POST",
+      path: `/api/v1/threads/${threadId}/runs/text`,
+      query: {},
+      headers: {},
       params: { threadId },
       body: { content: "hello" },
-    }),
+    },
+    "text",
   );
   if (result.type !== "stream") {
     throw new Error(`expected a stream, got ${result.type}`);
@@ -54,24 +57,10 @@ async function collectStream(): Promise<string[]> {
   return frames;
 }
 
-async function json<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const result = await dispatch(request(method, path, { body }));
-  if (result.type !== "json") {
-    throw new Error(`expected json, got ${result.type}`);
-  }
-  return (result.body ?? {}) as T;
-}
-
 beforeAll(async () => {
-  ({ dispatch } = await import("./router"));
-  const { getTenant } = await import("./tenant");
-  const tenant: TenantContext = await getTenant();
-  void tenant;
-  const chat = await json<{ agent: { id: string } }>("GET", "/api/v1/chat");
-  const created = await json<{ thread: { id: string } }>("POST", "/api/v1/threads", {
-    agentId: chat.agent.id,
-  });
-  threadId = created.thread.id;
+  const tenant = await getTenant();
+  const { agent } = await agentService.ensureDefaultChat(tenant);
+  threadId = (await createThread(tenant, agent.id)).id;
 });
 
 afterEach(() => {
@@ -79,8 +68,7 @@ afterEach(() => {
   delete process.env.AGENTFORGE_RUN_MAX_OUTPUT_BYTES;
 });
 
-afterAll(async () => {
-  const { sql } = await import("@agentforge/db");
+afterAll(() => {
   sql.close();
   rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });

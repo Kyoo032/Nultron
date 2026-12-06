@@ -9,10 +9,12 @@ import type { PortalRuntime } from "../flows/context";
 import type { PortalRoute, PortalServer } from "../server";
 import { activateRoutes } from "./activate";
 import { assetRoutes } from "./assets";
+import { authActivityRoutes } from "./auth-activity";
 import { authorizeRoutes } from "./authorize";
 import { logoutRoutes } from "./logout";
 import { oidcRoutes, type OidcSeams } from "./oidc";
 import { signInModeRoutes } from "./signin-mode";
+import { stepUpRoutes } from "./step-up";
 import { tokenRoutes } from "./tokens";
 
 export interface PortalRouteOptions {
@@ -28,6 +30,8 @@ export function portalRoutes(runtime: PortalRuntime, options: PortalRouteOptions
     ...tokenRoutes(runtime),
     // Empty unless PORTAL_SIGNIN_MODE=password: the default mode's route table is unchanged.
     ...signInModeRoutes(runtime),
+    ...authActivityRoutes(runtime),
+    ...stepUpRoutes(runtime),
     // Empty unless a `PORTAL_OIDC_*` provider is configured (F8b): four literal paths per
     // provider (start + callback for google and/or microsoft).
     ...oidcRoutes(runtime, options.oidcSeams),

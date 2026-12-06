@@ -1,5 +1,59 @@
 # Unreleased changes (web / OPC desk)
 
+### Guard meeting minutes translation stream and cover all generative handlers (SR-285)
+
+Lanes: enterprise, tester
+
+- `POST /api/v1/meetings/:meetingId/translate/stream` now enforces SEC-05 daily spend caps / text RPM limits (`429` + `Retry-After` / `RateLimit-*` before streaming) and SR-138 per-tenant concurrent run caps.
+- Added a structural host handler coverage test (`generative-guard-coverage.test.ts`) so no future gateway-gated or streaming generative handler can ship without SEC-05 and SR-138 wiring.
+
+### Fix hosted security follow-ups (SR-282–SR-284)
+
+Lanes: enterprise, tester
+
+- Code-mode admins in required-SSO organizations can use an action-bound email code after sign-in if they have no enrolled authenticator. Email sign-in remains blocked.
+- Authenticator retries retain the selected enrollment or disable action.
+- Hosted Activity only shows request IP and user agent after Portal confirms current ownership.
+
+### Read the current desk wrapping key after any rewrite (SR-281)
+
+Lanes: enterprise, tester
+
+- Re-read and validate the local `.master-key` file on every use so a same-size replacement cannot leave the desk using a stale key. Hosted environment keys are unchanged.
+
+### Owner-only client metadata in Activity (SEC-10, SR-280)
+
+Lanes: enterprise, tester
+
+- Record client IP and user agent alongside sensitive changes in the append-only Activity log. The owner view displays the metadata; auditor views and exports omit it.
+
+### Independent spend caps and hourly spike warnings (SEC-05, SR-279)
+
+Lanes: enterprise, tester
+
+- Check both desk and gateway-key UTC day/month limits in addition to the existing organization pool. Report unusual hourly spend in Activity and the configured security notification channels.
+
+### Owner Portal sign-in Activity (SEC-01, SR-278)
+
+Lanes: enterprise, tester
+
+- Show recent audited password and authenticator failures for resolved accounts to owners in hosted Activity. Unresolved failures remain in Portal operator logs.
+
+### Hosted sensitive settings proof and security notices (SEC-02, SR-277)
+
+Lanes: enterprise, tester
+
+- Require fresh Portal proof on each hosted key save (including the first), clear, rollback, or tenant erase. In code sign-in mode, require an enrolled authenticator or, if none, a five-minute, single-use action email code. Record email and optional webhook/Telegram notice delivery in Activity without exposing raw keys or credentials. Not deployed.
+- Check the current Portal role for the specific operation before honoring proof, so an old host role cannot authorize a sensitive mutation after demotion.
+
+### Hosted Portal authenticator (SEC-01, SR-276)
+
+Lanes: enterprise, tester
+
+- Hosted password owners must enroll TOTP by default; policy can also require it for admins. The Portal supports optional enrollment and disablement, sealed seeds, one-time recovery codes, and session revocation on factor changes. Portal audit rows for counted password failures and MFA failures contain request IP and user agent. No deployment performed.
+- Require a persistent signing key for enrollment, reject stale password proof after a reset, and log lockout refusals separately from counted authenticator failures.
+- Verification recipe: `.cursor/skills/verify-agentforge/features/security.md`. Portal-to-desk Activity forwarding and OIDC MFA integration are follow-ups.
+
 **Purpose:** append-only change log of what is on `main` for the hosted web app and OPC desk since the desktop app was retired on 2026-10-14. Every entry names its `Lanes:` and what was verified.
 
 **History (desktop installer era, retired 2026-10-14):** This file started over at the unpublished `0.16.0` desktop cut (2026-10-06, `4dd33fa` / `e7a17c2`, recorded in [`0.16.0-changelog.md`](0.16.0-changelog.md)). Earlier logs are at `de95267` (`git show de95267:docs/internal/unreleased.md`) and `e2e477e`. The desktop app was retired on 2026-10-14 (`Kyoo032/Nultron-Desktop` archived) and its code tree (`apps/desktop/**`) was removed on 2026-11-24 (DFIND-139).
@@ -53,6 +107,10 @@ Copied as they stood at `de95267`; the evidence is under `.cursor/skills/verify-
 Lanes: enterprise, tester. Topic PRs target `dev`; production promotions target `main`. The PR validation workflow runs local CI for both and adds the formal profile for promotions. The public README covers product access and installation. The hosted workflow checks preview evidence for the exact SHA and keeps deployment off until each environment is provisioned and enabled. The shell harness parses each deploy script with the shell named by its shebang.
 
 Append below, newest first.
+
+## Host CI test isolation, 2026-12-04
+
+Lanes: enterprise, tester. Each document format mismatch is tested separately, and run-cap tests seed their Chat thread without booting the full router. No runtime limits or test timeouts changed.
 
 ## Security invariant hardening (`SR-268`–`SR-273`), property tests, and hot-path performance wins, 2026-12-03 (target `nultron-enterprise`)
 

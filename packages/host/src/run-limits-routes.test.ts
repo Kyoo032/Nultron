@@ -20,6 +20,8 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { ROUTER_IMPORT_BUDGET_MS, SOURCE_SCAN_BUDGET_MS } from "./__fixtures__/test-budgets";
 
+vi.mock("./auth/step-up", () => ({ verifyActionStepUp: async () => true }));
+
 const dataDir = mkdtempSync(join(tmpdir(), "agentforge-run-limits-routes-"));
 process.env.AGENTFORGE_DATA_DIR = dataDir;
 process.env.MEDIA_ROOT = join(dataDir, "media");
@@ -275,7 +277,7 @@ describe("the same inventory through the real router, hosted, with the tenant at
     session = createSession({ ...IDENTITY, now: T0 });
     await sessionStore.create(session);
     // A hosted tenant calls a model only with a key the gateway accepted; the stub says yes.
-    const saved = await call("POST", "/api/v1/settings", { openaiApiKey: "sk-routes-test-aaaaaaaaaaaaaaaa" });
+    const saved = await call("POST", "/api/v1/settings", { openaiApiKey: "sk-routes-test-aaaaaaaaaaaaaaaa", password: "test proof" });
     expect((saved as HostJsonResult).body, "the gate did not open").toMatchObject({ gateway: { allowed: true } });
 
     const { createEditProject } = await import("./edit/projects");

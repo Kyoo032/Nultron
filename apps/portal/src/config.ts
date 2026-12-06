@@ -63,6 +63,7 @@ export interface SmtpConfig {
 
 export interface PortalConfig {
   readonly production: boolean;
+  readonly mfaRequired?: "off" | "owners" | "administrators";
   /** `PORTAL_SIGNIN_MODE`. In `password` mode SMTP is not needed, and is not required in production. */
   readonly signInMode: SignInMode;
   readonly host: string;
@@ -427,9 +428,20 @@ export function loadConfig(env: Env = process.env): PortalConfig {
   const dsnOptions: PostgresDsnCheckOptions = { production, allowInsecureLocal };
   const databaseUrl = readDatabaseUrl(env, dsnOptions, problems);
   const signInMode = readSignInMode(env, problems);
+  const mfaSetting = env.PORTAL_TOTP_REQUIRED?.trim() || (production && signInMode === "password" ? "owners" : "off");
+  let mfaRequired: PortalConfig["mfaRequired"];
+  if (mfaSetting === "off" || mfaSetting === "owners" || mfaSetting === "administrators") {
+    mfaRequired = mfaSetting;
+    if (mfaRequired !== "off" && signInMode !== "password") {
+      problems.push("PORTAL_TOTP_REQUIRED requires PORTAL_SIGNIN_MODE=password");
+    }
+  } else {
+    problems.push("PORTAL_TOTP_REQUIRED must be off, owners, or administrators");
+  }
 
   const config: PortalConfig = {
     production,
+    mfaRequired,
     signInMode,
     host: env.PORTAL_HOST?.trim() || DEFAULT_HOST,
     port: readPort(env, "PORTAL_PORT", DEFAULT_PORT, problems),
@@ -447,6 +459,9 @@ export function loadConfig(env: Env = process.env): PortalConfig {
 
   if (production && config.devOutbox) {
     problems.push("PORTAL_DEV_OUTBOX is a development switch and must not be set in production");
+  }
+  if (!production && config.mfaRequired !== "off" && !config.signingKey) {
+    problems.push("PORTAL_SIGNING_KEY is required with PORTAL_TOTP_REQUIRED so authenticators survive restarts");
   }
   if (production && config.allowManualOtp) {
     problems.push(

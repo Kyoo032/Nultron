@@ -1,0 +1,2 @@
+-- ensureAuditTables adds client_ip and user_agent after the journal runs.
+-- SQLite cannot replay ADD COLUMN on a database whose journal was rewound.

@@ -15,6 +15,7 @@ import {
 } from "@agentforge/core";
 import { accrueSpend } from "./entitlement-store";
 import { log } from "./log";
+import { gatewaySpendKey } from "./spend-identity";
 
 /**
  * The tenant usage ledger (Phase 5 lane A). One row per gateway call, for every mode.
@@ -48,6 +49,8 @@ export type TenantUsageRow = UsageEvent & {
 };
 
 export type UsageQuery = {
+  workspaceId?: string;
+  gatewayKeyScope?: string;
   /** Inclusive lower bound, epoch ms. */
   from?: number;
   /** Exclusive upper bound, epoch ms. */
@@ -75,7 +78,7 @@ export type UsageTotals = {
 };
 
 export type UsageStore = {
-  record(tenant: TenantContext, event: UsageEvent, billingPeriodStart?: number | null): TenantUsageRow | null;
+  record(tenant: TenantContext, event: UsageEvent, billingPeriodStart?: number | null, gatewayKeyScope?: string | null): TenantUsageRow | null;
   list(tenant: TenantContext, query?: UsageQuery): TenantUsageRow[];
   totals(tenant: TenantContext, query?: UsageQuery): UsageTotals;
 };
@@ -198,6 +201,14 @@ function whereFor(
     parts.push("at < ?");
     params.push(Math.round(query.to));
   }
+  if (query.workspaceId !== undefined) {
+    parts.push("workspace_id = ?");
+    params.push(query.workspaceId);
+  }
+  if (query.gatewayKeyScope !== undefined) {
+    parts.push("gateway_key_scope = ?");
+    params.push(query.gatewayKeyScope);
+  }
   const modes = (query.modes ?? []).filter(isUsageMode);
   if (modes.length > 0) {
     parts.push(`mode IN (${modes.map(() => "?").join(", ")})`);
@@ -224,7 +235,7 @@ export type UsageStoreDeps = { isServerMode?: () => boolean };
 export function createUsageStore(db: Database.Database, deps: UsageStoreDeps = {}): UsageStore {
   const byCompany = (): boolean => (deps.isServerMode ?? isServerMode)();
   return {
-    record(tenant, event, billingPeriodStart = null) {
+    record(tenant, event, billingPeriodStart = null, gatewayKeyScope = null) {
       const row = validate(tenant, event, billingPeriodStart);
       if (!row) {
         return null;
@@ -233,8 +244,8 @@ export function createUsageStore(db: Database.Database, deps: UsageStoreDeps = {
         `INSERT INTO tenant_usage
            (id, tenant_id, organization_id, workspace_id, user_id, mode, model, unit, quantity,
             input_tokens, output_tokens, cost_usd_micros, unpriced_reason, run_id, at,
-            billing_period_start)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            billing_period_start, gateway_key_scope)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         row.id,
         row.tenantId,
@@ -252,6 +263,7 @@ export function createUsageStore(db: Database.Database, deps: UsageStoreDeps = {
         row.runId ?? null,
         row.at,
         row.billingPeriodStart,
+        gatewayKeyScope,
       );
       return row;
     },
@@ -348,7 +360,7 @@ export function recordUsage(tenant: TenantContext, event: UsageEvent): TenantUsa
       tenantId: tenant.tenantId,
       costUsdMicros: event.costUsdMicros,
     });
-    return usageStore().record(tenant, event, billingPeriodStart);
+    return usageStore().record(tenant, event, billingPeriodStart, gatewaySpendKey(tenant));
   } catch (error) {
     log.warn("usage_write_failed", {
       mode: event.mode,
@@ -377,6 +389,10 @@ export function tenantUsageTotals(tenant: TenantContext, query: UsageQuery = {})
     log.warn("usage_totals_failed", { detail: error instanceof Error ? error.message : "unknown" });
     return { costUsdMicros: 0, pricedCount: 0, unpricedCount: 0, unpricedByReason: {} };
   }
+}
+
+export function spendUsageTotals(tenant: TenantContext, query: UsageQuery): UsageTotals {
+  return usageStore().totals(tenant, query);
 }
 
 /** The modes the account screen already counted as "desk" spend — everything that is not chat. */

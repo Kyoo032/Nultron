@@ -18,12 +18,30 @@ export type AuditEvent = {
   readonly ref_hash: string | null;
   readonly channel: string | null;
   readonly rule: string | null;
+  readonly client_ip?: string | null;
+  readonly user_agent?: string | null;
 };
 
 export type AuditEventsPage = {
   readonly events: AuditEvent[];
   readonly nextCursor: number | null;
 };
+
+export type PortalAuthActivity = {
+  readonly id: string;
+  readonly at: string;
+  readonly event: string;
+  readonly targetId: string | null;
+  readonly ip: string | null;
+  readonly userAgent: string | null;
+};
+
+export async function loadPortalAuthActivity(): Promise<PortalAuthActivity[]> {
+  const response = await apiFetch("/api/v1/audit/portal-auth");
+  if (!response.ok) throw new Error("portal_auth_activity_unavailable");
+  const data = await response.json() as { events: PortalAuthActivity[] };
+  return data.events;
+}
 
 export type AuditFilter = {
   readonly from?: number;

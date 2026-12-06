@@ -16,6 +16,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { AgentRuntime } from "@agentforge/core";
 import { ROUTER_IMPORT_BUDGET_MS } from "./__fixtures__/test-budgets";
 
+vi.mock("./auth/step-up", () => ({ verifyActionStepUp: async () => true }));
+
 const dataDir = mkdtempSync(join(tmpdir(), "agentforge-hosted-locale-chat-"));
 process.env.AGENTFORGE_DATA_DIR = dataDir;
 process.env.MEDIA_ROOT = join(dataDir, "media");
@@ -124,7 +126,7 @@ beforeAll(async () => {
     // A hosted tenant calls a model only with a key the gateway accepted; the gateway is a stub that
     // lists no models and says yes. The key reaches no network and nothing else is faked.
     const saved = await json<{ gateway: { allowed: boolean } }>(
-      hostedRequest(person, "POST", "/api/v1/settings", { body: { openaiApiKey: `sk-locale-test-${person}-aaaaaaaaaaaa` } }),
+      hostedRequest(person, "POST", "/api/v1/settings", { body: { openaiApiKey: `sk-locale-test-${person}-aaaaaaaaaaaa`, password: "test proof" } }),
     );
     expect(saved.gateway, person).toMatchObject({ allowed: true });
     const chat = await json<{ agent: { id: string } }>(hostedRequest(person, "GET", "/api/v1/chat"));

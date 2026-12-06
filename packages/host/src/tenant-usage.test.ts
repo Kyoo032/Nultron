@@ -67,6 +67,7 @@ describe("tenant usage ledger", () => {
         // against. Null on a desk and on every row lane A wrote, because nothing was counting.
         "billing_period_start",
         "cost_usd_micros",
+        "gateway_key_scope",
         "id",
         "input_tokens",
         "mode",

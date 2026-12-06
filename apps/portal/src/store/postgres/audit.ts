@@ -45,9 +45,11 @@ export function auditOps(client: PoolClient): PortalOps["audit"] {
         `SELECT * FROM audit_log
           WHERE ($1::uuid IS NULL OR tenant_id = $1)
             AND ($2::text IS NULL OR action = $2)
+            AND ($4::text[] IS NULL OR action = ANY($4))
+            AND ($5::uuid IS NULL OR org_id = $5)
           ORDER BY seq DESC
           LIMIT $3`,
-        [filter.tenantId ?? null, filter.action ?? null, limit],
+        [filter.tenantId ?? null, filter.action ?? null, limit, filter.actions ?? null, filter.orgId ?? null],
       );
       return Object.freeze(rows.map(toAuditEntry));
     },

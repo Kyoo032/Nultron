@@ -97,6 +97,7 @@ export * from "./inputs";
 // ---------------------------------------------------------------------------
 
 export interface PortalOps {
+  readonly totp: ReturnType<typeof import("./postgres/totp").totpOps>;
   readonly tenants: {
     create(input: CreateTenantInput): Promise<Tenant>;
     findById(id: string): Promise<Tenant | null>;
@@ -270,7 +271,7 @@ export interface PortalOps {
      */
     setPassword(input: SetPasswordInput): Promise<boolean>;
     /** True when the row still holds exactly this hash; the hash itself is never returned. */
-    matchesStoredHash(userId: string, hash: Buffer): Promise<boolean>;
+    matchesStoredHash(userId: string, hash: Buffer, lock?: boolean): Promise<boolean>;
   };
 
   readonly authCodes: {
@@ -345,6 +346,8 @@ export interface PortalOps {
     list(filter?: {
       readonly tenantId?: string;
       readonly action?: string;
+      readonly actions?: readonly string[];
+      readonly orgId?: string;
       readonly limit?: number;
     }): Promise<readonly AuditEntry[]>;
     /**

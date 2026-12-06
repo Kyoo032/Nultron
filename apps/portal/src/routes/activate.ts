@@ -27,7 +27,7 @@ import { errorBody, statusFor } from "../flows/reasons";
 import { OTP_TTL_MINUTES } from "../otp/send";
 import { verifyLoginOtp } from "../otp/verify";
 import { MAX_EMAIL_LENGTH } from "../flows/authorize";
-import { liveWebSessionUser, mustChangePasswordFirst, webSessionCookieFor } from "../flows/web-session";
+import { liveWebSessionUser, mustChangePasswordFirst, needsTotpProof, webSessionCookieFor } from "../flows/web-session";
 import { boundedField, stringField } from "../security/body";
 import { htmlResponse } from "../security/headers";
 import type { PortalRequest, PortalResponse, PortalRoute } from "../server";
@@ -322,6 +322,10 @@ async function signedInOnActivate(
   // browser is reused rather than reminted.
   const csrf = ensureCsrf(runtime, context);
   const cookie = await runtime.store.tx(signedIn.tenantId, async (ops) => {
+    const user = await ops.users.findById(signedIn.user.id);
+    if (user?.status !== "active" || (!signedIn.mfa && (await needsTotpProof(runtime, ops, user)))) {
+      return null;
+    }
     if (await mustChangePasswordFirst(runtime, ops, signedIn.user.id)) {
       return null;
     }
@@ -330,6 +334,7 @@ async function signedInOnActivate(
       userId: signedIn.user.id,
       orgId: signedIn.user.orgId,
       installId: `web-client-activate-${signedIn.user.id}`,
+      mfa: signedIn.mfa,
     });
   });
   if (cookie === null) {

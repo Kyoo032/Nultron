@@ -108,6 +108,7 @@ export type PortalRefreshOutcome =
   | {
       readonly kind: "rotated";
       readonly tokens: PortalTokenSet & { readonly accessToken: string };
+      readonly role: PortalRole | null;
       readonly gatewayEndpoint?: string | null;
     }
   /** The portal ended the session: already revoked here, tokens already dropped. */
@@ -382,7 +383,7 @@ export function createPortalSessionCheck(options: PortalSessionCheckOptions): Po
     // The tenant's portal allowlist rides the same answer; `null` leaves the last portal record,
     // and `[]` marks the portal as unrestricted so an owner policy allowlist continues to govern.
     recordTenantModelAllowlist(session.tenantId, modelAllowlist);
-    return { kind: "rotated", tokens: rotated, gatewayEndpoint };
+    return { kind: "rotated", tokens: rotated, role, gatewayEndpoint };
   }
 
   /**

@@ -18,6 +18,7 @@ import {
   type GatewayGatePayload,
 } from "@/lib/gateway-gate";
 import { isHostedBuild } from "@/lib/hosted-build";
+import { useActionStepUp } from "./action-step-up";
 import { useHostCapabilities } from "@/lib/host-capabilities";
 import { t } from "@/lib/i18n";
 import { fetchOtherDesks, openDesk, type OnboardingDesk } from "@/lib/onboarding-desks";
@@ -86,6 +87,7 @@ export function OnboardingScreen({ onDone, gateway, onLater }: Props) {
   const brand = useProductBrand();
   const { productName, gatewayName } = brand;
   const { sessions } = useHostCapabilities();
+  const stepUp = useActionStepUp();
   // Hosted only (M4): a member cannot add the company's key (the host answers 403), so the screen
   // tells them who can and lets them wait or look around. A desk has no session and always passes.
   const mayChangeKey = useMayChangeCompanyKey();
@@ -186,10 +188,12 @@ export function OnboardingScreen({ onDone, gateway, onLater }: Props) {
     setError(null);
     setBusy(true);
     try {
+      const proof = sessions ? await stepUp.ask("gateway_key_change") : {};
+      if (!proof) return;
       const res = await apiFetch("/api/v1/settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(onboardingSaveBody({ openaiApiKey, gate, confirmReplace })),
+        body: JSON.stringify({ ...onboardingSaveBody({ openaiApiKey, gate, confirmReplace }), ...proof }),
       });
       const saved = (await res.json().catch(() => null)) as Record<string, unknown> | null;
       const blocked = parseGatewayBlocked(saved);
@@ -309,6 +313,7 @@ export function OnboardingScreen({ onDone, gateway, onLater }: Props) {
 
   return (
     <main className="flex h-full min-h-0 items-center justify-center overflow-y-auto px-5 py-10 text-[var(--text)]">
+      {stepUp.dialog}
       <div className="w-full max-w-[420px] space-y-5" data-testid="onboarding-card">
         <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-6 shadow-elev-1 sm:p-7">
           <div className="flex flex-col items-start gap-3">

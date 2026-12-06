@@ -41,9 +41,10 @@ const ORG_ID = "org-key-roles";
 const KEY = "sk-key-roles-00000000000000";
 const OTHER_KEY = "sk-key-roles-11111111111111";
 
-const HOSTED = { isServerMode: () => true };
+const HOSTED = { isServerMode: () => true, verifyStepUp: async () => true };
 const DESK = { isServerMode: () => false };
-type Deps = { isServerMode: () => boolean };
+type Deps = import("./settings").ServerModeDeps;
+const PROOF = { password: "fixture password" };
 
 type Person = "owner" | "admin" | "member" | "builder";
 type Answer = { status: number; body: Record<string, unknown> };
@@ -135,7 +136,7 @@ function companyKey(): string | undefined {
 /** Put the key in the company's store as the owner would have, for the cases that try to take it away. */
 async function ownerHasSaved(key: string = KEY): Promise<void> {
   stubFetch(200);
-  const response = await save("owner", { openaiApiKey: key });
+  const response = await save("owner", { openaiApiKey: key, ...PROOF });
   expect(response.status).toBe(200);
   expect(companyKey()).toBe(key);
 }
@@ -264,14 +265,14 @@ describe("saving a key, hosted", () => {
 
   it("lets an admin save the key", async () => {
     stubFetch(200);
-    const response = await save("admin", { openaiApiKey: KEY });
+    const response = await save("admin", { openaiApiKey: KEY, ...PROOF });
 
     expect(response.status).toBe(200);
     expect(response.body.hasOpenai).toBe(true);
     expect(companyKey()).toBe(KEY);
   });
 
-  it("lets an owner save the key, and replace it with explicit confirmation + fresh session", async () => {
+  it("lets an owner replace the key only with explicit confirmation and fresh action proof", async () => {
     await ownerHasSaved();
     stubFetch(200);
     // Missing confirmation -> 400 confirmation_required.
@@ -280,19 +281,18 @@ describe("saving a key, hosted", () => {
     expect(errorOf(unconfirmed).code).toBe("confirmation_required");
     expect(companyKey()).toBe(KEY);
 
-    // Stale session (> 15 min) -> 403 reauth_required.
+    // Even a fresh session without proof is refused.
     const stale = await save(
       "owner",
       { openaiApiKey: OTHER_KEY, confirmKeyReplace: true },
       HOSTED,
-      { createdAt: Date.now() - 16 * 60_000 },
+      { createdAt: Date.now() },
     );
     expect(stale.status).toBe(403);
     expect(errorOf(stale).code).toBe("reauth_required");
     expect(companyKey()).toBe(KEY);
 
-    // Fresh session + explicit confirmation -> 200.
-    const replaced = await save("owner", { openaiApiKey: OTHER_KEY, confirmKeyReplace: true });
+    const replaced = await save("owner", { openaiApiKey: OTHER_KEY, confirmKeyReplace: true, ...PROOF });
     expect(replaced.status).toBe(200);
     expect(companyKey()).toBe(OTHER_KEY);
   });
@@ -468,28 +468,28 @@ describe("forgetting the key, hosted", () => {
     expect(companyKey()).toBe(KEY);
   });
 
-  it("lets an admin forget it with confirmation + fresh session", async () => {
+  it("lets an admin forget it with confirmation and fresh action proof", async () => {
     await ownerHasSaved();
-    const response = await reset("admin", { scope: "key", confirmKeyReplace: true });
+    const response = await reset("admin", { scope: "key", confirmKeyReplace: true, ...PROOF });
 
     expect(response.status).toBe(200);
     expect(response.body).toMatchObject({ ok: true, scope: "key" });
     expect(companyKey()).toBeUndefined();
   });
 
-  it("lets an owner forget it with confirmation + fresh session and refuses stale sessions", async () => {
+  it("lets an owner forget it with confirmation and fresh action proof, not session age alone", async () => {
     await ownerHasSaved();
     const stale = await reset(
       "owner",
       { scope: "key", confirmKeyReplace: true },
       HOSTED,
-      { createdAt: Date.now() - 20 * 60_000 },
+      { createdAt: Date.now() },
     );
     expect(stale.status).toBe(403);
     expect(errorOf(stale).code).toBe("reauth_required");
     expect(companyKey()).toBe(KEY);
 
-    const response = await reset("owner", { scope: "key", confirmKeyReplace: true });
+    const response = await reset("owner", { scope: "key", confirmKeyReplace: true, ...PROOF });
     expect(response.status).toBe(200);
     expect(companyKey()).toBeUndefined();
   });

@@ -1,9 +1,12 @@
-import { ApiError, reportAuditEvent } from "@agentforge/core";
+import { ApiError, isServerMode, reportAuditEvent } from "@agentforge/core";
+import { hostPortalCheck, hostSessionStore, hostTokenVault } from "../auth";
+import { PORTAL_TIMEOUT_MS, portalBaseUrl } from "../auth/portal-client";
+import { verifySession } from "../auth/session";
 import { sql } from "@agentforge/db";
 import type { HostRequest, HostResult } from "../types";
 import { jsonError, jsonOk } from "../errors";
 import { getTenant } from "../tenant";
-import { listAuditEvents } from "../audit/store";
+import { listAuditEvents, omitAuditRequestMetadata } from "../audit/store";
 import { verifyAuditChain } from "../audit/verify";
 import { exportAuditEvents } from "../audit/export";
 
@@ -14,6 +17,40 @@ import { exportAuditEvents } from "../audit/export";
  */
 
 const MAX_PAGE = 500;
+
+export async function handleGetPortalAuthActivity(request: HostRequest): Promise<HostResult> {
+  try {
+    if (!isServerMode()) throw new ApiError("not_found", "Not found.", 404);
+    const tenant = await getTenant(request);
+    if (tenant.role !== "owner" || !request.session || request.session.userId.startsWith("apikey-")) {
+      throw new ApiError("forbidden", "Only owners can view sign-in failures.", 403);
+    }
+    const store = hostSessionStore();
+    const local = verifySession(await store.find(request.session.id));
+    if (!local.ok || local.session.userId !== request.session.userId ||
+      local.session.tenantId !== request.session.tenantId || local.session.orgId !== request.session.orgId) {
+      throw new ApiError("session_required", "Sign in again.", 401);
+    }
+    const read = (accessToken: string) => fetch(`${portalBaseUrl()}/auth/activity`, {
+      headers: { authorization: `Bearer ${accessToken}` },
+      redirect: "error",
+      signal: AbortSignal.timeout(PORTAL_TIMEOUT_MS),
+    });
+    const held = await hostTokenVault().get(local.session.id);
+    let response = held?.accessToken ? await read(held.accessToken) : null;
+    if (!response || response.status === 401) {
+      const refreshed = await hostPortalCheck().refresh(local.session, { store });
+      if (refreshed.kind === "rotated") response = await read(refreshed.tokens.accessToken);
+      else if (refreshed.kind !== "unanswered") throw new ApiError("session_required", "Sign in again.", 401);
+    }
+    if (response?.status === 401) throw new ApiError("session_required", "Sign in again.", 401);
+    if (response?.status === 403) throw new ApiError("forbidden", "Only owners can view sign-in failures.", 403);
+    if (!response?.ok) throw new ApiError("portal_unavailable", "Could not load sign-in failures.", 503);
+    return jsonOk(await response.json(), 200, undefined, { "cache-control": "no-store" });
+  } catch (error) {
+    return jsonError(error instanceof ApiError ? error : new ApiError("portal_unavailable", "Could not load sign-in failures.", 503));
+  }
+}
 
 function readInt(value: string | undefined, name: string): number | undefined {
   if (value === undefined) {
@@ -36,6 +73,20 @@ function auditActor(
     actorKind: "user" as const,
     actorId: request.session?.userId ?? tenant.userId ?? null,
   };
+}
+
+async function canReadAuditRequestMetadata(session: HostRequest["session"]): Promise<boolean> {
+  if (session?.userId.startsWith("apikey-")) return false;
+  if (!isServerMode()) return true;
+  if (!session) return false;
+  const store = hostSessionStore();
+  const local = verifySession(await store.find(session.id));
+  if (!local.ok || local.session.userId !== session.userId ||
+    local.session.tenantId !== session.tenantId || local.session.orgId !== session.orgId) {
+    return false;
+  }
+  const refreshed = await hostPortalCheck().refresh(local.session, { store });
+  return refreshed.kind === "rotated" && refreshed.role === "owner";
 }
 
 export async function handleGetAuditEvents(request: HostRequest): Promise<HostResult> {
@@ -62,9 +113,10 @@ export async function handleGetAuditEvents(request: HostRequest): Promise<HostRe
       itemCount: rows.length,
     });
     return jsonOk({
-      events: rows,
+      events: tenant.role === "owner" && await canReadAuditRequestMetadata(request.session)
+        ? rows : rows.map(omitAuditRequestMetadata),
       nextCursor: rows.length === filter.limit ? (rows[rows.length - 1]?.seq ?? null) : null,
-    });
+    }, 200, undefined, { "cache-control": "no-store" });
   } catch (error) {
     return jsonError(error);
   }

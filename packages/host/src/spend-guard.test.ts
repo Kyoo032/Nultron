@@ -10,6 +10,8 @@ import {
 } from "@agentforge/core";
 import { ensureSchema } from "@agentforge/db/ensure-schema";
 import { createUsageStore, setUsageStoreForTests, type UsageStore } from "./tenant-usage";
+import { withAssignedGatewayEndpoint } from "./gateway-endpoint-scope";
+import { gatewaySpendKey } from "./spend-identity";
 import {
   COST_CONFIRMATION_REQUIRED_CODE,
   DEFAULT_GEN_MEDIA_BURST,
@@ -281,16 +283,15 @@ describe("spend-guard (SEC-05)", () => {
       expect(disabled.allowed).toBe(true);
     });
 
-    it("sums in-flight reservations desk-wide across concurrent API keys (keyId) and browser calls", () => {
+    it("sums in-flight reservations across concurrent API-key and browser actors", () => {
       const env = { AGENTFORGE_DAILY_SPEND_CAP_USD: "1.00", AGENTFORGE_MONTHLY_SPEND_CAP_USD: "250" };
       const emptyTotals = () => ({ costUsdMicros: 0, pricedCount: 0, unpricedCount: 0, unpricedByReason: {} });
 
       // API key call reserves $0.60 against the desk's $1.00 cap.
-      const apiCall = admitGenerativeSpend(tenant, {
+      const apiCall = admitGenerativeSpend({ ...tenant, userId: "apikey-fixture-1" }, {
         env,
         nowMs,
         estimatedUsd: 0.6,
-        keyId: "api-key-1",
         totalsFor: emptyTotals,
       });
       expect(apiCall.allowed).toBe(true);
@@ -309,11 +310,10 @@ describe("spend-guard (SEC-05)", () => {
       }
 
       // A second API key on the same desk must also sum against the same desk-wide in-flight total.
-      const otherKeyCall = admitGenerativeSpend(tenant, {
+      const otherKeyCall = admitGenerativeSpend({ ...tenant, userId: "apikey-fixture-2" }, {
         env,
         nowMs,
         estimatedUsd: 0.5,
-        keyId: "api-key-2",
         totalsFor: emptyTotals,
       });
       expect(otherKeyCall.allowed).toBe(false);
@@ -336,25 +336,64 @@ describe("spend-guard (SEC-05)", () => {
       }
       expect(inFlightSpendMicros(tenant)).toBe(0);
     });
+
+    it("applies each key, desk and org cap to its own settled and in-flight spend", () => {
+      const now = Date.now();
+      const otherDesk = { ...tenant, workspaceId: "desk-other" };
+      const endpoint = "https://gateway.example.test/v1";
+      const withKey = <T>(key: string, fn: () => T) => withAssignedGatewayEndpoint(endpoint, fn, key);
+      const keyA = "gateway-fixture-a";
+      const keyB = "gateway-fixture-b";
+      const env = {
+        AGENTFORGE_DAILY_SPEND_CAP_USD: "2",
+        AGENTFORGE_DESK_DAILY_SPEND_CAP_USD: "1",
+        AGENTFORGE_KEY_MONTHLY_SPEND_CAP_USD: "0.75",
+      };
+      const options = { env, nowMs: now + 100, estimatedUsd: 0.5 };
+      db.pragma("foreign_keys = OFF");
+      withKey(keyA, () => store.record(tenant, {
+        mode: "chat", model: "fixture", unit: "tokens", quantity: 1,
+        inputTokens: 1, outputTokens: 0, costUsdMicros: 300_000,
+      }, null, gatewaySpendKey(tenant)));
+      const underOtherDeskKey = withKey(keyA, () => admitGenerativeSpend(otherDesk, options));
+      expect(underOtherDeskKey).toMatchObject({ allowed: false, period: "month" });
+      const reserved = withKey(keyB, () => admitGenerativeSpend(tenant, options));
+      expect(reserved.allowed).toBe(true);
+      const deskDenied = withKey("gateway-fixture-c", () => admitGenerativeSpend(tenant, options));
+      expect(deskDenied).toMatchObject({ allowed: false, period: "day" });
+      const keyDenied = withKey(keyB, () => admitGenerativeSpend(otherDesk, options));
+      expect(keyDenied).toMatchObject({ allowed: false, period: "month" });
+      const orgDenied = withKey("gateway-fixture-c", () => admitGenerativeSpend(otherDesk, {
+        ...options, env: { ...env, AGENTFORGE_DAILY_SPEND_CAP_USD: "1.25" },
+      }));
+      expect(orgDenied).toMatchObject({ allowed: false, period: "day" });
+      if (reserved.allowed) reserved.release();
+      const released = withKey(keyB, () => admitGenerativeSpend(otherDesk, options));
+      expect(released.allowed).toBe(true);
+      if (released.allowed) released.release();
+      expect(auditEvents.map(({ rule }) => rule)).toEqual([
+        "key_monthly_spend_quota", "desk_daily_spend_quota", "key_monthly_spend_quota", "daily_spend_quota",
+      ]);
+    });
   });
 
   describe("(c) spend-spike alert", () => {
     const T0 = Date.UTC(2026, 10, 30, 12, 0, 0);
-    const MS_DAY = 86_400_000;
+    const MS_HOUR = 3_600_000;
 
-    function totalsFromDays(last24hUsd: number, prior7DaysUsd: readonly number[]) {
+    function totalsFromHours(lastHourUsd: number, priorHoursUsd: readonly number[]) {
       return (_t: TenantContext, query: { from?: number; to?: number }) => {
-        if (query.from === T0 - MS_DAY) {
+        if (query.from === T0 - MS_HOUR + 1) {
           return {
-            costUsdMicros: Math.round(last24hUsd * 1_000_000),
-            pricedCount: last24hUsd > 0 ? 1 : 0,
+            costUsdMicros: Math.round(lastHourUsd * 1_000_000),
+            pricedCount: lastHourUsd > 0 ? 1 : 0,
             unpricedCount: 0,
             unpricedByReason: {},
           };
         }
-        for (let day = 1; day <= 7; day += 1) {
-          if (query.from === T0 - (day + 1) * MS_DAY) {
-            const usd = prior7DaysUsd[day - 1] ?? 0;
+        for (let hour = 1; hour <= 24; hour += 1) {
+          if (query.from === T0 - (hour + 1) * MS_HOUR + 1) {
+            const usd = priorHoursUsd[hour - 1] ?? 0;
             return {
               costUsdMicros: Math.round(usd * 1_000_000),
               pricedCount: usd > 0 ? 1 : 0,
@@ -371,7 +410,8 @@ describe("spend-guard (SEC-05)", () => {
       const sendNotice = vi.fn(async () => true);
       const res = await checkSpendSpike(tenant, {
         nowMs: T0,
-        totalsFor: totalsFromDays(0.05, [0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01]),
+        minFloorUsd: 1,
+        totalsFor: totalsFromHours(0.05, Array(24).fill(0.01)),
         sendNotice,
       });
       expect(res.alerted).toBe(false);
@@ -380,16 +420,15 @@ describe("spend-guard (SEC-05)", () => {
       expect(auditEvents).toHaveLength(0);
     });
 
-    it("alerts once per 24h when last24h > 3 * median7d and notifies owner with spend_spike", async () => {
+    it("alerts once per desk per 24h when the current rate is over 3x the past 24-hour median", async () => {
       const sendNotice = vi.fn(async () => true);
-      // Median of [0.5, 0.8, 1.0, 1.0, 1.0, 1.2, 2.0] is $1.00; $3.50 > 3 * $1.00 triggers spike!
-      const totalsFor = totalsFromDays(3.5, [0.5, 0.8, 1.0, 1.0, 1.0, 1.2, 2.0]);
+      const totalsFor = totalsFromHours(3.5, [...Array(12).fill(0.5), ...Array(12).fill(1.5)]);
       const first = await checkSpendSpike(tenant, {
         nowMs: T0,
         totalsFor,
         sendNotice,
       });
-      expect(first).toEqual({ alerted: true, reason: "spike", last24hUsd: 3.5, median7dUsd: 1 });
+      expect(first).toEqual({ alerted: true, reason: "spike", lastHourUsd: 3.5, median24hUsd: 1 });
       expect(sendNotice).toHaveBeenCalledTimes(1);
       expect(sendNotice).toHaveBeenCalledWith(
         expect.objectContaining({ workspaceId: tenant.workspaceId, kind: "spend_spike" }),
@@ -414,11 +453,11 @@ describe("spend-guard (SEC-05)", () => {
       expect(sendNotice).toHaveBeenCalledTimes(1);
     });
 
-    it("does not alert when spend is within 3x of the 7-day median", async () => {
+    it("does not alert at exactly 3x the 24-hour median", async () => {
       const sendNotice = vi.fn(async () => true);
       const res = await checkSpendSpike(tenant, {
         nowMs: T0,
-        totalsFor: totalsFromDays(2.5, [1, 1, 1, 1, 1, 1, 1]),
+        totalsFor: totalsFromHours(3, Array(24).fill(1)),
         sendNotice,
       });
       expect(res.alerted).toBe(false);

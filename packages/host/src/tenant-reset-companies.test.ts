@@ -17,7 +17,9 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("./auth/step-up", () => ({ verifyActionStepUp: async () => true }));
 
 const dataDir = mkdtempSync(join(tmpdir(), "agentforge-reset-companies-"));
 process.env.AGENTFORGE_DATA_DIR = dataDir;
@@ -95,7 +97,7 @@ async function send(
 }
 
 const erase = (company: Company, confirm: string = TENANT_ERASE_CONFIRM_WORD) =>
-  send(company, "POST", "/api/v1/settings/reset", { scope: "tenant", confirm });
+  send(company, "POST", "/api/v1/settings/reset", { scope: "tenant", confirm, password: "fixture password" });
 
 function freshPartner(): string {
   seq += 1;

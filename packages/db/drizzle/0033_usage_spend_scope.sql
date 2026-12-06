@@ -1,0 +1,2 @@
+-- ensureTenantUsageTable adds gateway_key_scope and its indexes after the journal runs.
+-- SQLite cannot replay ADD COLUMN on a database whose journal was rewound.

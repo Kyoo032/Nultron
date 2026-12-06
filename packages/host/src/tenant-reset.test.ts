@@ -23,7 +23,9 @@
 import { mkdtempSync, existsSync, mkdirSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("./auth/step-up", () => ({ verifyActionStepUp: async () => true }));
 
 const dataDir = mkdtempSync(join(tmpdir(), "agentforge-tenant-reset-"));
 process.env.AGENTFORGE_DATA_DIR = dataDir;
@@ -107,7 +109,7 @@ function resetBody(scope: string, confirm?: string): Partial<HostRequest> {
   return {
     method: "POST",
     path: "/api/v1/settings/reset",
-    body: confirm === undefined ? { scope } : { scope, confirm },
+    body: confirm === undefined ? { scope } : { scope, confirm, password: "fixture password" },
   };
 }
 

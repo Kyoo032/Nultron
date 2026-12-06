@@ -264,12 +264,12 @@ export function credentialsOps(client: PoolClient): PortalOps["credentials"] {
       return rows.length > 0;
     },
 
-    async matchesStoredHash(userId, hash) {
-      const { rows } = await client.query<{ present: boolean }>(
-        `SELECT EXISTS(SELECT 1 FROM user_credentials WHERE user_id = $1 AND password_hash = $2::bytea) AS present`,
+    async matchesStoredHash(userId, hash, lock = false) {
+      const { rows } = await client.query(
+        `SELECT 1 FROM user_credentials WHERE user_id = $1 AND password_hash = $2::bytea${lock ? " FOR UPDATE" : ""}`,
         [userId, hash],
       );
-      return rows[0]?.present === true;
+      return rows.length > 0;
     },
   };
 }

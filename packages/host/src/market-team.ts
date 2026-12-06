@@ -158,13 +158,21 @@ function guardSide(side: DebateSide, allowed: readonly number[]): DebateSide {
   };
 }
 
+function parseTeamNotesOutput(value: unknown): TeamNotes {
+  const parsed = teamNotesSchema.safeParse(value);
+  if (!parsed.success) {
+    throw new ApiError("market_output_invalid", "The generated analyst team notes could not be validated", 502);
+  }
+  return parsed.data;
+}
+
 /**
  * Both guards over every free-text field the team stores, so what is saved on
  * the briefing is as clean as what is rendered. Returns new objects; the input
  * is never mutated.
  */
 export function guardTeamNotes(notes: TeamNotes, allowed: readonly number[]): TeamNotes {
-  return teamNotesSchema.parse({
+  return parseTeamNotesOutput({
     analysts: notes.analysts.map((note) => ({
       analyst: note.analyst,
       summary: guardText(note.summary, allowed),
@@ -361,7 +369,7 @@ export async function runTeamPipeline(input: TeamRunInput): Promise<TeamRunResul
   }
 
   input.emit({ type: "job.phase", phase: "synthesis", label: teamPhaseLabel("synthesis", input.language) });
-  const notes = teamNotesSchema.parse({
+  const notes = parseTeamNotesOutput({
     analysts,
     bull: bull.side,
     bear: bear.side,

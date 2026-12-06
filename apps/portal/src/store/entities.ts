@@ -27,7 +27,8 @@ export type DeviceStatus = "active" | "revoked";
 export type DevicePlatform = "windows" | "macos" | "linux" | "android" | "ios" | "web";
 /** `redeemed` is terminal. `device-code-login.md` is explicit that there is no `consumed`. */
 export type DeviceCodeStatus = "pending" | "approved" | "denied" | "redeemed" | "expired";
-export type OtpPurpose = "activate" | "portal_login";
+export type StepUpAction = "gateway_key_change" | "gateway_key_delete" | "data_reset";
+export type OtpPurpose = "activate" | "portal_login" | `step_up:${StepUpAction}:${string}`;
 export type ActorKind = "user" | "api_key" | "system" | "support";
 
 /**

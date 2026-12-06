@@ -16,6 +16,7 @@
 import { ApiError, parseUsageRange, redactSecrets, reportAuditEvent } from "@agentforge/core";
 import type { HostRequest, HostResult } from "../types";
 import { jsonError, jsonOk } from "../errors";
+import { assertNoRouteConflicts } from "../route-conflicts";
 import { isGatewayBlockedError, requireGatewayAllowedFor } from "../gateway-gate";
 import { admitRun, guardRunStream } from "../run-limits";
 import { startModalityRun } from "../runs";
@@ -338,6 +339,7 @@ const routes: PublicRoute[] = [
   ),
   compile("POST", OPENAI_FACADE_PATH, chatCompletionsHandler),
 ];
+assertNoRouteConflicts(routes, "public API router");
 
 export function publicRouteRegistrations(): readonly { method: string; path: string }[] {
   return routes.map((route) => ({ method: route.method, path: route.path }));

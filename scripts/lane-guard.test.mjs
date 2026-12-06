@@ -205,6 +205,32 @@ test("brandWarnings: only an increase over the baseline warns", () => {
   assert.deepEqual(same, []);
 });
 
+test("lanes.json brandScope: catches hardcoded gateway brand literals inside apps/web/locales", () => {
+  const config = JSON.parse(readFileSync(SHIPPED, "utf8"));
+  const baseline = JSON.parse(readFileSync(path.join(REPO, "scripts/lane-guard.baseline.json"), "utf8"));
+  const leaked = JSON.stringify({
+    errors: {
+      stubNeedsKey: "Data analysis needs a live gateway. Paste a Toko Token API key in Settings, then try again.",
+    },
+  });
+  const warned = brandWarnings(
+    ["apps/web/locales/en/data.json"],
+    config.brandScope,
+    config.brandLiterals,
+    baseline,
+    () => leaked,
+  );
+  assert.deepEqual(
+    warned.map((w) => [w.file, w.literal, w.was, w.now]),
+    [["apps/web/locales/en/data.json", "Toko Token", 0, 1]],
+  );
+  const current = readFileSync(path.join(REPO, "apps/web/locales/en/data.json"), "utf8");
+  assert.deepEqual(
+    brandWarnings(["apps/web/locales/en/data.json"], config.brandScope, config.brandLiterals, baseline, () => current),
+    [],
+  );
+});
+
 // ---------------------------------------------------------------------------------------------
 // Integration: a throwaway repo, never the real tree
 // ---------------------------------------------------------------------------------------------

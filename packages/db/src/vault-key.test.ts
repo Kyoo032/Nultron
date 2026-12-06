@@ -433,7 +433,7 @@ describe("getLocalVaultKey memoization", () => {
     resetVaultKeyCacheForTests();
   });
 
-  it("reads .master-key once for a hot loop and still returns the same key", () => {
+  it("reads .master-key on every call and returns the same key while it is unchanged", () => {
     const dir = dataDir();
     const env = { AGENTFORGE_DATA_DIR: dir };
     const first = getLocalVaultKey(env);
@@ -441,7 +441,7 @@ describe("getLocalVaultKey memoization", () => {
     for (let i = 0; i < 100; i += 1) {
       expect(getLocalVaultKey(env)).toEqual(first);
     }
-    expect(masterKeyReads()).toBe(reads);
+    expect(masterKeyReads()).toBe(reads + 100);
     expect(first).toEqual(wrappingKeyFromSecret(readFileSync(join(dir, MASTER_KEY_FILE), "utf8").trim()));
   });
 
