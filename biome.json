@@ -70,7 +70,16 @@
                     "message": "apps/portal must never import product packages (@agentforge/*); keep the portal self-contained and communicate only over HTTP."
                   },
                   {
-                    "group": ["**/packages/**", "**/apps/web/**"],
+                    "group": [
+                      "**/packages",
+                      "**/packages/**",
+                      "**/apps/web",
+                      "**/apps/web/**",
+                      "../web",
+                      "../web/**",
+                      "**/../web",
+                      "**/../web/**"
+                    ],
                     "message": "apps/portal must never import product code via relative paths; keep the portal self-contained."
                   }
                 ]
@@ -90,7 +99,16 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["@agentforge/portal", "@agentforge/portal/**", "**/apps/portal/**"],
+                    "group": [
+                      "@agentforge/portal",
+                      "@agentforge/portal/**",
+                      "**/apps/portal",
+                      "**/apps/portal/**",
+                      "../portal",
+                      "../portal/**",
+                      "**/../portal",
+                      "**/../portal/**"
+                    ],
                     "message": "Product code must never import apps/portal (@agentforge/portal); reach the portal only over HTTP via AGENTFORGE_PORTAL_URL."
                   }
                 ]
