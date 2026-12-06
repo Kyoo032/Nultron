@@ -10,13 +10,8 @@ before working here. It is the plan of record and it names the lanes.
 
 ## The three rules that make this safe to keep in the repo
 
-1. **The portal never imports the product.** No `@agentforge/db`, no `@agentforge/host`, no
-   `@agentforge/core`. It has its own store, its own data directory, its own logger and its own
-   config. If something here needs a helper the host already has, it gets its own copy — the idiom
-   is borrowed, the module is not.
-2. **The product never imports the portal.** `apps/web`, `packages/host` and `packages/core` reach
-   it only over HTTP, through `AGENTFORGE_PORTAL_URL`. A `from "@agentforge/portal"` anywhere
-   outside this directory is a bug.
+1. **The portal never imports the product** (enforced by `pnpm lint` via `biome.json` `noRestrictedImports`). No `@agentforge/db`, no `@agentforge/host`, no `@agentforge/core`. It has its own store, its own data directory, its own logger, and its own config.
+2. **The product never imports the portal** (enforced by `pnpm lint` via `biome.json` `noRestrictedImports`). `apps/web`, `packages/host`, and `packages/core` reach it only over HTTP through `AGENTFORGE_PORTAL_URL`.
 3. **`docs/internal/portal/migrations/0001-0005` are the backend team's files.** They are read at
    runtime, never copied and never edited. Anything the browser login needs that they do not have
    goes in a new numbered file under [`migrations/`](migrations/) — today `0006_browser_login.sql`
