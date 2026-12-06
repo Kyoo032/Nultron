@@ -4,6 +4,8 @@ The **only** door into a hosted deployment, and it exists nowhere else: webdev a
 
 Product: both · Instance: hosted review :3443 (not :3000)
 
+For hosted Activity after a Portal role change (SR-284), see the [security recipe](security.md). Successful session refresh returns the current role; stale local ownership is not sufficient to disclose request metadata.
+
 ## Sub-features
 
 - **login-screen** — `/sign-in` renders `auth-signin` (`apps/web/components/sign-in-screen.tsx:143-184`): the elevated Nultron card over the ambient blue/cyan background, the 36 px brand mark and gradient wordmark, the title "Sign in to {productName}", the intro "Use the work email your company invited.", the one button `auth-signin-start` ("Continue with email", and "Opening the sign-in page…" while busy, when it is disabled) and "No password. First time here? Have the invite code we emailed you ready. After that, we email you a sign-in code each time." (`apps/web/locales/en/auth.json`, `signIn`; reworded 2026-10-01 for invite-code sign-up; Indonesian in `locales/id/auth.json`). A hosted visitor with no session sees this **in place** of whatever they asked for only for the handoff beat, after which the address bar moves to the portal; `/meeting` and `/settings` render it too. Three paths are public and render before the gate: `/pricing`, `/sign-in` and `/auth/callback` (`PUBLIC_PATHS`, `App.tsx:154`), so a signed-out `/pricing` shows `PricingPage`.

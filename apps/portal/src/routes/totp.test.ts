@@ -116,6 +116,31 @@ describe("password sign-in with TOTP over HTTP", () => {
     expect((await agent.get("/auth/activity", { headers })).status).toBe(401);
   });
 
+  it("preserves optional enrollment and disablement after an incorrect authenticator code", async () => {
+    const person = await makePerson(pilot, { role: "member", chosen: "fixture-factor-retry-password-42" });
+    const agent = createAgent(pilot.portal.origin, { headers: { "x-forwarded-for": "192.0.2.85" } });
+    const tenantId = pilot.fixture.tenant.id;
+    const getFactor = () => pilot.portal.store.store.tx(tenantId, (ops) => ops.totp.get(person.userId));
+    const shownAction = (page: Reply) => /<option value="(enroll|disable)" selected>/.exec(page.text)?.[1];
+    const setup = await send(agent, await agent.get(authorizeUrl("totp")), person, "", "enroll");
+    const stored = await getFactor();
+    const seed = openTotp(stored!.sealed!, pilot.portal.runtime.keys, tenantId, person.userId)!;
+    const code = () => totpCode(seed, Math.floor(clock.now().getTime() / 30_000));
+    const wrong = "invalid";
+    const badEnroll = await send(agent, setup, person, wrong, hiddenValue(setup.text, "factor_action")!);
+    expect(badEnroll.status).toBe(400);
+    expect(shownAction(badEnroll)).toBe("enroll");
+    expect((await send(agent, badEnroll, person, code(), shownAction(badEnroll))).status).toBe(200);
+    expect(await getFactor()).toMatchObject({ pendingUntil: null, sealed: expect.any(String) });
+
+    clock.advance(30_000);
+    const badDisable = await send(agent, await agent.get(authorizeUrl("totp")), person, wrong, "disable");
+    expect(badDisable.status).toBe(400);
+    expect(shownAction(badDisable)).toBe("disable");
+    expect((await send(agent, badDisable, person, code(), shownAction(badDisable))).status).toBe(302);
+    expect(await getFactor()).toMatchObject({ sealed: null });
+  });
+
   it("refuses to enroll with password proof replaced by an operator reset", async () => {
     const person = await makePerson(pilot, { role: "member", chosen: "fixture-before-reset-password-42" });
     const runtime = pilot.portal.runtime;

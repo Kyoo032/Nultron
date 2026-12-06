@@ -8583,3 +8583,24 @@ Gate: `pnpm --filter @agentforge/host test src/audit src/handlers/audit.test.ts 
 - `packages/db/src/vault-key.property.test.ts:13` verifies that each same-size rewrite yields the current key even with identical stat results. The existing immediate rewrite, deletion, and corruption assertions remain in `packages/db/src/vault-key.test.ts`.
 
 Gate: `pnpm --filter @agentforge/db test` and `pnpm ci:local`.
+
+### SR-282 {#sr-282}
+
+**Required SSO blocked code-mode gateway-key step-up for admins without TOTP (SEC-02).** High. Status: fixed on the `nultron-enterprise` topic branch; not deployed.
+
+- `apps/portal/src/routes/step-up.ts:49-72` permits fresh action-bound email proof only after live bearer and role checks and only without an enrolled TOTP. `apps/portal/src/otp/verify.ts:48-79` separates action proof from sign-in OTP verification. Action codes cannot sign in or mint a session; required SSO still blocks the non-owner email sign-in door.
+- Gate: `apps/portal/src/routes/oidc.test.ts:302` exercises required SSO with a stub IdP and real Portal/Postgres, and `apps/portal/src/routes/step-up.test.ts` pins expiry, action/user binding, single use and TOTP precedence.
+
+### SR-283 {#sr-283}
+
+**Authenticator retries lost the submitted enrollment or disable action (SEC-01).** Medium. Status: fixed on the `nultron-enterprise` topic branch; not deployed.
+
+- `apps/portal/src/routes/password-flow.ts:276-299` carries the validated action to the response; `apps/portal/src/views/pages.ts:160-179` selects it again without reflecting credentials or changing ordinary sign-in.
+- Gate: `apps/portal/src/routes/totp.test.ts:119` submits corrected codes with the actions rendered in failed responses and verifies the resulting factor state.
+
+### SR-284 {#sr-284}
+
+**Stale host ownership exposed Activity client IP and user agent after Portal demotion (SEC-10).** High. Status: fixed on the `nultron-enterprise` topic branch; not deployed.
+
+- `packages/host/src/handlers/audit.ts:78-119` requires an identity-matched hosted session and a fresh owner role directly from Portal rotation before returning metadata. API keys and unconfirmed owners receive redacted events. Exports remain redacted.
+- Gate: `packages/host/src/handlers/audit.test.ts:44` keeps a stale local owner and exercises fresh owner, demotion, unavailable Portal and API-key responses.

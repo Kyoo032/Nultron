@@ -80,6 +80,7 @@ export function passwordEntryResponse(
     readonly status?: number;
     readonly retryAfter?: number;
     readonly factor?: FactorResult;
+    readonly factorAction?: "enroll" | "disable";
   } = {},
 ): PortalResponse {
   const csrf = ensureCsrf(runtime, context);
@@ -96,6 +97,7 @@ export function passwordEntryResponse(
       error: options.error,
       sso: spec.sso,
       factor: options.factor,
+      factorAction: options.factorAction,
     }),
     { status: options.status, retryAfter: options.retryAfter },
   );
@@ -111,6 +113,7 @@ function changeEntryResponse(
     readonly status?: number;
     readonly retryAfter?: number;
     readonly factor?: FactorResult;
+    readonly factorAction?: "enroll";
   },
 ): PortalResponse {
   const csrf = ensureCsrf(runtime, context);
@@ -127,6 +130,7 @@ function changeEntryResponse(
       minLength: PASSWORD_MIN_LENGTH,
       error: options.error,
       factor: options.factor,
+      factorAction: options.factorAction,
     }),
     { status: options.status, retryAfter: options.retryAfter },
   );
@@ -270,6 +274,7 @@ export async function handlePasswordStep(
     };
   }
 
+  const factor = factorInput(context, fields, true);
   const state = await signInWithPassword(runtime, {
     identifier,
     password,
@@ -277,7 +282,7 @@ export async function handlePasswordStep(
     ip: context.ip,
     userAgent: context.userAgent,
     source: sourceOf(context),
-  }, (user, passwordHash) => checkPasswordFactor(runtime, user, { ...factorInput(context, fields, true), passwordHash }));
+  }, (user, passwordHash) => checkPasswordFactor(runtime, user, { ...factor, passwordHash }));
   switch (state.kind) {
     case "factor_setup":
     case "factor_invalid":
@@ -287,7 +292,9 @@ export async function handlePasswordStep(
       if (state.kind === "factor_invalid" || state.kind === "factor_disable_forbidden") {
         logAuthRefusal(runtime, context, state.kind);
       }
-      return { kind: "response", response: passwordEntryResponse(runtime, context, spec, { identifier, ...factorResponse(context, state) }) };
+      return { kind: "response", response: passwordEntryResponse(runtime, context, spec, {
+        identifier, ...factorResponse(context, state), factorAction: factor.action,
+      }) };
     case "signed_in":
       return state;
     case "change_required":
@@ -372,6 +379,7 @@ export async function handleChangeStep(
     };
   }
 
+  const factor = factorInput(context, fields, false);
   const outcome = await changePasswordAndSignIn(runtime, {
     identifier,
     currentPassword,
@@ -381,7 +389,7 @@ export async function handleChangeStep(
     ip: context.ip,
     userAgent: context.userAgent,
     source: sourceOf(context),
-  }, (user, passwordHash) => checkPasswordFactor(runtime, user, { ...factorInput(context, fields, false), passwordHash }));
+  }, (user, passwordHash) => checkPasswordFactor(runtime, user, { ...factor, passwordHash }));
   switch (outcome.kind) {
     case "factor_setup":
     case "factor_invalid":
@@ -391,7 +399,9 @@ export async function handleChangeStep(
       if (outcome.kind === "factor_invalid" || outcome.kind === "factor_disable_forbidden") {
         logAuthRefusal(runtime, context, outcome.kind);
       }
-      return { kind: "response", response: changeEntryResponse(runtime, context, spec, { identifier, ...factorResponse(context, outcome) }) };
+      return { kind: "response", response: changeEntryResponse(runtime, context, spec, {
+        identifier, ...factorResponse(context, outcome), factorAction: factor.action === "enroll" ? factor.action : undefined,
+      }) };
     case "signed_in":
       return outcome;
     case "busy":

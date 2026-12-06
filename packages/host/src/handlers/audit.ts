@@ -75,6 +75,20 @@ function auditActor(
   };
 }
 
+async function canReadAuditRequestMetadata(session: HostRequest["session"]): Promise<boolean> {
+  if (session?.userId.startsWith("apikey-")) return false;
+  if (!isServerMode()) return true;
+  if (!session) return false;
+  const store = hostSessionStore();
+  const local = verifySession(await store.find(session.id));
+  if (!local.ok || local.session.userId !== session.userId ||
+    local.session.tenantId !== session.tenantId || local.session.orgId !== session.orgId) {
+    return false;
+  }
+  const refreshed = await hostPortalCheck().refresh(local.session, { store });
+  return refreshed.kind === "rotated" && refreshed.role === "owner";
+}
+
 export async function handleGetAuditEvents(request: HostRequest): Promise<HostResult> {
   try {
     const tenant = await getTenant(request);
@@ -99,10 +113,10 @@ export async function handleGetAuditEvents(request: HostRequest): Promise<HostRe
       itemCount: rows.length,
     });
     return jsonOk({
-      events: tenant.role === "owner" && !request.session?.userId.startsWith("apikey-")
+      events: tenant.role === "owner" && await canReadAuditRequestMetadata(request.session)
         ? rows : rows.map(omitAuditRequestMetadata),
       nextCursor: rows.length === filter.limit ? (rows[rows.length - 1]?.seq ?? null) : null,
-    });
+    }, 200, undefined, { "cache-control": "no-store" });
   } catch (error) {
     return jsonError(error);
   }
