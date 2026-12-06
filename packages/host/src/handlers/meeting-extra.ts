@@ -4,9 +4,6 @@
  *  - `POST /meetings/:meetingId/translate/stream`: translate the stored minutes, on request. Gated: 1 call.
  *  - `POST /meetings/:meetingId/transcript/file`: a transcript the owner already has, as a file. Free.
  *  - `PUT  /meetings/:meetingId/minutes/edits`: the owner's change to one decision or action item. Free.
- *    NOT registered yet: `router.ts` is another lane's file. Registration is one line,
- *    `compile("PUT", "/api/v1/meetings/:meetingId/minutes/edits", handlePutMeetingMinutesEdit)`, plus a
- *    by-id row in `tenancy-harness.test.ts`.
  *
  * All are by-id, so each one resolves the tenant, looks the meeting up in that tenant's own store
  * (`requireMeeting`, a 404 that is the same for another tenant's id and for an id nobody ever had), and only
@@ -28,6 +25,7 @@ import { saveTranscript, translateStoredMinutes } from "../meeting/run";
 import { requireMeeting } from "../meeting/store";
 import { readTranscriptFile } from "../meeting/transcript-file";
 import { localeForRun } from "../run-context";
+import { enforceGenerativeRouteGuard, spendGuardErrorResult, withGenerativeGuardScope } from "../spend-guard";
 import { getTenant } from "../tenant";
 
 /**
@@ -58,7 +56,7 @@ async function runForMeeting(
     }
     return await run(tenant, meeting, request);
   } catch (error) {
-    return jsonError(error);
+    return spendGuardErrorResult(error) ?? jsonError(error);
   }
 }
 
@@ -86,10 +84,33 @@ export function handlePostMeetingTranslateStream(request: HostRequest): Promise<
     const input = bodyOf(request);
     const model = optionalString(input.model);
     const modelExplicit = readModelPinned(input);
-    return streamJob(
-      (emit, abortSignal) => translateStoredMinutes(tenant, meeting.id, { emit, abortSignal, model, modelExplicit }),
-      { abortSignal: request.abortSignal },
-    );
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    const spendRelease = guard.release;
+    let releaseSpend: (() => void) | undefined = spendRelease;
+    try {
+      const stream = streamJob(
+        async (emit, abortSignal) => {
+          try {
+            return await withGenerativeGuardScope(
+              tenant,
+              "text",
+              () => translateStoredMinutes(tenant, meeting.id, { emit, abortSignal, model, modelExplicit }),
+              { reservedMicros: guard.reservedMicros },
+            );
+          } finally {
+            spendRelease();
+          }
+        },
+        { abortSignal: request.abortSignal, tenant },
+      );
+      releaseSpend = undefined;
+      return stream;
+    } finally {
+      releaseSpend?.();
+    }
   });
 }
 
