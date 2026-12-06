@@ -30,7 +30,16 @@ delete process.env.AGENTFORGE_SERVER;
 import type { MembershipRole, PortalRole } from "@agentforge/core";
 import { dispatch, routeRegistrations } from "./router";
 import { isSessionExemptPath } from "./auth";
-import { AUDITOR_READ_ROUTES, OWNER_ONLY_ROUTES, routeGate, roleDenied, type RouteGate } from "./role-policy";
+import {
+  ADMINISTER_ROUTES,
+  API_KEY_FORBIDDEN_ROUTES,
+  AUDIT_ROUTES,
+  AUDITOR_READ_ROUTES,
+  OWNER_ONLY_ROUTES,
+  routeGate,
+  roleDenied,
+  type RouteGate,
+} from "./role-policy";
 import { createSession } from "./auth/session";
 import { createMemorySessionStore } from "./auth/session-store";
 import type { HostRequest, HostResult } from "./types";
@@ -57,14 +66,40 @@ describe("the role gate's coverage of the route table", () => {
     }
   });
 
-  it("names real routes in each role table", () => {
+  it("names real routes in each role table and keeps exclusive gate tables disjoint", () => {
     const registered = new Set(routeRegistrations().map((route) => `${route.method} ${route.path}`));
-    for (const key of AUDITOR_READ_ROUTES) {
-      expect(registered.has(key), `auditor-read ${key}`).toBe(true);
+    const tables: ReadonlyArray<readonly [string, ReadonlySet<string>]> = [
+      ["auditor-read", AUDITOR_READ_ROUTES],
+      ["owner-only", OWNER_ONLY_ROUTES],
+      ["administer", ADMINISTER_ROUTES],
+      ["audit", AUDIT_ROUTES],
+      ["api-key-forbidden", API_KEY_FORBIDDEN_ROUTES],
+    ];
+    for (const [label, table] of tables) {
+      for (const key of table) {
+        expect(registered.has(key), `${label} ${key}`).toBe(true);
+      }
     }
-    for (const key of OWNER_ONLY_ROUTES) {
-      expect(registered.has(key), `owner-only ${key}`).toBe(true);
+
+    const exclusive: ReadonlyArray<readonly [string, ReadonlySet<string>]> = [
+      ["owner-only", OWNER_ONLY_ROUTES],
+      ["audit", AUDIT_ROUTES],
+      ["administer", ADMINISTER_ROUTES],
+      ["auditor-read", AUDITOR_READ_ROUTES],
+    ];
+    const seen = new Map<string, string>();
+    const overlaps: string[] = [];
+    for (const [label, table] of exclusive) {
+      for (const key of table) {
+        const previous = seen.get(key);
+        if (previous) {
+          overlaps.push(`${key} in both ${previous} and ${label}`);
+        } else {
+          seen.set(key, label);
+        }
+      }
     }
+    expect(overlaps).toEqual([]);
   });
 
   it("leaves no role an undefined answer", () => {
