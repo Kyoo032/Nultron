@@ -48,8 +48,16 @@ describe("password sign-in with TOTP over HTTP", () => {
     });
     const page = await agent.get(authorizeUrl("totp"));
     const setup = await send(agent, page, owner);
+    expect(page.text).not.toContain('name="factor_code"');
+    expect(page.text).not.toContain('<select name="factor_action"');
     expect(setup.status).toBe(200);
     expect(setup.text).toContain("Add this setup key");
+    expect(setup.text).toContain("<svg");
+    expect(setup.text).toContain("Manual setup key");
+    expect(setup.text).toMatch(/<code class="manual-key">[A-Z2-7]{4}(?: [A-Z2-7]{4})+<\/code>/);
+    expect(hiddenValue(setup.text, "factor_action")).toBe("enroll");
+    expect(setup.text).toContain('name="factor_code"');
+    expect(setup.text).not.toContain('<select name="factor_action"');
     expect(agent.cookies.has(pilot.portal.runtime.cookies.session)).toBe(false);
 
     const tenantId = pilot.fixture.tenant.id;
@@ -67,6 +75,8 @@ describe("password sign-in with TOTP over HTTP", () => {
     expect((await store.tx(tenantId, (ops) => ops.totp.get(owner.userId)))?.recoveryDigests).toHaveLength(8);
     const replay = await send(agent, enrolled, owner, code);
     expect(replay.status).toBe(400);
+    expect(replay.text).toContain('name="factor_code"');
+    expect(replay.text).not.toContain('<select name="factor_action"');
     expect(replay.text).not.toContain(recovery);
     expect(await auditActions(pilot, "mfa.failed")).toEqual(expect.arrayContaining([
       expect.objectContaining({ targetId: owner.userId, ip: "192.0.2.81", userAgent: "Nultron MFA test" }),
@@ -121,7 +131,7 @@ describe("password sign-in with TOTP over HTTP", () => {
     const agent = createAgent(pilot.portal.origin, { headers: { "x-forwarded-for": "192.0.2.85" } });
     const tenantId = pilot.fixture.tenant.id;
     const getFactor = () => pilot.portal.store.store.tx(tenantId, (ops) => ops.totp.get(person.userId));
-    const shownAction = (page: Reply) => /<option value="(enroll|disable)" selected>/.exec(page.text)?.[1];
+    const shownAction = (page: Reply) => hiddenValue(page.text, "factor_action") ?? "";
     const setup = await send(agent, await agent.get(authorizeUrl("totp")), person, "", "enroll");
     const stored = await getFactor();
     const seed = openTotp(stored!.sealed!, pilot.portal.runtime.keys, tenantId, person.userId)!;
@@ -156,7 +166,7 @@ describe("password sign-in with TOTP over HTTP", () => {
       return checkPasswordFactor(runtime, user, { passwordHash, action: "enroll", code: "", ip: null, userAgent: null });
     });
     expect(result).toEqual({ kind: "factor_invalid" });
-    expect((await runtime.store.tx(tenantId, (ops) => ops.totp.get(person.userId)))?.sealed).toBeNull();
+    expect((await runtime.store.tx(tenantId, (ops) => ops.totp.get(person.userId)))?.sealed ?? null).toBeNull();
   });
 
   it("refuses optional enrollment when the Portal uses an ephemeral signing key", async () => {
@@ -167,7 +177,7 @@ describe("password sign-in with TOTP over HTTP", () => {
       const reply = await send(agent, await agent.get(authorizeUrl("totp")), person, "", "enroll");
       expect(reply.status).toBe(400);
       const stored = await temporary.portal.runtime.store.tx(temporary.fixture.tenant.id, (ops) => ops.totp.get(person.userId));
-      expect(stored?.sealed).toBeNull();
+      expect(stored?.sealed ?? null).toBeNull();
     } finally {
       await temporary.portal.close();
     }

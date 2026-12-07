@@ -2,9 +2,11 @@ import {
   assignedGatewayEndpoint,
   assignedGatewayKey,
   gatewayUrlOverride,
+  isPreviewGatewayEndpointMisconfigured,
   PINNED_GATEWAY_BASE_URL,
 } from "./gateway/pinned";
-export { assignedGatewayEndpoint, assignedGatewayKey };
+import type { EnvLike } from "./server-mode";
+export { assignedGatewayEndpoint, assignedGatewayKey, isPreviewGatewayEndpointMisconfigured };
 import { assertAllowedEndpointUrl } from "./security/tls";
 
 /** Toko Token OpenAI-compatible gateway. Public Nultron’s home inference path. */
@@ -94,8 +96,8 @@ export function resolvedAssistantName(): string {
  *      (`AGENTFORGE_GATEWAY_URL`, ignored in packaged builds and production).
  *   3. `PINNED_GATEWAY_BASE_URL`.
  */
-export function resolvedGatewayBaseUrl(): string {
-  return assignedGatewayEndpoint() ?? gatewayUrlOverride() ?? PINNED_GATEWAY_BASE_URL;
+export function resolvedGatewayBaseUrl(env: EnvLike = process.env): string {
+  return assignedGatewayEndpoint(env) ?? gatewayUrlOverride(env) ?? PINNED_GATEWAY_BASE_URL;
 }
 
 export function resolvedGatewayHost(): string {

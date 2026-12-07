@@ -78,6 +78,10 @@ export function parseAllowedAgents(stored: string): string[] {
   }
 }
 
+export function allowsAllAgents(row: ApiKeyRow): boolean {
+  return parseAllowedAgents(row.allowed_agents).includes("*");
+}
+
 export function allowsAgent(row: ApiKeyRow, agentId: string): boolean {
   const allowed = parseAllowedAgents(row.allowed_agents);
   return allowed.includes("*") || allowed.includes(agentId);

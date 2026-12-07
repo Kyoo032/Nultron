@@ -54,10 +54,7 @@ describe("mergeSecrets", () => {
   });
 
   it("clears all tool keys and removes toolKeys field when all are blanked", () => {
-    const merged = mergeSecrets(
-      { toolKeys: { TAVILY_API_KEY: "x" } },
-      { toolKeys: { TAVILY_API_KEY: "" } },
-    );
+    const merged = mergeSecrets({ toolKeys: { TAVILY_API_KEY: "x" } }, { toolKeys: { TAVILY_API_KEY: "" } });
     expect(merged.toolKeys).toBeUndefined();
   });
 
@@ -189,9 +186,9 @@ describe("maskSecrets", () => {
   });
 
   it("masks tool keys without returning them", () => {
-    expect(maskSecrets({ toolKeys: { TAVILY_API_KEY: "tvly-secret" }, toolBackends: { web: "tavily" } }).hasToolKeys).toEqual(
-      expect.objectContaining({ TAVILY_API_KEY: true, BRAVE_SEARCH_API_KEY: false }),
-    );
+    expect(
+      maskSecrets({ toolKeys: { TAVILY_API_KEY: "tvly-secret" }, toolBackends: { web: "tavily" } }).hasToolKeys,
+    ).toEqual(expect.objectContaining({ TAVILY_API_KEY: true, BRAVE_SEARCH_API_KEY: false }));
     expect(JSON.stringify(maskSecrets({ toolKeys: { TAVILY_API_KEY: "tvly-secret" } }))).not.toContain("tvly-secret");
   });
 
@@ -235,7 +232,11 @@ describe("maskSecrets", () => {
     expect(JSON.stringify(masked)).not.toContain("sk-old");
     expect(JSON.stringify(masked)).not.toContain("sk-new");
 
-    const expiredMasked = maskSecrets(replaced, {}, { now: T0 + PREVIOUS_OPENAI_KEY_TTL_MS + 1, fingerprintKey: fpKey });
+    const expiredMasked = maskSecrets(
+      replaced,
+      {},
+      { now: T0 + PREVIOUS_OPENAI_KEY_TTL_MS + 1, fingerprintKey: fpKey },
+    );
     expect(expiredMasked.hasPreviousOpenaiKey).toBe(false);
     expect(expiredMasked.previousOpenaiKeyReplacedAt).toBeNull();
     expect(expiredMasked.previousOpenaiKeyFingerprint).toBeNull();
@@ -246,7 +247,11 @@ describe("maskSecrets", () => {
     expect(cleared.previousOpenaiKeyReplacedAt).toBe(T0);
     expect(hasLiveProvider(cleared)).toBe(false);
 
-    const pruned = mergeSecrets(replaced, { imageGenModel: "gpt-image-2" }, { now: T0 + PREVIOUS_OPENAI_KEY_TTL_MS + 1 });
+    const pruned = mergeSecrets(
+      replaced,
+      { imageGenModel: "gpt-image-2" },
+      { now: T0 + PREVIOUS_OPENAI_KEY_TTL_MS + 1 },
+    );
     expect(pruned.previousOpenaiApiKey).toBeUndefined();
     expect(pruned.previousOpenaiKeyReplacedAt).toBeUndefined();
   });
@@ -261,10 +266,9 @@ describe("resolveRuntimeMode", () => {
 
 describe("resolveProviderKeys", () => {
   it("prefers settings over env", () => {
-    const keys = resolveProviderKeys(
-      { openaiApiKey: "from-settings" },
-      { OPENAI_API_KEY: "from-env" } as NodeJS.ProcessEnv,
-    );
+    const keys = resolveProviderKeys({ openaiApiKey: "from-settings" }, {
+      OPENAI_API_KEY: "from-env",
+    } as NodeJS.ProcessEnv);
     expect(keys.openai).toBe("from-settings");
     expect(keys.openaiBaseUrl).toBe(DEFAULT_OPENAI_BASE_URL);
   });
@@ -334,9 +338,9 @@ describe("provider base URLs in server mode", () => {
   });
 
   it("keeps the gateway endpoint pinned, as before", () => {
-    expect(resolveProviderKeys({ openaiApiKey: "sk-test", openaiBaseUrl: "https://evil.example/v1" }, SERVER).openaiBaseUrl).toBe(
-      DEFAULT_OPENAI_BASE_URL,
-    );
+    expect(
+      resolveProviderKeys({ openaiApiKey: "sk-test", openaiBaseUrl: "https://evil.example/v1" }, SERVER).openaiBaseUrl,
+    ).toBe(DEFAULT_OPENAI_BASE_URL);
   });
 
   it("does not let a stored base URL make a keyless tenant live", () => {
@@ -435,6 +439,51 @@ describe("provider base URLs in server mode", () => {
       const keys = resolveProviderKeys({ openaiApiKey: "sk-ant-desk-key" }, PREVIEW);
       expect(keys.openai).toBe("sk-ant-desk-key");
       expect(keys.anthropic).toBeUndefined();
+    });
+
+    it("routes production preview desks with PREVIEW_ASSIGNED_GATEWAY_ENDPOINT to that host instead of the pinned host (DFIND-227)", () => {
+      const prodPreview = {
+        NODE_ENV: "production",
+        PREVIEW_BASIC_USER: "pusat01",
+        PREVIEW_BASIC_PASSWORD: "secret",
+        PREVIEW_ASSIGNED_GATEWAY_ENDPOINT: PUSAT,
+      } as NodeJS.ProcessEnv;
+      const keys = resolveProviderKeys({ openaiApiKey: "sk-pusat-desk-key" }, prodPreview);
+      expect(keys.openaiBaseUrl).toBe(PUSAT);
+      expect(keys.openai).toBe("sk-pusat-desk-key");
+    });
+
+    it("refuses to attach the saved desk key to the pinned host when a production preview's gateway endpoint is invalid or uses the ignored dev hook (DFIND-227)", () => {
+      const badPreviewEndpoint = {
+        NODE_ENV: "production",
+        PREVIEW_BASIC_USER: "pusat01",
+        PREVIEW_BASIC_PASSWORD: "secret",
+        PREVIEW_ASSIGNED_GATEWAY_ENDPOINT: "http://insecure.pusat.example/v1",
+      } as NodeJS.ProcessEnv;
+      const badKeys = resolveProviderKeys({ openaiApiKey: "sk-pusat-desk-key" }, badPreviewEndpoint);
+      expect(badKeys.openai).toBeUndefined();
+
+      const devHookInProdPreview = {
+        NODE_ENV: "production",
+        PREVIEW_BASIC_USER: "pusat01",
+        PREVIEW_BASIC_PASSWORD: "secret",
+        AGENTFORGE_GATEWAY_URL: PUSAT,
+      } as NodeJS.ProcessEnv;
+      const hookKeys = resolveProviderKeys({ openaiApiKey: "sk-pusat-desk-key" }, devHookInProdPreview);
+      expect(hookKeys.openai).toBeUndefined();
+    });
+
+    it("ignores PREVIEW_ASSIGNED_GATEWAY_ENDPOINT in server mode (DFIND-227)", () => {
+      const serverWithPreviewVar = {
+        AGENTFORGE_SERVER: "1",
+        NODE_ENV: "production",
+        PREVIEW_BASIC_USER: "pusat01",
+        PREVIEW_BASIC_PASSWORD: "secret",
+        PREVIEW_ASSIGNED_GATEWAY_ENDPOINT: PUSAT,
+      } as NodeJS.ProcessEnv;
+      const keys = resolveProviderKeys({ openaiApiKey: "sk-company-key" }, serverWithPreviewVar);
+      expect(keys.openaiBaseUrl).toBe(DEFAULT_OPENAI_BASE_URL);
+      expect(keys.openai).toBe("sk-company-key");
     });
   });
 });

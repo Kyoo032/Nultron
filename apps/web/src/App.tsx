@@ -24,8 +24,7 @@ import { SettingsPage } from "@/components/settings-page";
 import { SettingsShell } from "@/components/settings-shell";
 import { UsersRolesPage } from "@/components/settings-users-roles";
 import { UsagePage } from "@/components/usage-page";
-import { VirtualAgentsPage } from "@/components/virtual-agents-page";
-import { TeamPage } from "@/components/team-page";
+import { AgentsPage } from "@/components/agents-page";
 import { WorkspacesPage } from "@/components/workspaces-page";
 import { KnowledgePage } from "@/components/knowledge-page";
 import { ChannelsPage } from "@/components/channels-page";
@@ -445,28 +444,36 @@ export function AppRoutes() {
             <Route
               path="/workspaces"
               element={
-                <DeskPane>
-                  {SHELL_LAYOUT === "chat-first" ? (
-                    <AgentsShell>
-                      <VirtualAgentsPage />
-                    </AgentsShell>
-                  ) : (
+                SHELL_LAYOUT === "chat-first" ? (
+                  <Navigate to="/agents" replace />
+                ) : (
+                  <DeskPane>
                     <WorkspacesPage />
-                  )}
-                </DeskPane>
+                  </DeskPane>
+                )
               }
             />
             <Route
               path="/team"
+              element={SHELL_LAYOUT === "chat-first" ? <Navigate to="/agents" replace /> : <Navigate to="/workspaces" replace />}
+            />
+            <Route
+              path="/agents"
               element={
                 <DeskPane>
-                  {SHELL_LAYOUT === "chat-first" ? (
-                    <AgentsShell>
-                      <TeamPage />
-                    </AgentsShell>
-                  ) : (
-                    <Navigate to="/workspaces" replace />
-                  )}
+                  <AgentsShell>
+                    <AgentsPage />
+                  </AgentsShell>
+                </DeskPane>
+              }
+            />
+            <Route
+              path="/agents/:agentId"
+              element={
+                <DeskPane>
+                  <AgentsShell>
+                    <AgentsPage />
+                  </AgentsShell>
                 </DeskPane>
               }
             />
@@ -539,7 +546,6 @@ export function AppRoutes() {
               }
             />
             <Route path="/studio/*" element={<Navigate to="/chat" replace />} />
-            <Route path="/agents/*" element={<Navigate to="/chat" replace />} />
             <Route path="/workspace" element={<Navigate to="/chat" replace />} />
             <Route path="*" element={<Navigate to="/chat" replace />} />
           </Routes>

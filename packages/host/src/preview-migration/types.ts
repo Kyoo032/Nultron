@@ -25,6 +25,8 @@ export interface DeskSourceSpec {
   readonly gatewayEndpoint?: string | null;
   readonly userId?: string;
   readonly email?: string;
+  /** Optional pre-collected workspace IDs for desks whose snapshots are taken in a later wave. */
+  readonly knownWorkspaceIds?: readonly string[];
 }
 
 export interface MigrationManifest {

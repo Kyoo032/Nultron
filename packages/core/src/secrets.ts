@@ -1,5 +1,10 @@
 import { guessDialectFromKey } from "./models/probe";
-import { assignedGatewayEndpoint, assignedGatewayKey, resolvedGatewayBaseUrl } from "./gateway";
+import {
+  assignedGatewayEndpoint,
+  assignedGatewayKey,
+  isPreviewGatewayEndpointMisconfigured,
+  resolvedGatewayBaseUrl,
+} from "./gateway";
 import { keyFingerprintOrNull, saltedKeyFingerprintOrNull } from "./security/fingerprint";
 import { maskToolKeys } from "./tools/credentials";
 import { providerBaseUrl } from "./providers/registry";
@@ -320,14 +325,18 @@ export function mergeSecrets(
   }
   if (patch.disabledTools !== undefined) {
     next.disabledTools = Array.isArray(patch.disabledTools)
-      ? patch.disabledTools.filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((item) => item.trim())
+      ? patch.disabledTools
+          .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+          .map((item) => item.trim())
       : [];
   }
   if (patch.modelAllowlist !== undefined) {
     // Same shape rule as disabledTools: a present field is the whole new list, so [] clears it and
     // an emptied desk allowlist goes back to allowing every model.
     next.modelAllowlist = Array.isArray(patch.modelAllowlist)
-      ? patch.modelAllowlist.filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((item) => item.trim())
+      ? patch.modelAllowlist
+          .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+          .map((item) => item.trim())
       : [];
   }
   if (patch.editTurnCapUsd !== undefined) {
@@ -401,14 +410,15 @@ export function maskSecrets(
  */
 export function hasLiveProvider(settings: StoredSecrets, env: EnvLike = process.env): boolean {
   const honoursBaseUrls = !isServerMode(env);
+  const previewMisconfigured = isPreviewGatewayEndpointMisconfigured(env);
   return Boolean(
-    settings.openaiApiKey ||
+    (!previewMisconfigured && settings.openaiApiKey) ||
       settings.googleApiKey ||
       settings.anthropicApiKey ||
       settings.volcengineApiKey ||
       // An operator-assigned endpoint with a sealed key the portal issued is a live provider even
       // when the desk stores no BYO key of its own (DFIND-155).
-      (assignedGatewayEndpoint() && assignedGatewayKey()) ||
+      (assignedGatewayEndpoint(env) && assignedGatewayKey()) ||
       (honoursBaseUrls && (settings.anthropicBaseUrl || settings.volcengineBaseUrl)),
   );
 }
@@ -442,20 +452,26 @@ export function resolveProviderKeys(
 } {
   // In server mode nothing here may come from the process environment; see the note above.
   const fallback = providerEnv(env);
-  const assignedEndpoint = assignedGatewayEndpoint();
+  const assignedEndpoint = assignedGatewayEndpoint(env);
   const assignedKey = assignedGatewayKey();
+  const previewMisconfigured = isPreviewGatewayEndpointMisconfigured(env);
   // DFIND-155: in server mode, or whenever a portal-issued endpoint key is bound, an assigned
   // endpoint uses ONLY that issued key — never the company/desk key in settings. No key issued
   // means `undefined`, which the gate reports as needs_key instead of falling back to settings.
   // Off server mode with no issued key (isolated single-desk preview containers such as pusat01..05
   // where PREVIEW_ASSIGNED_GATEWAY_ENDPOINT only binds the gateway URL), the desk's own saved
   // settings.openaiApiKey is the bearer for that pinned endpoint.
+  // DFIND-227: when a standalone preview desk configured an invalid preview endpoint (or set the
+  // ignored dev hook AGENTFORGE_GATEWAY_URL in production), fail closed instead of attaching the
+  // desk's saved key to PINNED_GATEWAY_BASE_URL.
   const isolatedAssignedKey = Boolean(assignedEndpoint && (isServerMode(env) || assignedKey));
-  const openai = isolatedAssignedKey
-    ? assignedKey || undefined
-    : settings.openaiApiKey || fallback.OPENAI_API_KEY || undefined;
+  const openai = previewMisconfigured
+    ? undefined
+    : isolatedAssignedKey
+      ? assignedKey || undefined
+      : settings.openaiApiKey || fallback.OPENAI_API_KEY || undefined;
   // Pinned endpoint: neither the stored value nor OPENAI_BASE_URL can re-point the gateway.
-  const openaiBaseUrl = resolvedGatewayBaseUrl();
+  const openaiBaseUrl = resolvedGatewayBaseUrl(env);
   const openaiKeyDialect = openai ? guessDialectFromKey(openai) : undefined;
   // An assigned endpoint key is bound to its assigned gateway and is never borrowed for a
   // different provider's host, however its string happens to be shaped (DFIND-155).

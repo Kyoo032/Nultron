@@ -18,6 +18,8 @@
  * and must not be able to restate what the device claimed.
  */
 import type { FactorResult } from "../flows/totp";
+import { qrMatrixToSvg } from "../security/qr";
+import { formatSetupKey } from "../security/totp";
 import { html, raw, type SafeHtml } from "./escape";
 import type { PortalLocale, Translate } from "./i18n";
 import { page } from "./layout";
@@ -141,7 +143,7 @@ ${sso.map((link) => html`<a class="sso" href="${link.href}">${ssoIcon(link.provi
 // ---------------------------------------------------------------------------
 
 /** A second and third field need air between them, which the shared one-field layout never did. */
-const MULTI_FIELD_STYLE = "label:not(:first-of-type){margin-top:1rem}p.hint{font-size:.85rem;margin:.5rem 0 0}";
+const MULTI_FIELD_STYLE = "label:not(:first-of-type){margin-top:1rem}p.hint{font-size:.85rem;margin:.5rem 0 0}.mfa-setup{border:1px solid var(--line);border-radius:8px;padding:1rem;margin:1rem 0}.mfa-steps{margin:.5rem 0 1rem;padding-left:1.4rem}.mfa-steps li{margin:.35rem 0}.qr{display:inline-block;padding:.5rem;background:#fff;border-radius:6px}.qr svg{display:block}.manual-key{display:block;margin:.75rem 0 0;font-size:1.05rem;letter-spacing:.08em}.recovery-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.4rem .8rem;padding:0;list-style:none}.recovery-grid li{margin:0}";
 
 export interface PasswordSignInScreen extends ScreenBase {
   /** `POST .../password`. */
@@ -153,30 +155,51 @@ export interface PasswordSignInScreen extends ScreenBase {
   readonly error?: string;
   readonly factor?: FactorResult;
   readonly factorAction?: "enroll" | "disable";
+  /** Short-lived sealed token carrying a verified password step into the second-factor prompt. */
+  readonly mfaChallenge?: string;
   /** The "Sign in with …" links (F8b): provider id + start URL, one per configured provider. */
   readonly sso?: readonly { readonly provider: string; readonly href: string }[];
 }
 
+function hiddenFactorAction(action?: "enroll" | "disable"): SafeHtml | "" {
+  return action ? html`<input type="hidden" name="factor_action" value="${action}">` : "";
+}
+
+function factorCodeField(t: ScreenBase["t"], required: boolean, autofocus = false, hintKey = "mfa.codeHint"): SafeHtml {
+  return html`<label for="factor_code">${t("mfa.code")}</label>
+<input id="factor_code" name="factor_code" type="text" autocomplete="one-time-code" maxlength="40"${required ? raw(" required") : raw("")}${autofocus ? raw(" autofocus") : raw("")}>
+<p class="hint">${t(hintKey)}</p>`;
+}
+
 function factorFields(t: ScreenBase["t"], factor: FactorResult | undefined, action?: "enroll" | "disable") {
+  if (!factor && !action) {
+    return "";
+  }
   if (factor?.kind === "factor_setup") {
-    return html`<p>${t("mfa.setup")}</p><p><code>${factor.setupKey}</code></p>
+    const qrBlock = factor.qrModules.length > 0
+      ? html`<div class="qr">${raw(qrMatrixToSvg(factor.qrModules, { label: t("mfa.qrLabel") }))}</div>`
+      : "";
+    return html`<section class="mfa-setup">
+<p>${t("mfa.setup")}</p>
+<ol class="mfa-steps">
+<li>${t("mfa.setupStep1")}</li>
+<li>${t("mfa.setupStep2")}</li>
+<li>${t("mfa.setupStep3")}</li>
+</ol>
+${qrBlock}
+<p><span>${t("mfa.manualKeyLabel")}</span><br><code class="manual-key">${formatSetupKey(factor.setupKey)}</code></p>
 <input type="hidden" name="factor_action" value="enroll">
-<label for="factor_code">${t("mfa.code")}</label>
-<input id="factor_code" name="factor_code" type="text" autocomplete="one-time-code" maxlength="40" required>`;
+${factorCodeField(t, true, false, "mfa.setupCodeHint")}
+</section>`;
   }
   if (factor?.kind === "factor_enrolled") {
-    return html`<p>${t("mfa.recovery")}</p><ul>${factor.recoveryCodes.map((value) => html`<li><code>${value}</code></li>`)}</ul>`;
+    return html`<p class="warn">${t("mfa.recovery")}</p><ul class="recovery-grid">${factor.recoveryCodes.map((value) => html`<li><code>${value}</code></li>`)}</ul>
+${factorCodeField(t, true)}`;
   }
-  return html`<label for="factor_code">${t("mfa.code")}</label>
-<input id="factor_code" name="factor_code" type="text" autocomplete="one-time-code" maxlength="40"
- ${factor?.kind === "factor_required" ? raw("required") : raw("")}>
-<label for="factor_action">${t("mfa.action")}</label>
-<select name="factor_action" id="factor_action">
-<option value="">${t("mfa.signIn")}</option>
-<option value="enroll"${action === "enroll" ? raw(" selected") : raw("")}>${t("mfa.enroll")}</option>
-<option value="disable"${action === "disable" ? raw(" selected") : raw("")}>${t("mfa.disable")}</option>
-</select>`;
+  const required = factor?.kind === "factor_required" || factor?.kind === "factor_invalid";
+  return html`${hiddenFactorAction(action)}${factorCodeField(t, required)}`;
 }
+
 
 /**
  * The one screen: a username (or the e-mail address on record) and a password. There is no "send me a
@@ -185,6 +208,29 @@ function factorFields(t: ScreenBase["t"], factor: FactorResult | undefined, acti
  */
 export function passwordSignInPage(screen: PasswordSignInScreen): string {
   const { t } = screen;
+  if (screen.mfaChallenge) {
+    const carried = { ...screen.hidden, csrf_token: screen.csrfToken };
+    return page({
+      locale: screen.locale,
+      product: t("product"),
+      title: t("mfa.stepTitle"),
+      footer: t("footer.note"),
+      extraStyle: MULTI_FIELD_STYLE,
+      body: html`<h1>${t("mfa.stepTitle")}</h1>
+<p class="lead">${t("mfa.requiredPrompt", { identifier: screen.identifier ?? "" })}</p>
+${errorLine(screen.error)}
+<form method="post" action="${screen.action}">
+${hiddenFields({ ...carried, identifier: screen.identifier ?? "", mfa_challenge: screen.mfaChallenge })}
+${factorCodeField(t, true, true)}
+<button type="submit">${t("password.submit")}</button>
+</form>
+<form method="post" action="${screen.action}">
+${hiddenFields({ ...carried, restart: "1" })}
+<button class="secondary" type="submit">${t("mfa.backToSignIn")}</button>
+</form>`,
+    });
+  }
+  const focusPassword = Boolean(screen.factor && screen.identifier);
   return page({
     locale: screen.locale,
     product: t("product"),
@@ -198,9 +244,9 @@ ${errorLine(screen.error)}
 ${hiddenFields({ ...screen.hidden, csrf_token: screen.csrfToken })}
 <label for="identifier">${t("password.identifierLabel")}</label>
 <input id="identifier" name="identifier" type="text" autocomplete="username" autocapitalize="none"
- spellcheck="false" required autofocus maxlength="254" value="${screen.identifier ?? ""}">
+ spellcheck="false" required${focusPassword ? raw("") : raw(" autofocus")} maxlength="254" value="${screen.identifier ?? ""}">
 <label for="password">${t("password.passwordLabel")}</label>
-<input id="password" name="password" type="password" autocomplete="current-password" required
+<input id="password" name="password" type="password" autocomplete="current-password" required${focusPassword ? raw(" autofocus") : raw("")}
  maxlength="200">
 ${factorFields(t, screen.factor, screen.factorAction)}
 <button type="submit">${t("password.submit")}</button>

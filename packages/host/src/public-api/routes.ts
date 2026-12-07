@@ -29,7 +29,7 @@ import { loadRangeUsage } from "../account-usage";
 import { readTenantObjectRange } from "../tenant-storage";
 import { db, media } from "@agentforge/db";
 import { and, eq } from "drizzle-orm";
-import { allowsAgent, type ApiKeyRow } from "./keys";
+import { allowsAgent, allowsAllAgents, parseAllowedAgents, type ApiKeyRow } from "./keys";
 import {
   authenticatePublic,
   isPublicApiPath,
@@ -47,23 +47,30 @@ import { openApiDocument } from "./openapi";
 
 type PublicHandler = (request: HostRequest, identity: ServiceIdentity) => Promise<HostResult>;
 
+/**
+ * Authorization scope required on every public API route (DFIND-216):
+ * - `"public-metadata"`: static OpenAPI schema (no tenant data)
+ * - `"org-wide"`: touches org-level resources (knowledge, files, usage); dispatcher requires `allowed_agents` to include `"*"`
+ * - `"agent-scoped"`: handler enforces `allowsAgent(identity.key, agentId)` per requested/returned agent
+ */
+export type PublicRouteScope = "public-metadata" | "org-wide" | "agent-scoped";
+
 type PublicRoute = {
   method: string;
   path: string;
-  /** Agent the call acts on, taken from `:agentId` or the body — checked against the key's allow-list. */
-  agentKey?: "agentId";
+  scope: PublicRouteScope;
   pattern: RegExp;
   keys: string[];
   handler: PublicHandler;
 };
 
-function compile(method: string, path: string, handler: PublicHandler, agentKey?: "agentId"): PublicRoute {
+function compile(method: string, path: string, scope: PublicRouteScope, handler: PublicHandler): PublicRoute {
   const keys: string[] = [];
   const source = path.replace(/:([A-Za-z]+)/g, (_, key: string) => {
     keys.push(key);
     return "([^/]+)";
   });
-  return { method, path, agentKey, pattern: new RegExp(`^${source}$`), keys, handler };
+  return { method, path, scope, pattern: new RegExp(`^${source}$`), keys, handler };
 }
 
 /** `run.started`/`assistant.delta`/`run.completed`… from an SSE stream of `encodeSse` frames. */
@@ -136,94 +143,95 @@ async function streamRun(identity: ServiceIdentity, agentId: string, body: unkno
 }
 
 const routes: PublicRoute[] = [
-  compile("GET", "/api/public/v1/openapi.json", async () => jsonOk(openApiDocument())),
-  compile("GET", "/api/public/v1/agents", async (_request, identity) => {
+  compile("GET", "/api/public/v1/openapi.json", "public-metadata", async () => jsonOk(openApiDocument())),
+  compile("GET", "/api/public/v1/agents", "agent-scoped", async (_request, identity) => {
     const agents = await agentService.list(identity.tenant);
-    const allowedAgents = JSON.parse(identity.key.allowed_agents) as string[];
-    const visible = allowedAgents.includes("*")
-      ? agents
-      : agents.filter((agent: { id: string }) => allowedAgents.includes(agent.id));
+    const visible = agents.filter((agent: { id: string }) => allowsAgent(identity.key, agent.id));
     return jsonOk({ agents: visible });
   }),
-  compile(
-    "POST",
-    "/api/public/v1/agents/:agentId/messages",
-    async (request, identity) => {
-      const agentId = request.params.agentId;
-      await requireAgent(identity, agentId);
-      const bodyIn = (request.body ?? {}) as Record<string, unknown>;
-      const wantsStream = /text\/event-stream/i.test(request.headers.accept ?? "") || bodyIn.stream === true;
-      const { thread, release, events } = await streamRun(identity, agentId, bodyIn, request.abortSignal);
-      if (wantsStream) {
-        const iterator = events[Symbol.asyncIterator]();
-        const first = await iterator.next();
-        let unread: IteratorResult<string> | null = first;
-        const replay: AsyncIterableIterator<string> = {
-          [Symbol.asyncIterator]: () => replay,
-          async next() {
-            if (unread) {
-              const step = unread;
-              unread = null;
-              return step;
-            }
-            return iterator.next();
-          },
-          async return(v) {
+  compile("POST", "/api/public/v1/agents/:agentId/messages", "agent-scoped", async (request, identity) => {
+    const agentId = request.params.agentId;
+    await requireAgent(identity, agentId);
+    const bodyIn = (request.body ?? {}) as Record<string, unknown>;
+    const wantsStream = /text\/event-stream/i.test(request.headers.accept ?? "") || bodyIn.stream === true;
+    const { thread, release, events } = await streamRun(identity, agentId, bodyIn, request.abortSignal);
+    if (wantsStream) {
+      const iterator = events[Symbol.asyncIterator]();
+      const first = await iterator.next();
+      let unread: IteratorResult<string> | null = first;
+      const replay: AsyncIterableIterator<string> = {
+        [Symbol.asyncIterator]: () => replay,
+        async next() {
+          if (unread) {
+            const step = unread;
             unread = null;
-            return iterator.return ? iterator.return(v) : { done: true, value: undefined };
-          },
-          async throw(e) {
-            unread = null;
-            if (iterator.throw) return iterator.throw(e);
-            throw e;
-          },
-        };
-        return { type: "stream", status: 200, events: replay };
-      }
-      const collected = await collectRun(events);
-      // `release` runs at stream end via guardRunStream; collectRun consumed it to done.
-      void release;
-      if (collected.failed) {
-        return jsonOk({ threadId: thread.id, runId: collected.runId, error: collected.failed }, 502);
-      }
-      return jsonOk({ threadId: thread.id, runId: collected.runId, text: collected.text });
-    },
-    "agentId",
-  ),
-  compile(
-    "POST",
-    "/api/public/v1/agents/:agentId/jobs",
-    async (request, identity) => {
-      const agentId = request.params.agentId;
-      await requireAgent(identity, agentId);
-      const job = createApiJob(identity.tenant.tenantId, identity.key.id, agentId);
-      // Fire-and-forget inside the same process: the row is the queue, and the answer
-      // lands sealed in `result_sealed` (spec S1) — never plaintext.
-      void (async () => {
-        setApiJobStatus(job.id, "running");
-        try {
-          const { events } = await streamRun(identity, agentId, (request.body ?? {}) as Record<string, unknown>);
-          const collected = await collectRun(events);
-          if (collected.failed) {
-            failApiJob(job.id, collected.failed);
-          } else {
-            sealApiJobResult(job.id, collected.text);
+            return step;
           }
-        } catch (error) {
-          failApiJob(job.id, error instanceof Error ? error.message : "Job failed");
+          return iterator.next();
+        },
+        async return(v) {
+          unread = null;
+          return iterator.return ? iterator.return(v) : { done: true, value: undefined };
+        },
+        async throw(e) {
+          unread = null;
+          if (iterator.throw) return iterator.throw(e);
+          throw e;
+        },
+      };
+      return { type: "stream", status: 200, events: replay };
+    }
+    const collected = await collectRun(events);
+    // `release` runs at stream end via guardRunStream; collectRun consumed it to done.
+    void release;
+    if (collected.failed) {
+      return jsonOk({ threadId: thread.id, runId: collected.runId, error: collected.failed }, 502);
+    }
+    return jsonOk({ threadId: thread.id, runId: collected.runId, text: collected.text });
+  }),
+  compile("POST", "/api/public/v1/agents/:agentId/jobs", "agent-scoped", async (request, identity) => {
+    const agentId = request.params.agentId;
+    await requireAgent(identity, agentId);
+    const job = createApiJob(identity.tenant.tenantId, identity.key.id, agentId);
+    // Fire-and-forget inside the same process: the row is the queue, and the answer
+    // lands sealed in `result_sealed` (spec S1) — never plaintext.
+    void (async () => {
+      setApiJobStatus(job.id, "running");
+      try {
+        const { events } = await streamRun(identity, agentId, (request.body ?? {}) as Record<string, unknown>);
+        const collected = await collectRun(events);
+        if (collected.failed) {
+          failApiJob(job.id, collected.failed);
+        } else {
+          sealApiJobResult(job.id, collected.text);
         }
-      })();
-      return jsonOk({ id: job.id, agentId, status: "queued" }, 202);
-    },
-    "agentId",
-  ),
-  compile("GET", "/api/public/v1/jobs/:id", async (request, identity) =>
-    jsonOk(getApiJob(identity.tenant.tenantId, identity.key.id, request.params.id)),
-  ),
-  compile("GET", "/api/public/v1/threads", async (request, identity) =>
-    jsonOk({ threads: await listWorkspaceThreads(identity.tenant, { agentId: request.query.agentId }) }),
-  ),
-  compile("POST", "/api/public/v1/threads", async (request, identity) => {
+      } catch (error) {
+        failApiJob(job.id, error instanceof Error ? error.message : "Job failed");
+      }
+    })();
+    return jsonOk({ id: job.id, agentId, status: "queued" }, 202);
+  }),
+  compile("GET", "/api/public/v1/jobs/:id", "agent-scoped", async (request, identity) => {
+    const job = getApiJob(identity.tenant.tenantId, identity.key.id, request.params.id);
+    if (!allowsAgent(identity.key, job.agentId)) {
+      throw new ApiError("forbidden", "This key is not allowed to access that agent", 403);
+    }
+    return jsonOk(job);
+  }),
+  compile("GET", "/api/public/v1/threads", "agent-scoped", async (request, identity) => {
+    const requestedAgentId = typeof request.query.agentId === "string" ? request.query.agentId : undefined;
+    if (requestedAgentId && !allowsAgent(identity.key, requestedAgentId)) {
+      throw new ApiError("forbidden", "This key is not allowed to access that agent", 403);
+    }
+    const allowedAgentIds = allowsAllAgents(identity.key) ? null : parseAllowedAgents(identity.key.allowed_agents);
+    const threads = await listWorkspaceThreads(identity.tenant, {
+      scope: requestedAgentId ? "agent" : "all",
+      agentId: requestedAgentId,
+      allowedAgentIds,
+    });
+    return jsonOk({ threads: threads.filter((thread) => allowsAgent(identity.key, thread.agentId)) });
+  }),
+  compile("POST", "/api/public/v1/threads", "agent-scoped", async (request, identity) => {
     const bodyIn = (request.body ?? {}) as Record<string, unknown>;
     const agentId = typeof bodyIn.agentId === "string" ? bodyIn.agentId : null;
     if (!agentId) {
@@ -233,7 +241,7 @@ const routes: PublicRoute[] = [
     const title = typeof bodyIn.title === "string" ? bodyIn.title : undefined;
     return jsonOk(await createThread(identity.tenant, agentId, title), 201);
   }),
-  compile("GET", "/api/public/v1/threads/:id", async (request, identity) => {
+  compile("GET", "/api/public/v1/threads/:id", "agent-scoped", async (request, identity) => {
     const thread = await getThread(identity.tenant, request.params.id);
     if (!thread) {
       throw new ApiError("not_found", "Thread not found", 404);
@@ -241,7 +249,7 @@ const routes: PublicRoute[] = [
     await requireAgent(identity, thread.agentId);
     return jsonOk({ thread, messages: await listMessages(identity.tenant, thread.id) });
   }),
-  compile("POST", "/api/public/v1/knowledge/ingest", async (request, identity) => {
+  compile("POST", "/api/public/v1/knowledge/ingest", "org-wide", async (request, identity) => {
     const bodyIn = (request.body ?? {}) as Record<string, unknown>;
     const name = typeof bodyIn.name === "string" ? bodyIn.name : null;
     const text = typeof bodyIn.text === "string" ? bodyIn.text : null;
@@ -269,7 +277,7 @@ const routes: PublicRoute[] = [
       guard.release();
     }
   }),
-  compile("GET", "/api/public/v1/knowledge/search", async (request, identity) => {
+  compile("GET", "/api/public/v1/knowledge/search", "org-wide", async (request, identity) => {
     const query = typeof request.query.query === "string" ? request.query.query : "";
     if (!query.trim()) {
       throw new ApiError("invalid_request", "query is required", 400);
@@ -296,7 +304,7 @@ const routes: PublicRoute[] = [
       guard.release();
     }
   }),
-  compile("POST", "/api/public/v1/files", async (request, identity) => {
+  compile("POST", "/api/public/v1/files", "org-wide", async (request, identity) => {
     const bodyIn = (request.body ?? {}) as Record<string, unknown>;
     const name = typeof bodyIn.name === "string" ? bodyIn.name : null;
     const type = typeof bodyIn.type === "string" ? bodyIn.type : null;
@@ -312,7 +320,7 @@ const routes: PublicRoute[] = [
     const row = await saveMedia(identity.tenant, file, ["image", "video", "audio"]);
     return jsonOk({ id: row.id, kind: row.kind, mime: row.mime, sizeBytes: row.sizeBytes }, 201);
   }),
-  compile("GET", "/api/public/v1/files/:id", async (request, identity) => {
+  compile("GET", "/api/public/v1/files/:id", "org-wide", async (request, identity) => {
     const stat = await statMedia(identity.tenant, request.params.id);
     if (!stat) {
       throw new ApiError("not_found", "File not found", 404);
@@ -334,15 +342,15 @@ const routes: PublicRoute[] = [
       headers: ranged.headers,
     };
   }),
-  compile("GET", "/api/public/v1/usage", async (request, identity) =>
+  compile("GET", "/api/public/v1/usage", "org-wide", async (request, identity) =>
     jsonOk(await loadRangeUsage(loadSettings(identity.tenant), identity.tenant, parseUsageRange(request.query.range))),
   ),
-  compile("POST", OPENAI_FACADE_PATH, chatCompletionsHandler),
+  compile("POST", OPENAI_FACADE_PATH, "agent-scoped", chatCompletionsHandler),
 ];
 assertNoRouteConflicts(routes, "public API router");
 
-export function publicRouteRegistrations(): readonly { method: string; path: string }[] {
-  return routes.map((route) => ({ method: route.method, path: route.path }));
+export function publicRouteRegistrations(): readonly { method: string; path: string; scope: PublicRouteScope }[] {
+  return routes.map((route) => ({ method: route.method, path: route.path, scope: route.scope }));
 }
 
 /**
@@ -392,6 +400,13 @@ export async function dispatchPublicApi(request: HostRequest): Promise<HostResul
       });
       const scoped = { ...request, params, path };
       auditTarget = `${method} ${path}`;
+      if (route.scope === "org-wide" && !allowsAllAgents(identity.key)) {
+        throw new ApiError(
+          "forbidden",
+          "This key is restricted to specific agents and cannot access org-wide resources",
+          403,
+        );
+      }
       const result = await route.handler(scoped, identity);
       const envelope =
         result.type === "json" ? ((result.body as { error?: { code?: string } } | null)?.error?.code ?? "ok") : "ok";
