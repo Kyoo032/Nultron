@@ -6,18 +6,32 @@ import { t } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 
 type Action = "gateway_key_change" | "gateway_key_delete" | "data_reset";
+export type StepUpMethod = "password" | "totp" | "emailCode";
+
+export function stepUpMethods(passwordMode: boolean, totpEnabled: boolean): readonly StepUpMethod[] {
+  const first: StepUpMethod = passwordMode ? "password" : "emailCode";
+  return totpEnabled ? [first, "totp"] : [first];
+}
+
+export function defaultStepUpMethod(passwordMode: boolean, totpEnabled: boolean): StepUpMethod {
+  return !passwordMode && totpEnabled ? "totp" : passwordMode ? "password" : "emailCode";
+}
 
 export function useActionStepUp() {
   const name = useId();
   const element = useRef<HTMLDialogElement>(null);
   const pending = useRef<((proof: ActionProof | null) => void) | null>(null);
   const action = useRef<Action | null>(null);
-  const passwordMode = useSession().signInMode === "password";
-  const [method, setMethod] = useState<"password" | "totp" | "emailCode">("password");
+  const statusProbe = useRef(0);
+  const session = useSession();
+  const passwordMode = session.signInMode === "password";
+  const [method, setMethod] = useState<StepUpMethod>("password");
+  const [totpEnabled, setTotpEnabled] = useState(false);
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState("");
 
   function finish(proof: ActionProof | null) {
+    statusProbe.current += 1;
     const resolve = pending.current;
     pending.current = null;
     action.current = null;
@@ -26,13 +40,37 @@ export function useActionStepUp() {
     resolve?.(proof);
   }
 
+  async function probeTotp(generation: number) {
+    try {
+      const response = await apiFetch("/api/v1/settings/mfa");
+      const result: unknown = await response.json().catch(() => null);
+      const enabled = response.ok && Boolean(result && typeof result === "object" && !Array.isArray(result) &&
+        (result as { enabled?: unknown }).enabled === true);
+      if (statusProbe.current !== generation) return;
+      setTotpEnabled(enabled);
+      setMethod((current) => {
+        const methods = stepUpMethods(passwordMode, enabled);
+        if (!passwordMode && enabled && current === "emailCode") return "totp";
+        return methods.includes(current) ? current : defaultStepUpMethod(passwordMode, enabled);
+      });
+    } catch {
+      // Step-up still works with password or email proof when the status check cannot answer.
+    }
+  }
+
   function ask(nextAction: Action): Promise<ActionProof | null> {
     if (!element.current || pending.current) return Promise.resolve(null);
     action.current = nextAction;
-    setMethod(passwordMode ? "password" : "emailCode");
+    statusProbe.current += 1;
+    const generation = statusProbe.current;
+    setTotpEnabled(false);
+    setMethod(defaultStepUpMethod(passwordMode, false));
     setSending(false);
     setNotice("");
     element.current.showModal();
+    if (session.status === "signed-in") {
+      void probeTotp(generation);
+    }
     return new Promise((resolve) => { pending.current = resolve; });
   }
 
@@ -52,6 +90,7 @@ export function useActionStepUp() {
       if (response.ok && result?.sent === true) {
         setNotice(t("settings.actionProofCodeSent"));
       } else if (result?.error?.code === "reauth_totp_required") {
+        setTotpEnabled(true);
         setMethod("totp");
         setNotice(t("settings.actionProofUseTotp"));
       } else {
@@ -64,6 +103,7 @@ export function useActionStepUp() {
     }
   }
 
+  const methods = stepUpMethods(passwordMode, totpEnabled);
   const dialog = (
     <dialog ref={element} aria-labelledby={name} className="rounded-xl border p-5 backdrop:bg-black/50"
       onCancel={(event) => { event.preventDefault(); finish(null); }}>
@@ -81,18 +121,22 @@ export function useActionStepUp() {
         finish(method === "totp" ? { totp: code } : method === "emailCode" ? { emailCode: code } : { password: code });
       }}>
         <h2 id={name}>{t("settings.actionProofTitle")}</h2>
-        <label>{t("settings.actionProofMethod")}
-          <select name="method" className="ms-2" value={method} onChange={(event) => {
-            const next = event.currentTarget.value;
-            if (next === "password" || next === "totp" || next === "emailCode") setMethod(next);
-          }}>
-            {passwordMode ? <option value="password">{t("settings.actionProofPassword")}</option>
-              : <option value="emailCode">{t("settings.actionProofEmailCode")}</option>}
-            <option value="totp">{t("settings.actionProofTotp")}</option>
-          </select>
-        </label>
+        {methods.length > 1 ? (
+          <label>{t("settings.actionProofMethod")}
+            <select name="method" className="ms-2" value={method} onChange={(event) => {
+              const next = event.currentTarget.value;
+              if (next === "password" || next === "totp" || next === "emailCode") setMethod(next);
+            }}>
+              {methods.includes("password") ? <option value="password">{t("settings.actionProofPassword")}</option> : null}
+              {methods.includes("emailCode") ? <option value="emailCode">{t("settings.actionProofEmailCode")}</option> : null}
+              {methods.includes("totp") ? <option value="totp">{t("settings.actionProofTotp")}</option> : null}
+            </select>
+          </label>
+        ) : null}
         <label>{t("settings.actionProofValue")}
-          <input key={method} name="proof" type="password" required maxLength={200} autoComplete="off"
+          <input key={method} name="proof" type={method === "password" ? "password" : "text"} required maxLength={200}
+            inputMode={method === "password" ? undefined : "numeric"}
+            autoComplete={method === "password" ? "current-password" : "one-time-code"}
             className="ms-2 rounded border px-2" onInput={(event) => event.currentTarget.setCustomValidity("")} />
         </label>
         {method === "emailCode" && <button type="button" disabled={sending} onClick={() => void sendCode()}>

@@ -118,6 +118,14 @@ Lanes: enterprise, tester. Topic PRs target `dev`; production promotions target 
 
 Append below, newest first.
 
+## In-Nultron two-factor authentication management and decluttered step-up, 2026-12-07 (target `nultron-enterprise`, `SR-287`)
+
+Lanes: enterprise, tester
+
+- Added hosted-only `/api/v1/settings/mfa` plus setup/confirm/disable/cancel Host proxy routes with identity-matched sessions, serialized Portal token refresh, human-role access, API-key refusal, defensive validation, no-token forwarding, and Portal error status preservation.
+- Added the Settings 2FA card (EN/ID) with optional-by-default status, four-step guide, password-gated setup, locally rendered inline SVG QR/manual key, recovery-code copy/download, and policy-aware disable; it is invisible on local desks/webdev.
+- Decluttered sensitive-action step-up so Authenticator code appears only when 2FA is enabled and becomes the default in email-code sign-in mode; documented `PORTAL_TOTP_REQUIRED=off` and the 2FA verification drive.
+
 ## Host CI test isolation, 2026-12-04
 
 Lanes: enterprise, tester. Each document format mismatch is tested separately, and run-cap tests seed their Chat thread without booting the full router. No runtime limits or test timeouts changed.
