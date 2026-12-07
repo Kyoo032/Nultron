@@ -28,7 +28,18 @@
     "setup": "Tambahkan kunci penyiapan ini ke aplikasi autentikator Anda (berbasis waktu, enam digit), lalu masukkan kode dan kata sandi Anda.",
     "recovery": "Simpan kode pemulihan sekali pakai ini di tempat aman. Kode hanya ditampilkan sekali. Gunakan salah satunya atau tunggu kode autentikator baru untuk menyelesaikan proses masuk.",
     "invalid": "Kode autentikator tidak dapat diverifikasi. Coba kode baru atau kode pemulihan.",
-    "required": "Kebijakan akun Anda mewajibkan autentikator dan tidak mengizinkan Anda menonaktifkannya."
+    "required": "Kebijakan akun Anda mewajibkan autentikator dan tidak mengizinkan Anda menonaktifkannya.",
+    "codeHint": "Masukkan kode enam digit terbaru, atau satu kode pemulihan yang belum dipakai.",
+    "setupCodeHint": "Masukkan kode enam digit yang ditampilkan aplikasi autentikator Anda.",
+    "setupStep1": "Buka aplikasi autentikator Anda dan pilih tambah akun berbasis waktu.",
+    "setupStep2": "Pindai kode QR ini, atau masukkan kunci penyiapan manual di bawah.",
+    "setupStep3": "Masukkan kode enam digit yang ditampilkan aplikasi untuk menyelesaikan penyiapan.",
+    "manualKeyLabel": "Kunci penyiapan manual",
+    "qrLabel": "Kode QR penyiapan autentikator",
+    "stepTitle": "Autentikasi dua faktor",
+    "requiredPrompt": "Masukkan kode enam digit dari aplikasi autentikator untuk {identifier}, atau satu kode pemulihan yang belum dipakai.",
+    "codeRequired": "Masukkan kode enam digit dari aplikasi autentikator Anda, atau kode pemulihan.",
+    "backToSignIn": "Gunakan akun lain"
   },
   "change": {
     "title": "Pilih kata sandi baru",

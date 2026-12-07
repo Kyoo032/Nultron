@@ -14,6 +14,7 @@ import {
 import { getChatModel, listChatModels, type ChatModel } from "../models/catalog";
 import { requireProductModes, resolveProductModes, type ProductMode } from "./product-modes";
 import { mergeGeneratePins } from "./generate-defaults";
+import { isArchivedVersionConfig } from "./unified-agent";
 
 export type AgentRecord = {
   id: string;
@@ -53,6 +54,7 @@ export type ToolBindingRecord = {
 
 export type CreateAgentInput = {
   name: string;
+  slug?: string;
   description?: string;
   systemPrompt: string;
   model: string;
@@ -67,6 +69,7 @@ export type CreateRevisionInput = {
   model?: string;
   inputModalities?: InputModality[];
   toolKeys?: string[];
+  config?: Record<string, unknown>;
 };
 
 export interface AgentRepository {
@@ -170,7 +173,7 @@ export class AgentService {
       organizationId: tenant.organizationId,
       workspaceId: tenant.workspaceId,
       name: input.name,
-      slug: slugify(input.name),
+      slug: input.slug ? slugify(input.slug) : slugify(input.name),
       description: input.description ?? "",
       visibility: input.visibility ?? "private",
       createdByUserId: tenant.userId,
@@ -276,9 +279,17 @@ export class AgentService {
     return updated;
   }
 
+  private async isArchived(organizationId: string, agentId: string): Promise<boolean> {
+    const versions = await this.repo.listVersions(organizationId, agentId);
+    return versions.some((entry) => isArchivedVersionConfig(entry.config));
+  }
+
   async get(tenant: TenantContext, agentId: string): Promise<AgentRecord | null> {
     const agent = await this.repo.findAgentById(tenant.organizationId, agentId);
     if (!agent || !canView(agent, tenant)) {
+      return null;
+    }
+    if (await this.isArchived(tenant.organizationId, agent.id)) {
       return null;
     }
     return agent;
@@ -286,14 +297,28 @@ export class AgentService {
 
   async list(tenant: TenantContext): Promise<AgentRecord[]> {
     const agents = await this.repo.listAgents(tenant.organizationId, tenant.workspaceId);
-    return agents.filter((agent) => canView(agent, tenant));
+    const visible: AgentRecord[] = [];
+    for (const agent of agents) {
+      if (!canView(agent, tenant)) {
+        continue;
+      }
+      if (await this.isArchived(tenant.organizationId, agent.id)) {
+        continue;
+      }
+      visible.push(agent);
+    }
+    return visible;
   }
 
   async publish(tenant: TenantContext, agentId: string, versionId: string): Promise<AgentRecord> {
     const agent = await this.requireOwned(tenant, agentId);
-    const version = await this.repo.findVersionById(tenant.organizationId, versionId);
-    if (!version || version.agentId !== agent.id) {
+    const versions = await this.repo.listVersions(tenant.organizationId, agentId);
+    const version = versions.find((entry) => entry.id === versionId);
+    if (!version) {
       throw new ApiError("not_found", "Version not found", 404);
+    }
+    if (versions.some((entry) => isArchivedVersionConfig(entry.config))) {
+      throw new ApiError("not_found", "Agent has been deleted", 404);
     }
     const updated = { ...agent, currentVersionId: versionId, updatedAt: this.now() };
     await this.repo.updateAgent(tenant.organizationId, agentId, {
@@ -314,6 +339,9 @@ export class AgentService {
       throw new ApiError("default_agent_soul", "Default chat agent soul cannot be edited", 400);
     }
     const versions = await this.repo.listVersions(tenant.organizationId, agentId);
+    if (versions.some((entry) => isArchivedVersionConfig(entry.config))) {
+      throw new ApiError("not_found", "Agent has been deleted", 404);
+    }
     const published = resolvePublishedVersion(agent, versions);
     const model = input.model ?? published.model;
     if (!getChatModel(model, knownModels)) {
@@ -332,7 +360,7 @@ export class AgentService {
         ? ensureModalities(input.inputModalities)
         : [...published.inputModalities],
       productModes: published.productModes ? [...published.productModes] : published.productModes,
-      config: { ...published.config },
+      config: { ...published.config, ...(input.config ?? {}) },
       createdAt: this.now(),
     };
     await this.repo.insertVersion(version);
@@ -380,7 +408,10 @@ export class AgentService {
   }
 
   async bindTool(tenant: TenantContext, agentId: string, versionId: string, toolKey: string): Promise<ToolBindingRecord> {
-    await this.requireOwned(tenant, agentId);
+    const agent = await this.requireOwned(tenant, agentId);
+    if (isDefaultChatAgent(agent)) {
+      throw new ApiError("default_agent_soul", "Default chat agent tools cannot be edited", 400);
+    }
     const version = await this.repo.findVersionById(tenant.organizationId, versionId);
     if (!version || version.agentId !== agentId) {
       throw new ApiError("not_found", "Version not found", 404);
@@ -520,7 +551,7 @@ export class AgentService {
       throw new ApiError("forbidden", "Builder role required", 403);
     }
     const agent = await this.repo.findAgentById(tenant.organizationId, agentId);
-    if (!agent || agent.workspaceId !== tenant.workspaceId) {
+    if (!agent || agent.workspaceId !== tenant.workspaceId || (await this.isArchived(tenant.organizationId, agent.id))) {
       throw new ApiError("not_found", "Agent not found", 404);
     }
     if (agent.createdByUserId !== tenant.userId && !canAdminister(tenant.role)) {

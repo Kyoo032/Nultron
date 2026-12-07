@@ -17,7 +17,8 @@
  * answers really does end at the deadline and hands its slot back. The slot cap still bounds how
  * many parse children may exist at once.
  */
-import { ApiError, type EnvLike, isServerMode } from "@agentforge/core";
+import { ApiError } from "@agentforge/core/errors";
+import { type EnvLike, isServerMode } from "@agentforge/core/server-mode";
 import { maxFromEnv } from "../concurrency";
 import { FileExtractError } from "./errors";
 

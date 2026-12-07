@@ -5,22 +5,21 @@ import { t } from "@/lib/i18n";
 import { Link, usePathname } from "@/lib/nav";
 
 export type AgentsTab = {
-  readonly id: "agents" | "team";
+  readonly id: "agents";
   readonly href: string;
   readonly labelKey: string;
   readonly testId: string;
 };
 
 export const AGENTS_TABS: readonly AgentsTab[] = [
-  { id: "agents", href: "/workspaces", labelKey: "agents.tabs.agents", testId: "agents-tab-agents" },
-  { id: "team", href: "/team", labelKey: "agents.tabs.team", testId: "agents-tab-team" },
+  { id: "agents", href: "/agents", labelKey: "agents.tabs.agents", testId: "agents-tab-agents" },
 ];
 
-export const AGENTS_HUB_PATHS: readonly string[] = AGENTS_TABS.map((tab) => tab.href);
+export const AGENTS_HUB_PATHS: readonly string[] = ["/agents"];
 
-/** True when `pathname` belongs to any section hosted inside the Agents hub. */
+/** True when `pathname` belongs to the unified Agents hub, including its legacy redirects. */
 export function isAgentsHubPath(pathname: string): boolean {
-  return AGENTS_HUB_PATHS.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+  return ["/agents", "/workspaces", "/team"].some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }
 
 export function AgentsShell({ children }: { children: ReactNode }) {

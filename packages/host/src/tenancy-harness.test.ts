@@ -451,6 +451,8 @@ const BY_ID_ROUTES: readonly ByIdRoute[] = [
 
   // --- agents ----------------------------------------------------------------------------------
   { method: "GET", path: "/api/v1/agents/:agentId", params: { agentId: "agentId" } },
+  { method: "PATCH", path: "/api/v1/agents/:agentId", params: { agentId: "agentId" }, body: {} },
+  { method: "DELETE", path: "/api/v1/agents/:agentId", params: { agentId: "agentId" } },
   { method: "GET", path: "/api/v1/agents/:agentId/capabilities", params: { agentId: "agentId" } },
   {
     method: "GET",

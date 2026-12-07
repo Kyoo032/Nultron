@@ -102,6 +102,15 @@ describe("the role gate's coverage of the route table", () => {
     expect(overlaps).toEqual([]);
   });
 
+  it("classifies the unified agent routes deliberately", () => {
+    expect(routeGate("GET", "/api/v1/agents")).toBe("read");
+    expect(routeGate("POST", "/api/v1/agents")).toBe("agents");
+    expect(routeGate("POST", "/api/v1/agents/propose")).toBe("agents");
+    expect(routeGate("POST", "/api/v1/agents/install")).toBe("agents");
+    expect(routeGate("PATCH", "/api/v1/agents/:agentId")).toBe("agents");
+    expect(routeGate("DELETE", "/api/v1/agents/:agentId")).toBe("agents");
+  });
+
   it("leaves no role an undefined answer", () => {
     const gates: readonly RouteGate[] = ["owner", "audit", "administer", "agents", "read", "auditor-read"];
     for (const role of ROLES) {

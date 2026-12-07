@@ -1,10 +1,10 @@
 "use client";
 
 import "./agent-harness.css";
-import { ModeIcon } from "@/components/mode-icons";
+import { ModeIcon, isModeIconName } from "@/components/mode-icons";
 import { skillLabel } from "@/lib/harness-copy";
 import { t } from "@/lib/i18n";
-import { type VirtualAgentInfo, virtualAgentTagline } from "@/lib/virtual-agents";
+import type { UnifiedAgentView } from "@agentforge/core";
 
 /** Skills shown as chips before the rest fold into "+N"; the harness panel lists them all. */
 const MAX_SKILL_CHIPS = 6;
@@ -21,22 +21,26 @@ export function AgentHome({
   name,
   onOpenStudio,
 }: {
-  agent: VirtualAgentInfo;
+  agent: UnifiedAgentView;
   name: string;
   onOpenStudio?: () => void;
 }) {
   const offered = agent.skills.filter((skill) => skill.status !== "off");
   const shown = offered.slice(0, MAX_SKILL_CHIPS);
   const hidden = offered.length - shown.length;
-  const offersStudio = !agent.generalist && typeof onOpenStudio === "function";
+  const offersStudio = !agent.isDefault && typeof onOpenStudio === "function";
+  const modeKey = agent.mode ?? agent.templateId ?? "chat";
+  const promptLine = agent.prompt.split(/\r?\n/).find((line) => line.trim().length > 0)?.trim() ?? "";
+  const promptExcerpt = promptLine.length > 180 ? `${promptLine.slice(0, 179).trimEnd()}…` : promptLine;
 
   return (
-    <section className="agent-home" data-testid="agent-home" data-mode={agent.id}>
+    <section className="agent-home" data-testid="agent-home" data-mode={modeKey}>
       <div className="agent-home-tile" aria-hidden="true">
-        <ModeIcon name={agent.id} size={30} strokeWidth={1.75} />
+        <ModeIcon name={isModeIconName(modeKey) ? modeKey : "chat"} size={30} strokeWidth={1.75} />
       </div>
       <h1 className="agent-home-greeting">{t("agents.home.greeting", { name })}</h1>
-      <p className="agent-home-tagline">{virtualAgentTagline(agent)}</p>
+      <p className="agent-home-tagline">{agent.role}</p>
+      {promptExcerpt ? <p className="agent-home-tagline" data-testid="agent-home-prompt">{promptExcerpt}</p> : null}
       {/* Only true of an agent whose own harness is a tool of this chat; the studio note says the rest. */}
       {agent.conversation === "harness" ? (
         <span className="agent-home-badge" data-testid="agent-home-badge">
@@ -50,7 +54,7 @@ export function AgentHome({
           <ul className="agent-harness-chips agent-home-chips" data-testid="agent-home-skills">
             {shown.map((skill) => (
               <li key={skill.id} className="agent-harness-chip">
-                {skillLabel(agent.id, skill)}
+                {skillLabel(modeKey, skill)}
               </li>
             ))}
             {hidden > 0 ? <li className="agent-harness-chip agent-harness-chip-more">{`+${hidden}`}</li> : null}
