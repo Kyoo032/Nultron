@@ -113,6 +113,9 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
   const [messages, setMessages] = useState<Message[]>([]);
   /** A retained thread whose agent was deleted: shown as a transcript, with no composer to continue it. */
   const [archivedTranscript, setArchivedTranscript] = useState(false);
+  // Read inside ensureThread and the voice effect, which must not re-run on every state change.
+  const archivedTranscriptRef = useRef(false);
+  archivedTranscriptRef.current = archivedTranscript;
   const [streaming, setStreaming] = useState("");
   const [thinking, setThinking] = useState("");
   const [tools, setTools] = useState<LiveTool[]>([]);
@@ -273,6 +276,10 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
   }
 
   async function ensureThread() {
+    if (archivedTranscriptRef.current) {
+      // A deleted agent's transcript is history: no run (voice included) may be saved into its thread.
+      throw new Error(t("chat.archived"));
+    }
     // The loaded thread wins; the URL's thread is the fallback while its GET is still in flight.
     const openThread = threadIdRef.current ?? pendingThreadRef.current;
     if (openThread) {
@@ -471,6 +478,13 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
     chatRunning: running,
     allowed: voiceEnabled && !archivedTranscript,
   });
+
+  // A transcript hides the microphone controls, so a session already running must end, not linger unseen.
+  useEffect(() => {
+    if (archivedTranscript) {
+      voice.close();
+    }
+  }, [archivedTranscript, voice.close]);
 
   const empty = messages.length === 0 && !streaming && !thinking && !running && tools.length === 0;
   const greeting = empty && !error && shell?.agent.isDefault === true;
