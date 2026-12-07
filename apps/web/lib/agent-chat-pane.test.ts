@@ -51,6 +51,11 @@ describe("a retained thread whose agent was deleted", () => {
     expect(session).toContain("setArchivedTranscript(true)");
     expect(session).toMatch(/rosterRef\.current\.agents\.find\(\(entry\) => entry\.id === threadAgentId\)/);
     expect(session).toContain("agentIdReady && !archivedTranscript ?");
+    expect(session).toContain("allowed: voiceEnabled && !archivedTranscript");
+    expect(session).toContain("voice.shown && !archivedTranscript ?");
+    expect(session).toContain("!archivedTranscript && mayOfferContinue(");
+    expect(session).toContain("!archivedTranscript && canOfferRetry(");
+    expect(session).toMatch(/blankConversationRef\.current = true;\s*setArchivedTranscript\(false\);/);
     expect(session).toContain('t("chat.archived")');
     for (const locale of ["en", "id"]) {
       const catalog = JSON.parse(readFileSync(join(web, "locales", locale, "chat.json"), "utf8"));

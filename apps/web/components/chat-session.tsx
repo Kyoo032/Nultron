@@ -319,6 +319,7 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
       // New chat keeps this session mounted, so the initializer does not run again: reseed from the
       // agent's saved tier rather than carrying the previous thread's tier into the new conversation.
       blankConversationRef.current = true;
+      setArchivedTranscript(false);
       setTierId(initialChatTier(undefined, undefined, agentTier));
     } else if (initialThreadId !== undefined) {
       blankConversationRef.current = false;
@@ -412,6 +413,7 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
         pendingThreadRef.current = null;
         setThreadId(null);
         setMessages([]);
+        setArchivedTranscript(false);
         resetLive();
       } catch (err) {
         if (!cancelled) {
@@ -467,7 +469,7 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
     },
     sessionKey,
     chatRunning: running,
-    allowed: voiceEnabled,
+    allowed: voiceEnabled && !archivedTranscript,
   });
 
   const empty = messages.length === 0 && !streaming && !thinking && !running && tools.length === 0;
@@ -607,7 +609,7 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
                 continueDisabled={running}
                 // Only the newest reply may continue: an older step-limit turn was already followed up.
                 onContinue={
-                  agentIdReady && mayOfferContinue(index, shown.length, message.role)
+                  agentIdReady && !archivedTranscript && mayOfferContinue(index, shown.length, message.role)
                     ? () => {
                         if (runningRef.current) {
                           return;
@@ -618,7 +620,7 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
                 }
                 // Same for Run on a paid picture or clip (SR-167): the newest reply's card is the one that waits.
                 onRunMedia={
-                  agentIdReady && mayOfferContinue(index, shown.length, message.role)
+                  agentIdReady && !archivedTranscript && mayOfferContinue(index, shown.length, message.role)
                     ? (requests) => {
                         if (runningRef.current) {
                           return;
@@ -645,7 +647,7 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
               />
             </div>
           ) : null}
-          {canOfferRetry({ failed: sendFailed, retryText, messages }) ? (
+          {!archivedTranscript && canOfferRetry({ failed: sendFailed, retryText, messages }) ? (
             <div>
               <button
                 type="button"
@@ -659,7 +661,7 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
           ) : null}
           {fallback && !sendFailed ? <ChatModelFallbackNotice notice={fallback} /> : null}
         </div>
-        {voice.shown ? (
+        {voice.shown && !archivedTranscript ? (
           <VoiceView
             view={voice.view}
             assistantName={shell?.name}
