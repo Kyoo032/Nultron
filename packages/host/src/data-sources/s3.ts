@@ -134,9 +134,19 @@ async function s3Fetch(
   return { status: result.status, body: result.body };
 }
 
+function isDotSegment(segment: string): boolean {
+  if (segment === "." || segment === "..") {
+    return true;
+  }
+  const encodedDotsNormalized = segment.toLowerCase().replace(/%2e/g, ".");
+  return encodedDotsNormalized === "." || encodedDotsNormalized === "..";
+}
+
 /**
- * Build a bucket-confined path-style S3 request path, rejecting dot segments (`"."`, `".."`),
- * NUL bytes, leading slashes, invalid bucket names, and keys outside `config.prefix` (DFIND-224).
+ * Build a bucket-confined path-style S3 request path, rejecting dot segments (`"."`, `".."`,
+ * including percent-encoded spellings), NUL bytes, invalid bucket names, and keys outside
+ * `config.prefix` (DFIND-224). A leading `/` is part of the S3 object key and is preserved,
+ * so `/reports/q1.txt` is requested as `/<bucket>//reports/q1.txt`.
  */
 export function bucketPath(config: S3Config, key = ""): string {
   const bucket = config.bucket;
@@ -154,7 +164,7 @@ export function bucketPath(config: S3Config, key = ""): string {
   if (!key) {
     return `/${encodedBucket}/`;
   }
-  if (key.includes("\u0000") || key.startsWith("/")) {
+  if (key.includes("\u0000")) {
     throw new ApiError("invalid_s3_path", "S3 object key is invalid", 400);
   }
   if (config.prefix && !key.startsWith(config.prefix)) {
@@ -162,7 +172,7 @@ export function bucketPath(config: S3Config, key = ""): string {
   }
   const segments = key.split("/");
   for (const segment of segments) {
-    if (segment === "." || segment === "..") {
+    if (isDotSegment(segment)) {
       throw new ApiError("invalid_s3_path", "S3 object key cannot contain dot path segments", 400);
     }
   }

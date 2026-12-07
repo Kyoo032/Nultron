@@ -87,6 +87,10 @@ describe("getS3Object bucket confinement (DFIND-224)", () => {
       "..",
       ".",
       "nested/..",
+      "%2e%2e/other-bucket/secret.pdf",
+      "a/%2E%2E/secret.pdf",
+      "%2e",
+      ".%2e",
       "reports/bad\u0000.txt",
     ];
 
@@ -141,10 +145,35 @@ describe("getS3Object bucket confinement (DFIND-224)", () => {
     expect(requestedUrl.origin).toBe("https://s3.example.com");
     expect(requestedUrl.pathname.startsWith("/tenant-bucket/")).toBe(true);
   });
+
+  it("fetches leading-slash keys without trimming them and preserves the double slash after the bucket", async () => {
+    fetchPublicHttpsMock.mockReset();
+    fetchPublicHttpsMock.mockResolvedValue({ status: 200, body: Buffer.from("ok") });
+
+    const row = fakeRow({
+      kind: "s3",
+      endpoint: "https://s3.example.com",
+      region: "ap-southeast-1",
+      bucket: "tenant-bucket",
+    });
+
+    const body = await s3Module.getS3Object(row, "/reports/q1.txt");
+    expect(body.toString("utf8")).toBe("ok");
+    expect(fetchPublicHttpsMock).toHaveBeenCalledTimes(1);
+    const requestedUrl = new URL(String(fetchPublicHttpsMock.mock.calls[0]?.[0] ?? ""));
+    expect(requestedUrl.origin).toBe("https://s3.example.com");
+    expect(requestedUrl.pathname).toBe("/tenant-bucket//reports/q1.txt");
+  });
 });
 
 describe("buildS3RequestUrl deterministic properties (DFIND-224)", () => {
   const base = new URL("https://s3.example.com");
+  const configWithBucket = (bucket: string): s3Module.S3Config => ({
+    kind: "s3",
+    endpoint: "https://s3.example.com",
+    region: "us-east-1",
+    bucket,
+  });
   const safeSegments = [
     "finance",
     "R&D",
@@ -154,10 +183,17 @@ describe("buildS3RequestUrl deterministic properties (DFIND-224)", () => {
     "file..",
     "..leading-dots",
     "100% pure",
-    "%2e%2e",
     "laporan-keuangan-2026.xlsx",
     "dir with spaces",
   ] as const;
+
+  it("preserves a leading slash as part of the object key", () => {
+    const config = configWithBucket("acme-bucket-01");
+    expect(s3Module.bucketPath(config, "/reports/q1.txt")).toBe("/acme-bucket-01//reports/q1.txt");
+    const url = s3Module.buildS3RequestUrl(base, config, "/reports/q1.txt");
+    expect(url.origin).toBe(base.origin);
+    expect(url.pathname).toBe("/acme-bucket-01//reports/q1.txt");
+  });
 
   it("never lets any generated valid key escape base.origin or /<bucket>/ (200 seeds)", () => {
     const rng = mulberry32(0x5330_2241);
@@ -190,7 +226,7 @@ describe("buildS3RequestUrl deterministic properties (DFIND-224)", () => {
 
     for (let i = 0; i < 200; i += 1) {
       const before = Array.from({ length: Math.floor(rng() * 3) }, () => pick(rng, safeSegments));
-      const dot = rng() < 0.5 ? ".." : ".";
+      const dot = pick(rng, ["..", ".", "%2e%2e", "%2E", ".%2e"] as const);
       const after = Array.from({ length: Math.floor(rng() * 3) }, () => pick(rng, safeSegments));
       const key = [...before, dot, ...after].join("/");
       expect(() => s3Module.buildS3RequestUrl(base, config, key)).toThrowError(/dot path segments/i);
