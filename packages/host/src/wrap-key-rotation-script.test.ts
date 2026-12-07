@@ -11,7 +11,7 @@
  * runs the real file, in a real process, against a real database, and asserts the bytes that come
  * out the other side. It is the slowest test in the package, and worth it once.
  */
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -74,10 +74,16 @@ function storedValue(): string {
   }
 }
 
+/**
+ * Runs the script as a child process without blocking this worker. A synchronous spawn froze the
+ * worker's event loop for the script's whole run; under CI load a test's runs added up past
+ * vitest's 60 s worker RPC timeout, and the run failed with `Timeout calling "onTaskUpdate"`
+ * although every test passed.
+ */
 function run(
   args: string[],
   options: { server?: boolean; cwd?: string; dataDir?: string | null; tmpDir?: string } = {},
-): { status: number; out: string } {
+): Promise<{ status: number; out: string }> {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     AGENTFORGE_SECRETS_KEY: OLD_KEY,
@@ -100,18 +106,21 @@ function run(
   } else {
     delete env.AGENTFORGE_SERVER;
   }
-  try {
-    const out = execFileSync(process.execPath, [TSX_CLI, SCRIPT, ...args], {
-      cwd: options.cwd ?? REPO,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      env,
-    });
-    return { status: 0, out };
-  } catch (error) {
-    const failure = error as { status?: number; stdout?: string; stderr?: string };
-    return { status: failure.status ?? 1, out: `${failure.stdout ?? ""}${failure.stderr ?? ""}` };
-  }
+  return new Promise((resolve) => {
+    execFile(
+      process.execPath,
+      [TSX_CLI, SCRIPT, ...args],
+      { cwd: options.cwd ?? REPO, encoding: "utf8", env, maxBuffer: 16 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        if (!error) {
+          resolve({ status: 0, out: stdout });
+          return;
+        }
+        const code = typeof (error as { code?: unknown }).code === "number" ? (error as { code: number }).code : 1;
+        resolve({ status: code, out: `${stdout ?? ""}${stderr ?? ""}` });
+      },
+    );
+  });
 }
 
 function databaseFiles(): string[] {
@@ -137,10 +146,10 @@ afterAll(() => {
  * after the fact; the budgets below are 60 s per process a case starts.
  */
 describe("scripts/rotate-wrap-key.ts against the hosted store", () => {
-  it("rehearses the rotation without writing, and says so", () => {
+  it("rehearses the rotation without writing, and says so", async () => {
     const before = storedValue();
 
-    const result = run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"]);
+    const result = await run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"]);
 
     expect(result.out).not.toMatch(/tenant_state_backend_missing/);
     expect(result.status).toBe(0);
@@ -148,23 +157,23 @@ describe("scripts/rotate-wrap-key.ts against the hosted store", () => {
     expect(storedValue()).toBe(before);
   }, 60_000);
 
-  it("creates no database files when a desk dry run starts without one", () => {
+  it("creates no database files when a desk dry run starts without one", async () => {
     for (const suffix of ["", "-shm", "-wal"]) {
       rmSync(`${path.join(dataDir, "agentforge.sqlite")}${suffix}`, { force: true });
     }
 
-    const result = run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], { server: false });
+    const result = await run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], { server: false });
 
     expect(result.status).toBe(0);
     expect(result.out).toContain("file store: would re-seal 0 tenant(s).");
     expect(databaseFiles()).toEqual([]);
   }, 60_000);
 
-  it("leaves an existing SQLite file byte-for-byte unchanged on a desk dry run", () => {
+  it("leaves an existing SQLite file byte-for-byte unchanged on a desk dry run", async () => {
     const beforeEntries = databaseFiles();
     const beforeBytes = new Map(beforeEntries.map((entry) => [entry, readFileSync(path.join(dataDir, entry))]));
 
-    const result = run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], { server: false });
+    const result = await run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], { server: false });
 
     expect(result.status).toBe(0);
     expect(result.out).toContain("file store: would re-seal 0 tenant(s).");
@@ -174,7 +183,7 @@ describe("scripts/rotate-wrap-key.ts against the hosted store", () => {
     }
   }, 60_000);
 
-  it("loads AGENTFORGE_DATA_DIR from .env during desk rotation without initializing SQLite on dry run", () => {
+  it("loads AGENTFORGE_DATA_DIR from .env during desk rotation without initializing SQLite on dry run", async () => {
     const dotenvWorkDir = mkdtempSync(path.join(tmpdir(), "agentforge-rotate-dotenv-cwd-"));
     const dotenvDataDir = mkdtempSync(path.join(tmpdir(), "agentforge-rotate-dotenv-data-"));
     const envOverrideDataDir = mkdtempSync(path.join(tmpdir(), "agentforge-rotate-env-override-"));
@@ -184,7 +193,7 @@ describe("scripts/rotate-wrap-key.ts against the hosted store", () => {
       writeFileSync(settingsPath, before, { mode: 0o600 });
       writeFileSync(path.join(dotenvWorkDir, ".env"), `AGENTFORGE_DATA_DIR=${dotenvDataDir}\n`, "utf8");
 
-      const dryRun = run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], {
+      const dryRun = await run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], {
         server: false,
         cwd: dotenvWorkDir,
         dataDir: null,
@@ -195,7 +204,7 @@ describe("scripts/rotate-wrap-key.ts against the hosted store", () => {
       expect(readdirSync(dotenvDataDir).filter((e) => e.startsWith("agentforge.sqlite"))).toEqual([]);
 
       // Explicit process env must still take precedence over .env.
-      const envPrecedence = run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], {
+      const envPrecedence = await run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], {
         server: false,
         cwd: dotenvWorkDir,
         dataDir: envOverrideDataDir,
@@ -203,7 +212,7 @@ describe("scripts/rotate-wrap-key.ts against the hosted store", () => {
       expect(envPrecedence.status).toBe(0);
       expect(envPrecedence.out).toContain("file store: would re-seal 0 tenant(s).");
 
-      const rotated = run(["--from", OLD_KEY, "--to", NEW_KEY], {
+      const rotated = await run(["--from", OLD_KEY, "--to", NEW_KEY], {
         server: false,
         cwd: dotenvWorkDir,
         dataDir: null,
@@ -220,7 +229,7 @@ describe("scripts/rotate-wrap-key.ts against the hosted store", () => {
     }
   }, 120_000);
 
-  it("refuses a missing database on hosted --dry-run when AGENTFORGE_SERVER=1 comes from .env", () => {
+  it("refuses a missing database on hosted --dry-run when AGENTFORGE_SERVER=1 comes from .env", async () => {
     const dotenvWorkDir = mkdtempSync(path.join(tmpdir(), "agentforge-rotate-dotenv-server-cwd-"));
     const missingDataDir = mkdtempSync(path.join(tmpdir(), "agentforge-rotate-dotenv-server-missing-"));
     try {
@@ -230,7 +239,7 @@ describe("scripts/rotate-wrap-key.ts against the hosted store", () => {
         "utf8",
       );
 
-      const refused = run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], {
+      const refused = await run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], {
         server: false,
         cwd: dotenvWorkDir,
         dataDir: null,
@@ -244,7 +253,7 @@ describe("scripts/rotate-wrap-key.ts against the hosted store", () => {
       const beforeEntries = databaseFiles();
       const beforeBytes = new Map(beforeEntries.map((entry) => [entry, readFileSync(path.join(dataDir, entry))]));
 
-      const dryRun = run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], {
+      const dryRun = await run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], {
         server: false,
         cwd: dotenvWorkDir,
         dataDir: null,
@@ -261,7 +270,7 @@ describe("scripts/rotate-wrap-key.ts against the hosted store", () => {
     }
   }, 120_000);
 
-  it("leaves a cleanly stopped WAL-mode database without sidecars untouched on hosted and desk dry runs", () => {
+  it("leaves a cleanly stopped WAL-mode database without sidecars untouched on hosted and desk dry runs", async () => {
     const walDir = mkdtempSync(path.join(tmpdir(), "agentforge-rotate-wal-"));
     try {
       const walDbPath = path.join(walDir, "agentforge.sqlite");
@@ -286,7 +295,7 @@ describe("scripts/rotate-wrap-key.ts against the hosted store", () => {
       expect(readdirSync(walDir).sort()).toEqual(["agentforge.sqlite"]);
       const beforeBytes = readFileSync(walDbPath);
 
-      const hostedDryRun = run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], {
+      const hostedDryRun = await run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], {
         server: true,
         dataDir: walDir,
       });
@@ -295,7 +304,7 @@ describe("scripts/rotate-wrap-key.ts against the hosted store", () => {
       expect(readdirSync(walDir).sort()).toEqual(["agentforge.sqlite"]);
       expect(readFileSync(walDbPath)).toEqual(beforeBytes);
 
-      const deskDryRun = run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], {
+      const deskDryRun = await run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], {
         server: false,
         dataDir: walDir,
       });
@@ -308,8 +317,8 @@ describe("scripts/rotate-wrap-key.ts against the hosted store", () => {
     }
   }, 120_000);
 
-  it("re-seals the tenant's row under the new key", () => {
-    const result = run(["--from", OLD_KEY, "--to", NEW_KEY]);
+  it("re-seals the tenant's row under the new key", async () => {
+    const result = await run(["--from", OLD_KEY, "--to", NEW_KEY]);
 
     expect(result.status).toBe(0);
     expect(result.out).toContain("db store: re-sealed 1 tenant(s).");
@@ -319,11 +328,11 @@ describe("scripts/rotate-wrap-key.ts against the hosted store", () => {
     expect(() => decryptJson<unknown>(after, wrappingKeyFromSecret(OLD_KEY))).toThrow();
   }, 60_000);
 
-  it("refuses a wrong current key and leaves the row exactly as it was", () => {
+  it("refuses a wrong current key and leaves the row exactly as it was", async () => {
     const before = storedValue();
     const isolatedTmp = mkdtempSync(path.join(tmpdir(), "agentforge-rotate-refused-tmp-"));
     try {
-      const dryRunRefused = run(["--from", NEW_KEY, "--to", OLD_KEY, "--dry-run"], { tmpDir: isolatedTmp });
+      const dryRunRefused = await run(["--from", NEW_KEY, "--to", OLD_KEY, "--dry-run"], { tmpDir: isolatedTmp });
       expect(dryRunRefused.status).toBe(1);
       expect(dryRunRefused.out).toContain("Refused");
       expect(readdirSync(isolatedTmp).filter((e) => e.startsWith("nultron-dry-run-db-"))).toEqual([]);
@@ -332,16 +341,16 @@ describe("scripts/rotate-wrap-key.ts against the hosted store", () => {
       rmSync(isolatedTmp, { recursive: true, force: true });
     }
 
-    const result = run(["--from", NEW_KEY, "--to", OLD_KEY]);
+    const result = await run(["--from", NEW_KEY, "--to", OLD_KEY]);
 
     expect(result.status).toBe(1);
     expect(result.out).toContain("Refused");
     expect(storedValue()).toBe(before);
   }, 60_000);
 
-  it("prints neither key, whatever happens", () => {
-    const rotated = run(["--from", OLD_KEY, "--to", NEW_KEY]);
-    const refused = run(["--from", OLD_KEY, "--to", NEW_KEY]);
+  it("prints neither key, whatever happens", async () => {
+    const rotated = await run(["--from", OLD_KEY, "--to", NEW_KEY]);
+    const refused = await run(["--from", OLD_KEY, "--to", NEW_KEY]);
 
     // Both paths really ran — a rotation and then a refusal — so the checks below read real output.
     expect(rotated.out).toContain("db store: re-sealed 1 tenant(s).");
