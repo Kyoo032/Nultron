@@ -47,7 +47,6 @@ import {
   SHARED_CACHE_TABLES,
   SQLITE_FILES,
   SYSTEM_SKIP_TABLES,
-  TENANT_ID_TABLES,
   USER_ID_COLUMNS,
   hasLegacyHostNotePath,
   rewriteMessageContentValue,
@@ -146,9 +145,14 @@ function openSource(desk: NormalisedDesk): SourceDb {
 }
 
 function orgRow(db: SourceDb): Row {
-  const org = rows(db, "organizations")[0];
-  if (!org) throw new Error("source desk has no organizations row");
-  return org;
+  const orgs = rows(db, "organizations");
+  if (orgs.length === 0) throw new Error("source desk has no organizations row");
+  if (orgs.length > 1) {
+    throw new Error(
+      `source desk contains ${orgs.length} organizations rows; preview migration requires a single-org snapshot`,
+    );
+  }
+  return orgs[0] as Row;
 }
 
 function workspaceRows(db: SourceDb): Row[] {
@@ -335,7 +339,9 @@ function rewriteMessageContentColumn(raw: unknown, userId: string, wrapKey: Buff
     const plain = decryptJson<unknown>(parsed, wrapKey);
     const rewritten = rewriteMessageContentValue(plain, userId);
     if (!rewritten.changed) return raw;
-    return JSON.stringify(sealPayload(rewritten.value, wrapKey, parsed.kid !== undefined ? { kid: parsed.kid } : undefined));
+    return JSON.stringify(
+      sealPayload(rewritten.value, wrapKey, parsed.kid !== undefined ? { kid: parsed.kid } : undefined),
+    );
   }
   const rewritten = rewriteMessageContentValue(parsed, userId);
   return rewritten.changed ? JSON.stringify(rewritten.value) : raw;
@@ -400,14 +406,43 @@ function validatePrivateUploadPaths(src: SourceDb, desk: NormalisedDesk, wrapKey
   return details;
 }
 
-function rewriteRow(table: string, input: Row, tenantId: string, desk: NormalisedDesk, wrapKey: Buffer): Row {
+function rewriteRow(
+  table: string,
+  input: Row,
+  tenantId: string,
+  desk: NormalisedDesk,
+  wrapKey: Buffer,
+  allowedWorkspaceIds: ReadonlySet<string>,
+): Row {
   const row = { ...input };
-  if (TENANT_ID_TABLES.has(table) && row.tenant_id === "local-tenant") row.tenant_id = tenantId;
+  if ("tenant_id" in row && typeof row.tenant_id === "string" && row.tenant_id !== "") {
+    if (row.tenant_id === "local-tenant") {
+      row.tenant_id = tenantId;
+    } else if (row.tenant_id !== tenantId) {
+      throw new Error(
+        `${desk.username}: ${table} row references foreign tenant_id "${row.tenant_id}" (expected "local-tenant" or "${tenantId}")`,
+      );
+    }
+  }
   if (
     (table === "data_sources" || table === "data_source_sync_runs") &&
     (row.organization_id === undefined || row.organization_id === null || row.organization_id === "")
   ) {
     row.organization_id = desk.orgId;
+  }
+  if ("organization_id" in row && typeof row.organization_id === "string" && row.organization_id !== "") {
+    if (row.organization_id !== desk.orgId) {
+      throw new Error(
+        `${desk.username}: ${table} row references foreign organization_id "${row.organization_id}" (expected "${desk.orgId}")`,
+      );
+    }
+  }
+  if ("workspace_id" in row && typeof row.workspace_id === "string" && row.workspace_id !== "") {
+    if (!allowedWorkspaceIds.has(row.workspace_id)) {
+      throw new Error(
+        `${desk.username}: ${table} row references foreign workspace_id "${row.workspace_id}" outside source desk workspaces`,
+      );
+    }
   }
   if (table === "data_sources" && typeof row.id === "string" && typeof row.tenant_id === "string") {
     const fromCtx = {
@@ -457,11 +492,12 @@ function copyContent(src: SourceDb, dest: SourceDb, tenantId: string, desk: Norm
   }
   const srcTables = new Set(tableNames(src));
   const destTables = new Set(tableNames(dest));
+  const allowedWorkspaceIds = new Set(workspaceRows(src).map((ws) => String(ws.id)));
   for (const table of CONTENT_TABLES) {
     if (!srcTables.has(table) || !destTables.has(table)) continue;
     if (table === "destination_allowlist" && countRows(src, table) > 0)
       throw new Error("destination_allowlist rows require explicit re-MACing");
-    const mapped = rows(src, table).map((row) => rewriteRow(table, row, tenantId, desk, wrapKey));
+    const mapped = rows(src, table).map((row) => rewriteRow(table, row, tenantId, desk, wrapKey, allowedWorkspaceIds));
     if (table === "tools") {
       insertRows(
         dest,
@@ -568,6 +604,19 @@ function insertIdentity(dest: SourceDb, tenantId: string, desk: NormalisedDesk, 
     true,
   );
   for (const ws of workspaceRows(src)) {
+    if (typeof ws.organization_id === "string" && ws.organization_id !== "" && ws.organization_id !== desk.orgId) {
+      throw new Error(
+        `${desk.username}: workspace ${String(ws.id)} belongs to foreign organization "${ws.organization_id}" (expected "${desk.orgId}")`,
+      );
+    }
+    const existingWorkspace = dest.prepare("SELECT organization_id FROM workspaces WHERE id = ?").get(ws.id) as
+      | { organization_id: string }
+      | undefined;
+    if (existingWorkspace) {
+      throw new Error(
+        `${desk.username}: workspace ${String(ws.id)} already exists on destination under organization "${existingWorkspace.organization_id}"`,
+      );
+    }
     insertObject(
       dest,
       "workspaces",
@@ -581,7 +630,7 @@ function insertIdentity(dest: SourceDb, tenantId: string, desk: NormalisedDesk, 
         created_at: ws.created_at ?? now,
         updated_at: ws.updated_at ?? now,
       },
-      true,
+      false,
     );
     insertObject(
       dest,
@@ -1767,17 +1816,18 @@ export async function verifyMigration(manifest: MigrationManifest, options: Migr
       try {
         const srcTableSet = new Set(tableNames(src));
         const destTableSet = new Set(tableNames(dest));
+        const allowedWorkspaceIds = new Set(workspaceRows(src).map((ws) => String(ws.id)));
         for (const table of CONTENT_TABLES) {
           if (!srcTableSet.has(table) || !destTableSet.has(table) || table === "destination_allowlist") continue;
           if (table === "tools") {
             const sourceOrgTools = rows(src, table)
               .filter((row) => row.organization_id !== null && row.organization_id !== undefined)
-              .map((row) => rewriteRow(table, row, tenantId, desk, options.wrapKey));
-            const destOrgTools = dest
-              .prepare("SELECT * FROM tools WHERE organization_id=?")
-              .all(desk.orgId) as Row[];
+              .map((row) => rewriteRow(table, row, tenantId, desk, options.wrapKey, allowedWorkspaceIds));
+            const destOrgTools = dest.prepare("SELECT * FROM tools WHERE organization_id=?").all(desk.orgId) as Row[];
             if (sourceOrgTools.length !== destOrgTools.length) {
-              countDetails.push(`${desk.username}.${table}: source ${sourceOrgTools.length}, destination ${destOrgTools.length}`);
+              countDetails.push(
+                `${desk.username}.${table}: source ${sourceOrgTools.length}, destination ${destOrgTools.length}`,
+              );
             } else if (sourceOrgTools.length > 0) {
               const destCols = columns(dest, table);
               const srcDigest = rowsDigest(table, sourceOrgTools, destCols, options.wrapKey);
@@ -1793,7 +1843,9 @@ export async function verifyMigration(manifest: MigrationManifest, options: Migr
           } else if (sourceRows.length !== destRows.length) {
             countDetails.push(`${desk.username}.${table}: source ${sourceRows.length}, destination ${destRows.length}`);
           } else if (sourceRows.length > 0) {
-            const mappedSourceRows = sourceRows.map((row) => rewriteRow(table, row, tenantId, desk, options.wrapKey));
+            const mappedSourceRows = sourceRows.map((row) =>
+              rewriteRow(table, row, tenantId, desk, options.wrapKey, allowedWorkspaceIds),
+            );
             const destCols = columns(dest, table);
             const srcDigest = rowsDigest(table, mappedSourceRows, destCols, options.wrapKey);
             const dstDigest = rowsDigest(table, destRows, destCols, options.wrapKey);
