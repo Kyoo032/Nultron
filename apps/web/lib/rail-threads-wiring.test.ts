@@ -118,8 +118,8 @@ describe("chat session", () => {
     // Render-time sync: a new (or absent) `?thread=` replaces the fallback.
     expect(chatSession).toContain("if (seenInitialThreadRef.current !== initialThreadId) {");
     expect(chatSession).toContain("pendingThreadRef.current = initialThreadId ?? null;");
-    // Header New chat is gone. The reset branch is the remaining clear.
-    expect(chatSession.split("pendingThreadRef.current = null;").length - 1).toBe(1);
+    // Header New chat is gone. The New chat transition clears synchronously and the load's reset branch is the other.
+    expect(chatSession.split("pendingThreadRef.current = null;").length - 1).toBe(2);
     expect(chatSession).not.toContain('data-testid="new-chat"');
     // A failed load must not leave a dead id as the send target.
     expect(chatSession).toContain("pendingThreadRef.current = threadIdRef.current;");

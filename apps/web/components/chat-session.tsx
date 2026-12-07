@@ -325,7 +325,14 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
     if (leftThread) {
       // New chat keeps this session mounted, so the initializer does not run again: reseed from the
       // agent's saved tier rather than carrying the previous thread's tier into the new conversation.
+      // The outgoing thread references go now, synchronously, before the async Chat home read below:
+      // a send or a voice turn that starts while it is pending must never land in the old (possibly
+      // archived) thread.
       blankConversationRef.current = true;
+      threadIdRef.current = null;
+      pendingThreadRef.current = null;
+      setThreadId(null);
+      setMessages([]);
       setArchivedTranscript(false);
       setTierId(initialChatTier(undefined, undefined, agentTier));
     } else if (initialThreadId !== undefined) {
