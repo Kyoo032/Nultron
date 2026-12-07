@@ -16,6 +16,7 @@ import {
   type EnvLike,
   type GatewayGatePayload,
   type GatewayGateStatus,
+  isPreviewGatewayEndpointMisconfigured,
   isServerMode,
   keyFingerprintOrNull,
   normalizeAssignedGatewayEndpoint,
@@ -25,7 +26,11 @@ import {
   type StoredSecrets,
   type TenantContext,
 } from "@agentforge/core";
-import { assignedEndpointSlotTag, currentAssignedGatewayEndpoint, currentAssignedGatewayKey } from "./gateway-endpoint-scope";
+import {
+  assignedEndpointSlotTag,
+  currentAssignedGatewayEndpoint,
+  currentAssignedGatewayKey,
+} from "./gateway-endpoint-scope";
 import {
   companyStateKey,
   TENANT_STATE_FILENAMES,
@@ -226,7 +231,9 @@ function ownerOf(opts: GatewayGateOptions): GateOwner {
     scope !== null && typeof scope === "object" && "gatewayEndpointKey" in scope
       ? (scope.gatewayEndpointKey ?? null)
       : null;
-  const keyFingerprint = assignedEndpoint ? (keyFingerprintOrNull(scopeKey ?? undefined) ?? keyFingerprintOrNull(currentAssignedGatewayKey() ?? undefined)) : null;
+  const keyFingerprint = assignedEndpoint
+    ? (keyFingerprintOrNull(scopeKey ?? undefined) ?? keyFingerprintOrNull(currentAssignedGatewayKey() ?? undefined))
+    : null;
   return { tenantId, companyId: organizationId, assignedEndpoint, keyFingerprint };
 }
 
@@ -333,11 +340,7 @@ export function loadGateState(
  * Dual-match stored gate fingerprint against both salted `key:<8 hex>` (SEC-13) and legacy
  * `sha256:<12 hex>` so existing 7-day `lastOkAt` offline grace survives upgrade zero-downtime.
  */
-function fingerprintMatches(
-  stored: string | null,
-  current: string | null,
-  legacy?: string | null,
-): boolean {
+function fingerprintMatches(stored: string | null, current: string | null, legacy?: string | null): boolean {
   if (!stored) {
     return false;
   }
@@ -410,7 +413,10 @@ export function clearGateState(scope?: GateScope): void {
     const owner = ownerOf({ tenant: scope });
     // Drop both spellings: the per-key slot today's writes land on and the shared endpoint slot
     // older writes (and a no-key verdict) may still sit under.
-    tenantStateBackend().remove(owner.tenantId, gateSlot(owner.companyId, owner.assignedEndpoint, owner.keyFingerprint));
+    tenantStateBackend().remove(
+      owner.tenantId,
+      gateSlot(owner.companyId, owner.assignedEndpoint, owner.keyFingerprint),
+    );
     if (owner.keyFingerprint) {
       tenantStateBackend().remove(owner.tenantId, gateSlot(owner.companyId, owner.assignedEndpoint));
     }
@@ -618,11 +624,12 @@ function keyFor(
   // key means no key: the verdict reads needs_key. Off server mode with no issued key (isolated
   // single-desk preview containers such as pusat01..05 where PREVIEW_ASSIGNED_GATEWAY_ENDPOINT
   // pins only the gateway URL), fall through to the desk's own saved settings.openaiApiKey.
+  if (isPreviewGatewayEndpointMisconfigured(env)) {
+    return undefined;
+  }
   if (assignedEndpoint) {
     const scopeKey =
-      assignedEndpoint === currentAssignedGatewayEndpoint()
-        ? currentAssignedGatewayKey() ?? undefined
-        : undefined;
+      assignedEndpoint === currentAssignedGatewayEndpoint() ? (currentAssignedGatewayKey() ?? undefined) : undefined;
     if (isServerMode(env) || scopeKey) {
       return scopeKey;
     }
@@ -751,7 +758,6 @@ export async function runGatewayCheck(
     return reportGatewayGate(settings, opts);
   }
 
-
   const { tenantId, companyId, assignedEndpoint } = owner;
   const legacyFingerprint = keyFingerprintOrNull(key);
   const fingerprint = saltedGateFingerprint(key, owner);
@@ -817,10 +823,7 @@ export function resetGatewayRefreshThrottle(): void {
   inflightChecks.clear();
 }
 
-function refreshSlotKey(
-  owner: GateOwner,
-  fingerprint: string | null,
-): string {
+function refreshSlotKey(owner: GateOwner, fingerprint: string | null): string {
   const { tenantId, companyId, assignedEndpoint } = owner;
   return companyId
     ? assignedEndpoint
