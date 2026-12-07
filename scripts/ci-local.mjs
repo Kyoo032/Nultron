@@ -98,6 +98,7 @@ export function parseArgs(argv) {
     install: false,
     formal: false,
     affected: null,
+    needsSandbox: null,
     concurrency: defaultConcurrency(),
     help: false,
   };
@@ -107,7 +108,19 @@ export function parseArgs(argv) {
     else if (flag === "--install") args.install = true;
     else if (flag === "--formal") args.formal = true;
     else if (flag === "--help" || flag === "-h") args.help = true;
-    else if (flag === "--affected") {
+    else if (flag === "--needs-sandbox") {
+      const next = argv[i + 1];
+      if (next && !next.startsWith("--")) {
+        args.needsSandbox = next;
+        i += 1;
+      } else {
+        args.needsSandbox = "origin/dev";
+      }
+    } else if (flag.startsWith("--needs-sandbox=")) {
+      const value = flag.slice("--needs-sandbox=".length);
+      if (!value) throw new Error("--needs-sandbox needs a git ref");
+      args.needsSandbox = value;
+    } else if (flag === "--affected") {
       const next = argv[i + 1];
       if (next && !next.startsWith("--")) {
         args.affected = next;
@@ -261,6 +274,51 @@ function anyFile(files, predicate) {
   return files.some(predicate);
 }
 
+/** Files that define or build the sandbox runtime artifact itself — require a fresh rebuild, not manifest reuse. */
+export function isSandboxBuildInput(filePath) {
+  const f = normalizePath(filePath);
+  return (
+    f === "scripts/build-sandbox-runtime.mjs" ||
+    f === "scripts/sandbox-runtime-lock.mjs" ||
+    f === "scripts/sandbox-runtime.lock.json" ||
+    f.startsWith("scripts/sandbox-licenses/") ||
+    f.startsWith("packages/host/src/code-runner/child/")
+  );
+}
+
+/** True when `sandbox:manifest` and `sandbox:integration` must run for the touched files. */
+export function hasSandboxChange(allTouched) {
+  return anyFile(
+    allTouched,
+    (f) =>
+      isSandboxBuildInput(f) ||
+      f.startsWith("packages/host/src/code-runner/") ||
+      (f.startsWith("packages/core/") && !isTestFile(f)) ||
+      f.startsWith("vendor/sandbox-runtime/"),
+  );
+}
+
+/**
+ * Single source of truth shared between `.github/workflows/pr-validation.yml` (`--needs-sandbox`)
+ * and `filterAffectedSteps`:
+ * - `"rebuild"`: build inputs, lockfile, or global/lock triggers changed (must run `pnpm sandbox:build`).
+ * - `"verify"`: sandbox tests/runtime or full fallback needs engines present (reuse verified manifest if valid, else build).
+ * - `"none"`: sandbox is unaffected on this topic PR.
+ */
+export function sandboxNeedForSelection(selection) {
+  const allTouched = [...(selection.files ?? []), ...(selection.deletedOrRenamed ?? [])];
+  if (anyFile(allTouched, isSandboxBuildInput)) return "rebuild";
+  if (selection.full) {
+    // Package/lockfile/workflow changes can shift pinned sandbox npm/wheel inputs; rebuild cleanly.
+    const depsOrWorkflow = anyFile(
+      allTouched,
+      (f) => f === "package.json" || f === "pnpm-lock.yaml" || f.startsWith(".github/workflows/"),
+    );
+    return depsOrWorkflow || allTouched.length === 0 ? "rebuild" : "verify";
+  }
+  return hasSandboxChange(allTouched) ? "verify" : "none";
+}
+
 export function filterAffectedSteps(steps, selection, args, testPlans = null) {
   if (selection.full || args.formal) return steps;
   const { files, workspaces } = selection;
@@ -287,14 +345,7 @@ export function filterAffectedSteps(steps, selection, args, testPlans = null) {
         f === "lanes.json" ||
         f.startsWith("docs/public/"),
     );
-  const hasSandboxChange = anyFile(
-    allTouched,
-    (f) =>
-      f.startsWith("packages/host/src/code-runner/") ||
-      (f.startsWith("packages/core/") && !isTestFile(f)) ||
-      f === "scripts/build-sandbox-runtime.mjs" ||
-      f.startsWith("vendor/sandbox-runtime/"),
-  );
+  const sandboxNeeded = sandboxNeedForSelection(selection) !== "none";
   const hasMapsChange = anyFile(allTouched, (f) => f.startsWith("docs/internal/maps/") || f === "scripts/map-rot.mjs");
   const hasEditStarters = anyFile(
     allTouched,
@@ -324,7 +375,7 @@ export function filterAffectedSteps(steps, selection, args, testPlans = null) {
     if (step.name === "node-test:scripts") return hasScriptsOrDeploy;
     if (step.name === "bundle:plan-guard") return hasWebBrowserChange;
     if (step.name === "audit:deployed" || step.name === "audit:workspace") return hasDepsChange;
-    if (step.name === "sandbox:manifest" || step.name === "sandbox:integration") return hasSandboxChange;
+    if (step.name === "sandbox:manifest" || step.name === "sandbox:integration") return sandboxNeeded;
     if (step.name === "maps:check") return hasMapsChange;
     if (step.name === "edit:starters:check") return hasEditStarters;
     if (step.name === "videos:examples:check") return hasVideoExamples;
@@ -362,19 +413,21 @@ export function applyAffectedCommands(steps, selection, testPlans, rootDir = rep
   return steps.map((step) => {
     if (step.name === "lint" && step.commands.length === 1) {
       const cmd = step.commands[0];
-      const biomeEntry = cmd.args[0];
+      // Preserve every configured flag from `package.json`'s `lint` script (e.g.
+      // `--formatter-enabled=false --assist-enabled=false`) and replace only the trailing `.` path.
+      const baseArgs = cmd.args.at(-1) === "." ? cmd.args.slice(0, -1) : cmd.args;
       if (existingLintFiles.length > 0) {
         return {
           ...step,
           note: `targeted lint (${existingLintFiles.length} changed file(s))`,
-          commands: [{ ...cmd, args: [biomeEntry, "check", "--no-errors-on-unmatched", ...existingLintFiles] }],
+          commands: [{ ...cmd, args: [...baseArgs, "--no-errors-on-unmatched", ...existingLintFiles] }],
         };
       }
       // Docs / non-Biome PR: verify Biome boots cleanly without scanning untouched source files.
       return {
         ...step,
         note: "targeted lint (0 Biome-checked files changed)",
-        commands: [{ ...cmd, args: [biomeEntry, "check", "--no-errors-on-unmatched", "README.md"] }],
+        commands: [{ ...cmd, args: [...baseArgs, "--no-errors-on-unmatched", "README.md"] }],
       };
     }
 
@@ -1010,9 +1063,20 @@ async function main() {
   };
   const all = buildSteps(ctx);
 
+  if (args.needsSandbox) {
+    const changed = readChangedFilesFromGit(args.needsSandbox);
+    const selection = computeAffectedSelection(
+      changed ? changed.files : null,
+      ctx.workspaces,
+      changed ? changed.deletedOrRenamed : [],
+    );
+    console.log(sandboxNeedForSelection(selection));
+    return 0;
+  }
+
   if (args.help) {
     console.log(
-      `Steps (group → name):\n${all.map((s) => `  ${s.group.padEnd(10)} ${s.name}${s.required ? "" : "  (advisory)"}${optInFor(s) ? `  (opt in with --${optInFor(s)} or --only)` : ""}`).join("\n")}\n\nFlags:\n  --affected [baseRef]   run only steps affected since baseRef (default origin/dev; full suite on global edits or --formal)\n  --concurrency <N>      parallel step limit (default ${defaultConcurrency()}, 1 for serial)`,
+      `Steps (group → name):\n${all.map((s) => `  ${s.group.padEnd(10)} ${s.name}${s.required ? "" : "  (advisory)"}${optInFor(s) ? `  (opt in with --${optInFor(s)} or --only)` : ""}`).join("\n")}\n\nFlags:\n  --affected [baseRef]        run only steps affected since baseRef (default origin/dev; full suite on global edits or --formal)\n  --needs-sandbox [baseRef]   print sandbox requirement (rebuild|verify|none) for baseRef..HEAD and exit\n  --concurrency <N>           parallel step limit (default ${defaultConcurrency()}, 1 for serial)`,
     );
     return 0;
   }

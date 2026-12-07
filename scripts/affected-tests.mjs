@@ -31,6 +31,29 @@ const SOURCE_EXTS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs
 const RESOLVE_SUFFIXES = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
 const SKIP_DIRS = new Set(["node_modules", "dist", ".git", ".ci-local", "coverage", "vendor", "drizzle"]);
 
+/**
+ * `sandbox.integration.test.ts` skips all tests unless `AGENTFORGE_SANDBOX_DIR` is set, which only
+ * the dedicated `sandbox:integration` step provides. Never select it under `test:packages/host`.
+ */
+export const SANDBOX_INTEGRATION_TEST = "packages/host/src/code-runner/sandbox.integration.test.ts";
+
+/**
+ * Explicit reverse edges for entry points launched as subprocesses (`fork`/`spawn`/`execFile`)
+ * rather than statically imported, so edits to worker/server entries always run their boot/child tests.
+ */
+const SUBPROCESS_ENTRY_IMPORTERS = {
+  "packages/host/src/file-extract/parse-worker.ts": ["packages/host/src/file-extract/child-parse.ts"],
+  "apps/web/server.ts": [
+    "apps/web/server/boot-order.test.ts",
+    "apps/web/server/hosted-mode-guard.test.ts",
+    "apps/web/lib/bind-host.test.ts",
+    "apps/web/lib/renderer-imports.test.ts",
+  ],
+  "packages/host/src/preview-migration/dispatch-worker.ts": ["packages/host/src/preview-migration/ab-verify.ts"],
+  "packages/host/test/first-run-child.ts": ["packages/host/src/first-run-modes.test.ts"],
+  "packages/core/src/pdf/worker.ts": ["packages/core/src/pdf/index.ts"],
+};
+
 const normalizePath = (p) => p.replaceAll("\\", "/").replace(/^\.\//, "");
 
 export function isTestFile(filePath) {
@@ -205,12 +228,20 @@ export function parseModuleSyntax(source) {
     hasComplexExports = true;
   }
 
-  // 4. Literal source-file paths referenced by text-scanning tests (`readFileSync`, `read(...)`, `new URL(...)`)
+  // 4. Literal source-file paths referenced by text-scanning tests (`readFileSync`, `read(...)`)
+  //    or subprocess launchers (`spawn`, `fork`, `execFile`, `new Worker`, `new URL`).
   const literalPaths = new Set();
-  if (/\b(?:readFileSync|read|readFile)\s*\(/.test(clean)) {
+  if (/\b(?:readFileSync|read|readFile|spawn|fork|execFile|Worker)\b|\bnew\s+URL\s*\(/.test(clean)) {
     for (const match of clean.matchAll(/["'`]([^"'`\n]{3,160}\.(?:tsx?|mjs|cjs|json|sql))["'`]/g)) {
       literalPaths.add(normalizePath(match[1]));
     }
+  }
+
+  // Tool keys declared inside host/core tool modules (e.g. `key: "build_deck"`), used to keep
+  // `register-tools.ts` hub isolation sound for Chat/server integration tests that call `ensureToolsRegistered()`.
+  const toolKeys = new Set();
+  for (const match of clean.matchAll(/\bkey\s*:\s*["']([a-z][a-z0-9_]{2,})["']/g)) {
+    toolKeys.add(match[1]);
   }
 
   // Pure barrel heuristic: file has re-exports and no runtime declarations of its own
@@ -227,6 +258,7 @@ export function parseModuleSyntax(source) {
     hasComplexExports,
     isPureBarrel,
     literalPaths,
+    toolKeys,
   };
 }
 
@@ -395,16 +427,16 @@ export function parseHostRouterHub(routerSource, fileSet) {
   return moduleToPrefixes;
 }
 
-/** Leaf portal routes whose edits do not need to fan out through `apps/portal/src/routes/index.ts` to password-hash suites. */
-const PORTAL_LEAF_ROUTE_TESTS = {
-  "apps/portal/src/routes/oidc.ts": ["apps/portal/src/routes/oidc.test.ts"],
-  "apps/portal/src/routes/assets.ts": ["apps/portal/src/routes/assets.test.ts"],
-  "apps/portal/src/routes/logout.ts": [
-    "apps/portal/src/routes/logout.test.ts",
-    "apps/portal/src/routes/browser.test.ts",
-  ],
-  "apps/portal/src/routes/step-up.ts": ["apps/portal/src/routes/step-up.test.ts", "apps/portal/src/routes/api.test.ts"],
-  "apps/portal/src/routes/auth-activity.ts": ["apps/portal/src/routes/api.test.ts"],
+/**
+ * Leaf portal route modules whose edits fan out by matching every portal test referencing their
+ * HTTP route path(s) / route builder markers instead of dragging in unrelated password-hash suites.
+ */
+const PORTAL_LEAF_ROUTE_MATCHERS = {
+  "apps/portal/src/routes/oidc.ts": ["/auth/oidc/", "oidcSeams", "oidcRoutes"],
+  "apps/portal/src/routes/assets.ts": ["/assets/", "LOGO_PATH", "FONT_PATH", "assetRoutes"],
+  "apps/portal/src/routes/logout.ts": ["/logout", "LOGOUT_PATH", "logoutRoutes"],
+  "apps/portal/src/routes/step-up.ts": ["/auth/step-up", "stepUpRoutes", "step-up"],
+  "apps/portal/src/routes/auth-activity.ts": ["/auth/activity", "authActivityRoutes"],
 };
 
 const CONDITIONAL_HOST_SWEEPS = new Set([
@@ -472,6 +504,7 @@ function workspaceForFile(file, workspaceDirs) {
 
 function isVitestIncludedTest(workspaceDir, relInsideWs) {
   if (!isTestFile(relInsideWs)) return false;
+  if (`${workspaceDir}/${relInsideWs}` === SANDBOX_INTEGRATION_TEST) return false;
   if (workspaceDir === "apps/web") {
     return relInsideWs.startsWith("lib/") || relInsideWs.startsWith("server/");
   }
@@ -543,7 +576,7 @@ export function computeAffectedTestPlans(repoRoot, workspaceList, changedFiles, 
         });
       }
     }
-    if (isTestFile(file) && parsed.literalPaths.size > 0) {
+    if (parsed.literalPaths.size > 0) {
       for (const lit of parsed.literalPaths) {
         // Resolve relative literal paths (`./foo.ts`, `../router.ts`) AND repo-relative paths (`packages/host/src/router.ts`)
         const candidates = [];
@@ -553,15 +586,28 @@ export function computeAffectedTestPlans(repoRoot, workspaceList, changedFiles, 
         } else if (fileSet.has(lit)) {
           candidates.push(lit);
         } else {
-          // Suffix match (e.g. `components/chat-header.tsx` inside `apps/web`)
           if (ws && fileSet.has(`${ws}/${lit}`)) candidates.push(`${ws}/${lit}`);
           if (ws && fileSet.has(`${ws}/src/${lit}`)) candidates.push(`${ws}/src/${lit}`);
+          // Also match sibling file in same directory (e.g. `join(..., "parse-worker.ts")`)
+          const sibling = resolveOnDisk(path.posix.join(path.posix.dirname(file), lit), fileSet);
+          if (sibling) candidates.push(sibling);
         }
         for (const target of candidates) {
+          if (target === file) continue;
           if (!literalReadImporters.has(target)) literalReadImporters.set(target, new Set());
           literalReadImporters.get(target).add(file);
         }
       }
+    }
+  }
+
+  // Wire explicit subprocess entry-point edges (workers & server boot entries launched via spawn/fork).
+  for (const [entry, callers] of Object.entries(SUBPROCESS_ENTRY_IMPORTERS)) {
+    if (!fileSet.has(entry)) continue;
+    for (const caller of callers) {
+      if (!fileSet.has(caller)) continue;
+      if (!literalReadImporters.has(entry)) literalReadImporters.set(entry, new Set());
+      literalReadImporters.get(entry).add(caller);
     }
   }
 
@@ -591,7 +637,41 @@ export function computeAffectedTestPlans(repoRoot, workspaceList, changedFiles, 
     if (ws) markFull(ws, `deleted/renamed file (${file})`);
   }
 
+  // Build reverse workspace dependency map so unrecognized non-source fixtures fail closed across consumers too.
+  const wsNameToDir = new Map();
+  for (const { dir, pkg } of workspaceList) {
+    if (pkg?.name) wsNameToDir.set(pkg.name, normalizePath(dir));
+  }
+  const reverseWsDeps = new Map();
+  for (const { dir, pkg } of workspaceList) {
+    const d = normalizePath(dir);
+    const deps = {
+      ...(pkg?.dependencies ?? {}),
+      ...(pkg?.devDependencies ?? {}),
+      ...(pkg?.peerDependencies ?? {}),
+      ...(pkg?.optionalDependencies ?? {}),
+    };
+    for (const depName of Object.keys(deps)) {
+      const depDir = wsNameToDir.get(depName);
+      if (!depDir || depDir === d) continue;
+      if (!reverseWsDeps.has(depDir)) reverseWsDeps.set(depDir, new Set());
+      reverseWsDeps.get(depDir).add(d);
+    }
+  }
+  const markFullWithDependents = (ws, reason) => {
+    const q = [ws];
+    const seen = new Set();
+    while (q.length > 0) {
+      const cur = q.shift();
+      if (seen.has(cur)) continue;
+      seen.add(cur);
+      markFull(cur, reason);
+      for (const dep of reverseWsDeps.get(cur) ?? []) q.push(dep);
+    }
+  };
+
   for (const file of files) {
+    if (file === SANDBOX_INTEGRATION_TEST) continue;
     const ws = workspaceForFile(file, workspaceDirs);
     if (!ws) continue;
     const rel = file.slice(ws.length + 1);
@@ -608,7 +688,9 @@ export function computeAffectedTestPlans(repoRoot, workspaceList, changedFiles, 
   const affectedSymbols = new Map();
   const queue = [];
   const matchedRoutePrefixes = new Set();
-  const matchedPortalTests = new Set();
+  const matchedPortalMatchers = new Set();
+  const matchedToolKeys = new Set();
+  let registerToolsFallback = false;
 
   const enqueue = (file, symbols) => {
     const prev = affectedSymbols.get(file);
@@ -632,8 +714,33 @@ export function computeAffectedTestPlans(repoRoot, workspaceList, changedFiles, 
     }
   };
 
+  const allTestsFlat = [...allTestsByWorkspace.values()].flat();
+
   for (const file of files) {
-    if (!fileSet.has(file)) continue;
+    if (file === SANDBOX_INTEGRATION_TEST) continue;
+    if (!fileSet.has(file)) {
+      // Non-source tracked file inside a workspace (e.g. `.docx`, `.pdf`, `.xlsx`, `.csv`, `.svg`, `.json` fixture):
+      // resolve every test file across all workspaces that references its filename or path; if none match, fail closed.
+      const ws = workspaceForFile(file, workspaceDirs);
+      if (ws && !forceFullWs.has(ws)) {
+        const base = path.posix.basename(file);
+        const relInsideWs = file.slice(ws.length + 1);
+        let foundReader = false;
+        if (base.length >= 4) {
+          for (const testFile of allTestsFlat) {
+            const txt = sourceByFile.get(testFile) ?? "";
+            if (txt.includes(file) || txt.includes(relInsideWs) || txt.includes(base)) {
+              enqueue(testFile, "*");
+              foundReader = true;
+            }
+          }
+        }
+        if (!foundReader) {
+          markFullWithDependents(ws, `unindexed workspace asset changed (${file})`);
+        }
+      }
+      continue;
+    }
     const parsed = parsedByFile.get(file);
     // For directly edited source files, seed with all their own exported symbols (or "*" if complex/empty).
     if (parsed && !parsed.hasComplexExports && parsed.ownExports.size > 0 && !isTestFile(file)) {
@@ -644,6 +751,7 @@ export function computeAffectedTestPlans(repoRoot, workspaceList, changedFiles, 
   }
 
   const hostTests = allTestsByWorkspace.get("packages/host") ?? [];
+  const portalTests = allTestsByWorkspace.get("apps/portal") ?? [];
   const webServerTests = (allTestsByWorkspace.get("apps/web") ?? []).filter((f) => f.startsWith("apps/web/server/"));
 
   while (queue.length > 0) {
@@ -652,9 +760,14 @@ export function computeAffectedTestPlans(repoRoot, workspaceList, changedFiles, 
     const curParsed = parsedByFile.get(current);
     const isBarrel = Boolean(curParsed?.isPureBarrel);
 
-    // Follow literal `readFileSync` edges from tests inspecting this file's text.
-    for (const readerTest of literalReadImporters.get(current) ?? []) {
-      enqueue(readerTest, "*");
+    // Follow literal `readFileSync` and subprocess entry-point edges.
+    for (const readerOrLauncher of literalReadImporters.get(current) ?? []) {
+      const rp = parsedByFile.get(readerOrLauncher);
+      if (rp && !rp.hasComplexExports && rp.ownExports.size > 0 && !isTestFile(readerOrLauncher)) {
+        enqueue(readerOrLauncher, rp.ownExports);
+      } else {
+        enqueue(readerOrLauncher, "*");
+      }
     }
 
     for (const edge of reverseEdges.get(current) ?? []) {
@@ -667,23 +780,34 @@ export function computeAffectedTestPlans(repoRoot, workspaceList, changedFiles, 
       }
 
       // Hub 2: `packages/host/src/register-tools.ts` tool registry hub.
-      // When an individual tool module changes (not `register-tools.ts` itself), avoid fanning out
-      // through `ensureToolsRegistered()` into unrelated settings/agents/web-download suites; instead
-      // always run tool schema & paid-media gate checks alongside the tool's own direct test importers.
+      // Select registry guards plus every test calling `ensureToolsRegistered` that exercises the affected
+      // tool key(s) (e.g. `build_deck` -> `build-deck-run.test.ts` and `deck-download.test.ts`). Fail closed
+      // to normal propagation if no tool key literal can be inferred.
       if (edge.from === HOST_REGISTER_TOOLS && !directChangedSet.has(HOST_REGISTER_TOOLS)) {
-        for (const guard of [
-          "packages/host/src/tool-json-schemas.test.ts",
-          "packages/host/src/paid-media-reach.property.test.ts",
-        ]) {
-          if (fileSet.has(guard)) enqueue(guard, "*");
+        const affectedKeys = new Set(curParsed?.toolKeys ?? []);
+        const dirPrefix = `${path.posix.dirname(current)}/`;
+        for (const f of affectedSymbols.keys()) {
+          if (f === current || f.startsWith(dirPrefix)) {
+            for (const k of parsedByFile.get(f)?.toolKeys ?? []) affectedKeys.add(k);
+          }
         }
-        continue;
+        if (affectedKeys.size > 0) {
+          for (const k of affectedKeys) matchedToolKeys.add(k);
+          for (const guard of [
+            "packages/host/src/tool-json-schemas.test.ts",
+            "packages/host/src/paid-media-reach.property.test.ts",
+          ]) {
+            if (fileSet.has(guard)) enqueue(guard, "*");
+          }
+          continue;
+        }
+        registerToolsFallback = true;
       }
 
-      // Hub 3: `apps/portal/src/routes/index.ts` isolated leaf routes.
-      if (edge.from === PORTAL_ROUTES && PORTAL_LEAF_ROUTE_TESTS[current]) {
-        for (const t of PORTAL_LEAF_ROUTE_TESTS[current]) {
-          if (fileSet.has(t)) matchedPortalTests.add(t);
+      // Hub 3: `apps/portal/src/routes/index.ts` isolated leaf routes — match every portal test calling their HTTP paths.
+      if (edge.from === PORTAL_ROUTES && PORTAL_LEAF_ROUTE_MATCHERS[current]) {
+        for (const marker of PORTAL_LEAF_ROUTE_MATCHERS[current]) {
+          matchedPortalMatchers.add(marker);
         }
         continue;
       }
@@ -730,25 +854,36 @@ export function computeAffectedTestPlans(repoRoot, workspaceList, changedFiles, 
     }
   }
 
-  // 4. Collect selected test files per workspace from:
-  //    (a) reverse BFS affected test files
-  //    (b) route-prefix matched host/web-server tests
-  //    (c) isolated portal leaf route tests
-  //    (d) fast directory-walking security sweep tests & cross-workspace invariants
+  // 4. Collect selected test files per workspace, keeping graph-matched tests separate from
+  //    unconditional sweeps so sweeps can NEVER mask a 0-match fail-closed fallback.
+  const graphSelectedByWs = new Map();
   const selectedByWs = new Map();
-  const addSelectedTest = (file) => {
+  const addSelectedTest = (file, isSweep = false) => {
     const ws = workspaceForFile(file, workspaceDirs);
     if (!ws) return;
     const rel = file.slice(ws.length + 1);
     if (!isVitestIncludedTest(ws, rel)) return;
     if (!selectedByWs.has(ws)) selectedByWs.set(ws, new Set());
     selectedByWs.get(ws).add(rel);
+    if (!isSweep) {
+      if (!graphSelectedByWs.has(ws)) graphSelectedByWs.set(ws, new Set());
+      graphSelectedByWs.get(ws).add(rel);
+    }
   };
 
   for (const file of affectedSymbols.keys()) {
     if (isTestFile(file)) addSelectedTest(file);
   }
-  for (const file of matchedPortalTests) addSelectedTest(file);
+
+  if (matchedPortalMatchers.size > 0) {
+    const markers = [...matchedPortalMatchers];
+    for (const testFile of portalTests) {
+      const txt = sourceByFile.get(testFile) ?? "";
+      if (markers.some((m) => txt.includes(m))) {
+        addSelectedTest(testFile);
+      }
+    }
+  }
 
   if (matchedRoutePrefixes.size > 0) {
     const prefixes = [...matchedRoutePrefixes];
@@ -760,12 +895,33 @@ export function computeAffectedTestPlans(repoRoot, workspaceList, changedFiles, 
     }
   }
 
+  if (matchedToolKeys.size > 0 && !registerToolsFallback) {
+    const keys = [...matchedToolKeys];
+    for (const testFile of [...hostTests, ...webServerTests]) {
+      const txt = sourceByFile.get(testFile) ?? "";
+      if (!txt.includes("ensureToolsRegistered")) continue;
+      if (keys.some((k) => txt.includes(`"${k}"`) || txt.includes(`'${k}'`))) {
+        addSelectedTest(testFile);
+      }
+    }
+  }
+
+  // Assess zero-match fail-closed BEFORE appending unconditional sweeps!
+  const totalGraphMatches = [...graphSelectedByWs.values()].reduce((sum, s) => sum + s.size, 0);
+  for (const [ws, direct] of directFilesByWs.entries()) {
+    if (forceFullWs.has(ws)) continue;
+    const wsGraphMatches = graphSelectedByWs.get(ws)?.size ?? 0;
+    if (direct.length > 0 && wsGraphMatches === 0 && totalGraphMatches === 0) {
+      markFullWithDependents(ws, "fail-closed: 0 graph tests matched direct edits");
+    }
+  }
+
   const fastSweeps = discoverFastTreeSweeps(repoFiles, sourceByFile);
 
   // Append fast workspace tree-walking sweeps for any workspace with runtime (non-test) source edits.
   for (const ws of runtimeChangedWs) {
     for (const sweep of fastSweeps.get(ws) ?? []) {
-      addSelectedTest(sweep);
+      addSelectedTest(sweep, true);
     }
   }
 
@@ -777,7 +933,7 @@ export function computeAffectedTestPlans(repoRoot, workspaceList, changedFiles, 
     ) &&
     fileSet.has("packages/host/src/run-limits-routes.test.ts")
   ) {
-    addSelectedTest("packages/host/src/run-limits-routes.test.ts");
+    addSelectedTest("packages/host/src/run-limits-routes.test.ts", true);
   }
   if (
     hostFiles.some(
@@ -787,27 +943,27 @@ export function computeAffectedTestPlans(repoRoot, workspaceList, changedFiles, 
     ) &&
     fileSet.has("packages/host/src/tenancy-harness.test.ts")
   ) {
-    addSelectedTest("packages/host/src/tenancy-harness.test.ts");
+    addSelectedTest("packages/host/src/tenancy-harness.test.ts", true);
   }
 
   // Cross-workspace source-scanner invariants:
   // - `packages/core/src/provider-env-sweep.test.ts` scans both `packages/core/src` and `packages/host/src`.
   if (runtimeChangedWs.has("packages/host") && fileSet.has("packages/core/src/provider-env-sweep.test.ts")) {
-    addSelectedTest("packages/core/src/provider-env-sweep.test.ts");
+    addSelectedTest("packages/core/src/provider-env-sweep.test.ts", true);
   }
   // - `packages/core/src/output-language.test.ts` validates `apps/web/locales/**`.
   if (
     files.some((f) => f.startsWith("apps/web/locales/")) &&
     fileSet.has("packages/core/src/output-language.test.ts")
   ) {
-    addSelectedTest("packages/core/src/output-language.test.ts");
+    addSelectedTest("packages/core/src/output-language.test.ts", true);
   }
   // - `packages/host/src/paid-media-reach.property.test.ts` scans `packages/` and `apps/` for media gates.
   if (
     (runtimeChangedWs.has("packages/core") || runtimeChangedWs.has("apps/web")) &&
     fileSet.has("packages/host/src/paid-media-reach.property.test.ts")
   ) {
-    addSelectedTest("packages/host/src/paid-media-reach.property.test.ts");
+    addSelectedTest("packages/host/src/paid-media-reach.property.test.ts", true);
   }
 
   // 5. Finalize per-workspace plan with fail-closed safety nets.

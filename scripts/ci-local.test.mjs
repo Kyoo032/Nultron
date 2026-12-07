@@ -15,10 +15,12 @@ import {
   formatDuration,
   formatSummary,
   isGlobalTrigger,
+  isSandboxBuildInput,
   judgeStep,
   parseArgs,
   partitionStepsByPhase,
   runWithConcurrency,
+  sandboxNeedForSelection,
   selectSteps,
   stripAnsi,
   tscBuildInfoPath,
@@ -483,11 +485,55 @@ test("tscBuildInfoPath keys caches by checkout root and respects CI_LOCAL_NO_TSC
   assert.equal(tscBuildInfoPath("apps/web", "/tmp/worktree-a", { CI_LOCAL_NO_TSC_CACHE: "1" }), null);
 });
 
-test("applyAffectedCommands narrows lint, script tests, and targeted vitest steps while leaving full steps untouched", () => {
+test("sandboxNeedForSelection shares one source of truth for resolver fallbacks, lockfiles, and sandbox tests", () => {
+  // Resolver-only edit triggers full CI via isGlobalTrigger -> sandbox must be prepared (`verify`), never `none`.
+  const resolverSel = computeAffectedSelection(["scripts/affected-tests.mjs"], MOCK_WORKSPACES);
+  assert.equal(resolverSel.full, true);
+  assert.equal(sandboxNeedForSelection(resolverSel), "verify");
+
+  // Lockfile / builder helper / license changes force a fresh `rebuild` and include `sandbox:integration`.
+  for (const file of [
+    "scripts/sandbox-runtime.lock.json",
+    "scripts/sandbox-runtime-lock.mjs",
+    "scripts/sandbox-licenses/cpython.txt",
+    "scripts/build-sandbox-runtime.mjs",
+    "packages/host/src/code-runner/child/pyodide-child.mjs",
+  ]) {
+    assert.equal(isSandboxBuildInput(file), true, file);
+    const sel = computeAffectedSelection([file], MOCK_WORKSPACES);
+    assert.equal(sandboxNeedForSelection(sel), "rebuild", file);
+    const selected = names(filterAffectedSteps(MOCK_ALL_STEPS, sel, parseArgs(["--affected"])));
+    assert.ok(selected.includes("sandbox:integration"), `sandbox:integration for ${file}`);
+    assert.ok(selected.includes("sandbox:manifest"), `sandbox:manifest for ${file}`);
+  }
+
+  // Sandbox integration test edit alone requires `sandbox:integration` and `verify`, while host skips it when plan says skip.
+  const sandboxTestSel = computeAffectedSelection(
+    ["packages/host/src/code-runner/sandbox.integration.test.ts"],
+    MOCK_WORKSPACES,
+  );
+  assert.equal(sandboxNeedForSelection(sandboxTestSel), "verify");
+  const plans = new Map([["packages/host", { mode: "skip", files: [], reason: "owned by sandbox:integration" }]]);
+  const selected = names(filterAffectedSteps(MOCK_ALL_STEPS, sandboxTestSel, parseArgs(["--affected"]), plans));
+  assert.ok(selected.includes("sandbox:integration"));
+  assert.ok(!selected.includes("test:packages/host"));
+
+  // Unrelated docs PR skips sandbox completely.
+  const docsSel = computeAffectedSelection(["docs/internal/unreleased.md"], MOCK_WORKSPACES);
+  assert.equal(sandboxNeedForSelection(docsSel), "none");
+  assert.equal(parseArgs(["--needs-sandbox", "abc123"]).needsSandbox, "abc123");
+});
+
+test("applyAffectedCommands narrows lint while preserving root lint flags, script tests, and targeted vitest steps", () => {
   const repoDir = fileURLToPath(new URL("..", import.meta.url));
   const selection = computeAffectedSelection(["scripts/ci-local.test.mjs"], MOCK_WORKSPACES);
   const steps = [
-    { group: "lint", name: "lint", required: true, commands: [{ cmd: "node", args: ["biome", "check", "."] }] },
+    {
+      group: "lint",
+      name: "lint",
+      required: true,
+      commands: [{ cmd: "node", args: ["biome", "check", "--formatter-enabled=false", "--assist-enabled=false", "."] }],
+    },
     {
       group: "node-test",
       name: "node-test:scripts",
@@ -503,6 +549,8 @@ test("applyAffectedCommands narrows lint, script tests, and targeted vitest step
   assert.deepEqual(narrowed[0].commands[0].args, [
     "biome",
     "check",
+    "--formatter-enabled=false",
+    "--assist-enabled=false",
     "--no-errors-on-unmatched",
     "scripts/ci-local.test.mjs",
   ]);

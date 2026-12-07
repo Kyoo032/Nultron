@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { computeAffectedTestPlans, isTestFile, isWorkspaceBroadTrigger, parseModuleSyntax } from "./affected-tests.mjs";
+import { fileURLToPath } from "node:url";
+import {
+  SANDBOX_INTEGRATION_TEST,
+  computeAffectedTestPlans,
+  isTestFile,
+  isWorkspaceBroadTrigger,
+  parseModuleSyntax,
+} from "./affected-tests.mjs";
 
 function makeFixtureRepo(files) {
   const root = mkdtempSync(path.join(os.tmpdir(), "nultron-affected-tests-"));
@@ -136,14 +143,69 @@ test("computeAffectedTestPlans isolates barrel consumers by symbol, fails closed
     assert.deepEqual(testOnlyPlans.get("packages/core").files, ["src/beta.test.ts"]);
     assert.equal(testOnlyPlans.get("packages/host").mode, "skip");
 
-    // 5. Deleting a file or touching a broad trigger fails closed to full workspace suite.
+    // 5. Deleting a file, touching a broad trigger, or editing an unreferenced non-source asset fails closed
+    //    to full suite (and is never masked by unconditional security sweeps).
     const deletedPlans = computeAffectedTestPlans(root, wsList, [], ["packages/host/src/deleted.ts"]);
     assert.equal(deletedPlans.get("packages/host").mode, "full");
     const configPlans = computeAffectedTestPlans(root, wsList, ["packages/host/vitest.config.ts"]);
     assert.equal(configPlans.get("packages/host").mode, "full");
+    const unreferencedAssetPlans = computeAffectedTestPlans(root, wsList, ["packages/core/src/unreferenced-fixture.bin"]);
+    assert.equal(unreferencedAssetPlans.get("packages/core").mode, "full");
+    assert.equal(unreferencedAssetPlans.get("packages/host").mode, "full");
     assert.equal(isWorkspaceBroadTrigger("apps/web", "locales/en/chat.json"), true);
     assert.equal(isTestFile("packages/db/src/drizzle-journal.test.ts"), true);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("real repository layout covers subprocess entries, portal step-up callers, deck chat integration, legal docx fixtures, and sandbox integration ownership", () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const wsList = [
+    "apps/portal",
+    "apps/web",
+    "packages/core",
+    "packages/db",
+    "packages/host",
+    "packages/legal",
+    "packages/marketing",
+    "packages/university",
+  ].map((dir) => ({
+    dir,
+    pkg: JSON.parse(readFileSync(path.join(repoRoot, dir, "package.json"), "utf8")),
+  }));
+
+  // 1. Sandbox integration test is owned exclusively by `sandbox:integration` (never run under ordinary `test:packages/host`).
+  const sandboxOnly = computeAffectedTestPlans(repoRoot, wsList, [SANDBOX_INTEGRATION_TEST]);
+  assert.equal(sandboxOnly.get("packages/host").mode, "skip");
+
+  const covers = (plan, file) => plan.mode === "full" || (plan.mode === "files" && plan.files.includes(file));
+
+  // 2. Subprocess entry edits select their child/boot suites (or promote to full when >60% of the workspace is affected).
+  const parseWorker = computeAffectedTestPlans(repoRoot, wsList, ["packages/host/src/file-extract/parse-worker.ts"]);
+  assert.ok(covers(parseWorker.get("packages/host"), "src/file-extract/child-parse.test.ts"));
+
+  const webServer = computeAffectedTestPlans(repoRoot, wsList, ["apps/web/server.ts"]);
+  assert.ok(covers(webServer.get("apps/web"), "server/boot-order.test.ts"));
+  assert.ok(covers(webServer.get("apps/web"), "server/hosted-mode-guard.test.ts"));
+
+  // 3. Portal step-up edits select every HTTP integration caller (step-up, mfa, totp, oidc).
+  const stepUp = computeAffectedTestPlans(repoRoot, wsList, ["apps/portal/src/routes/step-up.ts"]);
+  const portalPlan = stepUp.get("apps/portal");
+  assert.ok(covers(portalPlan, "src/routes/step-up.test.ts"));
+  assert.ok(covers(portalPlan, "src/routes/mfa.test.ts"));
+  assert.ok(covers(portalPlan, "src/routes/totp.test.ts"));
+  assert.ok(covers(portalPlan, "src/routes/oidc.test.ts"));
+
+  // 4. Deck tool edits preserve Chat and web-download integration tests via tool-key matching.
+  const deckTool = computeAffectedTestPlans(repoRoot, wsList, ["packages/host/src/deck/build-deck-tool.ts"]);
+  assert.ok(covers(deckTool.get("packages/host"), "src/deck/build-deck-tool.test.ts"));
+  assert.ok(covers(deckTool.get("packages/host"), "src/deck/build-deck-run.test.ts"));
+  assert.ok(covers(deckTool.get("apps/web"), "server/deck-download.test.ts"));
+
+  // 5. Tracked non-source Legal DOCX fixture selects the cross-workspace Legal upload suite.
+  const docxFixture = computeAffectedTestPlans(repoRoot, wsList, [
+    "packages/core/src/docx/fixtures/lender-initial-aca-draft.docx",
+  ]);
+  assert.ok(covers(docxFixture.get("packages/host"), "src/handlers/legal.test.ts"));
 });

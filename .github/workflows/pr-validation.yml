@@ -67,22 +67,21 @@ jobs:
           BASE: ${{ github.base_ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          need_sandbox=0
           if [[ "$BASE" == main ]]; then
-            need_sandbox=1
-          elif ! changed="$(git diff --name-only "$BASE_SHA...HEAD")"; then
-            need_sandbox=1
-          elif printf '%s\n' "$changed" | grep -qE '^(packages/host/src/code-runner/|packages/core/|scripts/build-sandbox-runtime\.mjs|scripts/ci-local\.mjs|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|biome\.json|turbo\.json|tsconfig.*\.json|\.github/workflows/)'; then
-            need_sandbox=1
+            mode="rebuild"
+          else
+            mode="$(node scripts/ci-local.mjs --needs-sandbox "$BASE_SHA")" || mode="rebuild"
           fi
-          if [[ "$need_sandbox" == "1" ]]; then
+          if [[ "$mode" == "rebuild" ]]; then
+            pnpm sandbox:build
+          elif [[ "$mode" == "verify" ]]; then
             if [[ -f vendor/sandbox-runtime/MANIFEST.json ]] && node scripts/build-sandbox-runtime.mjs --verify --if-present; then
               echo "Sandbox runtime already verified on runner."
             else
               pnpm sandbox:build
             fi
           else
-            echo "Skipping sandbox build (code-runner/core unaffected on topic PR)."
+            echo "Skipping sandbox build (sandbox unaffected on topic PR)."
           fi
       - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
         if: github.base_ref == 'main'
