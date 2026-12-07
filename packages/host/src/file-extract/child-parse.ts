@@ -164,23 +164,35 @@ export function parseChildMaxMb(env: NodeJS.ProcessEnv = process.env): number {
 
 export type SpawnParseChild = () => ChildProcess;
 
+function asUnavailable(error: unknown, context: string): ParseChildUnavailableError {
+  if (error instanceof ParseChildUnavailableError) {
+    return error;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return new ParseChildUnavailableError(`${context}: ${message}`);
+}
+
 /** Default spawn: one fresh process per job. Exposed as a seam so tests can inspect the flags. */
 export function spawnParseChild(root: string = repoRoot() ?? ""): ChildProcess {
   if (!root) {
     throw new ParseChildUnavailableError("cannot locate the repository root for the parse child");
   }
-  const options: ForkOptions & { windowsHide: boolean } = {
-    execPath: process.execPath,
-    execArgv: parseChildExecArgv(root, parseChildMaxMb(), parseChildComponentsDir()),
-    env: parseChildEnv(),
-    serialization: "advanced",
-    stdio: ["ignore", "pipe", "pipe", "ipc"],
-    cwd: root,
-    windowsHide: true,
-  };
-  const child = fork(parseWorkerPath(root), [], options);
-  trackChild(child);
-  return child;
+  try {
+    const options: ForkOptions & { windowsHide: boolean } = {
+      execPath: process.execPath,
+      execArgv: parseChildExecArgv(root, parseChildMaxMb(), parseChildComponentsDir()),
+      env: parseChildEnv(),
+      serialization: "advanced",
+      stdio: ["ignore", "pipe", "pipe", "ipc"],
+      cwd: root,
+      windowsHide: true,
+    };
+    const child = fork(parseWorkerPath(root), [], options);
+    trackChild(child);
+    return child;
+  } catch (error) {
+    throw asUnavailable(error, "failed to spawn parse child");
+  }
 }
 
 function failureFrom(message: Extract<ResultMessage, { type: "result" } & { ok: false }>): Error {
@@ -402,7 +414,12 @@ export async function parseFileInChild(job: ParseJob, spawn?: SpawnParseChild): 
   // The deadline covers the whole wait — boot included — so `timeoutMs` bounds what a caller can
   // ever block on, not just the conversion running inside the child.
   const deadlineMs = Date.now() + job.timeoutMs;
-  const child = new ParseChild(spawn);
+  let child: ParseChild;
+  try {
+    child = new ParseChild(spawn);
+  } catch (error) {
+    throw asUnavailable(error, "parse child could not start");
+  }
   try {
     await child.ready(Math.min(BOOT_TIMEOUT_MS, Math.max(1, deadlineMs - Date.now())));
     return await child.parse({ ...job, timeoutMs: Math.max(1, deadlineMs - Date.now()) });
