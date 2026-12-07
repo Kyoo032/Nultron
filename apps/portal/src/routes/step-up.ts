@@ -19,13 +19,14 @@ async function stepUp(runtime: PortalRuntime, request: PortalRequest): Promise<P
   const body = readJson(request);
   if (!body.ok) return jsonResponse(400, { error: "step_up_invalid" });
   const { action, password, totp, emailCode, sendCode } = body.fields;
+  const compactTotp = typeof totp === "string" ? totp.replace(/\s+/g, "") : undefined;
   const passwordMode = runtime.config.signInMode === "password";
   const supplied = [password, totp, emailCode, sendCode].filter((value) => value !== undefined).length;
   if (
     (action !== "gateway_key_change" && action !== "gateway_key_delete" && action !== "data_reset") ||
     supplied !== 1 || !(
       (passwordMode && typeof password === "string" && password.length > 0 && password.length <= 800) ||
-      (typeof totp === "string" && /^\d{6}$/.test(totp)) ||
+      (compactTotp !== undefined && /^\d{6}$/.test(compactTotp)) ||
       (!passwordMode && (sendCode === true || (typeof emailCode === "string" && /^\d{6}$/.test(emailCode))))
     )
   ) return jsonResponse(400, { error: "step_up_invalid" });
@@ -86,7 +87,7 @@ async function stepUp(runtime: PortalRuntime, request: PortalRequest): Promise<P
     }
   } else {
     verified = await checkPasswordFactor(runtime, user, {
-      code: totp as string,
+      code: compactTotp as string,
       ip: context.ip,
       userAgent: context.userAgent,
       stepUp: true,

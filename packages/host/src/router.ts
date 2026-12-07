@@ -261,6 +261,13 @@ import {
   handlePing,
 } from "./handlers/misc";
 import { handleGetModels, handlePostModels } from "./handlers/models";
+import {
+  handleGetSettingsMfa,
+  handlePostSettingsMfaCancel,
+  handlePostSettingsMfaConfirm,
+  handlePostSettingsMfaDisable,
+  handlePostSettingsMfaSetup,
+} from "./handlers/mfa";
 import { handleRun } from "./handlers/runs";
 import { handlePostGuide } from "./handlers/guide";
 import { handlePostKeyLater } from "./handlers/key-later";
@@ -388,6 +395,11 @@ const routes: Route[] = [
   compile("GET", "/api/v1/settings", handleGetSettings),
   compile("POST", "/api/v1/settings", handlePostSettings),
   compile("POST", "/api/v1/settings/step-up/send", handleSendActionStepUpCode),
+  compile("GET", "/api/v1/settings/mfa", handleGetSettingsMfa),
+  compile("POST", "/api/v1/settings/mfa/setup", handlePostSettingsMfaSetup),
+  compile("POST", "/api/v1/settings/mfa/confirm", handlePostSettingsMfaConfirm),
+  compile("POST", "/api/v1/settings/mfa/disable", handlePostSettingsMfaDisable),
+  compile("POST", "/api/v1/settings/mfa/cancel", handlePostSettingsMfaCancel),
   // SEC-03: dedicated owner-only security & spend policy endpoint (refuses apikey-*).
   compile("PUT", "/api/v1/settings/policy", handlePutSettingsPolicy),
   // F5a: desk API-key management. Owner/Admin only — see role-policy.ts ADMINISTER_ROUTES.

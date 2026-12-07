@@ -12,6 +12,7 @@ import { assetRoutes } from "./assets";
 import { authActivityRoutes } from "./auth-activity";
 import { authorizeRoutes } from "./authorize";
 import { logoutRoutes } from "./logout";
+import { mfaRoutes } from "./mfa";
 import { oidcRoutes, type OidcSeams } from "./oidc";
 import { signInModeRoutes } from "./signin-mode";
 import { stepUpRoutes } from "./step-up";
@@ -32,6 +33,7 @@ export function portalRoutes(runtime: PortalRuntime, options: PortalRouteOptions
     ...signInModeRoutes(runtime),
     ...authActivityRoutes(runtime),
     ...stepUpRoutes(runtime),
+    ...mfaRoutes(runtime),
     // Empty unless a `PORTAL_OIDC_*` provider is configured (F8b): four literal paths per
     // provider (start + callback for google and/or microsoft).
     ...oidcRoutes(runtime, options.oidcSeams),

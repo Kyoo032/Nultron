@@ -92,6 +92,8 @@ describe("GET /authorize in password mode", () => {
     expect(reply.text).toMatch(/<input id="password" name="password" type="password" autocomplete="current-password"/);
     expect(reply.text).not.toContain('name="email"');
     expect(reply.text).not.toContain('name="code"');
+    expect(reply.text).not.toContain('name="factor_code"');
+    expect(reply.text).not.toContain('<select name="factor_action"');
     expect(reply.text).toContain("Never share your password with anyone.");
     expect(reply.text).not.toContain("sign-in code");
     // The form posts to the password step, and the page carries the client's origin in form-action
@@ -133,6 +135,8 @@ describe("a sign-in that succeeds", () => {
     expect(first.text).toContain('name="new_password"');
     expect(first.text).toContain('name="confirm_password"');
     expect(first.text).toContain('action="/authorize/password/change"');
+    expect(first.text).not.toContain('name="factor_code"');
+    expect(first.text).not.toContain('<select name="factor_action"');
     expect(agent.cookies.has(pilot.portal.runtime.cookies.session)).toBe(false);
     expect(redirectedWith(first)).toBeNull();
 

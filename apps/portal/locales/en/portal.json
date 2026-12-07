@@ -28,7 +28,18 @@
     "setup": "Add this setup key to your authenticator app (time-based, six digits), then enter its code and your password.",
     "recovery": "Save these one-time recovery codes somewhere safe. They will only be shown once. Use one of them or wait for a new authenticator code to complete sign-in.",
     "invalid": "The authenticator code could not be verified. Try a new code or a recovery code.",
-    "required": "Your account policy requires an authenticator and does not allow you to disable it."
+    "required": "Your account policy requires an authenticator and does not allow you to disable it.",
+    "codeHint": "Enter the current six-digit code, or one unused recovery code.",
+    "setupCodeHint": "Enter the six-digit code shown by your authenticator app.",
+    "setupStep1": "Open your authenticator app and choose to add a time-based account.",
+    "setupStep2": "Scan this QR code, or enter the manual setup key below.",
+    "setupStep3": "Enter the six-digit code shown by the app to finish setup.",
+    "manualKeyLabel": "Manual setup key",
+    "qrLabel": "Authenticator setup QR code",
+    "stepTitle": "Two-factor authentication",
+    "requiredPrompt": "Enter the six-digit code from your authenticator app for {identifier}, or one unused recovery code.",
+    "codeRequired": "Enter the six-digit code from your authenticator app, or a recovery code.",
+    "backToSignIn": "Use a different account"
   },
   "change": {
     "title": "Choose a new password",

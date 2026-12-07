@@ -118,6 +118,14 @@ Lanes: enterprise, tester. Topic PRs target `dev`; production promotions target 
 
 Append below, newest first.
 
+## In-Nultron two-factor authentication management, guided QR setup, and clean sign-in, 2026-12-07 (target `nultron-enterprise`, `SR-287`)
+
+Lanes: enterprise, tester
+
+- **Portal (`apps/portal`):** Defaulted `PORTAL_TOTP_REQUIRED` to `off`, moved TOTP storage into tenant-scoped RLS table `user_totp` (`0022_user_totp.sql`) with atomic backfill preserving existing enrolled accounts (`user_credentials.totp_*`), added zero-dependency local ISO/IEC 18004 QR encoding (`qr.ts`), added bearer-authenticated `GET /auth/mfa` and `POST /auth/mfa/{setup,confirm,disable,cancel}` (revoking other live sessions on enroll/disable while keeping the active session), and decluttered login screens so unenrolled users see only username + password while already-enrolled accounts complete Step 2 via a short-lived OAuth-bound `mfa_challenge` without re-entering their password.
+- **Host (`packages/host`):** Added hosted-only `/api/v1/settings/mfa*` proxy routes with identity-matched sessions, serialized Portal token refresh, human-role access, API-key refusal, spaced six-digit normalization, no-token forwarding, and `403 mfa_refused` mapping on mutating retries so wrong passwords never trigger global 401 sign-out.
+- **Web (`apps/web`) & docs:** Added the Settings 2FA card (EN/ID) with optional-by-default status, four-step guide, password-gated setup, locally rendered inline SVG QR/manual key, recovery-code copy/download, and policy-aware disable (hidden on local desks/webdev); decluttered sensitive-action step-up so Authenticator code appears only when 2FA is enabled; documented `PORTAL_TOTP_REQUIRED=off` and refreshed maps/verification recipes.
+
 ## Host CI test isolation, 2026-12-04
 
 Lanes: enterprise, tester. Each document format mismatch is tested separately, and run-cap tests seed their Chat thread without booting the full router. No runtime limits or test timeouts changed.
