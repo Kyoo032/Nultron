@@ -37,3 +37,31 @@ describe("the agent pane", () => {
     expect(pane).toMatch(/key=\{agent\.id\}/);
   });
 });
+
+describe("an agent that is gone", () => {
+  it("keeps the thread in the URL so its retained conversation still opens", () => {
+    expect(pane).toContain("encodeURIComponent(threadId)");
+    expect(pane).toMatch(/if \(missing\) \{[\s\S]*?\/chat\?thread=[\s\S]*?unifiedAgentHref/);
+  });
+});
+
+describe("a retained thread whose agent was deleted", () => {
+  it("renders as a transcript in the default pane with no composer to continue it", () => {
+    const session = readFileSync(join(web, "components/chat-session.tsx"), "utf8").replace(/\r\n/g, "\n");
+    expect(session).toContain("setArchivedTranscript(true)");
+    expect(session).toMatch(/rosterRef\.current\.agents\.find\(\(entry\) => entry\.id === threadAgentId\)/);
+    expect(session).toContain("agentIdReady && !archivedTranscript ?");
+    expect(session).toContain("allowed: voiceEnabled && !archivedTranscript");
+    expect(session).toContain("voice.shown && !archivedTranscript ?");
+    expect(session).toContain("!archivedTranscript && mayOfferContinue(");
+    expect(session).toContain("!archivedTranscript && canOfferRetry(");
+    expect(session).toMatch(/blankConversationRef\.current = true;\s*setArchivedTranscript\(false\);/);
+    expect(session).toContain("if (archivedTranscriptRef.current) {");
+    expect(session).toMatch(/if \(archivedTranscript\) \{\s*voice\.close\(\);/);
+    expect(session).toContain('t("chat.archived")');
+    for (const locale of ["en", "id"]) {
+      const catalog = JSON.parse(readFileSync(join(web, "locales", locale, "chat.json"), "utf8"));
+      expect(typeof catalog.archived, locale).toBe("string");
+    }
+  });
+});

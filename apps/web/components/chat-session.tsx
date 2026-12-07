@@ -6,7 +6,7 @@ import { AgentChatHeader } from "@/components/agent-chat-controls";
 import { AgentChatDetails, contextNearlyFull } from "@/components/agent-chat-details";
 import { AgentHome } from "@/components/agent-home";
 import { TierPicker } from "@/components/tier-picker";
-import { unifiedAgentHref } from "@/lib/unified-agents";
+import { unifiedAgentHref, useUnifiedAgents } from "@/lib/unified-agents";
 import type { UnifiedAgentView } from "@agentforge/core";
 import { BuddyStage } from "@/components/buddy-stage";
 import { ChatAccountChip } from "@/components/chat-account-chip";
@@ -111,6 +111,11 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
   const [tierId, setTierId] = useState<ModelTierId>(() => initialChatTier(initialThreadId, undefined, agentTier));
   const [defaultTier, setDefaultTier] = useState<ModelTierId>(DEFAULT_MODEL_TIER);
   const [messages, setMessages] = useState<Message[]>([]);
+  /** A retained thread whose agent was deleted: shown as a transcript, with no composer to continue it. */
+  const [archivedTranscript, setArchivedTranscript] = useState(false);
+  // Read inside ensureThread and the voice effect, which must not re-run on every state change.
+  const archivedTranscriptRef = useRef(false);
+  archivedTranscriptRef.current = archivedTranscript;
   const [streaming, setStreaming] = useState("");
   const [thinking, setThinking] = useState("");
   const [tools, setTools] = useState<LiveTool[]>([]);
@@ -131,12 +136,17 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
   const continueSendRef = useRef<((text: string, retry?: boolean, grants?: readonly MediaRequest[]) => void) | null>(
     null,
   );
-  // True once the person has moved the picker in this pane, so an automatic agent tier never counts as their choice.
-  const pickedTierRef = useRef(false);
+  // True while the pane shows a blank conversation (New chat), so the outgoing thread's cached tier
+  // is not restored over the specialist's saved tier.
+  const blankConversationRef = useRef(initialThreadId === undefined);
   const toolsRef = useRef(tools);
   toolsRef.current = tools;
   /** Read inside the load effect, which must not run again because the shell object is a new one. */
   const shellRef = useRef(shell);
+  // The roster decides whether a foreign thread's owner still exists; read inside the load effect.
+  const roster = useUnifiedAgents();
+  const rosterRef = useRef(roster);
+  rosterRef.current = roster;
   shellRef.current = shell;
   const runningRef = useRef(running);
   runningRef.current = running;
@@ -245,14 +255,15 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
     }
   }
 
-  /** The person moved the picker: that choice is theirs, and it becomes the global default. */
+  /**
+   * The person moved the picker: that choice is theirs, and it becomes the global default. Every
+   * other path (thread creation, send, an agent's saved tier) keeps the tier per thread only, so an
+   * automatic choice never overwrites the last tier the person picked.
+   */
   function handleTierChange(next: ModelTierId) {
-    pickedTierRef.current = true;
     setTierId(next);
     rememberTier(next);
   }
-
-  const tierIsAgentDefault = Boolean(agentTier) && tierId === agentTier && !pickedTierRef.current;
 
   function resetLive() {
     setStreaming("");
@@ -265,6 +276,10 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
   }
 
   async function ensureThread() {
+    if (archivedTranscriptRef.current) {
+      // A deleted agent's transcript is history: no run (voice included) may be saved into its thread.
+      throw new Error(t("chat.archived"));
+    }
     // The loaded thread wins; the URL's thread is the fallback while its GET is still in flight.
     const openThread = threadIdRef.current ?? pendingThreadRef.current;
     if (openThread) {
@@ -283,7 +298,8 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
       throw new Error(created.error.message ?? t("chat.error.start"));
     }
     const id = created.thread.id as string;
-    rememberTier(tierId, id, { global: !tierIsAgentDefault });
+    blankConversationRef.current = false;
+    rememberTier(tierId, id, { global: false });
     notifyThreadsChanged();
     if (sessionEpochRef.current !== startedIn) {
       // The owner opened another session while this thread was being created. Leave the pane
@@ -309,8 +325,11 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
     if (leftThread) {
       // New chat keeps this session mounted, so the initializer does not run again: reseed from the
       // agent's saved tier rather than carrying the previous thread's tier into the new conversation.
+      blankConversationRef.current = true;
+      setArchivedTranscript(false);
       setTierId(initialChatTier(undefined, undefined, agentTier));
-      pickedTierRef.current = false;
+    } else if (initialThreadId !== undefined) {
+      blankConversationRef.current = false;
     }
     let cancelled = false;
     void (async () => {
@@ -369,14 +388,21 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
             return;
           }
           const threadAgentId = payload.thread?.agentId as string | undefined;
-          if (shellRef.current && threadAgentId && readyId && threadAgentId !== readyId) {
-            // An agent's address only ever shows that agent's threads.
-            shellRef.current.onForeignThread?.(threadAgentId, initialThreadId);
-            return;
-          }
-          if (threadAgentId && readyId && threadAgentId !== readyId && !agentId) {
-            router.replace(`/agents/${threadAgentId}?thread=${initialThreadId}`);
-            return;
+          if (threadAgentId && readyId && threadAgentId !== readyId) {
+            // A thread with a live owner opens on that agent's address. A deleted agent has no address
+            // left, so its retained conversation shows here as a transcript instead of vanishing.
+            const owner = rosterRef.current.agents.find((entry) => entry.id === threadAgentId);
+            if (owner) {
+              if (shellRef.current) {
+                shellRef.current.onForeignThread?.(threadAgentId, initialThreadId);
+              } else if (!agentId) {
+                router.replace(`/agents/${threadAgentId}?thread=${initialThreadId}`);
+              }
+              return;
+            }
+            setArchivedTranscript(true);
+          } else {
+            setArchivedTranscript(false);
           }
           threadIdRef.current = payload.thread.id;
           pendingThreadRef.current = payload.thread.id;
@@ -394,6 +420,7 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
         pendingThreadRef.current = null;
         setThreadId(null);
         setMessages([]);
+        setArchivedTranscript(false);
         resetLive();
       } catch (err) {
         if (!cancelled) {
@@ -412,7 +439,7 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
     if (tiers.length === 0) {
       return;
     }
-    const threadKey = initialThreadId ?? threadId ?? "";
+    const threadKey = blankConversationRef.current ? "" : (initialThreadId ?? threadId ?? "");
     setTierId((current) =>
       pickChatTier({
         tiers,
@@ -449,8 +476,15 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
     },
     sessionKey,
     chatRunning: running,
-    allowed: voiceEnabled,
+    allowed: voiceEnabled && !archivedTranscript,
   });
+
+  // A transcript hides the microphone controls, so a session already running must end, not linger unseen.
+  useEffect(() => {
+    if (archivedTranscript) {
+      voice.close();
+    }
+  }, [archivedTranscript, voice.close]);
 
   const empty = messages.length === 0 && !streaming && !thinking && !running && tools.length === 0;
   const greeting = empty && !error && shell?.agent.isDefault === true;
@@ -589,7 +623,7 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
                 continueDisabled={running}
                 // Only the newest reply may continue: an older step-limit turn was already followed up.
                 onContinue={
-                  agentIdReady && mayOfferContinue(index, shown.length, message.role)
+                  agentIdReady && !archivedTranscript && mayOfferContinue(index, shown.length, message.role)
                     ? () => {
                         if (runningRef.current) {
                           return;
@@ -600,7 +634,7 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
                 }
                 // Same for Run on a paid picture or clip (SR-167): the newest reply's card is the one that waits.
                 onRunMedia={
-                  agentIdReady && mayOfferContinue(index, shown.length, message.role)
+                  agentIdReady && !archivedTranscript && mayOfferContinue(index, shown.length, message.role)
                     ? (requests) => {
                         if (runningRef.current) {
                           return;
@@ -627,7 +661,7 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
               />
             </div>
           ) : null}
-          {canOfferRetry({ failed: sendFailed, retryText, messages }) ? (
+          {!archivedTranscript && canOfferRetry({ failed: sendFailed, retryText, messages }) ? (
             <div>
               <button
                 type="button"
@@ -641,7 +675,7 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
           ) : null}
           {fallback && !sendFailed ? <ChatModelFallbackNotice notice={fallback} /> : null}
         </div>
-        {voice.shown ? (
+        {voice.shown && !archivedTranscript ? (
           <VoiceView
             view={voice.view}
             assistantName={shell?.name}
@@ -654,7 +688,12 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
           />
         ) : null}
       </div>
-      {agentIdReady ? (
+      {archivedTranscript ? (
+        <p className="chat-archived-note" data-testid="chat-archived-note">
+          {t("chat.archived")}
+        </p>
+      ) : null}
+      {agentIdReady && !archivedTranscript ? (
         <div className="chat-composer-ledge">
           {/* In a thread Nultron peeks over the composer and is the one status character; the empty
             Chat has the hero instead. Not in the chat-first shell (owner, 2026-10-09: the character
@@ -707,7 +746,7 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
               setSendFailed(false);
               setRetryText(retryTextOf(payload));
               setRunning(true);
-              rememberTier(tierId, undefined, { global: !tierIsAgentDefault });
+              rememberTier(tierId, undefined, { global: false });
               setThinking("");
               setTools([]);
               setFallback(null);

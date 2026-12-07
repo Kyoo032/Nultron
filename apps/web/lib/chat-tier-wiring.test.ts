@@ -150,8 +150,8 @@ describe("the chat pane", () => {
     expect(body).toContain("writeLastChatTier(tier)");
     expect(body).toContain("if (global) {");
     expect(body).toContain("writeThreadChatTier(thread, tier)");
-    expect(session).toContain("rememberTier(tierId, id, { global: !tierIsAgentDefault })");
-    expect(session).toContain("rememberTier(tierId, undefined, { global: !tierIsAgentDefault })");
+    expect(session).toContain("rememberTier(tierId, id, { global: false })");
+    expect(session).toContain("rememberTier(tierId, undefined, { global: false })");
     expect(session).toContain("rememberTier(next)");
   });
 
@@ -195,17 +195,21 @@ describe("a specialist's saved tier", () => {
 });
 
 describe("a specialist's tier and the person's own choice", () => {
-  it("reseeds on New chat, which keeps the pane mounted, instead of carrying the old thread's tier", () => {
+  it("reseeds on New chat, which keeps the pane mounted, and ignores the outgoing thread's cached tier", () => {
     expect(session).toContain("setTierId(initialChatTier(undefined, undefined, agentTier));");
-    expect(session).toMatch(/if \(leftThread\) \{[\s\S]*?pickedTierRef\.current = false;[\s\S]*?\}/);
+    expect(session).toMatch(/if \(leftThread\) \{[\s\S]*?blankConversationRef\.current = true;[\s\S]*?\}/);
+    expect(session).toContain(
+      'const threadKey = blankConversationRef.current ? "" : (initialThreadId ?? threadId ?? "");',
+    );
   });
 
-  it("keeps an automatic specialist tier out of the global last choice", () => {
-    expect(session).toContain(
-      "const tierIsAgentDefault = Boolean(agentTier) && tierId === agentTier && !pickedTierRef.current;",
-    );
-    expect(session).toContain("rememberTier(tierId, id, { global: !tierIsAgentDefault })");
-    expect(session).toContain("rememberTier(tierId, undefined, { global: !tierIsAgentDefault })");
-    expect(session).toMatch(/function handleTierChange[\s\S]*?pickedTierRef\.current = true;[\s\S]*?rememberTier\(next\);/);
+  it("writes the global last choice only from the picker, never from a send or thread creation", () => {
+    expect(session).toContain("rememberTier(tierId, id, { global: false })");
+    expect(session).toContain("rememberTier(tierId, undefined, { global: false })");
+    expect(session).not.toContain("pickedTierRef");
+    const handler = session.slice(session.indexOf("function handleTierChange("));
+    const body = handler.slice(0, handler.indexOf("\n  }\n"));
+    expect(body).toContain("rememberTier(next)");
+    expect(body).not.toContain("global: false");
   });
 });

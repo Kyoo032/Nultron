@@ -46,9 +46,11 @@ export function AgentChatPane({ agentHandle, threadId }: Props) {
 
   useEffect(() => {
     if (missing) {
-      router.replace(unifiedAgentHref(defaultAgent?.slug ?? "quick-chat"));
+      // A saved conversation link (a delegation card, history) outlives the agent. Keep its thread so
+      // the general Chat pane can still show the retained messages instead of an empty conversation.
+      router.replace(threadId ? `/chat?thread=${encodeURIComponent(threadId)}` : unifiedAgentHref(defaultAgent?.slug ?? "quick-chat"));
     }
-  }, [missing, router, defaultAgent?.slug]);
+  }, [missing, router, defaultAgent?.slug, threadId]);
 
   // The panel belongs to the agent it was opened on.
   // biome-ignore lint/correctness/useExhaustiveDependencies: closing on an agent change is the point
