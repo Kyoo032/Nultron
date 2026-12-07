@@ -23,6 +23,7 @@
  * stored notes are exactly as clean as the rendered sections.
  */
 import { ApiError } from "@agentforge/core";
+import { parseServerOutput } from "./output-schema";
 import {
   ANALYST_UNAVAILABLE,
   MARKET_ANALYSTS,
@@ -159,11 +160,12 @@ function guardSide(side: DebateSide, allowed: readonly number[]): DebateSide {
 }
 
 function parseTeamNotesOutput(value: unknown): TeamNotes {
-  const parsed = teamNotesSchema.safeParse(value);
-  if (!parsed.success) {
-    throw new ApiError("market_output_invalid", "The generated analyst team notes could not be validated", 502);
-  }
-  return parsed.data;
+  return parseServerOutput(
+    teamNotesSchema,
+    value,
+    "market_output_invalid",
+    "The generated analyst team notes could not be validated",
+  );
 }
 
 /**
@@ -236,13 +238,21 @@ async function runAnalyst(
       versionId: `market-team-${analyst}`,
       toolKeys: [],
     });
-    const parsed = analystNoteSchema.parse({ ...(parseJson(raw) as object), analyst });
+    const parsed = parseServerOutput(
+      analystNoteSchema,
+      { ...(parseJson(raw) as object), analyst },
+      "market_output_invalid",
+      "The generated analyst note could not be validated",
+    );
     return { note: parsed, failure: null };
   } catch (error) {
     if (isCancelled(error)) {
       throw error;
     }
-    return { note: unavailableAnalystNote(analyst), failure: `team: ${analyst} analyst unavailable (${reason(error)})` };
+    return {
+      note: unavailableAnalystNote(analyst),
+      failure: `team: ${analyst} analyst unavailable (${reason(error)})`,
+    };
   }
 }
 
@@ -258,7 +268,15 @@ async function runSide(
   }
   try {
     const raw = await input.ask({ systemPrompt, prompt, versionId: `market-team-${stance}`, toolKeys: [] });
-    return { side: debateSideSchema.parse({ ...(parseJson(raw) as object), stance }), failure: null };
+    return {
+      side: parseServerOutput(
+        debateSideSchema,
+        { ...(parseJson(raw) as object), stance },
+        "market_output_invalid",
+        "The generated debate case could not be validated",
+      ),
+      failure: null,
+    };
   } catch (error) {
     if (isCancelled(error)) {
       throw error;
@@ -282,7 +300,15 @@ async function runRisk(
       versionId: "market-team-risk",
       toolKeys: [],
     });
-    return { risk: riskReadSchema.parse(parseJson(raw)), failure: null };
+    return {
+      risk: parseServerOutput(
+        riskReadSchema,
+        parseJson(raw),
+        "market_output_invalid",
+        "The generated risk read could not be validated",
+      ),
+      failure: null,
+    };
   } catch (error) {
     if (isCancelled(error)) {
       throw error;

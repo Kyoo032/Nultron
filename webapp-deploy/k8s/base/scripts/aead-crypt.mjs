@@ -52,7 +52,10 @@ function sealChunk(key, index, flags, plaintextChunk) {
 }
 
 function openChunk(key, index, flags, iv, ct, tag) {
-  const decipher = createDecipheriv("aes-256-gcm", key, iv);
+  if (iv.length !== IV_BYTES || tag.length !== TAG_BYTES) {
+    throw new Error("Invalid AEAD chunk IV or auth tag length");
+  }
+  const decipher = createDecipheriv("aes-256-gcm", key, iv, { authTagLength: TAG_BYTES });
   decipher.setAAD(chunkAad(index, flags));
   decipher.setAuthTag(tag);
   return Buffer.concat([decipher.update(ct), decipher.final()]);

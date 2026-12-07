@@ -50,7 +50,7 @@ export function unsealJson(key: PortalKey, sealed: string): unknown {
     return null;
   }
   try {
-    const decipher = createDecipheriv("aes-256-gcm", sealKey(key), iv);
+    const decipher = createDecipheriv("aes-256-gcm", sealKey(key), iv, { authTagLength: 16 });
     decipher.setAuthTag(tag);
     const plain = Buffer.concat([decipher.update(body), decipher.final()]);
     return JSON.parse(plain.toString("utf8"));

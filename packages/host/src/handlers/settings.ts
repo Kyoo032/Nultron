@@ -11,6 +11,7 @@ import {
   hasValidPreviousOpenaiKey,
   HOME_WORKSPACE_NAME,
   isAppLocale,
+  isPreviewGatewayEndpointMisconfigured,
   isServerMode,
   maskSecrets,
   pinnedGatewayBaseUrl,
@@ -370,7 +371,10 @@ function resolveKeyProbeEndpoint(
   settings: ReturnType<typeof loadSettings>,
   tenant: TenantContext,
   serverMode: boolean,
-): string {
+): string | null {
+  if (isPreviewGatewayEndpointMisconfigured()) {
+    return null;
+  }
   const assigned = assignedGatewayEndpoint();
   if (assigned) {
     if (serverMode || Boolean(assignedGatewayKey())) {
@@ -391,6 +395,13 @@ async function probeCandidateGatewayKey(
     return null;
   }
   const baseUrl = resolveKeyProbeEndpoint(settings, tenant, serverMode);
+  if (!baseUrl) {
+    return {
+      status: "unreachable",
+      checkedAt: new Date().toISOString(),
+      message: "The preview gateway endpoint is misconfigured; the key was not sent to the default gateway.",
+    };
+  }
   try {
     return await checkGatewayLive({ key: candidateKey, baseUrl });
   } catch (error) {
@@ -447,11 +458,12 @@ async function requireActionProof(
   }
   assertNotApiKey(request, tenant);
   const { password, totp, emailCode } = (request.body ?? {}) as Record<string, unknown>;
+  const compactTotp = typeof totp === "string" ? totp.replace(/\s+/g, "") : null;
   const supplied = [password, totp, emailCode].filter((value) => value !== undefined).length;
   const proof = typeof password === "string" && password.length > 0 && password.length <= 800
     ? { password }
-    : typeof totp === "string" && /^\d{6}$/.test(totp)
-      ? { totp }
+    : compactTotp !== null && /^\d{6}$/.test(compactTotp)
+      ? { totp: compactTotp }
       : typeof emailCode === "string" && /^\d{6}$/.test(emailCode) ? { emailCode } : null;
   if (supplied !== 1 || !proof || !(await verify(request, action, proof))) {
     throw new ApiError(REAUTH_REQUIRED_CODE, "Enter a fresh verification credential to confirm this action.", 403);
@@ -1122,9 +1134,13 @@ async function resetThisTenant(
   serverMode: boolean,
   verifyStepUp?: typeof verifyActionStepUp,
 ): Promise<HostResult> {
-  // Emit audit row pre-erase once basic pre-checks and fresh-auth step-up pass.
   if (serverMode && tenant.role === "owner" && confirm === TENANT_ERASE_CONFIRM_WORD) {
     await requireActionProof(request, tenant, serverMode, "data_reset", verifyStepUp);
+  }
+  const outcome = await resetTenant(tenant, confirm);
+  // audit_events is excluded from tenant purge, so record "ok" only after resetTenant succeeds
+  // (DFIND-233: a 409/400 refusal from resetTenant must never leave a false success row).
+  if (serverMode && tenant.role === "owner" && confirm === TENANT_ERASE_CONFIRM_WORD) {
     reportAuditEvent({
       tenantId: tenant.tenantId,
       orgId: tenant.organizationId,
@@ -1136,7 +1152,6 @@ async function resetThisTenant(
       outcome: "ok",
     });
   }
-  const outcome = await resetTenant(tenant, confirm);
   return jsonOk({
     ok: true,
     scope: "tenant",

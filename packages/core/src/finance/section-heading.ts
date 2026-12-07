@@ -53,6 +53,15 @@ const EMPTY_PARENS_RE = /\s*\(\s*[,;:\s]*\)\s*/g;
  * parenthetical scope awareness so the heading's subject, explicit maturity qualifiers (`Current
  * Portion`), and separate heading-level investment qualifiers (`; Held to Maturity`) stay intact.
  */
+function cleanStrippedSegment(value: string): string {
+  return value
+    .replace(EMPTY_PARENS_RE, " ")
+    .replace(/,(?:\s*,)+/g, ",")
+    .replace(/(?:,\s*)+(?=[);–—]|$)/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function stripCollateralClauses(segment: string): string {
   const parensCleaned = segment.replace(PAREN_GROUP_RE, (_full, inner: string) => {
     const cleanedInner = inner
@@ -61,12 +70,7 @@ export function stripCollateralClauses(segment: string): string {
       .trim();
     return cleanedInner === "" ? " " : `(${cleanedInner})`;
   });
-  return parensCleaned
-    .replace(OUTER_COLLATERAL_RE, " ")
-    .replace(EMPTY_PARENS_RE, " ")
-    .replace(/,\s*(?=[);–—]|$)/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+  return cleanStrippedSegment(parensCleaned.replace(OUTER_COLLATERAL_RE, " "));
 }
 
 /**
@@ -115,8 +119,8 @@ function unwrapOuterParens(text: string): string {
 }
 
 export function stripDeductionClauses(segment: string): string {
-  return segment
-    .replace(DEDUCTION_CLAUSE_RE, (match) => {
+  return cleanStrippedSegment(
+    segment.replace(DEDUCTION_CLAUSE_RE, (match) => {
       const parts = splitTopLevelCommas(match);
       const kept: string[] = [];
       let inDeduction = true;
@@ -154,12 +158,8 @@ export function stripDeductionClauses(segment: string): string {
         }
       }
       return kept.length > 0 ? `, ${kept.join(", ")}` : " ";
-    })
-    .replace(EMPTY_PARENS_RE, " ")
-    .replace(/,\s*,+/g, ",")
-    .replace(/,\s*(?=[);–—]|$)/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+    }),
+  );
 }
 
 const INCLUSION_INTRO_PART =
@@ -180,8 +180,8 @@ export function stripInclusionClauses(segment: string): string {
       .trim();
     return cleanedInner === "" ? " " : `(${cleanedInner})`;
   });
-  return parensCleaned
-    .replace(OUTER_INCLUSION_RE, (match) => {
+  return cleanStrippedSegment(
+    parensCleaned.replace(OUTER_INCLUSION_RE, (match) => {
       const parts = splitTopLevelCommas(match);
       const kept: string[] = [];
       let inInclusion = true;
@@ -201,12 +201,8 @@ export function stripInclusionClauses(segment: string): string {
         }
       }
       return kept.length > 0 ? `, ${kept.join(", ")}` : " ";
-    })
-    .replace(EMPTY_PARENS_RE, " ")
-    .replace(/,\s*,+/g, ",")
-    .replace(/,\s*(?=[);–—]|$)/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+    }),
+  );
 }
 
 const BORROWING_SUBJECT_RE =
@@ -214,10 +210,7 @@ const BORROWING_SUBJECT_RE =
 
 const FUNDING_SOURCE_STOP_PART = `(?:${OUTER_COLLATERAL_STOP_PART}|maturing\\s+within\\b|jatuh\\s+tempo\\s+dalam\\b)`;
 export const FUNDING_SOURCE_VALUE_PART = `(?:[^\\s,;:–—()\\n-]|\\s(?!\\s*${FUNDING_SOURCE_STOP_PART})|(?<=\\S)-(?=\\S))+`;
-const FUNDING_SOURCE_KEEP_KEYWORD_RE = new RegExp(
-  `\\b(payable|issued)\\s+to\\s+${FUNDING_SOURCE_VALUE_PART}`,
-  "gi",
-);
+const FUNDING_SOURCE_KEEP_KEYWORD_RE = new RegExp(`\\b(payable|issued)\\s+to\\s+${FUNDING_SOURCE_VALUE_PART}`, "gi");
 const FUNDING_SOURCE_STRIP_RE = new RegExp(
   `(?:(?<!\\b(?:due|purchased|acquired|bought|receivables?|advances?|piutang|proceeds)\\s+)\\b(?:from|with|dari)\\s+${FUNDING_SOURCE_VALUE_PART}|\\b(?:(?:granted|provided|extended|made|advanced)\\s+by|yang\\s+diberikan\\s+oleh)\\s+(?!${SELF_ENTITY_PART}\\b)${FUNDING_SOURCE_VALUE_PART}|\\b(?:(?:due|owed)\\s+to|terutang\\s+kepada)\\s+${FUNDING_SOURCE_VALUE_PART})`,
   "gi",
@@ -245,12 +238,9 @@ export function stripFundingSourceSuffix(segment: string): string {
     return afterKeep;
   }
   const subjectEnd = subjectMatch.index + subjectMatch[0].length;
-  return afterKeep
-    .replace(FUNDING_SOURCE_STRIP_RE, (full, offset: number) => (offset >= subjectEnd ? " " : full))
-    .replace(EMPTY_PARENS_RE, " ")
-    .replace(/,\s*(?=[);–—]|$)/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+  return cleanStrippedSegment(
+    afterKeep.replace(FUNDING_SOURCE_STRIP_RE, (full, offset: number) => (offset >= subjectEnd ? " " : full)),
+  );
 }
 
 /**
@@ -349,9 +339,7 @@ export function hasStrictBalanceSheetAccountModifier(segment: string): boolean {
   }
   const withoutReportingOrMovement = segment
     .replace(REPORTING_PERIOD_PHRASE_RE, " ")
-    .replace(EXPENSE_MOVEMENT_PHRASE_RE, (match) =>
-      EXPLICIT_STOCK_BALANCE_QUALIFIER_RE.test(match) ? match : " ",
-    );
+    .replace(EXPENSE_MOVEMENT_PHRASE_RE, (match) => (EXPLICIT_STOCK_BALANCE_QUALIFIER_RE.test(match) ? match : " "));
   if (
     EXPLICIT_EXPENSE_HEAD_WITH_DETAIL_RE.test(segment) &&
     !BALANCE_SHEET_DETAIL_BALANCE_RE.test(withoutReportingOrMovement)
@@ -412,8 +400,7 @@ export function isContraRevenueText(segment: string): boolean {
 
 export function isTaxRefundText(segment: string): boolean {
   return (
-    TAX_REFUND_HEADING_RE_SHARED.test(segment) ||
-    TAX_REFUND_HEADING_RE_SHARED.test(normalizeContraRevenueText(segment))
+    TAX_REFUND_HEADING_RE_SHARED.test(segment) || TAX_REFUND_HEADING_RE_SHARED.test(normalizeContraRevenueText(segment))
   );
 }
 
@@ -469,8 +456,7 @@ const INDEPENDENT_BS_QUALIFIER_IN_DEDUCTION_RE = new RegExp(
   `\\b(?:deferred|unearned|unbilled|accrued|accruals?|unpaid|payables?|receivables?|liabilit(?:y|ies)|liabilitas|kewajiban|utang|hutang|piutang|obligations?|prepayments?|prepaid(?!\\s+(?:cards?|vouchers?|coupons?|tokens?|tickets?|passes?|pins?|sims?|phones?|mobiles?|wireless|plans?|packages?|bundles?|minutes?|airtime|meters?|tolls?|gift|reloadable|debit)\\b(?!\\s+(?:balances?|liabilit(?:y|ies)|assets?|accounts?|payables?|receivables?|obligations?)\\b))|advances(?=$|\\s+(?:from|by|to|of|on|for|balances?|accounts?|liabilit(?:y|ies)|assets?|received|paid)\\b)|advance(?!\\s+(?:(?:payments?|receipts?|billings?|deposits?|bookings?|orders?|purchases?|tickets?|reservations?|sales|registrations?|renewals?|notice)\\s+)?(?:discounts?|rebates?|allowances?|commissions?|charges?)\\b)(?!\\s+(?:bookings?|orders?|purchases?|tickets?|reservations?|sales|registrations?|shipments?|deliver(?:y|ies)|renewals?|notice)\\b(?!\\s+(?:balances?|liabilit(?:y|ies)|assets?|accounts?|deposits?|payments?|receipts?|billings?|payables?|receivables?|obligations?)\\b))|deposits|deposit(?!\\s+(?:accounts?|banking|services?|products?|cards?|withdrawals?|transfers?|transactions?|processing|activity|operations?|handling|slips?|checks?|cheques?|boxes?|safe)\\b)|assets?(?!\\s+(?:under\\s+management|management|servicing|administration|custody|advisory)\\b)|aset(?!\\s+kelolaan\\b)|provisions?(?!\\s+of\\b)|reserves?(?!\\s+(?:bank|management|servicing|services?|operations?|advisory|consulting)\\b)|provisi\\s+(?:untuk|atas|retur|pengembalian|garansi|jangka\\s+(?:pendek|panjang)|liabilitas|kewajiban)|(?:cadangan|penyisihan)\\s+(?:untuk|atas|retur|pengembalian|kerugian|piutang|garansi)|${ADVANCE_PAYMENT_IN_ADVANCE_PART}|(?<!\\b(?:placed|booked|reserved|ordered|scheduled|purchased|made|given|cancelled|canceled|requested|confirmed|submitted)\\s+(?:[a-z0-9'’-]+\\s+){0,3})in\\s+advance|dibayar[\\s-]+di[\\s-]?muka|diterima[\\s-]+di[\\s-]?muka|tangguhan|yang\\s+ditangguhkan|belum\\s+ditagih|masih\\s+harus\\s+(?:dibayar|diterima))\\b`,
   "i",
 );
-const NET_REVENUE_DEDUCTION_CLAUSE_RE =
-  /\b(?:after|adjusted\s+for|setelah)\s+((?:[^();:–—\n-]|(?<=\S)-(?=\S))+)/gi;
+const NET_REVENUE_DEDUCTION_CLAUSE_RE = /\b(?:after|adjusted\s+for|setelah)\s+((?:[^();:–—\n-]|(?<=\S)-(?=\S))+)/gi;
 const NET_REVENUE_DEDUCTION_ITEM_SPLIT_RE = /\s*,\s*(?:(?:and|&|dan)\s+)?|\s+(?:and|&|dan)\s+/i;
 const REVENUE_SOURCE_STRIP_RE = new RegExp(
   `\\b(?:from|dari)\\s+${REVENUE_SOURCE_TOKEN_PART}(?:\\s+${REVENUE_SOURCE_TOKEN_PART})*`,
@@ -570,11 +556,7 @@ export function stripRevenueSourceSuffix(segment: string): string {
         return cleanedInner === "" ? " " : `(${cleanedInner})`;
       })
     : withoutSource;
-  return withoutNetDeduction
-    .replace(EMPTY_PARENS_RE, " ")
-    .replace(/,\s*(?=[);–—]|$)/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+  return cleanStrippedSegment(withoutNetDeduction);
 }
 
 /**

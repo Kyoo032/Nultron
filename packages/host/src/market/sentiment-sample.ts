@@ -19,6 +19,7 @@ import {
   type SentimentSampleSource,
 } from "@agentforge/core/market";
 import { sanitizeExternalText } from "./sanitize";
+import { parseServerOutput } from "../output-schema";
 
 export { SENTIMENT_SAMPLE_CHARS_MAX, sentimentSampleSchema };
 export type { SentimentSample, SentimentSampleSource };
@@ -55,5 +56,10 @@ export function sentimentSample(
     return null;
   }
   const when = isoOrUndefined(at);
-  return sentimentSampleSchema.parse({ source, title, ...(when ? { at: when } : {}) });
+  return parseServerOutput(
+    sentimentSampleSchema,
+    { source, title, ...(when ? { at: when } : {}) },
+    "market_output_invalid",
+    "The sentiment sample could not be validated",
+  );
 }

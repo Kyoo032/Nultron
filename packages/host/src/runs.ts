@@ -65,7 +65,7 @@ import { recordChatRunUsage } from "./usage-record";
 import { loadSettings, loadUserLocale } from "./settings-store";
 import { defaultSelectableModel, listSelectableModels, toolMediaModels } from "./selectable-models";
 import { tenantAllowedModelIds } from "./model-allowance";
-import { nextTierModel, resolveTierRun } from "./tier-resolve";
+import { chooseTierRun, nextTierModel, resolveTierRun } from "./tier-resolve";
 import { markJobModelDown, maySwapModel, pickNext, startModel } from "./job-model-fallback";
 import { readModelPinned } from "./job-regen";
 import { collectToolMediaParts } from "./tool-media";
@@ -215,17 +215,12 @@ export async function prepareChatRun(options: {
   const userParts = settings.injectionGuardBypass === true ? parsed.parts : redactAttachedParts(parsed.parts);
   // A body that names a `tier` gets its model and Thinking choice from the tier, and the body's own
   // `thinking` and `reasoningEffort` are never read. A body that names none is `null` and runs as before.
-  const tierRun = await resolveTierRun({
+  let tierRun = await resolveTierRun({
     body: options.body,
     modality: options.modality,
     tenant: options.tenant,
     threadReplaysPicture: () => threadReplaysPicture(options.tenant, options.threadId),
   });
-  // `explicit` is what lets the runtime send a model it has never seen no effort at all unless the
-  // person picked one; the level alone cannot say that.
-  const { effort: reasoningEffort, explicit: reasoningEffortExplicit } =
-    tierRun?.reasoning ?? readReasoningEffortChoice(options.body);
-  const thinkingEnabled = reasoningEffort !== "none";
   const wire = readOptionalChatWire(options.body);
   const thread = await getThread(options.tenant, options.threadId);
   if (!thread) {
@@ -236,13 +231,31 @@ export async function prepareChatRun(options: {
   // `model` the body names — a pick outside it answers `unknown_model`.
   const catalog = listSelectableModels(options.tenant);
   const defaultChat = isDefaultChatAgent(published.agent);
-  // Tester code: a mode agent's conversation. Its prompt, tools and budget come from the registry in
-  // code, never from the agent row (`./virtual-agents.ts`). Null for Chat and for an agent a person built.
+  const requestedModel = readOptionalModel(options.body);
+  // Unified agent policy: the stored editable prompt, plus host-owned tool ceiling, budget and
+  // closing (`./virtual-agents.ts`). Null for Chat and legacy custom rows outside the unified shape.
   const agentPolicy = runPolicyFor(published);
-  // The host picks the model for Chat and for a mode agent; an agent a person built is pinned to its own.
+  if (!tierRun && !requestedModel && agentPolicy?.preferredTier) {
+    try {
+      tierRun = chooseTierRun(
+        { tier: agentPolicy.preferredTier === "fastest" ? "fast" : agentPolicy.preferredTier },
+        options.modality,
+        catalog,
+        options.tenant,
+      );
+    } catch {
+      // A stored preference with no live candidate is only a preference; fall back to the host default.
+    }
+  }
+  // `explicit` is what lets the runtime send a model it has never seen no effort at all unless the
+  // person picked one; the level alone cannot say that. Computed after `agentPolicy.preferredTier`
+  // so an agent's saved tier applies its matching reasoning effort.
+  const { effort: reasoningEffort, explicit: reasoningEffortExplicit } =
+    tierRun?.reasoning ?? readReasoningEffortChoice(options.body);
+  const thinkingEnabled = reasoningEffort !== "none";
+  // The host picks the model for Chat and unified agents; a legacy custom row is pinned to its own.
   const hostPicksModel = defaultChat || agentPolicy != null;
   const fallback = hostPicksModel ? defaultSelectableModel(catalog, options.tenant) : published.version.model;
-  const requestedModel = readOptionalModel(options.body);
   if (!tierRun && !requestedModel && tenantAllowedModelIds(options.tenant) && !getChatModel(fallback, catalog)) {
     throw new ApiError("unknown_model", `Model '${fallback}' is not available`, 400);
   }
@@ -286,8 +299,7 @@ export async function prepareChatRun(options: {
   const locale = options.locale ?? hostedRequestLocale() ?? loadUserLocale(options.tenant);
   // The model is only told about tools this run offers: a tool that is off (code runs on the hosted
   // server, or turned off in Settings) loses its sentence in the prompt, so it is not invited to call it.
-  // Every virtual agent is also told about the harnesses it can run from its own chat (tester code): a
-  // mode agent's prompt carries that paragraph already, and the default agent's gains it here.
+  // Template prompts already carry the harness paragraph; the default agent gains it here.
   const agentPrompt = agentPolicy
     ? withoutDisabledToolSentences(agentPolicy.systemPrompt, settings.disabledTools ?? [])
     : withoutDisabledToolSentences(published.version.systemPrompt, settings.disabledTools ?? []) +
@@ -808,8 +820,8 @@ export async function* startModalityRun(options: {
             modality: options.modality,
             version: activeVersion,
             bindings: runBindings,
-            // The default agent's budget is Chat's declared one plus a ceiling for each worker; a mode
-            // agent's is its own; an agent the owner built keeps the runtime's.
+            // The default agent's budget is Chat's declared one plus worker ceilings; a unified
+            // agent's full-chat budget comes from its policy; a legacy custom row keeps the runtime's.
             ...(agentPolicy
               ? { budget: agentPolicy.budget }
               : defaultChat
@@ -825,7 +837,7 @@ export async function* startModalityRun(options: {
             signal: modelAbort.signal,
             // A run that binds a worker: the runtime's own stream watchdog must not read a working tool
             // as a dead stream. The stall guard above keeps the model's budget (`worker-channel.ts`).
-            ...(agentPolicy || defaultChat ? { streamWatchdog: { idleMs: WORKER_STREAM_IDLE_MS } } : {}),
+            ...(agentPolicy?.longRunningTools || defaultChat ? { streamWatchdog: { idleMs: WORKER_STREAM_IDLE_MS } } : {}),
             onEvent: async (event) => {
               stall.touch();
               if (isRunOutputEvent(event)) {

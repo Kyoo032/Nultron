@@ -935,9 +935,8 @@ describe("preview migration engine", () => {
     const normalised = normaliseManifest(manifest);
     const tester02UserId = deriveUserId(manifest.tenantSlug, "tester02");
     const db = new Database(path.join(destDataDir, "agentforge.sqlite"), { readonly: true });
-    const rawMsg = (
-      db.prepare("SELECT content FROM messages WHERE id='tester02-message'").get() as { content: string }
-    ).content;
+    const rawMsg = (db.prepare("SELECT content FROM messages WHERE id='tester02-message'").get() as { content: string })
+      .content;
     db.close();
 
     const opened = decryptJson<Array<{ type: string; text: string }>>(JSON.parse(rawMsg), wrapKey);
@@ -1169,14 +1168,11 @@ describe("preview migration engine", () => {
 
   it("A/B detailed verifier loops workspace-scoped routes over secondary workspaces and checks rewritten host notes", async () => {
     const userId = deriveUserId("nultron-preview", "tester02");
-    const makeRunner = (options: {
-      secondaryDiverges?: boolean;
-      unrewrittenNote?: boolean;
-      sideB?: boolean;
-    }) => {
-      const noteText = options.sideB && !options.unrewrittenNote
-        ? `[Saved on this desk as uploads/~${userId}/doc.md. Use read_file, search_files or run_code to work with all of it.]`
-        : "[Saved on this desk as uploads/~local-owner/doc.md. Use read_file, search_files or run_code to work with all of it.]";
+    const makeRunner = (options: { secondaryDiverges?: boolean; unrewrittenNote?: boolean; sideB?: boolean }) => {
+      const noteText =
+        options.sideB && !options.unrewrittenNote
+          ? `[Saved on this desk as uploads/~${userId}/doc.md. Use read_file, search_files or run_code to work with all of it.]`
+          : "[Saved on this desk as uploads/~local-owner/doc.md. Use read_file, search_files or run_code to work with all of it.]";
       return async (method: string, route: string, req?: { workspaceId?: string }) => {
         const ws = req?.workspaceId ?? "ws1";
         if (route === "/api/v1/workspaces") {
@@ -1211,7 +1207,10 @@ describe("preview migration engine", () => {
           return { status: 200, body: { messages: [{ id: "m2", role: "user", content: "secondary msg" }] } };
         }
         if (route === "/api/v1/knowledge") {
-          return { status: 200, body: { sources: ws === "ws2" ? [{ id: "k2", name: "KB2", status: "Indexed", chunks: 1 }] : [] } };
+          return {
+            status: 200,
+            body: { sources: ws === "ws2" ? [{ id: "k2", name: "KB2", status: "Indexed", chunks: 1 }] : [] },
+          };
         }
         if (route === "/api/v1/knowledge/graph") return { status: 200, body: { nodes: [], edges: [] } };
         if (route === "/api/v1/artifacts") return { status: 200, body: { artifacts: [] } };
@@ -1234,7 +1233,8 @@ describe("preview migration engine", () => {
         if (route.startsWith("/api/v1/usage")) return { status: 200, body: { range: "week", desk: {} } };
         if (route === "/api/v1/audit/events") return { status: 200, body: { events: [] } };
         if (method === "POST" && route === "/api/v1/audit/verify") return { status: 200, body: { ok: true } };
-        if (route === "/api/v1/settings") return { status: 200, body: { gateway: { status: "ok", allowed: true }, locale: "id" } };
+        if (route === "/api/v1/settings")
+          return { status: 200, body: { gateway: { status: "ok", allowed: true }, locale: "id" } };
         return { status: 404, body: {} };
       };
     };
@@ -1280,8 +1280,12 @@ describe("preview migration engine", () => {
         workspace_id: null,
         kind: "s3",
         name: `Bucket ${desk.username}`,
-        config_sealed: JSON.stringify(sealPayload({ kind: "s3", endpoint: "https://s3.example.com", region: "us-east-1", bucket: id }, wrapKey)),
-        secret_sealed: JSON.stringify(sealPayload({ kind: "s3", s3AccessKeyId: "ak", s3SecretAccessKey: "sk-1234" }, wrapKey)),
+        config_sealed: JSON.stringify(
+          sealPayload({ kind: "s3", endpoint: "https://s3.example.com", region: "us-east-1", bucket: id }, wrapKey),
+        ),
+        secret_sealed: JSON.stringify(
+          sealPayload({ kind: "s3", s3AccessKeyId: "ak", s3SecretAccessKey: "sk-1234" }, wrapKey),
+        ),
         secret_last4: "1234",
         status: "active",
         table_allowlist_sealed: null,
@@ -1332,9 +1336,10 @@ describe("preview migration engine", () => {
           created_by: deriveUserId(manifest.tenantSlug, "tester02"),
         },
       ]);
-      const runRows = dest
-        .prepare("SELECT id, organization_id FROM data_source_sync_runs ORDER BY id")
-        .all() as Array<{ id: string; organization_id: string | null }>;
+      const runRows = dest.prepare("SELECT id, organization_id FROM data_source_sync_runs ORDER BY id").all() as Array<{
+        id: string;
+        organization_id: string | null;
+      }>;
       expect(runRows).toEqual([
         { id: "ds-nultron-run1", organization_id: "nultron-org" },
         { id: "ds-tester02-run1", organization_id: "tester02-org" },
@@ -1360,11 +1365,10 @@ describe("preview migration engine", () => {
       kind: "postgres",
       name: "AAD DB",
       config_sealed: JSON.stringify(
-        sealPayload(
-          { kind: "postgres", host: "db.example.test", port: 5432, database: "app", user: "ro" },
-          dsKey,
-          { aad: "data-source-v2:ds-aad-migrated:local-tenant::config_sealed", kid: "ds-aad-v2" },
-        ),
+        sealPayload({ kind: "postgres", host: "db.example.test", port: 5432, database: "app", user: "ro" }, dsKey, {
+          aad: "data-source-v2:ds-aad-migrated:local-tenant::config_sealed",
+          kid: "ds-aad-v2",
+        }),
       ),
       secret_sealed: JSON.stringify(
         sealPayload({ kind: "postgres", secret: "s3cr3t" }, dsKey, {
@@ -1399,7 +1403,9 @@ describe("preview migration engine", () => {
     const dest = new Database(path.join(destDataDir, "agentforge.sqlite"), { readonly: true });
     try {
       const migrated = dest
-        .prepare("SELECT id, tenant_id, organization_id, config_sealed, secret_sealed, table_allowlist_sealed FROM data_sources WHERE id = ?")
+        .prepare(
+          "SELECT id, tenant_id, organization_id, config_sealed, secret_sealed, table_allowlist_sealed FROM data_sources WHERE id = ?",
+        )
         .get("ds-aad-migrated") as {
         id: string;
         tenant_id: string;
@@ -2004,4 +2010,396 @@ main();
       await killAllChildren();
     }
   }, 120_000);
+
+  it("refuses a source workspace id colliding with another company's workspace instead of granting membership (DFIND-228)", async () => {
+    const manifest = fixture();
+    const victim = manifest.desks.find((d) => d.username === "nultron");
+    const attacker = manifest.desks.find((d) => d.username === "tester02");
+    if (!victim || !attacker) throw new Error("expected nultron and tester02 in fixture");
+
+    const destDataDir = temp("dest-dfind-228");
+    const ownerImport = await importWave(manifest, { destDataDir, wrapKey, wave: "owner" });
+    expect(ownerImport.ok).toBe(true);
+
+    const destRead = new Database(path.join(destDataDir, "agentforge.sqlite"), { readonly: true });
+    const victimWs = destRead
+      .prepare("SELECT id, organization_id FROM workspaces WHERE organization_id = ? LIMIT 1")
+      .get("nultron-org") as { id: string; organization_id: string } | undefined;
+    destRead.close();
+    if (!victimWs) throw new Error("expected victim workspace on destination");
+
+    const attackerSrc = new Database(path.join(attacker.dataDir, "agentforge.sqlite"));
+    try {
+      const attackerOrg = attackerSrc.prepare("SELECT id FROM organizations LIMIT 1").get() as { id: string };
+      attackerSrc
+        .prepare(
+          "INSERT INTO workspaces (id, organization_id, name, slug, product_modes, template_pack, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run(victimWs.id, attackerOrg.id, "Hijacked", "hijacked-228", '["chat"]', "general", 1_700_000_000_000);
+    } finally {
+      attackerSrc.close();
+    }
+
+    await expect(importWave(manifest, { destDataDir, wrapKey, wave: "all" })).rejects.toThrow(
+      /already exists on destination/i,
+    );
+
+    const destAfter = new Database(path.join(destDataDir, "agentforge.sqlite"), { readonly: true });
+    try {
+      const hijackRow = destAfter
+        .prepare("SELECT * FROM workspace_members WHERE workspace_id = ? AND user_id = ?")
+        .get(victimWs.id, attacker.userId);
+      expect(hijackRow).toBeUndefined();
+    } finally {
+      destAfter.close();
+    }
+  });
+
+  it("refuses source content rows carrying a foreign organization_id or workspace_id (DFIND-226)", async () => {
+    const manifest = fixture();
+    const victim = manifest.desks.find((d) => d.username === "nultron");
+    const attacker = manifest.desks.find((d) => d.username === "tester02");
+    if (!victim || !attacker) throw new Error("expected nultron and tester02 in fixture");
+
+    const destDataDir = temp("dest-dfind-226");
+    const ownerImport = await importWave(manifest, { destDataDir, wrapKey, wave: "owner" });
+    expect(ownerImport.ok).toBe(true);
+
+    const destBefore = new Database(path.join(destDataDir, "agentforge.sqlite"), { readonly: true });
+    const victimWs = destBefore
+      .prepare("SELECT id FROM workspaces WHERE organization_id = ? LIMIT 1")
+      .get("nultron-org") as { id: string } | undefined;
+    const victimAgentsBefore = (
+      destBefore.prepare("SELECT count(*) AS n FROM agents WHERE organization_id = ?").get("nultron-org") as {
+        n: number;
+      }
+    ).n;
+    destBefore.close();
+    if (!victimWs) throw new Error("expected victim workspace on destination");
+
+    const attackerSrc = new Database(path.join(attacker.dataDir, "agentforge.sqlite"));
+    try {
+      attackerSrc.pragma("foreign_keys = OFF");
+      const sampleAgent = attackerSrc.prepare("SELECT * FROM agents LIMIT 1").get() as Record<string, unknown>;
+      const injected: Record<string, unknown> = {
+        ...sampleAgent,
+        id: "injected-foreign-agent-226",
+        organization_id: "nultron-org",
+        workspace_id: victimWs.id,
+        name: "Injected Agent",
+      };
+      const cols = Object.keys(injected);
+      attackerSrc
+        .prepare(`INSERT INTO agents (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`)
+        .run(...cols.map((c) => injected[c]));
+    } finally {
+      attackerSrc.close();
+    }
+
+    await expect(importWave(manifest, { destDataDir, wrapKey, wave: "all" })).rejects.toThrow(
+      /foreign organization_id/i,
+    );
+
+    const destAfter = new Database(path.join(destDataDir, "agentforge.sqlite"), { readonly: true });
+    try {
+      const victimAgentsAfter = (
+        destAfter.prepare("SELECT count(*) AS n FROM agents WHERE organization_id = ?").get("nultron-org") as {
+          n: number;
+        }
+      ).n;
+      expect(victimAgentsAfter).toBe(victimAgentsBefore);
+      expect(destAfter.prepare("SELECT id FROM agents WHERE id = ?").get("injected-foreign-agent-226")).toBeUndefined();
+    } finally {
+      destAfter.close();
+    }
+  });
+
+  it("migrates tenant usage and data source rows with deleted workspace attribution and passes G6", async () => {
+    const manifest = fixture();
+    const desk = manifest.desks.find((d) => d.username === "nultron");
+    if (!desk) throw new Error("expected nultron in fixture");
+    const deletedWorkspaceId = "nultron-deleted-workspace";
+
+    const src = new Database(path.join(desk.dataDir, "agentforge.sqlite"));
+    try {
+      const sampleUsage = src.prepare("SELECT * FROM tenant_usage WHERE id = ?").get("nultron-usage") as
+        | Row
+        | undefined;
+      if (!sampleUsage) throw new Error("expected fixture tenant usage row");
+      put(src, "tenant_usage", {
+        ...sampleUsage,
+        id: "nultron-deleted-workspace-usage",
+        workspace_id: deletedWorkspaceId,
+      });
+      put(src, "data_sources", {
+        id: "ds-deleted-workspace",
+        tenant_id: "local-tenant",
+        organization_id: "nultron-org",
+        workspace_id: deletedWorkspaceId,
+        kind: "s3",
+        name: "Deleted workspace bucket",
+        config_sealed: JSON.stringify(
+          sealPayload(
+            { kind: "s3", endpoint: "https://s3.example.com", region: "us-east-1", bucket: "deleted-workspace" },
+            wrapKey,
+          ),
+        ),
+        secret_sealed: JSON.stringify(
+          sealPayload({ kind: "s3", s3AccessKeyId: "ak", s3SecretAccessKey: "sk-1234" }, wrapKey),
+        ),
+        secret_last4: "1234",
+        status: "active",
+        table_allowlist_sealed: null,
+        last_sync_at: null,
+        last_sync_result: null,
+        created_by: "local-owner",
+        created_at: 1_700_000_000_000,
+        updated_at: 1_700_000_000_000,
+      });
+    } finally {
+      src.close();
+    }
+
+    const destDataDir = temp("dest-deleted-workspace-attribution");
+    const imported = await importWave(manifest, { destDataDir, wrapKey, wave: "all" });
+    expect(imported.ok).toBe(true);
+
+    const verified = await verifyMigration(manifest, { destDataDir, wrapKey, wave: "all" });
+    expect(verified.ok).toBe(true);
+    expect(verified.gates.find((g) => g.gate === "G6")?.ok).toBe(true);
+
+    const dest = new Database(path.join(destDataDir, "agentforge.sqlite"), { readonly: true });
+    try {
+      expect(
+        dest.prepare("SELECT organization_id, workspace_id FROM tenant_usage WHERE id = ?").get(
+          "nultron-deleted-workspace-usage",
+        ),
+      ).toEqual({ organization_id: "nultron-org", workspace_id: null });
+      expect(
+        dest.prepare("SELECT organization_id, workspace_id FROM data_sources WHERE id = ?").get("ds-deleted-workspace"),
+      ).toEqual({ organization_id: "nultron-org", workspace_id: null });
+      expect(dest.prepare("SELECT workspace_id FROM tenant_usage WHERE id = ?").get("nultron-usage")).toEqual({
+        workspace_id: "nultron-ws",
+      });
+    } finally {
+      dest.close();
+    }
+  });
+
+  it("rejects foreign manifest workspace ids on live and historical-attribution rows", async () => {
+    const manifest = fixture();
+    const victim = manifest.desks.find((d) => d.username === "nultron");
+    const attacker = manifest.desks.find((d) => d.username === "tester02");
+    if (!victim || !attacker) throw new Error("expected nultron and tester02 in fixture");
+
+    const victimSrc = new Database(path.join(victim.dataDir, "agentforge.sqlite"), { readonly: true });
+    const victimWs = victimSrc.prepare("SELECT id FROM workspaces WHERE slug = ?").get("home") as
+      | { id: string }
+      | undefined;
+    victimSrc.close();
+    if (!victimWs) throw new Error("expected victim workspace in fixture");
+
+    const attackerSrc = new Database(path.join(attacker.dataDir, "agentforge.sqlite"));
+    try {
+      attackerSrc.pragma("foreign_keys = OFF");
+      const attackerOrg = attackerSrc.prepare("SELECT id FROM organizations LIMIT 1").get() as { id: string };
+      const sampleAgent = attackerSrc.prepare("SELECT * FROM agents LIMIT 1").get() as Row;
+      const sampleUsage = attackerSrc.prepare("SELECT * FROM tenant_usage LIMIT 1").get() as Row;
+      put(attackerSrc, "agents", {
+        ...sampleAgent,
+        id: "injected-foreign-live-workspace",
+        organization_id: attackerOrg.id,
+        workspace_id: victimWs.id,
+        name: "Injected foreign workspace agent",
+      });
+      put(attackerSrc, "tenant_usage", {
+        ...sampleUsage,
+        id: "injected-foreign-usage-workspace",
+        organization_id: attackerOrg.id,
+        workspace_id: victimWs.id,
+      });
+      put(attackerSrc, "data_sources", {
+        id: "injected-foreign-data-source-workspace",
+        tenant_id: "local-tenant",
+        organization_id: attackerOrg.id,
+        workspace_id: victimWs.id,
+        kind: "s3",
+        name: "Injected foreign workspace source",
+        config_sealed: JSON.stringify(
+          sealPayload({ kind: "s3", endpoint: "https://s3.example.com", region: "us-east-1", bucket: "foreign" }, wrapKey),
+        ),
+        secret_sealed: JSON.stringify(
+          sealPayload({ kind: "s3", s3AccessKeyId: "ak", s3SecretAccessKey: "sk-1234" }, wrapKey),
+        ),
+        secret_last4: "1234",
+        status: "active",
+        table_allowlist_sealed: null,
+        last_sync_at: null,
+        last_sync_result: null,
+        created_by: "local-owner",
+        created_at: 1_700_000_000_000,
+        updated_at: 1_700_000_000_000,
+      });
+    } finally {
+      attackerSrc.close();
+    }
+
+    const destDataDir = temp("dest-foreign-workspace-attribution");
+    await expect(importWave(manifest, { destDataDir, wrapKey, wave: "all" })).rejects.toThrow(/foreign workspace_id/i);
+
+    let db = new Database(path.join(attacker.dataDir, "agentforge.sqlite"));
+    try {
+      db.prepare("DELETE FROM agents WHERE id = ?").run("injected-foreign-live-workspace");
+    } finally {
+      db.close();
+    }
+    await expect(importWave(manifest, { destDataDir, wrapKey, wave: "all" })).rejects.toThrow(/foreign workspace_id/i);
+
+    db = new Database(path.join(attacker.dataDir, "agentforge.sqlite"));
+    try {
+      db.prepare("DELETE FROM tenant_usage WHERE id = ?").run("injected-foreign-usage-workspace");
+    } finally {
+      db.close();
+    }
+    await expect(importWave(manifest, { destDataDir, wrapKey, wave: "all" })).rejects.toThrow(/foreign workspace_id/i);
+
+    const dest = new Database(path.join(destDataDir, "agentforge.sqlite"), { readonly: true });
+    try {
+      expect(dest.prepare("SELECT id FROM agents WHERE id = ?").get("injected-foreign-live-workspace")).toBeUndefined();
+      expect(
+        dest.prepare("SELECT id FROM tenant_usage WHERE id = ?").get("injected-foreign-usage-workspace"),
+      ).toBeUndefined();
+      expect(
+        dest.prepare("SELECT id FROM data_sources WHERE id = ?").get("injected-foreign-data-source-workspace"),
+      ).toBeUndefined();
+    } finally {
+      dest.close();
+    }
+  });
+
+  it("imports and verifies owner wave before later-wave snapshots exist while still blocking known foreign workspaces", async () => {
+    const manifest = fixture();
+    const owner = manifest.desks.find((d) => d.wave === "owner");
+    const tester = manifest.desks.find((d) => d.wave !== "owner");
+    if (!owner || !tester) throw new Error("expected owner and non-owner desks in fixture");
+
+    const missingTesterDir = path.join(temp("missing-tester-root"), "not-snapshotted-yet");
+    const ownerFirstManifest = {
+      ...manifest,
+      desks: manifest.desks.map((d) =>
+        d.wave === "owner"
+          ? d
+          : { ...d, dataDir: missingTesterDir, knownWorkspaceIds: ["ws-future-tester-known"] },
+      ),
+    };
+
+    const destDataDir = temp("dest-owner-first-wave");
+    const imported = await importWave(ownerFirstManifest, { destDataDir, wrapKey, wave: "owner" });
+    expect(imported.ok).toBe(true);
+    expect(imported.importedDesks).toEqual([owner.username]);
+
+    const verified = await verifyMigration(ownerFirstManifest, { destDataDir, wrapKey, wave: "owner" });
+    expect(verified.ok).toBe(true);
+
+    // Even before the tester snapshot exists on disk, a historical row referencing a declared
+    // future-wave workspace ID is rejected as foreign.
+    const ownerSrc = new Database(path.join(owner.dataDir, "agentforge.sqlite"));
+    try {
+      const ownerOrg = ownerSrc.prepare("SELECT id FROM organizations LIMIT 1").get() as { id: string };
+      const sampleUsage = ownerSrc.prepare("SELECT * FROM tenant_usage LIMIT 1").get() as Row;
+      put(ownerSrc, "tenant_usage", {
+        ...sampleUsage,
+        id: "injected-future-tester-workspace",
+        organization_id: ownerOrg.id,
+        workspace_id: "ws-future-tester-known",
+      });
+    } finally {
+      ownerSrc.close();
+    }
+
+    const blockedDest = temp("dest-owner-first-blocked");
+    await expect(
+      importWave(ownerFirstManifest, { destDataDir: blockedDest, wrapKey, wave: "owner" }),
+    ).rejects.toThrow(/foreign workspace_id/i);
+  });
+
+  it("enforces declared knownWorkspaceIds across same-wave desks while keeping a desk's own deleted declaration importable", async () => {
+    const manifest = fixture();
+    const owner = manifest.desks.find((d) => d.username === "nultron");
+    const tester = manifest.desks.find((d) => d.username === "tester02");
+    if (!owner || !tester) throw new Error("expected nultron and tester02 in fixture");
+
+    // Non-array string in JSON manifest must fail preflight (even across waves) and block import
+    // instead of iterating string characters.
+    const badManifest = {
+      ...manifest,
+      desks: manifest.desks.map((d) =>
+        d.username === tester.username
+          ? { ...d, knownWorkspaceIds: "ws-string-not-array" as unknown as readonly string[] }
+          : d,
+      ),
+    };
+    const badPreflight = await preflightDesks(badManifest, { wrapKey, wave: "owner" });
+    expect(badPreflight.ok).toBe(false);
+    expect(badPreflight.gates.find((g) => g.gate === "G3")?.details?.join("\n")).toMatch(
+      /knownWorkspaceIds must be an array/i,
+    );
+    const badImport = await importWave(badManifest, {
+      destDataDir: temp("dest-bad-known-ws"),
+      wrapKey,
+      wave: "all",
+    });
+    expect(badImport.ok).toBe(false);
+    expect(badImport.gates.find((g) => g.gate === "G3")?.details?.join("\n")).toMatch(
+      /knownWorkspaceIds must be an array/i,
+    );
+
+    // Tester declares a historical workspace deleted before the snapshot; tester's own usage
+    // referencing it normalizes to NULL and passes G6, while owner referencing it is rejected.
+    const deletedTesterWs = "ws-tester-declared-deleted";
+    const testerSrc = new Database(path.join(tester.dataDir, "agentforge.sqlite"));
+    try {
+      const testerOrg = testerSrc.prepare("SELECT id FROM organizations LIMIT 1").get() as { id: string };
+      const sampleUsage = testerSrc.prepare("SELECT * FROM tenant_usage LIMIT 1").get() as Row;
+      put(testerSrc, "tenant_usage", {
+        ...sampleUsage,
+        id: "tester-own-declared-deleted-usage",
+        organization_id: testerOrg.id,
+        workspace_id: deletedTesterWs,
+      });
+    } finally {
+      testerSrc.close();
+    }
+
+    const declaredManifest = {
+      ...manifest,
+      desks: manifest.desks.map((d) =>
+        d.username === tester.username ? { ...d, knownWorkspaceIds: [deletedTesterWs] } : d,
+      ),
+    };
+
+    const destOk = temp("dest-declared-own-ok");
+    const imported = await importWave(declaredManifest, { destDataDir: destOk, wrapKey, wave: "all" });
+    expect(imported.ok).toBe(true);
+    const verified = await verifyMigration(declaredManifest, { destDataDir: destOk, wrapKey, wave: "all" });
+    expect(verified.ok).toBe(true);
+
+    const ownerSrc = new Database(path.join(owner.dataDir, "agentforge.sqlite"));
+    try {
+      const ownerOrg = ownerSrc.prepare("SELECT id FROM organizations LIMIT 1").get() as { id: string };
+      const sampleUsage = ownerSrc.prepare("SELECT * FROM tenant_usage LIMIT 1").get() as Row;
+      put(ownerSrc, "tenant_usage", {
+        ...sampleUsage,
+        id: "owner-referencing-tester-declared-ws",
+        organization_id: ownerOrg.id,
+        workspace_id: deletedTesterWs,
+      });
+    } finally {
+      ownerSrc.close();
+    }
+
+    await expect(
+      importWave(declaredManifest, { destDataDir: temp("dest-declared-foreign-blocked"), wrapKey, wave: "all" }),
+    ).rejects.toThrow(/foreign workspace_id/i);
+  });
 });

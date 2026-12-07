@@ -1,3 +1,5 @@
+import { isServerMode, type EnvLike } from "../server-mode";
+
 /**
  * The one gateway this product talks to. Pinned: the owner cannot change it from Settings, and a
  * stored `openaiBaseUrl` from an older build is tolerated on read but never honoured.
@@ -8,8 +10,7 @@
 export const PINNED_GATEWAY_BASE_URL = "https://api.tokotokenai.com/v1";
 
 /** SHA-256 (hex) of the exact `PINNED_GATEWAY_BASE_URL` string. `pinned.test.ts` recomputes it. */
-export const PINNED_GATEWAY_BASE_URL_SHA256 =
-  "d4721f3504d309efe1e70b32e84600c85f213156c7ff5b2720353d993d006c52";
+export const PINNED_GATEWAY_BASE_URL_SHA256 = "d4721f3504d309efe1e70b32e84600c85f213156c7ff5b2720353d993d006c52";
 
 export function pinnedGatewayBaseUrl(): string {
   return PINNED_GATEWAY_BASE_URL;
@@ -26,8 +27,8 @@ export function pinnedGatewayOrigin(): string {
  * `AGENTFORGE_PACKAGED=1` immediately before it requires `host.cjs`; nothing else sets it, and
  * `apps/desktop/packaged-env.test.cjs` holds that line.
  */
-export function isPackagedRuntime(): boolean {
-  return process.env.AGENTFORGE_PACKAGED?.trim() === "1";
+export function isPackagedRuntime(env: EnvLike = process.env): boolean {
+  return env.AGENTFORGE_PACKAGED?.trim() === "1";
 }
 
 /**
@@ -35,8 +36,8 @@ export function isPackagedRuntime(): boolean {
  * be read at all. They may on a developer machine and in a test, never in a packaged build and never
  * in production, so the shipped product always resolves to the pinned endpoints.
  */
-export function gatewayUrlOverrideAllowed(): boolean {
-  return !isPackagedRuntime() && process.env.NODE_ENV !== "production";
+export function gatewayUrlOverrideAllowed(env: EnvLike = process.env): boolean {
+  return !isPackagedRuntime(env) && env.NODE_ENV !== "production";
 }
 
 /**
@@ -111,9 +112,55 @@ export function registerAssignedGatewayEndpointReader(reader: (() => string | nu
   assignedEndpointReader = reader;
 }
 
-export function assignedGatewayEndpoint(): string | null {
+function isStandalonePreviewEnv(env: EnvLike = process.env): boolean {
+  return (
+    !isServerMode(env) &&
+    !isPackagedRuntime(env) &&
+    Boolean(env.PREVIEW_BASIC_USER?.trim()) &&
+    Boolean(env.PREVIEW_BASIC_PASSWORD)
+  );
+}
+
+type PreviewAssignedEndpointState =
+  | { readonly status: "none"; readonly endpoint: null }
+  | { readonly status: "assigned"; readonly endpoint: string }
+  | { readonly status: "invalid"; readonly endpoint: null };
+
+function previewAssignedGatewayEndpointState(env: EnvLike = process.env): PreviewAssignedEndpointState {
+  if (!isStandalonePreviewEnv(env)) {
+    return { status: "none", endpoint: null };
+  }
+  const rawAssigned = env.PREVIEW_ASSIGNED_GATEWAY_ENDPOINT;
+  if (typeof rawAssigned === "string" && rawAssigned.trim() !== "") {
+    const normalized = normalizeAssignedGatewayEndpoint(rawAssigned, {
+      allowLoopbackHttp: gatewayUrlOverrideAllowed(env),
+    });
+    return normalized ? { status: "assigned", endpoint: normalized } : { status: "invalid", endpoint: null };
+  }
+  if (env.NODE_ENV?.trim() === "production" && trimmedUrl(env.AGENTFORGE_GATEWAY_URL)) {
+    return { status: "invalid", endpoint: null };
+  }
+  return { status: "none", endpoint: null };
+}
+
+/**
+ * True when a standalone preview desk asked for a non-default gateway endpoint that could not be
+ * honoured (invalid `PREVIEW_ASSIGNED_GATEWAY_ENDPOINT`, or `AGENTFORGE_GATEWAY_URL` set in a
+ * production preview where the dev hook is ignored). Callers must fail closed and refuse to attach
+ * the desk's saved key to `PINNED_GATEWAY_BASE_URL` (DFIND-227).
+ */
+export function isPreviewGatewayEndpointMisconfigured(env: EnvLike = process.env): boolean {
+  return previewAssignedGatewayEndpointState(env).status === "invalid";
+}
+
+export function assignedGatewayEndpoint(env: EnvLike = process.env): string | null {
   const raw = assignedEndpointReader?.() ?? null;
-  return normalizeAssignedGatewayEndpoint(raw);
+  const fromScope = normalizeAssignedGatewayEndpoint(raw, { allowLoopbackHttp: gatewayUrlOverrideAllowed(env) });
+  if (fromScope) {
+    return fromScope;
+  }
+  const preview = previewAssignedGatewayEndpointState(env);
+  return preview.status === "assigned" ? preview.endpoint : null;
 }
 
 /**
@@ -146,13 +193,13 @@ export function assignedGatewayKey(): string | null {
  * - **Otherwise:** the dev/test hook `AGENTFORGE_GATEWAY_URL` (a local mock, a flavor tried out on
  *   webdev), unless `NODE_ENV=production`, so the hosted app is always on the pinned gateway.
  */
-export function gatewayUrlOverride(): string | null {
-  if (isPackagedRuntime()) {
-    const brand = trimmedUrl(process.env.AGENTFORGE_BRAND_GATEWAY_URL);
+export function gatewayUrlOverride(env: EnvLike = process.env): string | null {
+  if (isPackagedRuntime(env)) {
+    const brand = trimmedUrl(env.AGENTFORGE_BRAND_GATEWAY_URL);
     return brand && isHttpsUrlWithoutCredentials(brand) ? brand : null;
   }
-  if (!gatewayUrlOverrideAllowed()) {
+  if (!gatewayUrlOverrideAllowed(env)) {
     return null;
   }
-  return trimmedUrl(process.env.AGENTFORGE_GATEWAY_URL) || null;
+  return trimmedUrl(env.AGENTFORGE_GATEWAY_URL) || null;
 }

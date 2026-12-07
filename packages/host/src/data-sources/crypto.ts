@@ -1,5 +1,5 @@
 import { hkdfSync } from "node:crypto";
-import { decryptJson, isEnvelope, sealPayload } from "@agentforge/core/crypto/envelope";
+import { decryptJson, isEnvelope, sealPayload } from "@agentforge/core";
 
 const SEALING_INFO = "data-source-v1";
 const DS_AAD_V2_KID = "ds-aad-v2";

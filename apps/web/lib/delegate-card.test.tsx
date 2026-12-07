@@ -22,7 +22,7 @@ import {
 import { applyLocale, resetLocaleForTests } from "@/lib/i18n";
 import { jobEmbedsFromTools } from "@/lib/message-embeds";
 import { toolActivityLabel, toolCallSummary, toolDoneLabel } from "@/lib/tool-labels";
-import { virtualAgentHref } from "@/lib/virtual-agents";
+import { unifiedAgentHref } from "@/lib/unified-agents";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -34,6 +34,7 @@ const INPUT = {
 const OUTPUT = {
   ok: true,
   agent: "research",
+  agentName: "Research",
   thread: { id: "thread-9" },
   summary: "QRIS fees for small shops are capped at 0.3 percent (Bank Indonesia).",
   truncated: false,
@@ -42,7 +43,7 @@ const OUTPUT = {
 
 const count = (markup: string, testId: string) => markup.split(`data-testid="${testId}"`).length - 1;
 /** The link as it is in markup, where `&` is written `&amp;`. */
-const href = (...args: Parameters<typeof virtualAgentHref>) => virtualAgentHref(...args).replaceAll("&", "&amp;");
+const href = (...args: Parameters<typeof unifiedAgentHref>) => unifiedAgentHref(...args).replaceAll("&", "&amp;");
 
 function model(over: Partial<DelegateCardModel> = {}): DelegateCardModel {
   const read = readDelegateResult(INPUT, OUTPUT);
@@ -76,6 +77,7 @@ describe("reading a delegate call", () => {
   it("takes the agent, the conversation, the task headline, the answer and the tools from the call", () => {
     expect(readDelegateResult(INPUT, OUTPUT)).toEqual({
       agent: "research",
+      agentName: "Research",
       threadId: "thread-9",
       headline: "Find three reliable sources on QRIS fees for small shops.",
       summary: "QRIS fees for small shops are capped at 0.3 percent (Bank Indonesia).",
@@ -98,7 +100,7 @@ describe("reading a delegate call", () => {
   it("falls back to the call's own agent when the answer does not name one", () => {
     const { agent: _agent, ...bare } = OUTPUT;
     expect(delegatedAgentOf(INPUT, bare)).toBe("research");
-    expect(delegatedAgentOf({ agent: "nobody" }, bare)).toBeNull();
+    expect(delegatedAgentOf({ agent: "nobody" }, bare)).toBe("nobody");
     expect(delegatedAgentOf(undefined, undefined)).toBeNull();
   });
 
@@ -107,7 +109,7 @@ describe("reading a delegate call", () => {
     const botOutput = { ...OUTPUT, agent: "tb-sales", agentName: "Sales assistant" };
     expect(delegatedAgentOf(botInput, botOutput)).toBe("tb-sales");
     const { agent: _botAgent, ...bareBotOutput } = botOutput;
-    expect(delegatedAgentOf({ agent: "tb-" }, bareBotOutput)).toBeNull();
+    expect(delegatedAgentOf({ agent: "tb-" }, bareBotOutput)).toBe("tb-");
     expect(readDelegateResult(botInput, botOutput)).toMatchObject({
       agent: "tb-sales",
       agentName: "Sales assistant",
@@ -197,7 +199,7 @@ describe("the delegate card", () => {
   it("speaks Indonesian when the desk does", () => {
     applyLocale("id");
     const html = card({ defaultOpen: true });
-    expect(html).toContain("Bertanya ke agen Riset");
+    expect(html).toContain("Bertanya ke agen Research");
     expect(html).toContain("Buka obrolan");
     expect(html).toContain("Sembunyikan jawaban");
   });
@@ -253,7 +255,7 @@ describe("the delegate call's other surfaces", () => {
   it("says why a refused call was refused on its row", () => {
     const refused = { ok: false, reason: "not_hired", message: "The Research agent is not on the owner's desk.", agent: "research" };
     const summary = toolCallSummary(DELEGATE_TOOL_KEY, INPUT, refused);
-    expect(summary).toContain("Asked another agent · Research · ");
+    expect(summary).toContain("Asked another agent · research · ");
     expect(summary).toContain("not on the owner");
     expect(toolCallSummary(DELEGATE_TOOL_KEY, undefined, undefined)).toBe("Asked another agent");
   });

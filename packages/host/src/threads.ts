@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lt, ne, or, sql } from "drizzle-orm";
 import { agents, checkpointWalTruncate, db, messages, runs, threads, toolInvocations } from "@agentforge/db";
 import type { ContentPart, InputModality, TenantContext } from "@agentforge/core";
 import { ApiError, DEFAULT_CHAT_SLUG, isDefaultChatAgent, openPayload, sealPayload } from "@agentforge/core";
@@ -93,15 +93,23 @@ export async function listWorkspaceThreads(
     limit?: number;
     scope?: WorkspaceThreadScope;
     agentId?: string;
+    allowedAgentIds?: readonly string[] | null;
   } = {},
 ) {
   const limit = options.limit ?? 40;
   const scope = options.scope ?? "all";
+  const allowedAgentIds = options.allowedAgentIds == null ? null : [...new Set(options.allowedAgentIds)];
+  if (allowedAgentIds?.length === 0) {
+    return [];
+  }
   const conditions = [
     eq(threads.organizationId, tenant.organizationId),
     eq(threads.workspaceId, tenant.workspaceId),
     eq(threads.userId, tenant.userId),
   ];
+  if (allowedAgentIds) {
+    conditions.push(inArray(threads.agentId, allowedAgentIds));
+  }
   if (scope === "agent" && options.agentId) {
     conditions.push(eq(threads.agentId, options.agentId));
   } else if (scope === "chat") {
