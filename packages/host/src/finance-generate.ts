@@ -12,6 +12,7 @@ import { artifactStore } from "./artifacts";
 import { financeArtifactMeta } from "./finance-artifact";
 import { upsertWorkSource } from "./knowledge-ingest";
 import { artifactWorkCard } from "./work-cards";
+import { parseServerOutput } from "./output-schema";
 import { requireDataset } from "./datasets";
 import {
   buildFinanceBrief,
@@ -278,8 +279,11 @@ export async function generateFinanceBrief(
   if (budget.refused > 0) {
     emit({ type: "job.step", phase: "verifying", label: BUDGET_SPENT_STEP });
   }
-  const brief = financeBriefSchema.parse(
+  const brief = parseServerOutput(
+    financeBriefSchema,
     withEmptiedSectionsNoted({ ...repaired.brief, sections: held.sections }, locale),
+    "finance_output_invalid",
+    "The generated finance brief could not be validated",
   );
   const guard: GuardReport = {
     flagged: [...built.guard.flagged, ...repaired.guard.flagged],
@@ -428,11 +432,16 @@ export async function regenerateFinanceSection(
   throwIfJobAborted(abortSignal);
   const candidate = repaired.brief.sections[0];
   const replacement = candidate?.body ? candidate : current;
-  const next = financeBriefSchema.parse({
-    ...brief,
-    sections: brief.sections.map((section, at) => (at === index ? replacement : section)),
-    computed: { metrics: computed.metrics, tables: computed.tables },
-  });
+  const next = parseServerOutput(
+    financeBriefSchema,
+    {
+      ...brief,
+      sections: brief.sections.map((section, at) => (at === index ? replacement : section)),
+      computed: { metrics: computed.metrics, tables: computed.tables },
+    },
+    "finance_output_invalid",
+    "The generated finance brief could not be validated",
+  );
   const flagged = [...rewritten.flagged, ...repaired.guard.flagged.map((entry) => entry.text)];
   const guard: GuardReport = {
     flagged: flagged.map((text) => ({ section: index, text })),

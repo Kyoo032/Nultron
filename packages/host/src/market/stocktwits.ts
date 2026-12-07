@@ -14,6 +14,7 @@
  * failure string, never a thrown packet.
  */
 import { z } from "zod";
+import { parseServerOutput } from "../output-schema";
 import { errorMessage, withTimeout } from "./abort";
 import { sentimentSample, sentimentSampleSchema, type SentimentSample } from "./sentiment-sample";
 
@@ -142,15 +143,20 @@ export function parseStocktwits(symbol: string, payload: unknown, observedAt: st
       }
     }
   }
-  return stocktwitsSentimentSchema.parse({
-    symbol,
-    total: read.length,
-    bullish,
-    bearish,
-    sampled: samples.length,
-    samples,
-    observedAt,
-  });
+  return parseServerOutput(
+    stocktwitsSentimentSchema,
+    {
+      symbol,
+      total: read.length,
+      bullish,
+      bearish,
+      sampled: samples.length,
+      samples,
+      observedAt,
+    },
+    "market_output_invalid",
+    "The stocktwits sentiment payload could not be validated",
+  );
 }
 
 function readCreatedAt(raw: unknown): string | null {
@@ -163,10 +169,7 @@ function readCreatedAt(raw: unknown): string | null {
  * neither a row nor a failure — it was never asked for. Every error (network,
  * HTTP, oversize, schema drift) is a failure string with no row.
  */
-export async function fetchStocktwits(
-  ticker: string,
-  opts: StocktwitsFetchOptions = {},
-): Promise<StocktwitsResult> {
+export async function fetchStocktwits(ticker: string, opts: StocktwitsFetchOptions = {}): Promise<StocktwitsResult> {
   const symbol = stocktwitsSymbol(ticker);
   if (!symbol) {
     return { failure: null };

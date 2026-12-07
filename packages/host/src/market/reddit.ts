@@ -20,6 +20,7 @@
  * talking about it".
  */
 import { z } from "zod";
+import { parseServerOutput } from "../output-schema";
 import { errorMessage, withTimeout } from "./abort";
 import { sentimentSample, sentimentSampleSchema, type SentimentSample } from "./sentiment-sample";
 
@@ -237,14 +238,19 @@ export async function fetchReddit(ticker: string, opts: RedditFetchOptions = {})
     dispose();
   }
   return {
-    sentiment: redditSentimentSchema.parse({
-      query: plan.query,
-      posts,
-      subreddits: answered,
-      unavailable: answered.length === 0,
-      samples,
-      observedAt,
-    }),
+    sentiment: parseServerOutput(
+      redditSentimentSchema,
+      {
+        query: plan.query,
+        posts,
+        subreddits: answered,
+        unavailable: answered.length === 0,
+        samples,
+        observedAt,
+      },
+      "market_output_invalid",
+      "The reddit sentiment payload could not be validated",
+    ),
     failures,
   };
 }

@@ -10,6 +10,7 @@
  * - Unknown symbols are failure strings from `resolveSymbols`, never a throw.
  */
 import YahooFinance from "yahoo-finance2";
+import { parseServerOutput } from "../output-schema";
 import {
   HISTORY_BARS_MAX,
   NEWS_PER_TICKER_MAX,
@@ -226,23 +227,28 @@ export function parseQuote(row: unknown, observedAt: string): Quote {
   if (!symbol) {
     throw new AdapterSchemaError(ADAPTER_QUOTE, "?", ["symbol"]);
   }
-  return quoteSchema.parse({
-    symbol,
-    name: str(record.shortName) || str(record.longName),
-    price: num(record.regularMarketPrice),
-    changePercent: num(record.regularMarketChangePercent),
-    previousClose: num(record.regularMarketPreviousClose),
-    preMarketPrice: num(record.preMarketPrice),
-    preMarketChangePercent: num(record.preMarketChangePercent),
-    postMarketPrice: num(record.postMarketPrice),
-    postMarketChangePercent: num(record.postMarketChangePercent),
-    volume: num(record.regularMarketVolume),
-    marketCap: num(record.marketCap),
-    marketState: marketStateOf(record.marketState),
-    currency: str(record.currency),
-    exchange: str(record.exchange),
-    ref: refFor(symbol, observedAt),
-  });
+  return parseServerOutput(
+    quoteSchema,
+    {
+      symbol,
+      name: str(record.shortName) || str(record.longName),
+      price: num(record.regularMarketPrice),
+      changePercent: num(record.regularMarketChangePercent),
+      previousClose: num(record.regularMarketPreviousClose),
+      preMarketPrice: num(record.preMarketPrice),
+      preMarketChangePercent: num(record.preMarketChangePercent),
+      postMarketPrice: num(record.postMarketPrice),
+      postMarketChangePercent: num(record.postMarketChangePercent),
+      volume: num(record.regularMarketVolume),
+      marketCap: num(record.marketCap),
+      marketState: marketStateOf(record.marketState),
+      currency: str(record.currency),
+      exchange: str(record.exchange),
+      ref: refFor(symbol, observedAt),
+    },
+    "market_output_invalid",
+    "The market quote payload could not be validated",
+  );
 }
 
 /** Rows in the order the symbols were asked for; symbols Yahoo did not return are absent. */
@@ -283,23 +289,28 @@ export function parseChartMetaQuote(symbol: string, payload: unknown, observedAt
     price !== null && previousClose !== null && previousClose > 0
       ? ((price - previousClose) / previousClose) * 100
       : null;
-  return quoteSchema.parse({
-    symbol: resolvedSymbol,
-    name: str(meta.shortName) || str(meta.longName),
-    price: effectivePrice,
-    changePercent,
-    previousClose,
-    preMarketPrice: null,
-    preMarketChangePercent: null,
-    postMarketPrice: null,
-    postMarketChangePercent: null,
-    volume: num(meta.regularMarketVolume),
-    marketCap: null,
-    marketState: marketStateOf(meta.marketState),
-    currency: str(meta.currency),
-    exchange: str(meta.exchangeName) || str(meta.fullExchangeName),
-    ref: refFor(resolvedSymbol, observedAt),
-  });
+  return parseServerOutput(
+    quoteSchema,
+    {
+      symbol: resolvedSymbol,
+      name: str(meta.shortName) || str(meta.longName),
+      price: effectivePrice,
+      changePercent,
+      previousClose,
+      preMarketPrice: null,
+      preMarketChangePercent: null,
+      postMarketPrice: null,
+      postMarketChangePercent: null,
+      volume: num(meta.regularMarketVolume),
+      marketCap: null,
+      marketState: marketStateOf(meta.marketState),
+      currency: str(meta.currency),
+      exchange: str(meta.exchangeName) || str(meta.fullExchangeName),
+      ref: refFor(resolvedSymbol, observedAt),
+    },
+    "market_output_invalid",
+    "The market quote payload could not be validated",
+  );
 }
 
 async function fetchChartMetaDirect(symbol: string, fetchImpl: typeof fetch, signal: AbortSignal): Promise<unknown> {
@@ -436,7 +447,12 @@ export function parseHistory(symbol: string, chart: unknown, observedAt: string)
     }
   });
   const bars = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)).slice(-HISTORY_BARS_MAX);
-  return priceHistorySchema.parse({ symbol, interval: "1d", bars, ref: refFor(symbol, observedAt) });
+  return parseServerOutput(
+    priceHistorySchema,
+    { symbol, interval: "1d", bars, ref: refFor(symbol, observedAt) },
+    "market_output_invalid",
+    "The price history payload could not be validated",
+  );
 }
 
 export function historyRange(now: Date, months: number): YahooChartRange {
@@ -470,15 +486,20 @@ function parseNewsItem(raw: unknown, ref: WatchRef): WatchNewsItem | null {
     return null;
   }
   const publishedAt = toDate(row.providerPublishTime)?.toISOString() ?? null;
-  return watchNewsItemSchema.parse({
-    title: title.text,
-    summary: "",
-    link,
-    publisher: sanitizeExternalText(str(row.publisher)).text,
-    publishedAt,
-    ref,
-    injectionSuspect: title.injectionSuspect,
-  });
+  return parseServerOutput(
+    watchNewsItemSchema,
+    {
+      title: title.text,
+      summary: "",
+      link,
+      publisher: sanitizeExternalText(str(row.publisher)).text,
+      publishedAt,
+      ref,
+      injectionSuspect: title.injectionSuspect,
+    },
+    "market_output_invalid",
+    "The market news item could not be validated",
+  );
 }
 
 /** Headlines from a `search` result. Items without a usable title or HTTP link are dropped. */
@@ -554,14 +575,19 @@ export function symbolCandidates(inputs: readonly string[]): { wanted: Candidate
 }
 
 export function resolvedFromQuote(input: string, quote: Quote): ResolvedSymbol {
-  return resolvedSymbolSchema.parse({
-    input,
-    yahoo: quote.symbol,
-    tradingview: toTradingViewSymbol(quote.symbol, quote.exchange),
-    name: quote.name,
-    exchange: quote.exchange,
-    currency: quote.currency,
-  });
+  return parseServerOutput(
+    resolvedSymbolSchema,
+    {
+      input,
+      yahoo: quote.symbol,
+      tradingview: toTradingViewSymbol(quote.symbol, quote.exchange),
+      name: quote.name,
+      exchange: quote.exchange,
+      currency: quote.currency,
+    },
+    "market_output_invalid",
+    "The resolved market symbol could not be validated",
+  );
 }
 
 /**

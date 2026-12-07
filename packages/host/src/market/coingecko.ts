@@ -17,6 +17,7 @@
  * is a failure string or `undefined`, never a thrown packet.
  */
 import { z } from "zod";
+import { parseServerOutput } from "../output-schema";
 import { errorMessage, withTimeout } from "./abort";
 
 export const COINGECKO_ORIGIN = "https://api.coingecko.com";
@@ -169,13 +170,18 @@ export function parseCryptoGlobal(payload: unknown, observedAt: string): CryptoG
   const data = rec(rec(payload)?.data);
   const totalMarketCap = rec(data?.total_market_cap);
   const dominance = rec(data?.market_cap_percentage);
-  return cryptoGlobalSchema.parse({
-    totalMarketCapUsd: finite(totalMarketCap?.usd),
-    btcDominancePct: finite(dominance?.btc),
-    ethDominancePct: finite(dominance?.eth),
-    source: CRYPTO_SOURCE,
-    observedAt,
-  });
+  return parseServerOutput(
+    cryptoGlobalSchema,
+    {
+      totalMarketCapUsd: finite(totalMarketCap?.usd),
+      btcDominancePct: finite(dominance?.btc),
+      ethDominancePct: finite(dominance?.eth),
+      source: CRYPTO_SOURCE,
+      observedAt,
+    },
+    "market_output_invalid",
+    "The crypto global payload could not be validated",
+  );
 }
 
 /**
@@ -215,14 +221,19 @@ export function parseCryptoMarkets(
     }
     out.set(
       ticker,
-      cryptoMarketSchema.parse({
-        ticker,
-        marketCapUsd: finite(row?.market_cap),
-        volume24hUsd: finite(row?.total_volume),
-        change7dPct: finite(row?.price_change_percentage_7d_in_currency),
-        source: CRYPTO_SOURCE,
-        observedAt,
-      }),
+      parseServerOutput(
+        cryptoMarketSchema,
+        {
+          ticker,
+          marketCapUsd: finite(row?.market_cap),
+          volume24hUsd: finite(row?.total_volume),
+          change7dPct: finite(row?.price_change_percentage_7d_in_currency),
+          source: CRYPTO_SOURCE,
+          observedAt,
+        },
+        "market_output_invalid",
+        "The crypto market payload could not be validated",
+      ),
     );
   }
   return out;
@@ -283,7 +294,12 @@ export async function fetchFundingRate(
     if (rate === null) {
       return undefined;
     }
-    return cryptoFundingSchema.parse({ ticker, fundingRatePct: rate * 100, source: "binance", observedAt });
+    return parseServerOutput(
+      cryptoFundingSchema,
+      { ticker, fundingRatePct: rate * 100, source: "binance", observedAt },
+      "market_output_invalid",
+      "The crypto funding payload could not be validated",
+    );
   } catch {
     return undefined;
   }

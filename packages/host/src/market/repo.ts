@@ -10,6 +10,7 @@
  */
 import type Database from "better-sqlite3";
 import { z } from "zod";
+import { parseServerOutput } from "../output-schema";
 import {
   TTL_SECONDS,
   computeStaleness,
@@ -309,8 +310,18 @@ export function writeCached<K extends MarketCacheKind>(
   ref: WatchRef,
   observedAt: string,
 ): string {
-  const validPayload = PAYLOAD_SCHEMAS[kind].parse(payload) as CachePayloadMap[K];
-  const validRef = watchRefSchema.parse(ref);
+  const validPayload = parseServerOutput<unknown>(
+    PAYLOAD_SCHEMAS[kind],
+    payload,
+    "market_output_invalid",
+    "The market cache payload could not be validated",
+  ) as CachePayloadMap[K];
+  const validRef = parseServerOutput(
+    watchRefSchema,
+    ref,
+    "market_output_invalid",
+    "The market cache reference could not be validated",
+  );
   if (Number.isNaN(Date.parse(observedAt))) {
     throw new RangeError(`market cache: observedAt is not an ISO 8601 date: ${JSON.stringify(observedAt)}`);
   }

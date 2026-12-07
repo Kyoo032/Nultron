@@ -8,6 +8,7 @@ import {
   type EvidenceTable,
 } from "@agentforge/core/artifacts";
 import { extractJsonObject } from "./presentation-outline";
+import { parseServerOutput } from "./output-schema";
 import type { SqlResult } from "./sql-tool";
 
 export const EVIDENCE_ROW_CAP = 50;
@@ -181,7 +182,12 @@ export async function materializeWithFailures(draft: AnalysisDraft, runSql: RunS
     return { analysis: null, failures };
   }
   return {
-    analysis: dataAnalysisSchema.parse({ title: draft.title, summary: draft.summary, findings, tables: [], charts }),
+    analysis: parseServerOutput(
+      dataAnalysisSchema,
+      { title: draft.title, summary: draft.summary, findings, tables: [], charts },
+      "invalid_analysis",
+      "The generated data analysis could not be validated",
+    ),
     failures,
   };
 }

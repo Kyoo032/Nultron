@@ -11,6 +11,7 @@ import {
   type LineItem,
 } from "@agentforge/core/finance";
 import { extractJsonObject } from "./presentation-outline";
+import { parseServerOutput } from "./output-schema";
 
 export const FINANCE_PARAM_KEYS = ["discountRatePercent", "pricePerUnit", "variableCostPerUnit", "fixedCosts"] as const;
 
@@ -203,12 +204,17 @@ export function buildFinanceBrief(
     ...guardedSections.flatMap((entry, index) => entry.flagged.map((token) => ({ section: index, text: token }))),
     ...assumptions.flagged.map((token) => ({ section: GUARD_OUTSIDE_SECTIONS, text: token })),
   ];
-  const brief = financeBriefSchema.parse({
-    title: title.text,
-    sections: guardedSections.map((entry) => entry.section),
-    assumptions: assumptions.assumptions,
-    computed: { metrics: computed.metrics, tables: computed.tables },
-  });
+  const brief = parseServerOutput(
+    financeBriefSchema,
+    {
+      title: title.text,
+      sections: guardedSections.map((entry) => entry.section),
+      assumptions: assumptions.assumptions,
+      computed: { metrics: computed.metrics, tables: computed.tables },
+    },
+    "finance_output_invalid",
+    "The generated finance brief could not be validated",
+  );
   return {
     brief,
     guard: { flagged, total: flagged.length, ...(assumptions.removed > 0 ? { removed: assumptions.removed } : {}) },

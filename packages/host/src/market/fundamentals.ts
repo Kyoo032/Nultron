@@ -24,6 +24,7 @@ import {
   type TickerInsiders,
 } from "@agentforge/core/market";
 import { errorMessage, withTimeout } from "./abort";
+import { parseServerOutput } from "../output-schema";
 import { sanitizeExternalText } from "./sanitize";
 import type { YahooFetchOptions } from "./yahoo";
 import { createYahooClient } from "./yahoo";
@@ -166,7 +167,14 @@ export function parseFundamentals(payload: unknown, observedAt: string): Fundame
   const hasAny = Object.entries(draft).some(
     ([key, value]) => value !== undefined && key !== "source" && key !== "observedAt",
   );
-  return hasAny ? fundamentalsSchema.parse(draft) : undefined;
+  return hasAny
+    ? parseServerOutput(
+        fundamentalsSchema,
+        draft,
+        "market_output_invalid",
+        "The fundamentals payload could not be validated",
+      )
+    : undefined;
 }
 
 /**
@@ -209,14 +217,19 @@ export function parseInsiders(payload: unknown, observedAt: string): Insiders | 
   if (buys === 0 && sells === 0) {
     return undefined;
   }
-  return insidersSchema.parse({
-    window: INSIDER_WINDOW,
-    buys,
-    sells,
-    ...(sawShares ? { netShares } : {}),
-    source: YAHOO,
-    observedAt,
-  });
+  return parseServerOutput(
+    insidersSchema,
+    {
+      window: INSIDER_WINDOW,
+      buys,
+      sells,
+      ...(sawShares ? { netShares } : {}),
+      source: YAHOO,
+      observedAt,
+    },
+    "market_output_invalid",
+    "The insiders payload could not be validated",
+  );
 }
 
 /**
@@ -224,10 +237,7 @@ export function parseInsiders(payload: unknown, observedAt: string): Insiders | 
  * back as a failure string with no payload; the packet never fails over a
  * missing P/E.
  */
-export async function fetchFundamentals(
-  symbol: string,
-  opts: YahooFetchOptions = {},
-): Promise<FundamentalsResult> {
+export async function fetchFundamentals(symbol: string, opts: YahooFetchOptions = {}): Promise<FundamentalsResult> {
   const client = opts.client ?? createYahooClient();
   const observedAt = (opts.now ?? (() => new Date()))().toISOString();
   const { signal, dispose } = withTimeout(opts.signal, opts.timeoutMs);

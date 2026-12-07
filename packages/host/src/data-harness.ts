@@ -20,6 +20,7 @@ import { dataCopy } from "./data-copy";
 import { sqlForCut } from "./data-cut-sql";
 import type { LoadedDataset } from "./datasets";
 import { throwIfJobAborted } from "./job-stream";
+import { parseServerOutput } from "./output-schema";
 import type { SqlResult } from "./sql-tool";
 
 export const DATA_SKILL_IDS = ["read-sheet", "pick-cuts", "run-cuts", "next-question", "hold-sentence"] as const;
@@ -229,13 +230,18 @@ function analysisFromCuts(cuts: RanCut[], locale: AppLocale, question: string): 
     .map((cut) => chartFor(cut, locale))
     .filter((chart): chart is DataChart => chart !== null)
     .slice(0, 3);
-  return dataAnalysisSchema.parse({
-    title: dataCopy(locale).fallbackTitle,
-    summary: stampSummary(dataCopy(locale).fallbackSummary, question, locale),
-    findings: cuts.map((cut) => findingFromCut(cut, locale)),
-    tables: [],
-    charts,
-  });
+  return parseServerOutput(
+    dataAnalysisSchema,
+    {
+      title: dataCopy(locale).fallbackTitle,
+      summary: stampSummary(dataCopy(locale).fallbackSummary, question, locale),
+      findings: cuts.map((cut) => findingFromCut(cut, locale)),
+      tables: [],
+      charts,
+    },
+    "invalid_analysis",
+    "The generated data analysis could not be validated",
+  );
 }
 
 /** Keep findings whose sentences only use numbers the queries returned. */

@@ -19,6 +19,7 @@ import type { JobEmitter } from "@agentforge/core/jobs";
 import { runChecked } from "./harness/run-checked";
 import { throwIfJobAborted } from "./job-stream";
 import { extractJsonObject } from "./presentation-outline";
+import { parseServerOutput } from "./output-schema";
 import { type PageFocus, pageWindow } from "./research-page-window";
 import {
   RESEARCH_SYNTHESIS_CHECKS,
@@ -929,23 +930,28 @@ export async function runResearchDossier(input: DossierRunInput, deps: DossierDe
   }
   const dropped = synthesis.findings.filter((finding) => !findings.some((kept) => kept.heading === finding.heading));
 
-  const dossier = dossierSchema.parse({
-    title: synthesis.title,
-    question,
-    created: retrievedAt,
-    models: input.models,
-    queries: perQuery.map((entry) => entry.query),
-    sources,
-    findings,
-    comparison,
-    contradictions: cleanList(
-      synthesis.contradictions.map((item) => stripUnresolvedCites(item, backed)).filter((item) => item.length > 0),
-      20,
-    ),
-    openQuestions: cleanList(
-      [...synthesis.openQuestions, ...dropped.map((finding) => copy.citeGap(finding.heading))],
-      20,
-    ),
-  });
+  const dossier = parseServerOutput(
+    dossierSchema,
+    {
+      title: synthesis.title,
+      question,
+      created: retrievedAt,
+      models: input.models,
+      queries: perQuery.map((entry) => entry.query),
+      sources,
+      findings,
+      comparison,
+      contradictions: cleanList(
+        synthesis.contradictions.map((item) => stripUnresolvedCites(item, backed)).filter((item) => item.length > 0),
+        20,
+      ),
+      openQuestions: cleanList(
+        [...synthesis.openQuestions, ...dropped.map((finding) => copy.citeGap(finding.heading))],
+        20,
+      ),
+    },
+    "invalid_research",
+    "The generated research dossier could not be validated",
+  );
   return { dossier, notes: notesFromDossier(dossier, synthesis.summary), checks };
 }
