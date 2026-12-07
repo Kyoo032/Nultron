@@ -1,7 +1,11 @@
 {
   "error": {
-    "load": "Agen Anda gagal dimuat.",
-    "save": "Agen Anda gagal diperbarui."
+    "load": "Agen Anda tidak dapat dimuat.",
+    "save": "Agen ini tidak dapat disimpan.",
+    "create": "Agen ini tidak dapat dibuat.",
+    "delete": "Agen ini tidak dapat dihapus.",
+    "propose": "Agen tidak dapat diusulkan dari brief itu.",
+    "install": "Agen yang dipilih tidak dapat ditambahkan."
   },
   "name": {
     "documents": "Penulis Dokumen",
@@ -192,25 +196,43 @@
     "downloadFailed": "File gagal diunduh."
   },
   "page": {
-    "title": "Agen & Dasbor",
-    "lede": "Aktifkan spesialis di bawah untuk menambahkannya ke meja kerja Anda dan membuka Dasbor khusus demi kustomisasi prompt yang lebih mendalam selain Chat.",
-    "onDesk": "Aktif di meja kerja Anda",
-    "open": "Buka obrolan",
-    "openDashboard": "Buka dasbor",
-    "openDashboardAria": "Buka Dasbor {name}",
-    "available": "Tersedia untuk diaktifkan",
-    "noneAvailable": "Semua agen dan dasbor sudah aktif di meja kerja Anda.",
-    "hire": "Aktifkan",
-    "hiring": "Mengaktifkan",
+    "title": "Agen",
+    "lede": "Buka, edit, dan bentuk agen di meja Anda. Tambahkan dari templat, mulai dari kosong, atau jelaskan pekerjaannya lalu tinjau agen yang diusulkan.",
+    "onDesk": "Agen Anda",
+    "open": "Buka chat",
+    "openDashboard": "Buka studio",
+    "openDashboardAria": "Buka studio {name}",
+    "available": "Tambah dari templat",
+    "noneAvailable": "Semua templat sudah ada di meja Anda.",
+    "hire": "Tambah",
+    "hiring": "Menambahkan",
     "letGo": "Hapus",
     "lettingGo": "Menghapus",
-    "always": "Selalu ada di meja kerja Anda",
-    "hireAria": "Aktifkan {name}",
+    "always": "Selalu ada di meja Anda",
+    "hireAria": "Tambahkan {name}",
     "letGoAria": "Hapus {name}",
-    "skillsCount": "{n} keahlian",
-    "skillsCountOne": "1 keahlian",
-    "converses": "Chat + Dasbor",
-    "studio": "Dasbor tambahan"
+    "skillsCount": "{n} keterampilan",
+    "skillsCountOne": "1 keterampilan",
+    "converses": "Chat + Studio",
+    "studio": "Studio",
+    "yourAgents": "Agen Anda",
+    "yourAgentsLede": "Semua agen di meja ini. Agen bawaan tetap pertama dan tidak dapat dihapus.",
+    "newBlank": "Agen kosong baru",
+    "createBlank": "Buat agen",
+    "creating": "Membuat…",
+    "loading": "Memuat agen Anda…",
+    "openChat": "Buka chat",
+    "openChatAria": "Buka chat dengan {name}",
+    "edit": "Edit",
+    "editAria": "Edit {name}",
+    "delete": "Hapus",
+    "deleteAria": "Hapus {name}",
+    "deleteConfirm": "Hapus agen ini?",
+    "confirmDelete": "Hapus",
+    "cancelDelete": "Batal",
+    "deleting": "Menghapus…",
+    "openStudio": "Buka studio",
+    "openStudioAria": "Buka studio untuk {name}"
   },
   "notOnDesk": {
     "title": "{name} belum aktif di meja kerja Anda",
@@ -221,5 +243,85 @@
     "openDashboard": "Buka di Dasbor",
     "adminOnly": "Hanya pemilik atau admin ruang kerja yang dapat mengaktifkan spesialis di meja kerja ini.",
     "error": "Spesialis ini gagal diaktifkan."
+  },
+  "greeting": {
+    "cta": "Bangun agen Anda"
+  },
+  "provenance": {
+    "default": "Bawaan",
+    "custom": "Kustom",
+    "template": "Templat {label}"
+  },
+  "templateUpdated": {
+    "badge": "Templat diperbarui — tinjau"
+  },
+  "tiers": {
+    "fastest": "Tercepat",
+    "daily": "Harian",
+    "reasoning": "Penalaran"
+  },
+  "toolGroups": {
+    "search": "Pencarian & pembacaan",
+    "files": "Berkas",
+    "knowledge": "Pengetahuan & data",
+    "media": "Media",
+    "workers": "Pekerja",
+    "delegation": "Delegasi",
+    "connectors": "Konektor"
+  },
+  "templates": {
+    "title": "Tambah dari templat",
+    "lede": "Mulai dari spesialisasi yang sudah diperiksa, lalu edit salinan yang disimpan meja Anda.",
+    "add": "Tambah",
+    "adding": "Menambahkan…",
+    "addAria": "Tambahkan templat {label}",
+    "toolsSummary": "{n} alat: {tools}"
+  },
+  "brief": {
+    "title": "Bangun dari brief",
+    "lede": "Jelaskan pekerjaannya sekali. Tinjau agen yang diusulkan, edit, lalu tambahkan hanya yang Anda inginkan.",
+    "label": "Brief pekerjaan",
+    "placeholder": "Contoh: Saya perlu bantuan memantau kompetitor, menyiapkan kabar investor, dan membersihkan data penjualan bulanan.",
+    "hint": "Usulan ini masih draf. Tidak ada yang masuk ke meja Anda sebelum dipilih.",
+    "propose": "Usulkan agen",
+    "proposing": "Mengusulkan…",
+    "include": "Sertakan agen ini",
+    "install": "Tambah yang dipilih",
+    "installing": "Menambahkan…",
+    "installHint": "Agen yang dipilih ditambahkan sebagai salinan yang dapat diedit di meja ini.",
+    "installed": "{created} agen ditambahkan.",
+    "installedWithSkips": "{created} agen ditambahkan; {skipped} dilewati."
+  },
+  "editor": {
+    "eyebrow": "Editor agen",
+    "title": "Edit {name}",
+    "lede": "Bentuk salinan yang disimpan meja ini. Menyimpan akan menerbitkan versi baru tanpa mengubah chat lama.",
+    "close": "Tutup editor",
+    "name": "Nama",
+    "role": "Peran",
+    "prompt": "Prompt",
+    "tier": "Tingkat model",
+    "tools": "Alat",
+    "toolsCeiling": "Templat menyertakan alat ini; Anda dapat mengurangi, tetapi tidak menambah melebihi set host.",
+    "requiredTool": "Wajib",
+    "save": "Simpan dan terbitkan",
+    "saving": "Menyimpan…",
+    "saveHint": "Host membatasi alat pada plafon yang sama sebelum menerbitkan.",
+    "templatePanelAria": "Panduan templat",
+    "templateEyebrow": "Panduan templat",
+    "whatItIsFor": "Untuk apa",
+    "whenToPick": "Kapan memilihnya",
+    "sampleAsks": "Contoh permintaan",
+    "viewTemplate": "Lihat templat",
+    "hideTemplate": "Sembunyikan templat",
+    "resetToTemplate": "Reset ke templat",
+    "resetting": "Mereset…",
+    "templateUpdatedTitle": "Templat diperbarui — tinjau",
+    "templateUpdatedBody": "Templat bawaan berubah. Edit Anda tetap utuh; pertahankan atau reset agen ini ke templat baru.",
+    "keepEdits": "Pertahankan edit saya",
+    "keeping": "Mempertahankan…"
+  },
+  "details": {
+    "title": "Detail agen"
   }
 }

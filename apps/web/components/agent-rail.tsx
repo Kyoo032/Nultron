@@ -1,7 +1,10 @@
 "use client";
 
 import { useState, type ReactNode, type SyntheticEvent } from "react";
-import type { ProductMode } from "@agentforge/core/product-modes";
+import type { UnifiedAgentView } from "@agentforge/core";
+
+const DEFAULT_CHAT_SLUG = "quick-chat";
+import { PRODUCT_MODES, type ProductMode } from "@agentforge/core/product-modes";
 import { usePathname, useSearchParams } from "@/lib/nav";
 import { RAIL_PANEL_ID, RailLink, RailMenuButton, RailToggle, type Tip } from "@/components/agent-rail-parts";
 import { BrandMark } from "@/components/brand-mark";
@@ -15,14 +18,7 @@ import { t } from "@/lib/i18n";
 import { assistantNameOf, useProductBrand, usesBundledMark } from "@/lib/product-brand";
 import type { ShellModesSource } from "@/lib/shell-modes";
 import { RAIL_PHONE_QUERY, useMatchMedia, useRailCollapse, useRailDrawer } from "@/lib/agent-rail-state";
-import {
-  activeAgentId,
-  useVirtualAgents,
-  virtualAgentHref,
-  virtualAgentName,
-  type VirtualAgentInfo,
-} from "@/lib/virtual-agents";
-import { isTeamBotParam, teamBotHref, useTeam, type TeamBotView } from "@/lib/team";
+import { resolveUnifiedAgent, unifiedAgentHref, useUnifiedAgents } from "@/lib/unified-agents";
 import { useChatThreads, type ChatThread } from "@/lib/use-chat-threads";
 import { Link } from "@/lib/nav";
 import "./agent-rail.css";
@@ -47,14 +43,11 @@ function GeneralistTile({ productName, logoSrc, bundled }: { productName: string
 }
 
 export type AgentRailViewProps = {
-  agents: readonly VirtualAgentInfo[];
+  agents: readonly UnifiedAgentView[];
   /** False until the host has answered once. With nothing cached too, the list draws as a skeleton. */
   loaded: boolean;
-  activeId: ProductMode | null;
-  /** A `tb-…` bot slug when `/chat?agent=` names one; it owns the active row instead of a mode. */
-  activeBotSlug?: string | null;
-  /** Hired team bots shown under the virtual agents. */
-  bots?: readonly TeamBotView[];
+  /** The slug of the agent the current path belongs to, or null on an account page. */
+  activeSlug: string | null;
   /** Recent primary Chat sessions shown in the expanded rail with subagent tracking badges. */
   sessions?: readonly ChatThread[];
   /** Currently open thread id from `?thread=`. */
@@ -82,7 +75,7 @@ export type AgentRailViewProps = {
 const ACCOUNT_LINKS: ReadonlyArray<{ href: string; icon: ModeIconName; testId: string; labelKey: string }> = [
   { href: "/dashboard", icon: "dashboard", testId: "dashboard-link", labelKey: "rail.dashboard" },
   { href: "/knowledge", icon: "knowledge", testId: "mode-knowledge", labelKey: "rail.knowledge" },
-  { href: "/workspaces", icon: "workspaces", testId: "workspaces-link", labelKey: "rail.agents" },
+  { href: "/agents", icon: "workspaces", testId: "workspaces-link", labelKey: "rail.agents" },
   { href: "/usage", icon: "usage", testId: "usage-link", labelKey: "rail.usage" },
   { href: "/settings", icon: "settings", testId: "settings-link", labelKey: "rail.settings" },
 ];
@@ -91,7 +84,7 @@ function isAccountLinkActive(href: string, pathname: string): boolean {
   if (href === "/dashboard") {
     return pathname === "/dashboard" || pathname.startsWith("/dashboard/");
   }
-  if (href === "/workspaces") {
+  if (href === "/agents") {
     return isAgentsHubPath(pathname);
   }
   if (href === "/settings") {
@@ -101,24 +94,70 @@ function isAccountLinkActive(href: string, pathname: string): boolean {
 }
 
 /** The generalist is the one agent every desk has, so a host answer that lacks it still gets a tile. */
-const FALLBACK_GENERALIST: VirtualAgentInfo = {
-  id: "chat",
-  generalist: true,
+const FALLBACK_GENERALIST: UnifiedAgentView = {
+  id: "default-chat",
+  slug: DEFAULT_CHAT_SLUG,
+  name: "Chat",
+  description: "",
+  role: "",
+  prompt: "",
+  tier: "daily",
+  model: "",
+  toolKeys: [],
+  requiredTools: [],
+  worker: null,
   conversation: "harness",
-  agentId: null,
   loop: "agent",
-  tools: [],
-  budget: { maxSteps: 0, maxToolCalls: 0 },
-  repairRounds: 0,
   skills: [],
+  repairRounds: 0,
+  budget: { maxSteps: 0, maxToolCalls: 0 },
+  templateId: null,
+  templateLabel: null,
+  templateHash: null,
+  templateUpdated: false,
+  mode: "chat",
+  provenance: "default",
+  isDefault: true,
+  edited: false,
+  createdByUserId: "",
+  canEdit: false,
+  canDelete: false,
+  createdAt: "",
+  updatedAt: "",
 };
+
+function railAgentLabel(agent: UnifiedAgentView): string {
+  return agent.isDefault ? t("rail.chat") : agent.name;
+}
+
+function agentRailMode(agent: UnifiedAgentView): ModeIconName {
+  const candidate = agent.isDefault ? "chat" : (agent.mode ?? agent.templateId ?? "chat");
+  return isModeIconName(candidate) ? candidate : "chat";
+}
+
+/** Which agent the current route belongs to, for the rail's highlight. Null on an account page. */
+export function activeUnifiedAgentSlug(
+  pathname: string,
+  params: URLSearchParams,
+  agents: readonly UnifiedAgentView[],
+): string | null {
+  if (pathname === "/chat") {
+    const handle = params.get("agent");
+    if (!handle) {
+      return agents.find((agent) => agent.isDefault)?.slug ?? DEFAULT_CHAT_SLUG;
+    }
+    return resolveUnifiedAgent(agents, handle)?.slug ?? null;
+  }
+  const studio = PRODUCT_MODES.find(
+    (mode) => mode.id !== "chat" && (pathname === mode.href || pathname.startsWith(`${mode.href}/`)),
+  );
+  return studio ? (agents.find((agent) => agent.mode === studio.id)?.slug ?? null) : null;
+}
 
 export function AgentRailView({
   agents,
   loaded,
-  activeId,
-  activeBotSlug = null,
-  bots = [],
+  activeSlug,
   sessions = [],
   activeThreadId = null,
   pathname,
@@ -152,30 +191,36 @@ export function AgentRailView({
   // Nothing cached and no answer yet: the generalist alone, so Chat is reachable from the first frame,
   // and quiet placeholders where the rest will land.
   const waiting = !loaded && agents.length === 0;
-  const list = agents.some((agent) => agent.generalist) ? agents : [FALLBACK_GENERALIST, ...agents];
-  const here = list.find((agent) => agent.id === activeId);
+  const ordered = [...agents].sort(
+    (a, b) => Number(b.isDefault) - Number(a.isDefault) || a.createdAt.localeCompare(b.createdAt),
+  );
+  const list = ordered.some((agent) => agent.isDefault) ? ordered : [FALLBACK_GENERALIST, ...ordered];
+  const here = list.find((agent) => agent.slug === activeSlug);
   const page = here ? undefined : ACCOUNT_LINKS.find((item) => isAccountLinkActive(item.href, pathname));
   const brandTitle = assistantName ?? productName;
 
-  const renderAgent = (agent: VirtualAgentInfo) => (
-    <RailLink
-      key={agent.id}
-      href={virtualAgentHref(agent.id)}
-      label={agent.generalist ? t("rail.chat") : virtualAgentName(agent, brandTitle)}
-      testId={agent.generalist ? "mode-chat" : `agent-${agent.id}`}
-      mode={agent.id}
-      active={activeId === agent.id}
-      collapsed={collapsed}
-      className={agent.generalist ? "agent-rail-generalist" : undefined}
-      conversation={agent.conversation}
-      onTip={onTip}
-      onTipEnd={onTipEnd}
-    >
-      <span className="agent-rail-tile">
-        <ModeIcon name={isModeIconName(agent.id) ? agent.id : "documents"} size={18} strokeWidth={1.75} />
-      </span>
-    </RailLink>
-  );
+  const renderAgent = (agent: UnifiedAgentView) => {
+    const label = railAgentLabel(agent);
+    return (
+      <RailLink
+        key={agent.id}
+        href={unifiedAgentHref(agent.slug)}
+        label={label}
+        testId={agent.isDefault ? "mode-chat" : `agent-${agent.slug}`}
+        mode={agentRailMode(agent)}
+        active={activeSlug === agent.slug}
+        collapsed={collapsed}
+        className={agent.isDefault ? "agent-rail-generalist" : undefined}
+        conversation={agent.conversation}
+        onTip={onTip}
+        onTipEnd={onTipEnd}
+      >
+        <span className="agent-rail-tile">
+          <ModeIcon name={agentRailMode(agent)} size={18} strokeWidth={1.75} />
+        </span>
+      </RailLink>
+    );
+  };
 
   return (
     <aside
@@ -188,9 +233,9 @@ export function AgentRailView({
       {menu ? (
         <div className="agent-rail-bar" data-testid="rail-bar">
           {onToggle ? <RailMenuButton open={!collapsed} onToggle={onToggle} /> : null}
-          {here && !here.generalist ? (
+          {here && !here.isDefault ? (
             <span className="agent-rail-tile">
-              <ModeIcon name={isModeIconName(here.id) ? here.id : "documents"} size={18} strokeWidth={1.75} />
+              <ModeIcon name={agentRailMode(here)} size={18} strokeWidth={1.75} />
             </span>
           ) : page ? (
             <span className="agent-rail-tile">
@@ -200,7 +245,7 @@ export function AgentRailView({
             <GeneralistTile productName={productName} logoSrc={logoSrc} bundled={bundledMark} />
           )}
           <span className="agent-rail-bar-name" data-testid="rail-bar-name">
-            {here ? virtualAgentName(here, brandTitle) : page ? t(page.labelKey) : productName}
+            {here ? railAgentLabel(here) : page ? t(page.labelKey) : productName}
           </span>
         </div>
       ) : null}
@@ -224,18 +269,20 @@ export function AgentRailView({
           data-tour="rail-modes"
           onScroll={onTipEnd}
         >
-          {list.filter((agent) => agent.generalist).map(renderAgent)}
+          {!collapsed ? <p className="agent-rail-team-title">{t("rail.yourAgents")}</p> : null}
+          {list.filter((agent) => agent.isDefault).map(renderAgent)}
           {!collapsed && sessions.length > 0 ? (
             <div className="agent-rail-team" data-testid="rail-chat-sessions">
               <p className="agent-rail-team-title">{t("rail.chatSessions")}</p>
               {sessions.slice(0, 5).map((session) => {
-                const isCurrent = pathname === "/chat" && activeId === "chat" && activeThreadId === session.id;
+                const isCurrent =
+                  pathname === "/chat" && activeSlug === (list.find((agent) => agent.isDefault)?.slug ?? DEFAULT_CHAT_SLUG) && activeThreadId === session.id;
                 const subCount = session.subagentCount ?? 0;
                 const activeSubs = session.activeSubagents ?? 0;
                 return (
                   <Link
                     key={session.id}
-                    href={virtualAgentHref("chat", session.id)}
+                    href={unifiedAgentHref(DEFAULT_CHAT_SLUG, session.id)}
                     aria-current={isCurrent ? "page" : undefined}
                     data-testid="rail-session-item"
                     title={session.title}
@@ -262,36 +309,12 @@ export function AgentRailView({
               })}
             </div>
           ) : null}
-          {list.filter((agent) => !agent.generalist).map(renderAgent)}
+          {list.filter((agent) => !agent.isDefault).map(renderAgent)}
           {waiting
             ? SKELETON_KEYS.map((key) => (
                 <span key={key} className="agent-rail-skeleton" data-testid="agent-rail-skeleton" aria-hidden="true" />
               ))
             : null}
-          {bots.length > 0 ? (
-            <div className="agent-rail-team" data-testid="rail-team-bots">
-              {collapsed ? null : <p className="agent-rail-team-title">{t("rail.teamBots")}</p>}
-              {bots.map((bot) => (
-                <RailLink
-                  key={bot.id}
-                  href={teamBotHref(bot.slug)}
-                  label={bot.name}
-                  detail={bot.role}
-                  testId={`team-bot-${bot.slug}`}
-                  mode={bot.slug}
-                  active={pathname === "/chat" && activeBotSlug === bot.slug}
-                  collapsed={collapsed}
-                  className="agent-rail-bot"
-                  onTip={onTip}
-                  onTipEnd={onTipEnd}
-                >
-                  <span className="agent-rail-tile">
-                    <ModeIcon name="chat" size={18} strokeWidth={1.75} />
-                  </span>
-                </RailLink>
-              ))}
-            </div>
-          ) : null}
         </nav>
 
         <div className="agent-rail-divider" aria-hidden="true" />
@@ -345,24 +368,20 @@ export function AgentRail(_props: Props) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const brand = useProductBrand();
-  const { agents, loaded } = useVirtualAgents();
-  const { roster } = useTeam();
+  const { agents, loading } = useUnifiedAgents();
   const { threads: chatSessions } = useChatThreads({ scope: "chat" });
   const phone = useMatchMedia(RAIL_PHONE_QUERY);
   const desk = useRailCollapse(false);
   const drawer = useRailDrawer(phone, `${pathname}?${searchParams.toString()}`);
   const collapsed = phone ? !drawer.open : desk.collapsed;
-  const agentParam = searchParams.get("agent");
-  const activeBotSlug = agentParam && isTeamBotParam(agentParam) ? agentParam : null;
+  const activeSlug = activeUnifiedAgentSlug(pathname, searchParams, agents);
   const activeThreadId = searchParams.get("thread");
 
   return (
     <AgentRailView
       agents={agents}
-      loaded={loaded}
-      activeId={activeBotSlug ? null : activeAgentId(pathname, searchParams)}
-      activeBotSlug={activeBotSlug}
-      bots={roster.bots}
+      loaded={!loading}
+      activeSlug={activeSlug}
       sessions={chatSessions}
       activeThreadId={activeThreadId}
       pathname={pathname}

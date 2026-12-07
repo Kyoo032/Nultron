@@ -1,7 +1,11 @@
 {
   "error": {
     "load": "Could not load your agents.",
-    "save": "Could not update your agents."
+    "save": "Could not save this agent.",
+    "create": "Could not create this agent.",
+    "delete": "Could not delete this agent.",
+    "propose": "Could not propose agents from that brief.",
+    "install": "Could not add the selected agents."
   },
   "name": {
     "documents": "Document Writer",
@@ -192,25 +196,43 @@
     "downloadFailed": "Could not download the file."
   },
   "page": {
-    "title": "Agents & Dashboards",
-    "lede": "Activate any specialist below to add it to your desk and unlock its dedicated Dashboard for deeper prompt customization beyond Chat.",
-    "onDesk": "Active on your desk",
+    "title": "Agents",
+    "lede": "Open, edit, and shape the agents on your desk. Add one from a template, start blank, or describe the work and review proposed agents.",
+    "onDesk": "Your agents",
     "open": "Open chat",
-    "openDashboard": "Open dashboard",
-    "openDashboardAria": "Open {name} Dashboard",
-    "available": "Available to activate",
-    "noneAvailable": "Every agent and dashboard is already active on your desk.",
-    "hire": "Activate",
-    "hiring": "Activating",
+    "openDashboard": "Open studio",
+    "openDashboardAria": "Open {name} studio",
+    "available": "Add from templates",
+    "noneAvailable": "Every template is already on your desk.",
+    "hire": "Add",
+    "hiring": "Adding",
     "letGo": "Delete",
     "lettingGo": "Deleting",
     "always": "Always on your desk",
-    "hireAria": "Activate {name}",
+    "hireAria": "Add {name}",
     "letGoAria": "Delete {name}",
     "skillsCount": "{n} skills",
     "skillsCountOne": "1 skill",
-    "converses": "Chat + Dashboard",
-    "studio": "Extra Dashboard"
+    "converses": "Chat + Studio",
+    "studio": "Studio",
+    "yourAgents": "Your agents",
+    "yourAgentsLede": "Every agent on this desk. The default agent stays first and cannot be removed.",
+    "newBlank": "New blank agent",
+    "createBlank": "Create agent",
+    "creating": "Creating…",
+    "loading": "Loading your agents…",
+    "openChat": "Open chat",
+    "openChatAria": "Open chat with {name}",
+    "edit": "Edit",
+    "editAria": "Edit {name}",
+    "delete": "Delete",
+    "deleteAria": "Delete {name}",
+    "deleteConfirm": "Delete this agent?",
+    "confirmDelete": "Delete",
+    "cancelDelete": "Cancel",
+    "deleting": "Deleting…",
+    "openStudio": "Open studio",
+    "openStudioAria": "Open the studio for {name}"
   },
   "notOnDesk": {
     "title": "{name} is not active on your desk",
@@ -221,5 +243,85 @@
     "openDashboard": "Open in Dashboard",
     "adminOnly": "Only a workspace owner or admin can activate specialists on this desk.",
     "error": "Could not activate this specialist."
+  },
+  "greeting": {
+    "cta": "Build your agents"
+  },
+  "provenance": {
+    "default": "Default",
+    "custom": "Custom",
+    "template": "{label} template"
+  },
+  "templateUpdated": {
+    "badge": "Template updated — review"
+  },
+  "tiers": {
+    "fastest": "Fastest",
+    "daily": "Daily",
+    "reasoning": "Reasoning"
+  },
+  "toolGroups": {
+    "search": "Search & reading",
+    "files": "Files",
+    "knowledge": "Knowledge & data",
+    "media": "Media",
+    "workers": "Workers",
+    "delegation": "Delegation",
+    "connectors": "Connectors"
+  },
+  "templates": {
+    "title": "Add from templates",
+    "lede": "Start with a checked specialty, then edit the copy your desk keeps.",
+    "add": "Add",
+    "adding": "Adding…",
+    "addAria": "Add the {label} template",
+    "toolsSummary": "{n} tools: {tools}"
+  },
+  "brief": {
+    "title": "Build from a brief",
+    "lede": "Describe the work once. Review the proposed agents, edit them, and add only the ones you want.",
+    "label": "Work brief",
+    "placeholder": "Example: I need help watching competitors, preparing investor updates, and cleaning monthly sales data.",
+    "hint": "The proposal is a draft. Nothing joins your desk until you select it.",
+    "propose": "Propose agents",
+    "proposing": "Proposing…",
+    "include": "Include this agent",
+    "install": "Add selected",
+    "installing": "Adding…",
+    "installHint": "Selected agents are added as editable copies on this desk.",
+    "installed": "Added {created} agents.",
+    "installedWithSkips": "Added {created} agents; skipped {skipped}."
+  },
+  "editor": {
+    "eyebrow": "Agent editor",
+    "title": "Edit {name}",
+    "lede": "Shape the copy this desk keeps. Saving publishes a new version without touching past chats.",
+    "close": "Close editor",
+    "name": "Name",
+    "role": "Role",
+    "prompt": "Prompt",
+    "tier": "Model tier",
+    "tools": "Tools",
+    "toolsCeiling": "Template includes these; you can remove, not add beyond the host's set.",
+    "requiredTool": "Required",
+    "save": "Save and publish",
+    "saving": "Saving…",
+    "saveHint": "The host clamps tools to the same ceiling before publishing.",
+    "templatePanelAria": "Template guidance",
+    "templateEyebrow": "Template guidance",
+    "whatItIsFor": "What it is for",
+    "whenToPick": "When to pick it",
+    "sampleAsks": "Sample asks",
+    "viewTemplate": "View template",
+    "hideTemplate": "Hide template",
+    "resetToTemplate": "Reset to template",
+    "resetting": "Resetting…",
+    "templateUpdatedTitle": "Template updated — review",
+    "templateUpdatedBody": "The built-in template changed. Your edits are still intact; keep them or reset this agent to the new template.",
+    "keepEdits": "Keep my edits",
+    "keeping": "Keeping…"
+  },
+  "details": {
+    "title": "Agent details"
   }
 }
