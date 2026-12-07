@@ -20,40 +20,32 @@ function renderAt(path: string): string {
 }
 
 describe("AgentsShell", () => {
-  it("renders Agents and Team tabs with the Agents header", () => {
-    const html = renderAt("/workspaces");
+  it("renders one Agents hub with no Team tab", () => {
+    const html = renderAt("/agents");
     expect(html).toContain('data-testid="agents-shell"');
     expect(html).toContain('data-testid="agents-tabs"');
     expect(html).toContain('data-testid="agents-body"');
-    expect(AGENTS_HUB_PATHS).toEqual(["/workspaces", "/team"]);
-    for (const tab of AGENTS_TABS) {
-      expect(html).toContain(`data-testid="${tab.testId}"`);
-      expect(html).toContain(`href="${tab.href}"`);
-    }
+    expect(AGENTS_HUB_PATHS).toEqual(["/agents"]);
+    expect(AGENTS_TABS).toHaveLength(1);
+    expect(html).toContain('data-testid="agents-tab-agents"');
+    expect(html).toContain('href="/agents"');
     expect(html).toContain(">Agents<");
-    expect(html).toContain(">Team<");
+    expect(html).not.toContain('data-testid="agents-tab-team"');
+    expect(html).not.toContain(">Team<");
   });
 
-  it.each(AGENTS_TABS.map((tab) => [tab.href, tab.testId]))(
-    "marks only the active tab as current page for %s",
-    (path, expectedTestId) => {
-      const html = renderAt(path);
-      const links = html.match(/<a [^>]*>/g) ?? [];
-      const current = links.filter((tag) => tag.includes('aria-current="page"'));
-      expect(current).toHaveLength(1);
-      expect(current[0]).toContain(`data-testid="${expectedTestId}"`);
-    },
-  );
+  it("marks the single Agents tab current on /agents", () => {
+    const html = renderAt("/agents");
+    expect(html).toContain('aria-current="page" data-testid="agents-tab-agents"');
+  });
 
-  it("translates tab labels in Bahasa Indonesia", () => {
+  it("translates the Agents label in Bahasa Indonesia", () => {
     applyLocale("id");
-    const html = renderAt("/workspaces");
-    expect(html).toContain(">Agen<");
-    expect(html).toContain(">Tim<");
+    expect(renderAt("/agents")).toContain(">Agen<");
   });
 
-  it("matches /workspaces and /team paths and excludes settings and studio paths", () => {
-    for (const path of ["/workspaces", "/team", "/workspaces/more", "/team/new"]) {
+  it("matches /agents plus legacy /workspaces and /team paths, excluding other account paths", () => {
+    for (const path of ["/agents", "/agents/agent-1", "/workspaces", "/team", "/workspaces/more", "/team/new"]) {
       expect(isAgentsHubPath(path), path).toBe(true);
     }
     for (const path of ["/chat", "/dashboard", "/settings", "/channels", "/customers", "/mcp", "/usage", "/knowledge"]) {

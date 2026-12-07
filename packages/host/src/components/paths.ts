@@ -18,7 +18,7 @@
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { type EnvLike, isServerMode } from "@agentforge/core";
+import { type EnvLike, isServerMode } from "@agentforge/core/server-mode";
 import { localDataDir } from "@agentforge/db/vault-key";
 import { isInside, realPathOrNull } from "../tenant-paths";
 import { platformKey } from "./manifest";

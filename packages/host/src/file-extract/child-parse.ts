@@ -23,7 +23,7 @@ import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ApiError } from "@agentforge/core";
+import { ApiError } from "@agentforge/core/errors";
 import { trackChild } from "../child-processes";
 import { componentsRootDir, downloadedComponentsAllowed } from "../components/paths";
 import { FileExtractError, type FileExtractErrorCode } from "./errors";

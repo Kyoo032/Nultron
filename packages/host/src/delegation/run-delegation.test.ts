@@ -270,3 +270,101 @@ describe("voice-started delegation cannot reopen tap-only tools", () => {
     expect(source).toContain("delegateToolKeys(");
   });
 });
+
+describe("unified delegation tool clamping and multi-copy addressing", () => {
+  it("clamps stored tools to FULL_CHAT_TOOLS and preserves required template workers during delegation", async () => {
+    const { agentService } = await import("../tenant");
+    const { listUnifiedAgents } = await import("../unified-agents");
+    const research = (await listUnifiedAgents(tenant)).agents.find((agent) => agent.templateId === "research");
+    if (!research) {
+      throw new Error("expected research agent");
+    }
+    // Bind non-ceiling tools and drop research_dossier via a legacy soul revision.
+    await agentService.createRevision(tenant, research.id, {
+      toolKeys: ["web_search", "run_sql", "music_generate"],
+    });
+
+    const seen: ExecuteInput[] = [];
+    answeringRuntime(seen);
+    const result = await delegateFrom({ agent: "research", task: "Check Q4 market filings." });
+    expect(result).toMatchObject({ ok: true, agent: "research" });
+    expect(seen).toHaveLength(1);
+    const keys = (seen[0] as ExecuteInput).bindings.map((binding) => binding.toolKey);
+    expect(keys).toContain("web_search");
+    expect(keys).toContain("research_dossier");
+    expect(keys).not.toContain("run_sql");
+    expect(keys).not.toContain("music_generate");
+  });
+
+  it("prefers exact name over templateId and records distinct slugs for multi-copy delegations", async () => {
+    const { createUnifiedAgent, patchUnifiedAgent } = await import("../unified-agents");
+    const { resolveDelegatable } = await import("../team-bots");
+    const { listDelegatedSessions } = await import("./session-store");
+
+    const secondResearch = await createUnifiedAgent(tenant, {
+      templateId: "research",
+      name: "Market Scout",
+    });
+    const exactNamed = await createUnifiedAgent(tenant, {
+      name: "Legal",
+      role: "Custom legal assistant",
+      prompt: "You handle bespoke legal questions.",
+    });
+    const renamedLegalTemplate = await createUnifiedAgent(tenant, { templateId: "legal" });
+    await patchUnifiedAgent(tenant, renamedLegalTemplate.id, { name: "Contract Desk" });
+
+    // Exact name "Legal" must beat renamedLegalTemplate whose templateId is "legal".
+    const resolved = await resolveDelegatable(tenant, "Legal");
+    expect(resolved?.row.id).toBe(exactNamed.id);
+
+    // Delegating to a second research copy records its own slug as agentKey (not generic "research").
+    const seen: ExecuteInput[] = [];
+    answeringRuntime(seen);
+    const delegated = await delegateFrom({ agent: secondResearch.slug, task: "Scan competitor pricing." });
+    expect(delegated).toMatchObject({ ok: true, agent: secondResearch.slug });
+    const sessions = listDelegatedSessions(tenant, parentThreadId);
+    expect(sessions.at(-1)?.agentKey).toBe(secondResearch.slug);
+  });
+
+  it("records the selected agent ID as agentKey when two visible legacy rows share a slug", async () => {
+    const { db, DrizzleAgentRepository } = await import("@agentforge/db");
+    const { listDelegatedSessions } = await import("./session-store");
+    const repo = new DrizzleAgentRepository(db);
+    const now = new Date();
+    for (const [id, name, visibility] of [
+      ["dup-va-fin-1", "Shared Finance", "workspace"],
+      ["dup-va-fin-2", "Personal Finance", "private"],
+    ] as const) {
+      await repo.insertAgent({
+        id,
+        organizationId: tenant.organizationId,
+        workspaceId: tenant.workspaceId,
+        name,
+        slug: "va-finance",
+        description: name,
+        visibility,
+        createdByUserId: tenant.userId,
+        currentVersionId: `${id}-v1`,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await repo.insertVersion({
+        id: `${id}-v1`,
+        agentId: id,
+        organizationId: tenant.organizationId,
+        version: 1,
+        systemPrompt: `You are ${name}.`,
+        model: "gpt-4o-mini",
+        inputModalities: ["text"],
+        productModes: ["chat"],
+        config: { template: "finance", role: name, tier: "daily", edited: false },
+        createdAt: now,
+      });
+    }
+    const seen: ExecuteInput[] = [];
+    answeringRuntime(seen);
+    const result = await delegateFrom({ agent: "dup-va-fin-2", task: "Check Q4 cash flow." });
+    expect(result).toMatchObject({ ok: true, agent: "dup-va-fin-2" });
+    expect(listDelegatedSessions(tenant, parentThreadId).at(-1)?.agentKey).toBe("dup-va-fin-2");
+  });
+});
