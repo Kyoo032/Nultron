@@ -5,7 +5,7 @@
  * and of `GET /api/v1/components`. Renaming one is a breaking change for the renderer, so they are
  * frozen tuples and every other module derives its types from them.
  */
-import { ApiError } from "@agentforge/core";
+import { ApiError } from "@agentforge/core/errors";
 
 export const COMPONENT_IDS = ["anydoc"] as const;
 export type ComponentId = (typeof COMPONENT_IDS)[number];

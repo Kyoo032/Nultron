@@ -23,6 +23,7 @@ import {
   type TradingViewRating,
   type WatchRef,
 } from "@agentforge/core/market";
+import { parseServerOutput } from "../output-schema";
 import { errorMessage, withTimeout } from "./abort";
 import { AdapterSchemaError } from "./errors";
 
@@ -106,12 +107,17 @@ function score(value: unknown): number | null {
 function rowToIndicators(symbol: string, values: readonly unknown[], observedAt: string): TradingViewIndicators {
   const at = (column: (typeof TRADINGVIEW_COLUMNS)[number]) => values[TRADINGVIEW_COLUMNS.indexOf(column)];
   const summary = score(at("Recommend.All"));
-  const rating = tradingViewRatingSchema.parse({
-    summary,
-    movingAverages: score(at("Recommend.MA")),
-    oscillators: score(at("Recommend.Other")),
-    label: summary === null ? "" : tradingViewLabel(summary),
-  });
+  const rating = parseServerOutput(
+    tradingViewRatingSchema,
+    {
+      summary,
+      movingAverages: score(at("Recommend.MA")),
+      oscillators: score(at("Recommend.Other")),
+      label: summary === null ? "" : tradingViewLabel(summary),
+    },
+    "market_output_invalid",
+    "The tradingview rating payload could not be validated",
+  );
   return {
     ...rating,
     symbol,

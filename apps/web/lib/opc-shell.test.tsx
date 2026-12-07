@@ -21,7 +21,7 @@ const GOLDEN = JSON.parse(
 const BEFORE_THE_ANSWER: AgentRailViewProps = {
   agents: [],
   loaded: false,
-  activeId: null,
+  activeSlug: null,
   pathname: "/chat",
   productName: "Acme Desk",
   logoSrc: WEB_LOGO_SRC,

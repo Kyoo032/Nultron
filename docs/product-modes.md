@@ -1,6 +1,6 @@
 # Product modes
 
-Nultron’s left nav is **mode-first** (`SHELL_LAYOUT = "chat-first"` on `main`; the Nultron Personal desktop app was retired on 2026-10-14 and its code removed on 2026-11-24, DFIND-139). Tabs come from a kernel catalog. **Which tabs appear** is the current workspace’s `productModes`. The first desk of a fresh install, local or hosted, stores only Chat, the default agent (owner decision, 2026-10-21, see [First-run desk](#first-run-desk-personal)), and an existing desk keeps whatever it has. Editing the current desk on Workspaces, or creating another desk (Legal, Marketing, Students, or custom checkboxes), can shrink or grow that rail. Packs are workspace presets. Custom agents do not drive the rail.
+Nultron runs in `chat-first` layout (`SHELL_LAYOUT = "chat-first"` in `packages/core/src/agents/product-modes.ts`; the Nultron Personal desktop app was retired on 2026-10-14 and its code removed on 2026-11-24, DFIND-139). The desk's **agents** live on `/agents` and appear in the left rail; optional deep-work **studio** screens (`/documents`, `/research`, `/finance`, and the rest of the catalog below) are still controlled by the workspace's `productModes` column and can also be opened from `/dashboard`. The first desk of a fresh install, local or hosted, stores only `chat` (`FIRST_RUN_MODES = ["chat"]` and `HOSTED_FIRST_DESK_MODES = ["chat"]`, owner decision 2026-10-21; see [First-run desk](#first-run-desk-personal)), and an existing desk keeps whatever `productModes` it already has. Packs seed workspace mode presets and agent templates. Custom agents appear in the chat-first agent rail and do not change `productModes` or unlock studio screens.
 
 Gateway identity stays **Toko Token** (`api.tokotokenai.com/v1`). Do not merge Toko Token with any other gateway name in copy or catalogs. Kernel stays industry-neutral: no `student` / `course` / campus nouns outside `packages/university`.
 
@@ -27,31 +27,32 @@ Gateway identity stays **Toko Token** (`api.tokotokenai.com/v1`). Do not merge T
 | Settings      | —              | `/settings`        | Gateway key, privacy (not a surface) |
 | Usage         | —              | `/usage`           | This-key + desk spend by range (not a surface) |
 
-Account rail (not modes): Knowledge Base, Channels, Workspaces, Usage, Settings, theme. Collapse prefs stay on `apps/web/lib/rail-prefs.ts`. Marketing / Students presets stay as seeded — they do not gain Finance, Data, or Legal unless the owner checks those boxes. The Legal preset seeds the Legal mode.
+Account rail (not modes): Dashboard (`/dashboard`), Knowledge Base, Channels, Agents (`/agents`), Usage, Settings, theme. Collapse prefs stay on `apps/web/lib/rail-prefs.ts`. Marketing / Students presets stay as seeded — they do not gain Finance, Data, or Legal unless the owner checks those boxes. The Legal preset seeds the Legal mode.
 
-Agents / Studio are parked. `/agents` and `/studio/**` redirect to Chat. Files stay in the tree for a later pass.
+`/agents` (and `/agents/:agentId`) is the unified agent management page (see [internal/unified-agents-plan.md](./internal/unified-agents-plan.md)). In `chat-first` layout, `/workspaces` and `/team` redirect to `/agents`. `/studio/**` remains parked and redirects to `/chat`.
 
 ## How the rail is computed
 
 `resolveWorkspaceModes` in `packages/core/src/agents/product-modes.ts`:
 
 - Stored workspace `productModes` in catalog order, always including Chat.
-- Missing / `null` / empty → all work modes. That is a **read** fallback for a row with nothing stored (a desk from before the column existed), so an existing desk never loses its rail by being read. It is not what a new desk starts with; see [First-run desk](#first-run-desk-personal).
-- Unknown ids including parked `agents` are dropped.
-- Hidden generate-studio URLs redirect to the first visible mode (Chat if present). `/` does the same.
-- `/agents` and `/studio` redirect like hidden modes.
+- Missing / `null` / empty → all work modes. That is a **read** fallback for a row with nothing stored (a desk from before the column existed), so an existing desk never loses its studio access by being read. It is not what a new desk starts with; see [First-run desk](#first-run-desk-personal).
+- Unknown ids are dropped.
+- `/agents` and `/agents/:agentId` are always reachable for unified agent management.
+- `/studio/**` stays parked and redirects to the first visible mode (`/chat`).
 
-A few recent **Chat** sessions sit under the Chat entry in the rail (owner decision 2026-09-17), capped at `RAIL_RECENT_THREADS` (4) with `+ New chat` above them and an `All sessions` row when more exist. That row is a toggle: the rail list expands in place to every session the host returns, and there is no second column at all. Job-mode artifacts still never enter the nav.
+A few recent **Chat** sessions sit under the Chat entry in the legacy `modes` rail (owner decision 2026-09-17), capped at `RAIL_RECENT_THREADS` (4) with `+ New chat` above them and an `All sessions` row when more exist. That row is a toggle: the rail list expands in place to every session the host returns, and there is no second column at all. In `chat-first` layout, each agent's sessions sit inside its header history popover. Job-mode artifacts still never enter the nav.
 
 Redirects:
 
-- `/` → first visible mode
+- `/` → first visible mode (`/chat`)
 - `/workspace` → `/chat`
-- `/agents`, `/studio/**` → `/chat`
+- `/workspaces` (in `chat-first` layout), `/team` → `/agents`
+- `/studio/**` → `/chat`
 
 ## First-run desk (Personal)
 
-Rizky, 2026-10-21: "all people will start with one agents, which is nultron". A fresh desk opens with the default agent alone, so the stored row is `chat`. From 2026-09-29 to 2026-10-21 it was `chat, research, images, videos, presentations`. Knowledge Base, Channels, Virtual agents, Usage and Settings are account-rail pages, not modes, and are always there.
+Rizky, 2026-10-21: "all people will start with one agents, which is nultron". A fresh desk opens with the default agent alone, so the stored `productModes` row is `["chat"]`. From 2026-09-29 to 2026-10-21 it was `chat, research, images, videos, presentations`. Dashboard, Knowledge Base, Channels, Agents (`/agents`), Usage, and Settings are account-rail pages, not modes, and are always reachable.
 
 It is a hard rule, held by structure and by tests:
 
@@ -61,7 +62,7 @@ It is a hard rule, held by structure and by tests:
 - `packages/host/src/first-run-modes.test.ts` opens a real empty data dir through the real router, and runs two real host processes across a Start over, and fails if the first desk has any other mode. `packages/db/src/first-desk-modes.test.ts` fails if a second place starts writing desk rows.
 - It never rewrites an existing desk. Upgrading from 0.15.1 changes nothing; a desk row with no stored modes still reads as every mode.
 
-The owner adds the rest later: **Workspaces → Edit on the desk → the mode chips → Save** (`PATCH /api/v1/workspaces/:id`). The first-run guide points at that page (below).
+The owner adds desk agents from **Agents** (`/agents`, from templates, from a brief, or blank) and activates optional studio screens via **Dashboard** (`/dashboard`) or workspace mode settings (`PATCH /api/v1/workspaces/:id` / `POST /api/v1/team/hire`). The first-run guide points at that flow (below).
 
 ## First-run guide
 
@@ -188,6 +189,7 @@ Two different media paths exist in this repo. Details: [research/gateway-media.m
 
 ## Related docs
 
+- [internal/unified-agents-plan.md](./internal/unified-agents-plan.md) — unified agent model, template catalog, `/agents` page, editor, and delegation
 - [internal/legal-mode-flow.md](./internal/legal-mode-flow.md) — Legal pipeline, concurrency, harness preamble, register rules
 - [internal/legal-mode-contracts.md](./internal/legal-mode-contracts.md) — Legal module APIs, routes, storage layout, testids
 - [research/kimi-and-lumina.md](./research/kimi-and-lumina.md) — sourced reference notes vs what we ship

@@ -6,6 +6,7 @@
  */
 import { MACRO_SYMBOLS, macroSnapshotSchema, type MacroSnapshot } from "@agentforge/core/market";
 import { errorMessage } from "./abort";
+import { parseServerOutput } from "../output-schema";
 import { fetchQuotes, type YahooFetchOptions } from "./yahoo";
 
 export const MACRO_LABELS: Readonly<Record<string, string>> = Object.fromEntries(
@@ -21,12 +22,17 @@ export async function fetchMacro(opts: YahooFetchOptions = {}): Promise<MacroSna
   try {
     const quotes = await fetchQuotes(symbols, opts);
     const returned = new Set(quotes.map((quote) => quote.symbol.toUpperCase()));
-    return macroSnapshotSchema.parse({
-      quotes: quotes.map((quote) => ({ ...quote, label: macroLabel(quote.symbol) })),
-      failures: symbols
-        .filter((symbol) => !returned.has(symbol.toUpperCase()))
-        .map((symbol) => `${symbol}: no quote returned`),
-    });
+    return parseServerOutput(
+      macroSnapshotSchema,
+      {
+        quotes: quotes.map((quote) => ({ ...quote, label: macroLabel(quote.symbol) })),
+        failures: symbols
+          .filter((symbol) => !returned.has(symbol.toUpperCase()))
+          .map((symbol) => `${symbol}: no quote returned`),
+      },
+      "market_output_invalid",
+      "The macro snapshot payload could not be validated",
+    );
   } catch (error) {
     return { quotes: [], failures: [`macro: ${errorMessage(error)}`] };
   }

@@ -63,6 +63,9 @@ beforeEach(() => {
 
 afterEach(() => {
   globalThis.fetch = realFetch;
+  delete process.env.PREVIEW_BASIC_USER;
+  delete process.env.PREVIEW_BASIC_PASSWORD;
+  delete process.env.PREVIEW_ASSIGNED_GATEWAY_ENDPOINT;
   rmSync(GATE_FILE, { force: true });
   rmSync(MARKER_FILE, { force: true });
   store.saveSettings({ openaiApiKey: "" });
@@ -588,6 +591,88 @@ describe("POST /api/v1/settings/gateway/check", () => {
     expect(gateway.status).toBe("error");
     expect(gateway.allowed).toBe(true);
     expect(gateway.grace).toBe(true);
+  });
+});
+
+describe("preview assigned gateway endpoints", () => {
+  const ASSIGNED_ENDPOINT = "https://assigned-preview.example/v1";
+  const INVALID_ASSIGNED_ENDPOINT = "http://insecure.assigned.example/v1";
+  const PREVIEW_KEY = "sk-preview-switch-0000000000";
+
+  function activatePreview(endpoint: string): void {
+    process.env.PREVIEW_BASIC_USER = "pusat01";
+    process.env.PREVIEW_BASIC_PASSWORD = "secret";
+    process.env.PREVIEW_ASSIGNED_GATEWAY_ENDPOINT = endpoint;
+  }
+
+  function recordFetch(status: number): string[] {
+    const urls: string[] = [];
+    globalThis.fetch = (async (url: unknown) => {
+      urls.push(String(url));
+      return new Response("{}", { status });
+    }) as unknown as typeof fetch;
+    return urls;
+  }
+
+  it("re-probes a newly assigned preview endpoint instead of reusing an endpoint-less invalid_key verdict", async () => {
+    delete process.env.AGENTFORGE_RUNTIME;
+    const { getTenant } = await import("../tenant");
+    const tenant = await getTenant({});
+    store.saveSettings({ openaiApiKey: PREVIEW_KEY }, tenant);
+
+    recordFetch(401);
+    const checked = await json("POST", "/api/v1/settings/gateway/check", {});
+    expect(checked.status).toBe(200);
+    expect(gatewayOf(checked.body).status).toBe("invalid_key");
+    expect((JSON.parse(readFileSync(GATE_FILE, "utf8")) as { endpoint?: string }).endpoint).toBeUndefined();
+
+    activatePreview(ASSIGNED_ENDPOINT);
+    const urls = recordFetch(200);
+    const response = await json("GET", "/api/v1/settings");
+    expect(response.status).toBe(200);
+    expect(gatewayOf(response.body).allowed).toBe(true);
+    expect(gatewayOf(response.body).status).not.toBe("invalid_key");
+    expect(urls).toContain(`${ASSIGNED_ENDPOINT}/models`);
+    expect(urls.filter((url) => url.endsWith("/models") && url !== `${ASSIGNED_ENDPOINT}/models`)).toEqual([]);
+
+    await vi.waitFor(() => {
+      const saved = JSON.parse(readFileSync(GATE_FILE, "utf8")) as { endpoint?: string; status?: string };
+      expect(saved).toMatchObject({ endpoint: ASSIGNED_ENDPOINT, status: "ok" });
+    });
+  });
+
+  it("refuses a key save probe without contacting any gateway when the preview endpoint is misconfigured", async () => {
+    delete process.env.AGENTFORGE_RUNTIME;
+    activatePreview(INVALID_ASSIGNED_ENDPOINT);
+    const urls = recordFetch(200);
+
+    const response = await json("POST", "/api/v1/settings", { openaiApiKey: PREVIEW_KEY });
+    expect(response.status).toBe(422);
+    expect(errorCode(response.body)).toBe("gateway_unreachable");
+    expect(gatewayOf(response.body).message).toMatch(/misconfigured/);
+    expect(urls).toEqual([]);
+    expect(store.loadSettings().openaiApiKey).toBeUndefined();
+  });
+
+  it("refuses a rollback probe without contacting any gateway when the preview endpoint is misconfigured", async () => {
+    delete process.env.AGENTFORGE_RUNTIME;
+    const currentKey = "sk-preview-current-0000000000";
+    const previousKey = "sk-preview-previous-000000000";
+    store.saveSettings({
+      openaiApiKey: currentKey,
+      previousOpenaiApiKey: previousKey,
+      previousOpenaiKeyReplacedAt: Date.now(),
+    });
+    activatePreview(INVALID_ASSIGNED_ENDPOINT);
+    const urls = recordFetch(200);
+
+    const response = await json("POST", "/api/v1/settings/gateway/rollback", {});
+    expect(response.status).toBe(422);
+    expect(errorCode(response.body)).toBe("gateway_unreachable");
+    expect(gatewayOf(response.body).message).toMatch(/misconfigured/);
+    expect(urls).toEqual([]);
+    expect(store.loadSettings().openaiApiKey).toBe(currentKey);
+    expect(store.loadSettings().previousOpenaiApiKey).toBe(previousKey);
   });
 });
 

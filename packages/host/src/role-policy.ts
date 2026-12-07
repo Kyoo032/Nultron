@@ -15,33 +15,38 @@
  * Every check runs on the membership role `getTenant(request)` resolved server-side — the
  * portal's word, refreshed on the next token after an operator changes it.
  */
-import { canAdminister, canAudit, canUseAgents, type MembershipRole } from "@agentforge/core";
+import { canAdminister, canAudit, canBuild, canUseAgents, type MembershipRole } from "@agentforge/core";
 
 /**
  * The gate a route needs. Classified by `routeGate`:
  * - `audit`: `canAudit` — owner and auditor (admin does not audit; the Activity Log and audit
  *   export land here when F2 ships them).
  * - `administer`: `canAdminister` — owner and admin.
+ * - `build`: `canBuild` — owner, admin, and builder (agent create/edit/publish routes; handler
+ *   still enforces creator ownership via `AgentService.requireOwned`).
  * - `agents`: `canUseAgents` — everyone but the auditor. The default for every mutation that is
  *   not administer: an agent run, an upload, content a worker creates.
  * - `read`: any signed-in role except the auditor — reads of content (threads, artifacts,
  *   knowledge, media), which the auditor must never see.
  * - `auditor-read`: the auditor's narrow read surface, open to every role.
  */
-export type RouteGate = "owner" | "audit" | "administer" | "agents" | "read" | "auditor-read";
+export type RouteGate = "owner" | "audit" | "administer" | "build" | "agents" | "read" | "auditor-read";
 
 /**
  * Owner-only routes (SEC-03): workspace security & spend policy mutations.
  * Strictly owner-only in server mode, and API-key actors (`apikey-*`) are always refused.
  */
-export const OWNER_ONLY_ROUTES: ReadonlySet<string> = new Set([
-  "PUT /api/v1/settings/policy",
-]);
+export const OWNER_ONLY_ROUTES: ReadonlySet<string> = new Set(["PUT /api/v1/settings/policy"]);
 
 /** Routes that API-key service identities (`apikey-*`) are never permitted to call. */
 export const API_KEY_FORBIDDEN_ROUTES: ReadonlySet<string> = new Set([
   ...OWNER_ONLY_ROUTES,
   "POST /api/v1/settings/gateway/rollback",
+  "GET /api/v1/settings/mfa",
+  "POST /api/v1/settings/mfa/setup",
+  "POST /api/v1/settings/mfa/confirm",
+  "POST /api/v1/settings/mfa/disable",
+  "POST /api/v1/settings/mfa/cancel",
 ]);
 
 /** True when a userId represents a service API key rather than a human session. */
@@ -59,6 +64,11 @@ export const AUDITOR_READ_ROUTES: ReadonlySet<string> = new Set([
   "GET /api/v1/auth/session",
   "POST /api/v1/auth/logout",
   "POST /api/v1/auth/refresh",
+  "GET /api/v1/settings/mfa",
+  "POST /api/v1/settings/mfa/setup",
+  "POST /api/v1/settings/mfa/confirm",
+  "POST /api/v1/settings/mfa/disable",
+  "POST /api/v1/settings/mfa/cancel",
   "GET /api/v1/usage",
   "GET /api/v1/storage/usage",
   "GET /api/v1/workspaces",
@@ -92,17 +102,10 @@ export const ADMINISTER_ROUTES: ReadonlySet<string> = new Set([
   "POST /api/v1/api-keys/:id/revoke",
   "POST /api/v1/api-keys/:id/rotate",
   "POST /api/v1/components/install/stream",
-  // Desks and the agents on them. Selecting a desk is the person's own preference, not administer.
+  // Desks: selecting a desk is the person's own preference, not administer.
   "POST /api/v1/workspaces",
   "PATCH /api/v1/workspaces/:workspaceId",
   "DELETE /api/v1/workspaces/:workspaceId",
-  "POST /api/v1/workspaces/:workspaceId/agents",
-  "POST /api/v1/agents/:agentId/tools",
-  "POST /api/v1/agents/:agentId/soul",
-  "POST /api/v1/agents/:agentId/publish",
-  "POST /api/v1/agents/:agentId/share",
-  "POST /api/v1/agents/:agentId/product-modes",
-  "POST /api/v1/agents/:agentId/generate-defaults",
   // Team membership: hire/release stay `agents` because a builder manages its own `tb-` bots.
   // The shared-desk half is not open: handlers/team.ts requires `canAdminister` in server mode
   // before writing workspace `productModes`, while team-bots.ts requires `canBuild` plus creator
@@ -146,6 +149,20 @@ export const ADMINISTER_ROUTES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Agent build routes (`canBuild`): owner, admin, and builder may reach these handlers; each
+ * handler still enforces creator/workspace ownership via `AgentService.requireOwned` (DFIND-201).
+ */
+export const BUILD_ROUTES: ReadonlySet<string> = new Set([
+  "POST /api/v1/workspaces/:workspaceId/agents",
+  "POST /api/v1/agents/:agentId/tools",
+  "POST /api/v1/agents/:agentId/soul",
+  "POST /api/v1/agents/:agentId/publish",
+  "POST /api/v1/agents/:agentId/share",
+  "POST /api/v1/agents/:agentId/product-modes",
+  "POST /api/v1/agents/:agentId/generate-defaults",
+]);
+
+/**
  * The audit-only surface (F2): the Activity Log's read, integrity-check and export routes.
  * `canAudit` — owner and auditor. An admin is refused here: the seat design keeps even
  * administration off the evidence trail's read side until Rizky decides otherwise (section 6).
@@ -172,9 +189,16 @@ export function routeGate(method: string, routePath: string): RouteGate {
   if (ADMINISTER_ROUTES.has(key)) {
     return "administer";
   }
+  if (BUILD_ROUTES.has(key)) {
+    return "build";
+  }
   if (AUDITOR_READ_ROUTES.has(key)) {
     return "auditor-read";
   }
+  // Unified desk agents intentionally use these defaults: creating, patching, deleting,
+  // proposing and installing are `agents` mutations (the service then applies builder and
+  // creator-or-admin ownership), while the list/read routes are ordinary `read`s. They are not
+  // administer routes because a builder owns the agents it creates.
   // A mutation nobody classified is an agent action — safe against the auditor by default.
   if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
     return "agents";
@@ -191,6 +215,8 @@ export function roleDenied(role: MembershipRole, gate: RouteGate): string | null
       return canAudit(role) ? null : "Your role cannot read the audit surface.";
     case "administer":
       return canAdminister(role) ? null : "Only an owner or an admin can change this.";
+    case "build":
+      return canBuild(role) ? null : "Only an owner, admin, or builder can change agents.";
     case "agents":
       return canUseAgents(role) ? null : "An auditor cannot run agents.";
     case "read":

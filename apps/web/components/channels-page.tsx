@@ -25,7 +25,7 @@ import {
   type EmailAllowlistEntry,
   type EmailChannel,
 } from "@/lib/email-channels-client";
-import { fetchVirtualAgents, virtualAgentName, type VirtualAgentInfo } from "@/lib/virtual-agents";
+import { fetchUnifiedAgents, unifiedAgentDisplayName, type UnifiedAgentView } from "@/lib/unified-agents";
 import { t } from "@/lib/i18n";
 import { assistantNameOf, useProductBrand } from "@/lib/product-brand";
 import { useMayDeleteDesk } from "@/lib/desk-delete-access";
@@ -170,7 +170,7 @@ function EmailCard({
   onError,
   onChange,
 }: {
-  agents: VirtualAgentInfo[];
+  agents: UnifiedAgentView[];
   busy: boolean;
   onError: (message: string) => void;
   onChange: () => void;
@@ -223,7 +223,7 @@ function EmailCard({
   }, [selectedId, onError]);
 
   const selected = channels.find((row) => row.id === selectedId) ?? null;
-  const hiredAgents = agents.filter((agent) => agent.agentId);
+  const hiredAgents = agents;
 
   return (
     <section
@@ -275,8 +275,8 @@ function EmailCard({
         >
           <option value="">{t("channels.email.agentPlaceholder")}</option>
           {hiredAgents.map((agent) => (
-            <option key={agent.agentId} value={agent.agentId ?? ""}>
-              {virtualAgentName(agent, assistantName)}
+            <option key={agent.id} value={agent.id}>
+              {unifiedAgentDisplayName(agent, assistantName)}
             </option>
           ))}
         </select>
@@ -433,7 +433,7 @@ function EmailCard({
 
 export function ChannelsPage() {
   const [bot, setBot] = useState<ChannelBotStatus>(NO_BOT);
-  const [agents, setAgents] = useState<VirtualAgentInfo[]>([]);
+  const [agents, setAgents] = useState<UnifiedAgentView[]>([]);
   const [channels, setChannels] = useState<ChannelRecord[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChannelMessage[]>([]);
@@ -450,7 +450,7 @@ export function ChannelsPage() {
       const payload = await loadChannels();
       setBot(payload.bot ?? NO_BOT);
       setChannels(payload.channels ?? []);
-      setAgents(await fetchVirtualAgents().catch(() => []));
+      setAgents(await fetchUnifiedAgents().then((response) => [...response.agents]).catch(() => []));
       setSelectedId((current) => {
         const rows = payload.channels ?? [];
         if (current && rows.some((row) => row.id === current)) {

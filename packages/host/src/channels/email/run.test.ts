@@ -149,6 +149,7 @@ describe("runEmailReply guards & taint", () => {
       const res = await handleEmailWebhook(
         webhookRequest({
           provider_message_id: "pm-busy-1",
+          from: "alice@company.com",
           to: channel.address,
           headers: { from: "alice@company.com", "message-id": "<busy1@company.com>" },
           subject: "Need update",
@@ -176,7 +177,9 @@ describe("runEmailReply guards & taint", () => {
         orgId: ORG_A.orgId,
         event: "channel.trigger",
       });
-      expect(orgAEvents.some((e) => e.rule === "busy" && e.outcome === "failed" && e.org_id === ORG_A.orgId)).toBe(true);
+      expect(orgAEvents.some((e) => e.rule === "busy" && e.outcome === "failed" && e.org_id === ORG_A.orgId)).toBe(
+        true,
+      );
       const orgBEvents = listAuditEvents(sql, {
         tenantId: PARTNER,
         orgId: ORG_B.orgId,

@@ -531,6 +531,48 @@ describe("POST /api/v1/settings/reset with scope tenant", () => {
     expect(message).toContain("tenant");
     expect(message).toContain("all");
   });
+
+  it("does not write an ok settings.reset activity event when resetTenant refuses with 409 (DFIND-233)", async () => {
+    const { db } = await import("@agentforge/db");
+    const listResetEvents = () =>
+      db.$client
+        .prepare(
+          "SELECT event, outcome, target_kind, org_id FROM audit_events WHERE tenant_id = ? AND event = 'settings.reset'",
+        )
+        .all(ALPHA.tenantId) as Array<{
+        event: string;
+        outcome: string;
+        target_kind: string | null;
+        org_id: string | null;
+      }>;
+    const beforeCount = listResetEvents().length;
+    const now = Date.now();
+    // A second company sharing ALPHA's partner tenant causes resetTenant to refuse with 409.
+    db.$client
+      .prepare(
+        "INSERT INTO organizations (id, tenant_id, name, slug, industry_pack, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .run("org-sibling-233", ALPHA.tenantId, "Sibling Co", "sibling-co-233", "general", now);
+    try {
+      const refused = await send("alpha", resetBody("tenant", TENANT_ERASE_CONFIRM_WORD));
+      expect(json(refused).status).toBe(409);
+      expect(listResetEvents()).toHaveLength(beforeCount);
+    } finally {
+      db.$client.prepare("DELETE FROM organizations WHERE id = ?").run("org-sibling-233");
+    }
+
+    // Once the tenant is purgeable, a successful erase does record settings.reset outcome "ok".
+    const ok = await send("alpha", resetBody("tenant", TENANT_ERASE_CONFIRM_WORD));
+    expect(json(ok).status).toBe(200);
+    const afterOk = listResetEvents();
+    expect(afterOk).toHaveLength(beforeCount + 1);
+    expect(afterOk[afterOk.length - 1]).toEqual({
+      event: "settings.reset",
+      outcome: "ok",
+      target_kind: "tenant",
+      org_id: ALPHA.orgId,
+    });
+  });
 });
 
 /**

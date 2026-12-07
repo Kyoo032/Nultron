@@ -428,7 +428,7 @@ export function loadConfig(env: Env = process.env): PortalConfig {
   const dsnOptions: PostgresDsnCheckOptions = { production, allowInsecureLocal };
   const databaseUrl = readDatabaseUrl(env, dsnOptions, problems);
   const signInMode = readSignInMode(env, problems);
-  const mfaSetting = env.PORTAL_TOTP_REQUIRED?.trim() || (production && signInMode === "password" ? "owners" : "off");
+  const mfaSetting = env.PORTAL_TOTP_REQUIRED?.trim() || "off";
   let mfaRequired: PortalConfig["mfaRequired"];
   if (mfaSetting === "off" || mfaSetting === "owners" || mfaSetting === "administrators") {
     mfaRequired = mfaSetting;

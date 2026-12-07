@@ -2,7 +2,8 @@
 
 import { useEffect } from "react";
 import { usePathname, useRouter } from "@/lib/nav";
-import { redirectIfHiddenMode, type ProductMode } from "@agentforge/core/product-modes";
+import type { ProductMode } from "@agentforge/core/product-modes";
+import { redirectIfHiddenMode } from "@/lib/mode-redirects";
 
 /**
  * `settled` is false while `visibleModes` is a remembered or unknown list (`lib/shell-modes.ts`), and
