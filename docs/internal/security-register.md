@@ -298,9 +298,9 @@ routes and queries over a real Postgres, and the default mode's screens and rout
 | [SR-262](#sr-262) | High | Backup/restore/ops & PreviewGate hardening: concurrent backup shared `backup-meta.json` overwrite, destructive `restore.sh` wipe prior to preflight validation, persistent plaintext `VERIFY_TMP` in k8s `encrypt.sh`, `portal-db` `dc exec`/healthcheck secret inheritance, loose-mode plaintext key output in `migrate-preview-desks.ts`, and `PreviewGate` single-IP desk lockout DoS + favicon CSP violations (extends [SR-215](#sr-215), [SR-236](#sr-236), [SR-244](#sr-244), [SR-249](#sr-249), [SR-251](#sr-251)) | Closed in tree (2026-12-01): private `$SNAP_DIR/backup-meta.json` + `snapDir` verify, `restore.sh` preflight validation prior to stop/wipe, streaming k8s `encrypt.sh` (`$DEC_RC`), `env -i` on all `portal-db` exec/healthchecks, upfront validated atomic `0o600` `--endpoint-keys-out`, and `PreviewGate` per-IP + 5-distinct-IP desk lockout + isolated `/login/reauth` + `img-src 'self' data:` | `webapp-deploy/scripts/backup-restore.test.mjs`, `scripts/{pilot-deploy,release-web,deploy-preflight}.test.mjs`, `packages/host/src/preview-migration/preview-migration.test.ts`, `apps/web/server/preview-gate.test.ts` |
 | [SR-263](#sr-263) | Critical | `cross-spawn` `7.0.6` reached the hosted image via `yahoo-finance2` → `@modelcontextprotocol/sdk` (`GHSA-ghv9-86vm-4v8m`, Windows batch-file command injection) | Closed in tree (2026-12-01, `chore/deps-audit-advisories-2026-12-01`, PR #305): root `pnpm.overrides` pins `"cross-spawn@7": "7.1.2"`, `pnpm-lock.yaml` resolves `cross-spawn@7.1.2`, and `nix/pkgs/pnpm-deps.nix` hash is re-synced | `scripts/audit-deployed.mjs --level high`, `pnpm audit --prod`, `nix build .#pnpm-deps .#workspace-deps` |
 | [SR-264](#sr-264) | High | `react-router` `7.18.3` reached the hosted image via `apps/web` `react-router-dom` with two HIGH advisories (`GHSA-2rq8-3rm6-2w8f`, `GHSA-qhgm-jj2j-75wj`) and one MODERATE XSS advisory (`GHSA-mjj8-rxh9-q8f5`) | Closed in tree (2026-12-01, `chore/deps-audit-advisories-2026-12-01`, PR #305): bumped `apps/web/package.json` `react-router-dom` `^7.8.2` → `^7.18.7`, resolving both `react-router-dom` and `react-router` to `7.18.7`, with `nix/pkgs/pnpm-deps.nix` hash re-synced | `scripts/audit-deployed.mjs --level high`, `pnpm audit --prod`, `apps/web` build + Vitest, `nix build .#pnpm-deps .#workspace-deps` |
-| [SR-265](#sr-265) | Medium | The deployed dependency audit reported a pass when pnpm returned a registry error instead of an advisory report | Fixed in working tree (2026-12-02) | `scripts/audit-deployed.test.mjs:199` |
-| [SR-266](#sr-266) | High | The hosted app resolved `ws` 8.22.0, affected by GHSA-37g9-w4hg-h9qr | Patched in working tree (2026-12-02) | `pnpm ci:local --only audit:deployed` |
-| [SR-267](#sr-267) | Medium | Same-repo PR checks could be scheduled on the Dell deploy runner, which holds preview rollout privileges | Fixed (2026-12-03) | `.github/workflows/pr-validation.yml:21` |
+| [SR-265](#sr-265) | Medium | The deployed dependency audit reported a pass when pnpm returned a registry error instead of an advisory report | Fixed; deployed to `nultron-enterprise` production at `c7be54ef` on 2026-12-03 (PR #310) | `scripts/audit-deployed.test.mjs:199` |
+| [SR-266](#sr-266) | High | The hosted app resolved `ws` 8.22.0, affected by GHSA-37g9-w4hg-h9qr | Patched; deployed to `nultron-enterprise` production at `c7be54ef` on 2026-12-03 (PR #310) | `pnpm ci:local --only audit:deployed` |
+| [SR-267](#sr-267) | Medium | Same-repo PR checks could be scheduled on the Dell deploy runner, which holds preview rollout privileges | Fixed (2026-12-03); deployed to `nultron-enterprise` production at `48d06dc7` on 2026-12-04 (PR #316) | `.github/workflows/pr-validation.yml:21` |
 | [SR-82](#sr-82) | Low | Open Slide port must not grow a new outbound host | Checked, not an issue (2026-09-27) | — |
 | [SR-83](#sr-83) | Low | The Nultron rename leaves the old DPSBuddy desk, its keychain entry and its server-side names behind | Open — accepted by design (2026-09-29) | Personal: none. Enterprise: blocks calling the migration done |
 | [SR-01](#sr-01) | Low | `apps/portal/compose.yml` hardcodes `POSTGRES_PASSWORD: portal` | Accepted for dev only | Dev only |
@@ -8416,7 +8416,7 @@ Gate: `scripts/audit-deployed.mjs --level high` (PASS), `pnpm audit --prod` (0 v
 
 ### SR-265 {#sr-265}
 
-**The deployed dependency audit treated a registry error as a clean report.** Medium. Fixed in the working tree on December 2, 2026. Target: `nultron-enterprise`.
+**The deployed dependency audit treated a registry error as a clean report.** Medium. Fixed in the working tree on December 2, 2026; deployed to `nultron-enterprise` production at `c7be54ef` on 2026-12-03 (PR #310). Target: `nultron-enterprise`.
 
 Evidence: `scripts/ci-local.mjs:321` accepts nonzero pnpm exit codes because advisories also produce them. On a registry DNS failure, pnpm wrote an `error` object with no `advisories`, and CI reported zero advisories. `scripts/audit-deployed.mjs:156` now requires an advisory report before it can pass.
 
@@ -8424,7 +8424,7 @@ Gate: the CLI regression in `scripts/audit-deployed.test.mjs:199` rejects the re
 
 ### SR-266 {#sr-266}
 
-**The hosted server depended on `ws` 8.22.0 (GHSA-37g9-w4hg-h9qr).** High. Patched in the working tree on December 2, 2026. This change does not deploy the fix.
+**The hosted server depended on `ws` 8.22.0 (GHSA-37g9-w4hg-h9qr).** High. Patched in the working tree on December 2, 2026; deployed to `nultron-enterprise` production at `c7be54ef` on 2026-12-03 (PR #310).
 
 The Dell's live registry audit reported `ws` 8.22.0 in the production dependency tree via `packages/host`. The advisory's patched version is 8.23.0. The host pins that version (`packages/host/package.json:36`), and the root override also moves Pyodide's development dependency to it (`package.json:62`, `pnpm-lock.yaml:5033`).
 
@@ -8432,7 +8432,7 @@ Gate: `pnpm ci:local --only audit:deployed` and the host tests, including the vo
 
 ### SR-267 {#sr-267}
 
-**Same-repo PR checks could run on the Dell deploy runner.** Medium. Fixed on December 3, 2026 (raised by Devin Review on PR #310).
+**Same-repo PR checks could run on the Dell deploy runner.** Medium. Fixed on December 3, 2026 (raised by Devin Review on PR #310); deployed to `nultron-enterprise` production at `48d06dc7` on 2026-12-04 (PR #316).
 
 `PR validation` routed same-repository PRs to `[self-hosted, linux, dell-g15]`. Both Dell runners carry those labels, so a PR's unreviewed code could be scheduled on `dell-g15-nultron-deploy`, whose `nultron-deploy` user may run the preview rollout and verify scripts as root (`/etc/sudoers.d`, `NOPASSWD` for `/opt/nultron-preview/lib/preview-{rollout,verify}.sh`). The CI runner `dell-g15-nultron` (user `gh-runner`) now also carries `nultron-ci`, and the job requires it (`.github/workflows/pr-validation.yml:21`). The deploy runner does not have that label, so PR code can no longer reach it. Fork PRs still run on GitHub-hosted runners and need approval (`all_external_contributors`).
 
@@ -8441,7 +8441,7 @@ Gate: the `checks` job of a same-repo PR reports `Runner name: dell-g15-nultron`
 
 ### SR-268 {#sr-268}
 
-**External SQL table-allowlist bypasses (comma-join after subquery and parenthesized compound `UNION`), SQLite dataset guard identifier-quote bypass, and non-tightening `dataSourceLimits` / non-constant-time allowlist MAC (extends [SR-222](#sr-222), [SR-230](#sr-230), [SR-231](#sr-231), [SR-252](#sr-252)).** Critical. Status: Closed in tree (2026-12-03, `fix/security-audit-and-perf`, `nultron-enterprise`).
+**External SQL table-allowlist bypasses (comma-join after subquery and parenthesized compound `UNION`), SQLite dataset guard identifier-quote bypass, and non-tightening `dataSourceLimits` / non-constant-time allowlist MAC (extends [SR-222](#sr-222), [SR-230](#sr-230), [SR-231](#sr-231), [SR-252](#sr-252)).** Critical. Status: Closed in tree (2026-12-03, `fix/security-audit-and-perf`, `nultron-enterprise`); deployed to `nultron-enterprise` production at `48d06dc7` on 2026-12-04 (PR #316).
 
 Evidence & fix:
 - `packages/host/src/data-sources/sql-query.ts`: `tableReferences` previously missed comma-joined relations after subqueries (`FROM (SELECT ...) AS t, secret`), after qualified joins (`FROM a JOIN b ON a.id = b.id, secret` / `USING (id), secret`), and in parenthesized compound/alias forms (`((SELECT ...) UNION ALL SELECT ... FROM secret)`, MySQL `((SELECT 1) except, secret)`). Reworked balanced subquery & full compound-branch validation, `inFromDepth` tracking across `ON`/`USING`, fail-closed parenthesized join refusal, Postgres `ONLY`, column-alias lists (`AS t(x)`), and case-insensitive MySQL `DUAL`.
@@ -8453,7 +8453,7 @@ Gate: `packages/host/src/data-sources/sql-guard.property.test.ts`, `sql-guard.te
 
 ### SR-269 {#sr-269}
 
-**AES-256-GCM truncated auth tag (4-byte) and arbitrary IV length acceptance in core envelopes & portal gateway keys, plus missing row/endpoint AAD on `users.gateway_key_sealed`.** Critical. Status: Closed in tree (2026-12-03, `fix/security-audit-and-perf`, `nultron-enterprise`).
+**AES-256-GCM truncated auth tag (4-byte) and arbitrary IV length acceptance in core envelopes & portal gateway keys, plus missing row/endpoint AAD on `users.gateway_key_sealed`.** Critical. Status: Closed in tree (2026-12-03, `fix/security-audit-and-perf`, `nultron-enterprise`); deployed to `nultron-enterprise` production at `48d06dc7` on 2026-12-04 (PR #316).
 
 Evidence & fix:
 - `packages/core/src/crypto/envelope.ts`: `decryptJson` now enforces `iv.length === 12`, `tag.length === 16`, and passes `{ authTagLength: 16 }` to `createDecipheriv("aes-256-gcm", ...)` (previously Node 22 accepted 4-byte tags and arbitrary IV lengths).
@@ -8463,7 +8463,7 @@ Gate: `packages/core/src/crypto/envelope.property.test.ts` (`fast-check`), `enve
 
 ### SR-270 {#sr-270}
 
-**Cross-gateway bearer key leak and rotation-mismatch bypass (extends DFIND-155 / [SR-216](#sr-216)).** High. Status: Closed in tree (2026-12-03, `fix/security-audit-and-perf`, `nultron-enterprise`).
+**Cross-gateway bearer key leak and rotation-mismatch bypass (extends DFIND-155 / [SR-216](#sr-216)).** High. Status: Closed in tree (2026-12-03, `fix/security-audit-and-perf`, `nultron-enterprise`); deployed to `nultron-enterprise` production at `48d06dc7` on 2026-12-04 (PR #316).
 
 Evidence & fix:
 - `packages/host/src/auth/session-store.ts`: `createHostSessionStore().readEndpointKey(id, expectedEndpoint)` previously dropped its 2nd argument `expectedEndpoint`, defeating the concurrent rotation mismatch guard; `purgeExpired` also skipped clearing `endpoint_key_sealed` when `refresh_sealed` was already `NULL`. Both are fixed.
@@ -8473,7 +8473,7 @@ Gate: `packages/host/src/auth/session-store.test.ts`, `account-usage.test.ts`, a
 
 ### SR-271 {#sr-271}
 
-**Finance NIK un-masking in `restoreFinanceAmounts`, space-stripped phones/PANs/wrapped NIKs bypassing Finance redaction, and core `maskPii` `+`-grouped phone / 15-digit PAN / JSON URL-query gaps (extends [SR-187](#sr-187), [SR-261](#sr-261)).** High. Status: Closed in tree (2026-12-03, `fix/security-audit-and-perf`, `nultron-enterprise`).
+**Finance NIK un-masking in `restoreFinanceAmounts`, space-stripped phones/PANs/wrapped NIKs bypassing Finance redaction, and core `maskPii` `+`-grouped phone / 15-digit PAN / JSON URL-query gaps (extends [SR-187](#sr-187), [SR-261](#sr-261)).** High. Status: Closed in tree (2026-12-03, `fix/security-audit-and-perf`, `nultron-enterprise`); deployed to `nultron-enterprise` production at `48d06dc7` on 2026-12-04 (PR #316).
 
 Evidence & fix:
 - `packages/host/src/finance-privacy.ts`, `packages/core/src/finance/pii-scan.ts`, `pii-columns.ts`: `restoreFinanceAmounts` no longer restores masked NIKs/phones/PANs in non-amount columns; `AMOUNT_HEADER_RE` adds `\b` boundaries with `_` normalization (`salary_idr` stays amount) and excludes both `Credit Card`/`Debit Card` (`Kartu Kredit`/`Kartu Debit`); `scanRow`/`scannablePart` mask spaced phones, Luhn PANs, and currency/parenthesized NIKs outside amount columns.
@@ -8483,7 +8483,7 @@ Gate: `packages/core/src/security/pii-finance.property.test.ts` (`fast-check`), 
 
 ### SR-272 {#sr-272}
 
-**Nested generative spend-guard reservation bypass, ungated Education Exam `/embeddings` retrieval, and Edit spend/slot reservation release races (extends [SR-138](#sr-138), [SR-258](#sr-258)).** Medium. Status: Closed in tree (2026-12-03, `fix/security-audit-and-perf`, `nultron-enterprise`).
+**Nested generative spend-guard reservation bypass, ungated Education Exam `/embeddings` retrieval, and Edit spend/slot reservation release races (extends [SR-138](#sr-138), [SR-258](#sr-258)).** Medium. Status: Closed in tree (2026-12-03, `fix/security-audit-and-perf`, `nultron-enterprise`); deployed to `nultron-enterprise` production at `48d06dc7` on 2026-12-04 (PR #316).
 
 Evidence & fix:
 - `packages/host/src/spend-guard.ts` & handlers (`jobs.ts`, `finance.ts`, `market.ts`, `edit.ts`): `admitInternalGenerativeCall` inside an outer `withGenerativeGuardScope` enforces `effectiveSpendMicros + inFlight + extra <= cap`, reuses unclaimed outer reservation credit (`reservedMicros`) for the first child call so single guarded calls never false-429 near cap, and takes incremental reservations for concurrent siblings or higher-cost nested calls.
@@ -8494,7 +8494,7 @@ Gate: `packages/host/src/spend-guard.test.ts`, `packages/host/src/handlers/educa
 
 ### SR-273 {#sr-273}
 
-**Tenant purge `agent_tool_allowlist` orphans, hosted `reembedWorkspaceChunks` private-Chat cross-processing / orphan resurrection / concurrent model overwrite, `countRetrievals` count leak, and legacy `topic` node visibility (extends [SR-65](#sr-65), [SR-155](#sr-155)).** Medium. Status: Closed in tree (2026-12-03, `fix/security-audit-and-perf`, `nultron-enterprise`).
+**Tenant purge `agent_tool_allowlist` orphans, hosted `reembedWorkspaceChunks` private-Chat cross-processing / orphan resurrection / concurrent model overwrite, `countRetrievals` count leak, and legacy `topic` node visibility (extends [SR-65](#sr-65), [SR-155](#sr-155)).** Medium. Status: Closed in tree (2026-12-03, `fix/security-audit-and-perf`, `nultron-enterprise`); deployed to `nultron-enterprise` production at `48d06dc7` on 2026-12-04 (PR #316).
 
 Evidence & fix:
 - `packages/db/src/tenant-purge.ts`: deletes `agent_tool_allowlist` rows for the tenant's agents inside the purge transaction before `organizations` cascades `agents`.
@@ -8505,7 +8505,7 @@ Gate: `packages/db/src/tenant-purge.test.ts`, `packages/host/src/knowledge-embed
 
 ### SR-274 {#sr-274}
 
-**Finance PII column/label disambiguation for signed space-grouped amounts & payroll employee names, plus per-batch spend-cap enforcement and reply-first admission for lazy Knowledge vector rebuilds (extends [SR-187](#sr-187), [SR-258](#sr-258), [SR-271](#sr-271), [SR-272](#sr-272)).** High. Status: Closed in tree (2026-12-03, `fix/pr316-review-fixes`, `nultron-enterprise`).
+**Finance PII column/label disambiguation for signed space-grouped amounts & payroll employee names, plus per-batch spend-cap enforcement and reply-first admission for lazy Knowledge vector rebuilds (extends [SR-187](#sr-187), [SR-258](#sr-258), [SR-271](#sr-271), [SR-272](#sr-272)).** High. Status: Closed in tree (2026-12-03, `fix/pr316-review-fixes`, `nultron-enterprise`); deployed to `nultron-enterprise` production at `48d06dc7` on 2026-12-04 (PR #316).
 
 Evidence & fix:
 - `packages/core/src/finance/pii-columns.ts`: split `COMPENSATION_AMOUNT_RE` from `FINANCE_LINE_AMOUNT_RE` (including bank transaction movement headers `Withdrawal`, `Deposit`, `Penarikan`, `Setoran`, `Opening`, `Closing`, `Payout`, `Disbursement`, `Payment`, `Receipt`) so scenario/statement terms (`Actual`, `Budget`, `COGS`, `Sales`, `Payroll`) never override person-identifying headers (`Payroll Employee`, `Sales Employee`, `Sales Name`), gave explicit account-number and account-holder identifier headings (`Employee Account Number`, `No. Rekening Karyawan`, `Payee Account No.`, `Bank Account Holder #`, `Bank Account Holder ID`, `Account Holder #`, `Account Holder ID`) precedence while recognizing account-holder name columns (`Employee Bank Account Name`, `Payee Account Name`, `Account Holder Name (as on ID)`, `Nama Pemilik Rekening (sesuai KTP)`) as `"name"` (stripping parenthetical spelling instructions such as `(as on ID)` / `(sesuai KTP)` before classification, and masking non-numeric names under combined `Name / Account No.` prose labels in `redactLabelledLine`) before the broader non-balance `ACCOUNT_HEADER_RE` (`Rekening Karyawan`, `Staff Bank Account`) so bare account digits and holder IDs redact to `[account]` while payee names stay distinguishable pseudonyms (`Karyawan N`), separated explicit person nouns (`PERSON_NOUN_RE`: `karyawan`, `employee`, `pegawai`, `penerima`, `payee`, `staff`) from generic `NAME_HEADER_VETO_RE` so organizational qualifiers (`Department Employee Name`, `Project Staff Name`, `Division Employee`) never suppress person-name pseudonymization while ledger/org labels (`Department Name`, `Expense Name`, `Revenue Name`, `Budget Name`, `Nama Beban`) stay unmasked, word-bounded `ACCOUNT_HEADER_RE` / `EXPLICIT_ACCOUNT_NUMBER_RE` (`\bno\b\.?`) so month/text words like `BCA November Balance` or `Bank Notes` never match `No`, and unified `isPhoneExpenseHeader` (including compensation/allowance/bill phrases such as `Mobile Allowance` / `Telephone Allowance` / `Mobile Bill`) and `isAccountBalanceHeader` across `financeHeaderNamesIdentifier` and `financeHeaderIsAmount` so `Beban Telepon`, `Mobile Allowance`, and `Saldo Rekening` are distinguished from explicit phone/account-number columns (`Balance inquiry phone`, `Actual Phone`, `Mobile Phone Number`, `Billing Mobile Number`, `No. HP`, `No. Rekening`, `Tax ID`, `Total Card`).
@@ -8517,7 +8517,7 @@ Gate: `packages/core/src/security/pii-id.test.ts`, `packages/core/src/finance/pi
 
 ### SR-275 {#sr-275}
 
-**Qualified staff headers (`Project Staff`, `Department Employee`) and role-holder name columns (`Branch Manager Name`, `Department Manager Name`, `Team Lead Name`) could bypass outbound Finance PII pseudonymization (extends [SR-274](#sr-274)).** High. Status: Closed in tree (2026-12-04, `fix/pr316-final-polish`, `nultron-enterprise`).
+**Qualified staff headers (`Project Staff`, `Department Employee`) and role-holder name columns (`Branch Manager Name`, `Department Manager Name`, `Team Lead Name`) could bypass outbound Finance PII pseudonymization (extends [SR-274](#sr-274)).** High. Status: Closed in tree (2026-12-04, `fix/pr316-final-polish`, `nultron-enterprise`); deployed to `nultron-enterprise` production at `48d06dc7` on 2026-12-04 (PR #316).
 
 Evidence & fix:
 - `packages/core/src/finance/pii-columns.ts:40-92,320-335`: replaced broad `NAME_HEADER_VETO_RE` suppression on bare person-noun columns with directional `PERSON_ATTRIBUTE_HEADER_RE` (`Employee Department`, `Employee Role`, `Employee Branch`, `Departemen Karyawan`, `Jabatan Karyawan`) so qualified person headers (`Project Staff`, `Department Employee`, `Branch Staff`, `Karyawan Proyek`, `Pegawai Departemen`) always stay fail-closed `"name"`; paired `PERSON_ROLE_WORD_RE` with `EXPLICIT_NAME_WORD_RE` guarded only by direct `NON_PERSON_HEAD_NAME_RE` (`Contractor Expense Name`, `Name of Contractor Expense`, `Nama Beban Kontraktor`) ahead of `NAME_HEADER_VETO_RE` so role-holder name headers and prose labels in any phrasing (`Branch Manager Name`, `Name of Branch Manager`, `Branch Manager (Full Name)`, `Department Manager Name`, `Project Contractor Name`, `Team Lead Name`, `Account Contact Name`, `Nama Manajer Cabang`) always redact/pseudonymize before reaching external inference (`askForCategories` / `categoryPrompt` / `parseFiguresProse`), while non-person entity and expense labels (`Branch Name`, `Team Name`, `Location Name`, `Role Name`, `Department Name`, `Contractor Expense Name`) remain unmasked.
@@ -8526,7 +8526,7 @@ Gate: `packages/core/src/finance/pii-scan.test.ts` and `packages/host/src/financ
 
 ### SR-276 {#sr-276}
 
-**SEC-01: hosted password sign-in had no second factor.** High. Status: implemented on topic branch for `nultron-enterprise`; not deployed. Cross-store forwarding of Portal failures to desk Activity remains open.
+**SEC-01: hosted password sign-in had no second factor.** High. Status: implemented and deployed to `nultron-enterprise` production at `c4e2167f` on 2026-12-06 (PR #330). Cross-store forwarding of Portal failures to desk Activity remains open.
 
 - `apps/portal/src/config.ts:424`, `apps/portal/src/flows/totp.ts:63`, and `apps/portal/migrations/0020_totp.sql`: production password mode defaults to required TOTP for owners; `PORTAL_TOTP_REQUIRED=administrators` also requires it for admins. Optional accounts may disable with password and a second factor. Enrollment is confirmed before sign-in; an authenticated, tenant/user-bound seal protects the seed, recovery codes are digested, and row locking serializes code consumption and failure counters.
 - `apps/portal/src/flows/web-session.ts:153` rejects old browser cookies without proof for accounts that now require it; enrollment and disable revoke both browser versions and per-user API sessions. Browser sessions expire after 30 days; API refresh rotation continues through the existing `exchangeRefreshToken`.
@@ -8539,7 +8539,7 @@ Gate: `pnpm --filter @agentforge/portal test src/routes/totp.test.ts src/securit
 
 ### SR-277 {#sr-277}
 
-**SEC-02: hosted key mutations and tenant erase accepted recent sessions without fresh credentials.** High. Status: implemented on the `nultron-enterprise` topic branch; not deployed.
+**SEC-02: hosted key mutations and tenant erase accepted recent sessions without fresh credentials.** High. Status: implemented and deployed to `nultron-enterprise` production at `c4e2167f` on 2026-12-06 (PR #330).
 
 - `packages/host/src/auth/step-up.ts:10` and `packages/host/src/handlers/settings.ts`: require same-request fresh proof for key save, rollback, clear and tenant erase. The host refreshes serially and sends only the server-side Portal bearer and proof to the action verifier. Confirmation, preflight, retention and rollback still apply.
 - PR #329 review: `apps/portal/src/routes/step-up.ts` checks the live Portal role before and after proof verification (owner/admin for gateway keys; owner for tenant erase), including when the host authorized the request with an older role.
@@ -8552,7 +8552,7 @@ Gate: `packages/host/src/handlers/settings.test.ts`, `packages/host/src/channels
 
 ### SR-278 {#sr-278}
 
-**SEC-01: owners could not see Portal authentication failures in desk Activity.** Medium. Status: implemented on the `nultron-enterprise` topic branch; not deployed.
+**SEC-01: owners could not see Portal authentication failures in desk Activity.** Medium. Status: implemented and deployed to `nultron-enterprise` production at `c4e2167f` on 2026-12-06 (PR #330).
 
 - `apps/portal/src/routes/auth-activity.ts:11` reads the latest 50 password/MFA failure and lockout audit entries for the owner's current tenant and organization. It requires a live session and the current owner role.
 - `packages/host/src/handlers/audit.ts:21` proxies the read without revealing the Portal bearer. The owner Activity panel in `apps/web/components/activity-log-page.tsx` is separate from the desk's audit export and hash chain.
@@ -8562,7 +8562,7 @@ Gate: `pnpm --filter @agentforge/portal test src/routes/totp.test.ts src/routes/
 
 ### SR-279 {#sr-279}
 
-**SEC-05: pooled spend caps did not isolate desks or gateway credentials.** High. Status: implemented on the `nultron-enterprise` topic branch; not deployed.
+**SEC-05: pooled spend caps did not isolate desks or gateway credentials.** High. Status: implemented and deployed to `nultron-enterprise` production at `c4e2167f` on 2026-12-06 (PR #330).
 
 - `packages/host/src/spend-guard.ts:445` reserves estimated spend in each enabled organization, desk and gateway-key UTC day/month scope. Operators can set `AGENTFORGE_{DESK,KEY}_{DAILY,MONTHLY}_SPEND_CAP_USD` separately from the existing organization settings. In hosted production each defaults to the existing $25/day and $250/month policy until specified.
 - `packages/db/drizzle/0033_usage_spend_scope.sql:1` adds gateway-key attribution; `packages/host/src/spend-identity.ts` derives a full-length HMAC for the current organization, never exposing the credential or identifier to the renderer. Pre-migration usage contributes only to organization and desk totals; an operator wrap-key rotation starts a new key attribution window.
@@ -8572,7 +8572,7 @@ Gate: `pnpm verify:paid-gate` and `pnpm --filter @agentforge/host test src/spend
 
 ### SR-280 {#sr-280}
 
-**SEC-10: Activity lacked client metadata on sensitive changes.** Medium. Status: implemented on the `nultron-enterprise` topic branch; not deployed.
+**SEC-10: Activity lacked client metadata on sensitive changes.** Medium. Status: implemented and deployed to `nultron-enterprise` production at `c4e2167f` on 2026-12-06 (PR #330).
 
 - `packages/host/src/http-adapter.ts` and `packages/host/src/audit/request-metadata.ts:8` bind validated edge client IP and bounded user agent to existing audit events for gateway change, rollback and deletion, desk reset, thread deletion, knowledge source deletion and channel/WhatsApp connect/disconnect.
 - `packages/db/drizzle/0034_audit_request_metadata.sql:1` and `packages/host/src/audit/store.ts` add and hash nullable request metadata without invalidating retained rows.
@@ -8582,7 +8582,7 @@ Gate: `pnpm --filter @agentforge/host test src/audit src/handlers/audit.test.ts 
 
 ### SR-281 {#sr-281}
 
-**A desk could continue using a stale wrapping key after a same-size rewrite.** Medium. Status: fixed on the `nultron-enterprise` topic branch; not deployed.
+**A desk could continue using a stale wrapping key after a same-size rewrite.** Medium. Status: fixed and deployed to `nultron-enterprise` production at `c4e2167f` on 2026-12-06 (PR #330).
 
 - A rewrite of `.master-key` can change its bytes without changing its inode, size, mtime, or ctime. The old stat-keyed cache could keep returning the old key, so envelopes written after the rewrite could be unreadable after a restart.
 - `packages/db/src/vault-key.ts:163-174` reads and validates the current file, and `:209-213` derives its key directly on every file-backed call. Hosted and local environment-backed keys still use separate caches keyed by the exact environment value.
@@ -8592,14 +8592,14 @@ Gate: `pnpm --filter @agentforge/db test` and `pnpm ci:local`.
 
 ### SR-282 {#sr-282}
 
-**Required SSO blocked code-mode gateway-key step-up for admins without TOTP (SEC-02).** High. Status: fixed on the `nultron-enterprise` topic branch; not deployed.
+**Required SSO blocked code-mode gateway-key step-up for admins without TOTP (SEC-02).** High. Status: fixed and deployed to `nultron-enterprise` production at `c4e2167f` on 2026-12-06 (PR #330).
 
 - `apps/portal/src/routes/step-up.ts:49-72` permits fresh action-bound email proof only after live bearer and role checks and only without an enrolled TOTP. `apps/portal/src/otp/verify.ts:48-79` separates action proof from sign-in OTP verification. Action codes cannot sign in or mint a session; required SSO still blocks the non-owner email sign-in door.
 - Gate: `apps/portal/src/routes/oidc.test.ts:302` exercises required SSO with a stub IdP and real Portal/Postgres, and `apps/portal/src/routes/step-up.test.ts` pins expiry, action/user binding, single use and TOTP precedence.
 
 ### SR-283 {#sr-283}
 
-**Authenticator retries lost the submitted enrollment or disable action (SEC-01).** Medium. Status: fixed on the `nultron-enterprise` topic branch; not deployed.
+**Authenticator retries lost the submitted enrollment or disable action (SEC-01).** Medium. Status: fixed and deployed to `nultron-enterprise` production at `c4e2167f` on 2026-12-06 (PR #330).
 
 - `apps/portal/src/routes/password-flow.ts:276-299` carries the validated action to the response; `apps/portal/src/views/pages.ts:160-179` selects it again without reflecting credentials or changing ordinary sign-in.
 - Update 2026-12-07 (SR-287): the in-Nultron setup/disable forms keep their own retry state and never reflect a password, authenticator code, setup key material beyond the enrollment step, or recovery codes after Done. Portal browser-screen action preservation remains the separate pre-session flow covered above.
@@ -8607,14 +8607,14 @@ Gate: `pnpm --filter @agentforge/db test` and `pnpm ci:local`.
 
 ### SR-284 {#sr-284}
 
-**Stale host ownership exposed Activity client IP and user agent after Portal demotion (SEC-10).** High. Status: fixed on the `nultron-enterprise` topic branch; not deployed.
+**Stale host ownership exposed Activity client IP and user agent after Portal demotion (SEC-10).** High. Status: fixed and deployed to `nultron-enterprise` production at `c4e2167f` on 2026-12-06 (PR #330).
 
 - `packages/host/src/handlers/audit.ts:78-119` requires an identity-matched hosted session and a fresh owner role directly from Portal rotation before returning metadata. API keys and unconfirmed owners receive redacted events. Exports remain redacted.
 - Gate: `packages/host/src/handlers/audit.test.ts:44` keeps a stale local owner and exercises fresh owner, demotion, unavailable Portal and API-key responses.
 
 ### SR-285 {#sr-285}
 
-**Meeting translation stream bypassed SEC-05 spend/RPM guard and SR-138 tenant run caps.** High. Status: fixed on the `nultron-enterprise` topic branch; not deployed.
+**Meeting translation stream bypassed SEC-05 spend/RPM guard and SR-138 tenant run caps.** High. Status: fixed and deployed to `nultron-enterprise` production at `c4e2167f` on 2026-12-06 (PR #330).
 
 - `packages/host/src/handlers/meeting-extra.ts:59,82-115` now runs `enforceGenerativeRouteGuard(request, tenant, { bucket: "text" })`, wraps `translateStoredMinutes()` in `withGenerativeGuardScope(..., { reservedMicros })` with `finally` release on throw or stream settlement, returns `spendGuardErrorResult(error)` in `runForMeeting`, and passes `{ abortSignal: request.abortSignal, tenant }` to `streamJob()` so SR-138 per-tenant concurrent run caps apply.
 - Gate: `packages/host/src/handlers/meeting-extra.test.ts:173-227` verifies pre-stream 429 JSON (`spend_quota_exceeded` and `rate_limited`) with `Retry-After` / `RateLimit-*` headers and zero leaked `inFlightSpendMicros(tenant)`; `packages/host/src/handlers/generative-guard-coverage.test.ts` statically enforces SEC-05 and SR-138 `streamJob` tenant wiring across every gateway-gated host handler.

@@ -1,6 +1,6 @@
 # Product modes
 
-Nultron runs in `chat-first` layout (`SHELL_LAYOUT = "chat-first"` in `packages/core/src/agents/product-modes.ts`). The desk's **agents** live on `/agents` and appear in the left rail; optional deep-work **studio** screens (`/documents`, `/research`, `/finance`, and the rest of the catalog below) are still controlled by the workspace's `productModes` column and can also be opened from `/dashboard`. The first desk of a fresh install, local or hosted, stores only `chat` (`FIRST_RUN_MODES = ["chat"]` and `HOSTED_FIRST_DESK_MODES = ["chat"]`, owner decision 2026-10-21; see [First-run desk](#first-run-desk-personal)), and an existing desk keeps whatever `productModes` it already has. Packs seed workspace mode presets and agent templates. Custom agents appear in the chat-first agent rail and do not change `productModes` or unlock studio screens.
+Nultron runs in `chat-first` layout (`SHELL_LAYOUT = "chat-first"` in `packages/core/src/agents/product-modes.ts`; the Nultron Personal desktop app was retired on 2026-10-14 and its code removed on 2026-11-24, DFIND-139). The desk's **agents** live on `/agents` and appear in the left rail; optional deep-work **studio** screens (`/documents`, `/research`, `/finance`, and the rest of the catalog below) are still controlled by the workspace's `productModes` column and can also be opened from `/dashboard`. The first desk of a fresh install, local or hosted, stores only `chat` (`FIRST_RUN_MODES = ["chat"]` and `HOSTED_FIRST_DESK_MODES = ["chat"]`, owner decision 2026-10-21; see [First-run desk](#first-run-desk-personal)), and an existing desk keeps whatever `productModes` it already has. Packs seed workspace mode presets and agent templates. Custom agents appear in the chat-first agent rail and do not change `productModes` or unlock studio screens.
 
 Gateway identity stays **Toko Token** (`api.tokotokenai.com/v1`). Do not merge Toko Token with any other gateway name in copy or catalogs. Kernel stays industry-neutral: no `student` / `course` / campus nouns outside `packages/university`.
 
@@ -19,6 +19,7 @@ Gateway identity stays **Toko Token** (`api.tokotokenai.com/v1`). Do not merge T
 | Images        | `images`       | `/images`          | Prompt → generate images → gallery |
 | Videos        | `videos`       | `/videos`          | Prompt → generate videos → gallery |
 | Music         | `music`        | `/music`           | Description or lyrics → generate music → gallery (two takes per job) |
+| Edit          | `edit`         | `/edit`            | Clips and images → timeline editor with assistant → approval before export |
 | Presentation  | `presentations`| `/presentations`   | Prompt → outline → stage editor (filmstrip, shapes) → PPTX |
 | Education     | `education`    | `/education`       | Lesson deck, exam from the desk's knowledge, local page reading, presenter plan |
 | Knowledge Base | —             | `/knowledge`       | Account-rail Soul / Memory / Sources / Map + models (not a product mode) |
@@ -140,6 +141,10 @@ Third generate studio, same pattern as Images and Videos: a brief, a picker, a g
 Unlike its siblings the wire is not a `/v1` route: the gateway's only music backend is an async Suno relay on the gateway origin (`POST /suno/submit/{music,lyrics}`, then `GET /suno/fetch/<id>`). Because Suno answers one submit with **two takes for one charge**, both are saved — each becomes its own media row, its own gallery tile and its own Knowledge card. Tracks are served by the existing `GET /api/v1/media/:id/file`.
 
 Text-to-speech is built but **off**: the gateway's only TTS id is realtime (WebSocket), which a job route cannot drive, so the studio states the reason instead of offering a control. It turns itself on with no code change the day a plain TTS id appears in the catalog. Transcription is not part of this mode.
+
+### Edit
+
+Timeline video editing, not a generate studio. Clips and images are arranged on a timeline with an assistant; an approval step runs before export, so nothing renders until the owner approves it. Export uses the image's bundled `ffmpeg` / `ffprobe`.
 
 ### Presentation
 

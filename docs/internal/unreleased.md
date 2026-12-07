@@ -1,5 +1,21 @@
 # Unreleased changes (web / OPC desk)
 
+### Production readiness docs, deploy log catch-up, and security/reliability closure (2026-12-07)
+
+Lanes: enterprise, tester
+
+- Mirrored the three verified automated production rollouts into both deploy log tables (`webapp-deploy/DEPLOY-LOG.md`, `docs/internal/web-pivot-2026-09-18.md`): PR #310 (`c7be54ef`, 2026-12-03), PR #316 (`48d06dc7`, 2026-12-04), PR #330 (`c4e2167f`, 2026-12-06).
+- `docs/internal/release-targets.md`: `nultron-enterprise` now reflects live production at `c4e2167f` — automated `Hosted deploy` preview/production rollouts via the Dell deploy runner, SQLite migrations through `0034`, Portal migrations through `0021`, TOTP MFA / step-up / spend caps / owner-only Activity metadata live.
+- `docs/internal/security-register.md`: SR-265–SR-285 statuses updated to their deployed production state (open follow-ups retained); SR-286–SR-291 and updates to SR-232/SR-234/SR-251 recorded across `dev` PRs #342–#359.
+- `docs/internal/maps/release-and-sync-lanes.md`, `docs/internal/maps/webapp-deploy.md`, `docs/internal/maps/pii-and-key-security.md`, `docs/internal/maps/channels.md`, and `docs/internal/maps/tenant-secrets-backend.md`: re-verified 2026-12-07 (branch protection, isolated `nultron-ci` PR runner, live forced-SSH preview/production rollouts, promotion ancestry gate PR #342, pinned 16-byte GCM authTagLength DFIND-215, required email envelope sender & per-channel refusal cap DFIND-213, and read-only SQLite snapshot wrap-key rotation dry runs DFIND-161).
+- `webapp-deploy/README.md`: replaced the stale not-production-ready banner with the live-status callout, marked landed gaps (Origin/Host/CSRF, Portal sign-in + TOTP + step-up, multi-tenant SQLite + RLS Postgres, automated CI/CD, bundled ffmpeg/ffprobe) and kept genuinely open items (offsite COS backup bucket D6, billing webhook, log shipping/alerting, single-SQLite by design, `tsx` runtime SR-49).
+- `docs/public/ent-readme.md`: added the Education mode row; rewrote Signing in (password/code/OIDC SSO, TOTP MFA + recovery codes, step-up verification, BYO gateway keys / multi-provider BYOK) and Security (AES-256-GCM at rest, outbound PII masking, isolated local extraction, read-only connectors, independent spend limits, owner Activity audit log, AEAD backups); operator file list now includes `portal.env.example` and `sites/`.
+- Created `docs/public/ent-2026.12.07-notes.md`: customer/operator-facing baseline release notes (authentication & access control, spend controls & observability, workspace capabilities, security & operations, operator notes). Zero forbidden marks, zero NDA terms.
+- `README.md`: added TOTP MFA / step-up, outbound PII masking, and encrypted-backup bullets under Security and privacy; still compact and "Coming soon." with no download/preview/beta links.
+- `docs/product-modes.md`: added the missing Edit row and `### Edit` subsection; noted `SHELL_LAYOUT = "chat-first"` and the desktop retirement/removal.
+- `docs/security/isolation-and-hardening.md`: live-production note for the compose/Dockerfile controls; all `compose.yml` / `Dockerfile` line citations re-verified against `c4e2167f` and corrected.
+- `docs/closed-beta.md`: sign-in step now reflects the live `portal.nultron-ai.xyz` password/TOTP flow.
+
 ### Parallel + affected-graph CI pipeline and lean `parse-worker` boot (target `nultron-enterprise`)
 
 Lanes: enterprise, tester

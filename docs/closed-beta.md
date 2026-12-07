@@ -6,7 +6,7 @@ For invited testers. Nultron is a **hosted web app**: you use it in your browser
 
 1. Ask the operator for an invite and the hosted URL (it is not public)
 2. Open the URL in a current browser on a desktop or laptop
-3. Sign in through the Toko Token portal
+3. Sign in through the Nultron portal (`portal.nultron-ai.xyz`) with your password — plus your authenticator's TOTP code if two-factor is on — or the invite credentials you were given
 4. Paste your Toko Token gateway key in **Settings** when you want live models
 
 Without a key, Chat still works in offline demo mode.
