@@ -8636,3 +8636,11 @@ Gate: `pnpm --filter @agentforge/db test` and `pnpm ci:local`.
 - `webapp-deploy/portal.env.example:67-74`: sets `PORTAL_TOTP_REQUIRED=off` in Portal's actual env template (with `webapp-deploy/.env.example:311-313` pointing operators to `portal.env`).
 
 Gate: `pnpm --filter @agentforge/portal test` (`mfa.test.ts`, `totp.test.ts`, `totp.property.test.ts`, `qr.property.test.ts`, `password-sign-in.test.ts`, `password-views.test.ts`, `code-mode-unchanged.test.ts`, `config.test.ts`); `pnpm --filter @agentforge/host exec vitest run src/handlers/mfa.test.ts src/role-matrix.test.ts src/handlers/settings.test.ts`; `pnpm --filter @agentforge/web exec vitest run lib/settings-two-factor-card.test.tsx lib/settings-locales.test.ts lib/account-session-row.test.tsx`; `pnpm lint`; `pnpm lane-guard --strict`; `pnpm ci:local`.
+
+### SR-288 {#sr-288}
+
+**Tenant reset wrote a false `settings.reset` `outcome: "ok"` audit row before erase succeeded (DFIND-233).** Medium. Status: fixed on `cursor/fix-reset-audit-after-erase-ffea` (PR #345, `nultron-enterprise`); not deployed.
+
+- `packages/host/src/handlers/settings.ts:1129-1143`: `resetThisTenant()` previously called `reportAuditEvent({ event: "settings.reset", targetKind: "tenant", outcome: "ok" })` before `await resetTenant(tenant, confirm)`. Because `audit_events` is excluded from tenant purge and protected by a retention-window delete trigger, a refused erase (`409` multi-company partner tenant or `400` non-purgeable tenant) permanently left a false `"ok"` success row in the audit log. Moved `reportAuditEvent` after `await resetTenant(tenant, confirm)` so `"ok"` is recorded only when the erase completes.
+- Gate: `packages/host/src/tenant-reset.test.ts:535-575` (`"does not write an ok settings.reset activity event when resetTenant refuses with 409 (DFIND-233)"`) verifies zero new `settings.reset` rows on `409` refusal and one `"ok"` row after a subsequent `200` erase.
+
