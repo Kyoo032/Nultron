@@ -148,9 +148,10 @@ describe("the chat pane", () => {
     const remember = session.slice(session.indexOf("function rememberTier("));
     const body = remember.slice(0, remember.indexOf("\n  }\n"));
     expect(body).toContain("writeLastChatTier(tier)");
+    expect(body).toContain("if (global) {");
     expect(body).toContain("writeThreadChatTier(thread, tier)");
-    expect(session).toContain("rememberTier(tierId, id)");
-    expect(session).toContain("rememberTier(tierId);");
+    expect(session).toContain("rememberTier(tierId, id, { global: !tierIsAgentDefault })");
+    expect(session).toContain("rememberTier(tierId, undefined, { global: !tierIsAgentDefault })");
     expect(session).toContain("rememberTier(next)");
   });
 
@@ -190,5 +191,21 @@ describe("a specialist's saved tier", () => {
     expect(session).toContain("initialChatTier(initialThreadId, undefined, agentTier)");
     expect(session).toMatch(/pickChatTier\(\{[\s\S]*?agentTier,[\s\S]*?\}\)/);
     expect(session).toContain("[tiers, defaultTier, initialThreadId, threadId, agentTier]");
+  });
+});
+
+describe("a specialist's tier and the person's own choice", () => {
+  it("reseeds on New chat, which keeps the pane mounted, instead of carrying the old thread's tier", () => {
+    expect(session).toContain("setTierId(initialChatTier(undefined, undefined, agentTier));");
+    expect(session).toMatch(/if \(leftThread\) \{[\s\S]*?pickedTierRef\.current = false;[\s\S]*?\}/);
+  });
+
+  it("keeps an automatic specialist tier out of the global last choice", () => {
+    expect(session).toContain(
+      "const tierIsAgentDefault = Boolean(agentTier) && tierId === agentTier && !pickedTierRef.current;",
+    );
+    expect(session).toContain("rememberTier(tierId, id, { global: !tierIsAgentDefault })");
+    expect(session).toContain("rememberTier(tierId, undefined, { global: !tierIsAgentDefault })");
+    expect(session).toMatch(/function handleTierChange[\s\S]*?pickedTierRef\.current = true;[\s\S]*?rememberTier\(next\);/);
   });
 });
