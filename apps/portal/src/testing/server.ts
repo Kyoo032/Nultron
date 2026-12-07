@@ -155,6 +155,7 @@ export async function startTestPortal(options: StartPortalOptions = {}): Promise
       : {
           ...withEmailLimits,
           passwordAttemptIp: createRateLimiter({ clock: limiterClock, windowMs: FIFTEEN_MINUTES, max: 1_000_000 }),
+          mfaChallengeIp: createRateLimiter({ clock: limiterClock, windowMs: FIFTEEN_MINUTES, max: 1_000_000 }),
           passwordAttemptIdentifier: createRateLimiter({
             clock: limiterClock,
             windowMs: FIFTEEN_MINUTES,

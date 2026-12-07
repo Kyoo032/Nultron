@@ -60,7 +60,7 @@ export function parseMfaSetup(payload: unknown): MfaSetup | null {
     return null;
   }
   const qrModules = body.qrModules.filter((row): row is string => typeof row === "string");
-  if (qrModules.length !== body.qrModules.length || qrModules.length === 0) {
+  if (qrModules.length !== body.qrModules.length) {
     return null;
   }
   return {

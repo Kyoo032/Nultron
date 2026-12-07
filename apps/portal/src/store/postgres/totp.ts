@@ -52,6 +52,21 @@ export function totpOps(client: PoolClient) {
            updated_at = now()`,
         [userId, state.sealed, state.pendingUntil, state.lastCounter, state.recoveryDigests, state.failures, state.lockedUntil],
       );
+      // Mirror into `user_credentials` inside the same transaction so an image-only rollback
+      // to a pre-0022 Portal never drops newly enrolled 2FA, recovery-code spend, or disables.
+      // Updates zero rows cleanly for code-mode users without a password credential row.
+      await client.query(
+        `UPDATE user_credentials
+            SET totp_sealed = $2,
+                totp_pending_until = $3,
+                totp_counter = $4,
+                totp_recovery_digests = $5,
+                totp_failures = $6,
+                totp_locked_until = $7,
+                updated_at = now()
+          WHERE user_id = $1`,
+        [userId, state.sealed, state.pendingUntil, state.lastCounter, state.recoveryDigests, state.failures, state.lockedUntil],
+      );
     },
   });
 }

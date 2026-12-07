@@ -4,6 +4,7 @@ import { defaultStepUpMethod, stepUpMethods } from "@/components/action-step-up"
 import {
   formatMfaSetupKey,
   mfaErrorCopy,
+  parseMfaSetup,
   qrPathFromModules,
   qrViewBoxFromModules,
   SettingsTwoFactorCard,
@@ -110,6 +111,29 @@ describe("locally rendered QR helpers", () => {
 
   it("formats a manual setup key in copyable groups", () => {
     expect(formatMfaSetupKey("ABCDEF234567")).toBe("ABCD EF23 4567");
+  });
+
+  it("accepts manual-only setup responses with empty qrModules while rejecting non-string rows", () => {
+    const manualOnly = parseMfaSetup({
+      setupKey: "ABCDEF234567",
+      formattedSetupKey: "ABCD EF23 4567",
+      otpauthUri: "otpauth://totp/Nultron:long@example.test?secret=ABCDEF234567",
+      issuer: "Nultron",
+      accountName: "long@example.test",
+      qrModules: [],
+      expiresAt: "2026-12-07T00:10:00.000Z",
+    });
+    expect(manualOnly).not.toBeNull();
+    expect(manualOnly?.setupKey).toBe("ABCDEF234567");
+    expect(manualOnly?.qrModules).toEqual([]);
+    expect(qrPathFromModules(manualOnly?.qrModules ?? [])).toBe("");
+
+    expect(
+      parseMfaSetup({
+        setupKey: "ABCDEF234567",
+        qrModules: ["101", 42],
+      }),
+    ).toBeNull();
   });
 });
 

@@ -4,7 +4,7 @@ import { beginMfaSetup, disableMfa } from "../flows/totp";
 import { revokeWebSessions } from "../flows/web-session";
 import { encodeQrMatrix } from "../security/qr";
 import { formatSetupKey, newRecoveryCodes, newTotpSecret, openTotp, recoveryCodeDigest, sealTotp, totpCode } from "../security/totp";
-import { fixedClock } from "../testing/pg";
+import { appClientFor, fixedClock } from "../testing/pg";
 import {
   authorizeUrl,
   CLIENT_ID,
@@ -209,6 +209,23 @@ describe("authenticated in-app MFA management over HTTP", () => {
     }
 
     expect((await one.status()).json()).toMatchObject({ enabled: true, pending: false, recoveryCodesRemaining: 8 });
+    // Rollback safety: dual-write mirrors enrollment into legacy `user_credentials.totp_*`.
+    {
+      const client = await appClientFor(pilot.portal.store.database);
+      try {
+        await client.query("BEGIN");
+        await client.query("SELECT set_config('app.tenant_id', $1, true)", [pilot.fixture.tenant.id]);
+        const { rows } = await client.query<{ totp_sealed: string | null; digests: number }>(
+          "SELECT totp_sealed, cardinality(totp_recovery_digests)::int AS digests FROM user_credentials WHERE user_id = $1",
+          [person.userId],
+        );
+        expect(rows[0]?.totp_sealed).toEqual(expect.any(String));
+        expect(rows[0]?.digests).toBe(8);
+        await client.query("COMMIT");
+      } finally {
+        await client.end();
+      }
+    }
     expect((await two.status()).status).toBe(401);
     expect((await one.cancel()).json()).toEqual({ cancelled: true });
     expect((await one.status()).json()).toMatchObject({ enabled: true, recoveryCodesRemaining: 8 });
@@ -220,6 +237,23 @@ describe("authenticated in-app MFA management over HTTP", () => {
     expect(disabled.status).toBe(200);
     expect(disabled.json()).toEqual({ enabled: false });
     expect((await one.status()).json()).toMatchObject({ enabled: false, recoveryCodesRemaining: 0 });
+    // Rollback safety: disable clears the legacy `user_credentials.totp_*` mirror too.
+    {
+      const client = await appClientFor(pilot.portal.store.database);
+      try {
+        await client.query("BEGIN");
+        await client.query("SELECT set_config('app.tenant_id', $1, true)", [pilot.fixture.tenant.id]);
+        const { rows } = await client.query<{ totp_sealed: string | null; digests: number }>(
+          "SELECT totp_sealed, cardinality(totp_recovery_digests)::int AS digests FROM user_credentials WHERE user_id = $1",
+          [person.userId],
+        );
+        expect(rows[0]?.totp_sealed).toBeNull();
+        expect(rows[0]?.digests).toBe(0);
+        await client.query("COMMIT");
+      } finally {
+        await client.end();
+      }
+    }
     expect(await auditActions(pilot, "mfa.enrolled")).toEqual(expect.arrayContaining([
       expect.objectContaining({ targetId: person.userId }),
     ]));
@@ -703,6 +737,65 @@ describe("authenticated in-app MFA management over HTTP", () => {
       expect(result).toEqual({ kind: "required" });
     } finally {
       await requiredPilot.portal.close();
+    }
+  });
+
+  it("keeps full office sign-in capacity under production limiters when 15 enrolled staff share one IP", async () => {
+    const officeClock = fixedClock();
+    const officePilot = await startPasswordPilot({
+      clock: officeClock,
+      config: { mfaRequired: "off" },
+      passwordStepLimits: "production",
+      slug: "officecapacity",
+    });
+    try {
+      const tenantId = officePilot.fixture.tenant.id;
+      for (let i = 0; i < 15; i += 1) {
+        const staff = await makePerson(officePilot, {
+          role: "member",
+          chosen: `fixture-office-staff-${i}-password-42`,
+        });
+        const seed = newTotpSecret();
+        await officePilot.portal.store.store.tx(tenantId, (ops) =>
+          ops.totp.put(staff.userId, {
+            sealed: sealTotp(seed, officePilot.portal.runtime.keys.current, tenantId, staff.userId),
+            pendingUntil: null,
+            lastCounter: -1,
+            recoveryDigests: [],
+            failures: 0,
+            lockedUntil: null,
+          }),
+        );
+        const browser = createAgent(officePilot.portal.origin, {
+          headers: { "x-forwarded-for": "192.0.2.200" },
+        });
+        const state = `office-${i}`;
+        const page = await browser.get(authorizeUrl(state));
+        const step2 = await browser.postForm("/authorize/password", {
+          csrf_token: must(hiddenValue(page.text, "csrf_token")),
+          response_type: "code",
+          client_id: CLIENT_ID,
+          redirect_uri: REDIRECT,
+          state,
+          identifier: staff.username,
+          password: staff.current,
+        });
+        expect(step2.status, `step 1 for staff ${i}`).toBe(200);
+        const challenge = must(hiddenValue(step2.text, "mfa_challenge"));
+        const code = totpCode(seed, Math.floor(officeClock.now().getTime() / 30_000));
+        const done = await browser.postForm("/authorize/password", {
+          csrf_token: must(hiddenValue(step2.text, "csrf_token")),
+          response_type: "code",
+          client_id: CLIENT_ID,
+          redirect_uri: REDIRECT,
+          state,
+          mfa_challenge: challenge,
+          factor_code: code,
+        });
+        expect(done.status, `step 2 for staff ${i}`).toBe(302);
+      }
+    } finally {
+      await officePilot.portal.close();
     }
   });
 });

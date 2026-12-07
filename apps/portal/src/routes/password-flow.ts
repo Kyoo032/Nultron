@@ -215,6 +215,28 @@ function passwordStepAllowed(
 }
 
 /**
+ * Second-factor challenge budget: charged only after an AEAD-authenticated `mfa_challenge` verifies,
+ * using its own source bucket (`mfaChallengeIp`) and identifier namespace so two-step 2FA logins do
+ * not consume a second slot from `passwordAttemptIp` and halve office sign-in capacity.
+ */
+function mfaChallengeAllowed(
+  runtime: PortalRuntime,
+  context: RequestContext,
+  spec: PasswordSpec,
+  identifier: string,
+): { readonly ok: boolean; readonly retryAfter: number } {
+  const { limiters } = runtime;
+  const source = sourceOf(context);
+  return limit(
+    [limiters.mfaChallengeIp, source],
+    [
+      limiters.passwordAttemptIdentifier,
+      `mfa-challenge|${spec.requiredTenantId ?? "-"}|${normaliseIdentifier(identifier) ?? identifier}|${source}`,
+    ],
+  );
+}
+
+/**
  * The password exactly as typed. Not trimmed, because a space may be part of a password, and not
  * `stringField`, which trims. Anything that is not a non-empty string is absent.
  */
@@ -410,7 +432,7 @@ async function handleMfaChallengeStep(
       }),
     };
   }
-  const allowed = passwordStepAllowed(runtime, context, spec, challenge.identifier);
+  const allowed = mfaChallengeAllowed(runtime, context, spec, challenge.identifier);
   if (!allowed.ok) {
     logAuthRefusal(runtime, context, "rate_limited");
     return {
