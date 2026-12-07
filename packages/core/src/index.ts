@@ -26,6 +26,7 @@ export {
   normalizeAssignedGatewayEndpoint,
   registerAssignedGatewayEndpointReader,
   assignedGatewayEndpoint,
+  isPreviewGatewayEndpointMisconfigured,
   registerAssignedGatewayKeyReader,
   assignedGatewayKey,
 } from "./gateway/pinned";
