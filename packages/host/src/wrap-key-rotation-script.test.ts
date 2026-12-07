@@ -215,6 +215,47 @@ describe("scripts/rotate-wrap-key.ts against the hosted store", () => {
     }
   }, 120_000);
 
+  it("refuses a missing database on hosted --dry-run when AGENTFORGE_SERVER=1 comes from .env", () => {
+    const dotenvWorkDir = mkdtempSync(path.join(tmpdir(), "agentforge-rotate-dotenv-server-cwd-"));
+    const missingDataDir = mkdtempSync(path.join(tmpdir(), "agentforge-rotate-dotenv-server-missing-"));
+    try {
+      writeFileSync(
+        path.join(dotenvWorkDir, ".env"),
+        `AGENTFORGE_SERVER=1\nAGENTFORGE_DATA_DIR=${missingDataDir}\n`,
+        "utf8",
+      );
+
+      const refused = run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], {
+        server: false,
+        cwd: dotenvWorkDir,
+        dataDir: null,
+      });
+      expect(refused.status).toBe(1);
+      expect(refused.out).toMatch(/Refused:.*does not exist/i);
+      expect(readdirSync(missingDataDir)).toEqual([]);
+
+      // Pointing .env at the seeded hosted DB succeeds read-only and leaves the SQLite file untouched.
+      writeFileSync(path.join(dotenvWorkDir, ".env"), `AGENTFORGE_SERVER=1\nAGENTFORGE_DATA_DIR=${dataDir}\n`, "utf8");
+      const beforeEntries = databaseFiles();
+      const beforeBytes = new Map(beforeEntries.map((entry) => [entry, readFileSync(path.join(dataDir, entry))]));
+
+      const dryRun = run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], {
+        server: false,
+        cwd: dotenvWorkDir,
+        dataDir: null,
+      });
+      expect(dryRun.status).toBe(0);
+      expect(dryRun.out).toContain("db store: would re-seal 1 tenant(s).");
+      expect(databaseFiles()).toEqual(beforeEntries);
+      for (const [entry, bytes] of beforeBytes) {
+        expect(readFileSync(path.join(dataDir, entry))).toEqual(bytes);
+      }
+    } finally {
+      rmSync(dotenvWorkDir, { recursive: true, force: true });
+      rmSync(missingDataDir, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   it("re-seals the tenant's row under the new key", () => {
     const result = run(["--from", OLD_KEY, "--to", NEW_KEY]);
 
