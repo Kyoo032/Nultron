@@ -76,12 +76,17 @@ function storedValue(): string {
 
 function run(
   args: string[],
-  options: { server?: boolean; cwd?: string; dataDir?: string | null } = {},
+  options: { server?: boolean; cwd?: string; dataDir?: string | null; tmpDir?: string } = {},
 ): { status: number; out: string } {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     AGENTFORGE_SECRETS_KEY: OLD_KEY,
   };
+  if (options.tmpDir) {
+    env.TMPDIR = options.tmpDir;
+    env.TEMP = options.tmpDir;
+    env.TMP = options.tmpDir;
+  }
   if (options.dataDir === null) {
     delete env.AGENTFORGE_DATA_DIR;
   } else {
@@ -316,6 +321,16 @@ describe("scripts/rotate-wrap-key.ts against the hosted store", () => {
 
   it("refuses a wrong current key and leaves the row exactly as it was", () => {
     const before = storedValue();
+    const isolatedTmp = mkdtempSync(path.join(tmpdir(), "agentforge-rotate-refused-tmp-"));
+    try {
+      const dryRunRefused = run(["--from", NEW_KEY, "--to", OLD_KEY, "--dry-run"], { tmpDir: isolatedTmp });
+      expect(dryRunRefused.status).toBe(1);
+      expect(dryRunRefused.out).toContain("Refused");
+      expect(readdirSync(isolatedTmp).filter((e) => e.startsWith("nultron-dry-run-db-"))).toEqual([]);
+      expect(storedValue()).toBe(before);
+    } finally {
+      rmSync(isolatedTmp, { recursive: true, force: true });
+    }
 
     const result = run(["--from", NEW_KEY, "--to", OLD_KEY]);
 

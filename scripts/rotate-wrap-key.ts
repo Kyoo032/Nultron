@@ -152,7 +152,11 @@ async function main(): Promise<void> {
     }
   } catch (error) {
     if (error instanceof WrapKeyRotationError) {
-      fail(error.tenantId ? `Refused (tenant ${error.tenantId}): ${error.message}` : `Refused: ${error.message}`, 1);
+      console.error(
+        error.tenantId ? `Refused (tenant ${error.tenantId}): ${error.message}` : `Refused: ${error.message}`,
+      );
+      process.exitCode = 1;
+      return;
     }
     throw error;
   } finally {
