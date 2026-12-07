@@ -64,6 +64,11 @@ describe("finance section heading and ratio classification compositional invaria
       stripRevenueSourceSuffix,
       stripCostOfActivityObject,
     ];
+    const commaRunInput = "Revenue, , , Assets";
+    const commaRunOnce = stripCollateralClauses(commaRunInput);
+    expect(commaRunOnce).toBe("Revenue, Assets");
+    expect(stripCollateralClauses(commaRunOnce)).toBe(commaRunOnce);
+
     const tokenArb = fc.oneof(
       fc.constantFrom(
         "(",
@@ -91,9 +96,24 @@ describe("finance section heading and ratio classification compositional invaria
       fc.string({ maxLength: 16 }),
     );
     const headingArb = fc.array(tokenArb, { minLength: 0, maxLength: 10 }).map((parts) => parts.join(" "));
+    const commaRunArb = fc.integer({ min: 2, max: 5 }).chain((commaCount) =>
+      fc
+        .array(fc.constantFrom("", " ", "  ", "\t", "\n"), {
+          minLength: commaCount - 1,
+          maxLength: commaCount - 1,
+        })
+        .map((gaps) => `${gaps.map((gap) => `,${gap}`).join("")},`),
+    );
+    const commaRunHeadingArb = fc
+      .tuple(
+        fc.constantFrom("Revenue", "Bank Loans", "Assets"),
+        commaRunArb,
+        fc.constantFrom("Assets", "Payables", "Receivables"),
+      )
+      .map(([prefix, commaRun, suffix]) => `${prefix}${commaRun} ${suffix}`);
 
     fc.assert(
-      fc.property(headingArb, (raw) => {
+      fc.property(fc.oneof(headingArb, commaRunHeadingArb), (raw) => {
         for (const strip of strippers) {
           const once = strip(raw);
           const twice = strip(once);

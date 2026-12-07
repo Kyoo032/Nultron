@@ -56,7 +56,7 @@ const EMPTY_PARENS_RE = /\s*\(\s*[,;:\s]*\)\s*/g;
 function cleanStrippedSegment(value: string): string {
   return value
     .replace(EMPTY_PARENS_RE, " ")
-    .replace(/,\s*,+/g, ",")
+    .replace(/,(?:\s*,)+/g, ",")
     .replace(/(?:,\s*)+(?=[);–—]|$)/g, "")
     .replace(/\s+/g, " ")
     .trim();
