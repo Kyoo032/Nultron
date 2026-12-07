@@ -87,10 +87,6 @@ describe("getS3Object bucket confinement (DFIND-224)", () => {
       "..",
       ".",
       "nested/..",
-      "%2e%2e/other-bucket/secret.pdf",
-      "a/%2E%2E/secret.pdf",
-      "%2e",
-      ".%2e",
       "reports/bad\u0000.txt",
     ];
 
@@ -164,6 +160,24 @@ describe("getS3Object bucket confinement (DFIND-224)", () => {
     expect(requestedUrl.origin).toBe("https://s3.example.com");
     expect(requestedUrl.pathname).toBe("/tenant-bucket//reports/q1.txt");
   });
+  it("fetches keys with literal percent-escape text by escaping '%' to '%25' inside the bucket", async () => {
+    fetchPublicHttpsMock.mockReset();
+    fetchPublicHttpsMock.mockResolvedValue({ status: 200, body: Buffer.from("ok") });
+
+    const row = fakeRow({
+      kind: "s3",
+      endpoint: "https://s3.example.com",
+      region: "ap-southeast-1",
+      bucket: "tenant-bucket",
+    });
+
+    const body = await s3Module.getS3Object(row, "reports/%2E%2E/q1.txt");
+    expect(body.toString("utf8")).toBe("ok");
+    expect(fetchPublicHttpsMock).toHaveBeenCalledTimes(1);
+    const requestedUrl = new URL(String(fetchPublicHttpsMock.mock.calls[0]?.[0] ?? ""));
+    expect(requestedUrl.origin).toBe("https://s3.example.com");
+    expect(requestedUrl.pathname).toBe("/tenant-bucket/reports/%252E%252E/q1.txt");
+  });
 });
 
 describe("buildS3RequestUrl deterministic properties (DFIND-224)", () => {
@@ -183,6 +197,8 @@ describe("buildS3RequestUrl deterministic properties (DFIND-224)", () => {
     "file..",
     "..leading-dots",
     "100% pure",
+    "%2E%2E",
+    "%2e",
     "laporan-keuangan-2026.xlsx",
     "dir with spaces",
   ] as const;
@@ -226,7 +242,7 @@ describe("buildS3RequestUrl deterministic properties (DFIND-224)", () => {
 
     for (let i = 0; i < 200; i += 1) {
       const before = Array.from({ length: Math.floor(rng() * 3) }, () => pick(rng, safeSegments));
-      const dot = pick(rng, ["..", ".", "%2e%2e", "%2E", ".%2e"] as const);
+      const dot = pick(rng, ["..", "."] as const);
       const after = Array.from({ length: Math.floor(rng() * 3) }, () => pick(rng, safeSegments));
       const key = [...before, dot, ...after].join("/");
       expect(() => s3Module.buildS3RequestUrl(base, config, key)).toThrowError(/dot path segments/i);
