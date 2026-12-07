@@ -143,7 +143,16 @@ async function portalMfa(request: HostRequest, input: MfaProxyInput): Promise<un
   if (!response.ok) {
     const sent = typeof payload?.error === "string" ? payload.error : null;
     const code = sent && KNOWN_MFA_ERRORS.has(sent) ? sent : fallbackCode(response.status);
-    const status = [400, 401, 403, 409, 429, 503].includes(response.status) ? response.status : 503;
+    // On mutating routes after a freshly rotated session bearer, a Portal 401 `mfa_refused`
+    // represents a bad password or factor proof rather than an expired session; return 403
+    // (matching `requireActionProof`) so the renderer shows an inline retry error instead of
+    // triggering global 401 session-loss sign-out.
+    const status =
+      input.method === "POST" && response.status === 401 && code === "mfa_refused"
+        ? 403
+        : [400, 401, 403, 409, 429, 503].includes(response.status)
+          ? response.status
+          : 503;
     throw new ApiError(code, messageFor(code), status);
   }
   return stripPortalTokens(payload ?? {});

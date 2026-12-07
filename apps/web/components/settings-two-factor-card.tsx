@@ -264,13 +264,14 @@ export function SettingsTwoFactorCard({
   }
 
   async function confirmSetup() {
-    if (busy || !/^\d{6}$/.test(code)) {
+    const compact = code.replace(/\s+/g, "");
+    if (busy || !/^\d{6}$/.test(compact)) {
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      const result = await postMfa("/confirm", { code });
+      const result = await postMfa("/confirm", { code: compact });
       const body = record(result.payload);
       const codes = Array.isArray(body?.recoveryCodes)
         ? body.recoveryCodes.filter((item): item is string => typeof item === "string")

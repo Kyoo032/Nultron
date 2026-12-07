@@ -38,15 +38,20 @@ function requiredCode(body: Record<string, unknown>, recoveryAllowed = false): s
     throw new ApiError("invalid_request", "An authenticator code is required.", 400);
   }
   const trimmed = code.trim();
-  const valid = recoveryAllowed
-    ? /^[0-9a-zA-Z-]{6,80}$/.test(trimmed)
-    : /^\d{6}$/.test(trimmed);
-  if (!valid) {
-    throw new ApiError("invalid_request", recoveryAllowed
-      ? "Enter the 6-digit authenticator code or a recovery code."
-      : "Enter the 6-digit authenticator code.", 400);
+  const compactDigits = trimmed.replace(/\s+/g, "");
+  if (/^\d{6}$/.test(compactDigits)) {
+    return compactDigits;
   }
-  return trimmed;
+  if (recoveryAllowed && /^[0-9a-zA-Z-]{6,80}$/.test(trimmed)) {
+    return trimmed;
+  }
+  throw new ApiError(
+    "invalid_request",
+    recoveryAllowed
+      ? "Enter the 6-digit authenticator code or a recovery code."
+      : "Enter the 6-digit authenticator code.",
+    400,
+  );
 }
 
 async function answer(operation: () => Promise<unknown>): Promise<HostResult> {

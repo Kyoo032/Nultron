@@ -243,19 +243,35 @@ describe("settings MFA routes", () => {
   });
 
   it.each([
-    [400, "mfa_invalid"],
-    [401, "mfa_refused"],
-    [403, "mfa_required"],
-    [409, "mfa_already_enabled"],
-    [429, "mfa_rate_limited"],
-    [503, "mfa_busy"],
-  ] as const)("preserves Portal %s as the host error %s", async (status, code) => {
-    const session = await provision("owner", `error-${status}`);
-    mockPortal(() => portalJson(status, { error: code }));
+    [400, "mfa_invalid", 400],
+    [401, "mfa_refused", 403],
+    [403, "mfa_required", 403],
+    [409, "mfa_already_enabled", 409],
+    [429, "mfa_rate_limited", 429],
+    [503, "mfa_busy", 503],
+  ] as const)("maps Portal POST %s (%s) to host status %s without signing out on bad credentials", async (portalStatus, code, hostStatus) => {
+    const session = await provision("owner", `error-${portalStatus}`);
+    mockPortal(() => portalJson(portalStatus, { error: code }));
     const response = await json(dispatch(request(session, "POST", "/api/v1/settings/mfa/setup", {})));
-    expect(response.status).toBe(status);
+    expect(response.status).toBe(hostStatus);
     expect(response.body).toMatchObject({ error: { code } });
     expect(JSON.stringify(response.body)).not.toContain(ACCESS_TOKEN);
+  });
+
+  it("keeps 401 on GET /api/v1/settings/mfa when Portal rejects the session and strips spaces from 6-digit codes", async () => {
+    const session = await provision("owner", "get-401-and-spaces");
+    mockPortal(() => portalJson(401, { error: "mfa_refused" }));
+    const getRes = await json(dispatch(request(session, "GET", "/api/v1/settings/mfa")));
+    expect(getRes.status).toBe(401);
+
+    let forwardedCode: unknown = null;
+    mockPortal((_url, init) => {
+      forwardedCode = JSON.parse(String(init.body)).code;
+      return portalJson(200, { enabled: true, recoveryCodes: [], recoveryCodesRemaining: 8 });
+    });
+    const confirmRes = await json(dispatch(request(session, "POST", "/api/v1/settings/mfa/confirm", { code: "123 456" })));
+    expect(confirmRes.status).toBe(200);
+    expect(forwardedCode).toBe("123456");
   });
 
   it("validates codes and passwords before any Portal call", async () => {
