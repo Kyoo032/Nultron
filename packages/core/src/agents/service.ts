@@ -54,6 +54,7 @@ export type ToolBindingRecord = {
 
 export type CreateAgentInput = {
   name: string;
+  slug?: string;
   description?: string;
   systemPrompt: string;
   model: string;
@@ -172,7 +173,7 @@ export class AgentService {
       organizationId: tenant.organizationId,
       workspaceId: tenant.workspaceId,
       name: input.name,
-      slug: slugify(input.name),
+      slug: input.slug ? slugify(input.slug) : slugify(input.name),
       description: input.description ?? "",
       visibility: input.visibility ?? "private",
       createdByUserId: tenant.userId,

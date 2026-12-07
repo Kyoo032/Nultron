@@ -330,6 +330,7 @@ export async function createUnifiedAgent(tenant: TenantContext, input: CreateUni
       tenant,
       {
         name,
+        slug,
         description: textOf(input.description, 240) || role,
         systemPrompt: prompt,
         model: modelForTier(tenant, tier),
@@ -354,7 +355,6 @@ export async function createUnifiedAgent(tenant: TenantContext, input: CreateUni
     for (const toolKey of toolKeys) {
       await agentService.bindTool(tenant, created.agent.id, created.version.id, toolKey);
     }
-    await repo.updateAgent(tenant.organizationId, created.agent.id, { slug, updatedAt: new Date() });
     return (await getUnifiedAgent(tenant, created.agent.id)).agent;
   });
 }

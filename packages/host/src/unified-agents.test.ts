@@ -414,4 +414,39 @@ describe("unified agents", () => {
       expect(valid.status, `${path} valid after invalid burst`).toBe(200);
     }
   });
+
+  it("creates an agent named Quick Chat under a safe non-default slug without duplicating the default agent", async () => {
+    const service = await import("./unified-agents");
+    const created = await service.createUnifiedAgent(tenant, {
+      name: "Quick Chat",
+      role: "Fast Q&A helper",
+      prompt: "Answer short operational questions clearly.",
+      toolKeys: ["web_search"],
+    });
+    expect(created.slug).toBe("custom-quick-chat");
+    expect(created.isDefault).toBe(false);
+    expect(created.canDelete).toBe(true);
+    expect(created.toolKeys).toEqual(["web_search"]);
+
+    const listed = await service.listUnifiedAgents(tenant);
+    expect(listed.agents.filter((agent) => agent.isDefault)).toHaveLength(1);
+    await service.deleteUnifiedAgent(tenant, created.id);
+  });
+
+  it("marks video_generate-only unified agents as longRunningTools so approved video renders do not time out", async () => {
+    const service = await import("./unified-agents");
+    const { agentService } = await import("./tenant");
+    const { runPolicyFor } = await import("./virtual-agents");
+
+    const videoOnly = await service.createUnifiedAgent(tenant, {
+      name: "Clip Producer",
+      role: "Renders approved video clips",
+      prompt: "Help draft and render approved video clips.",
+      toolKeys: ["video_generate"],
+    });
+    const published = await agentService.getPublishedForRun(tenant, videoOnly.id);
+    const policy = runPolicyFor(published);
+    expect(policy?.longRunningTools).toBe(true);
+    await service.deleteUnifiedAgent(tenant, videoOnly.id);
+  });
 });

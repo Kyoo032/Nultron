@@ -10,6 +10,7 @@ import {
   UNIFIED_AGENT_CONFIG_KEYS,
   VIRTUAL_AGENTS,
   buildUnifiedAgentClosing,
+  canAdminister,
   clampAgentTools,
   isAgentModelTier,
   isArchivedVersionConfig,
@@ -47,9 +48,13 @@ const repo = new DrizzleAgentRepository(db);
 /** One ensure at a time per desk, person and agent: two first requests must not insert two rows. */
 const pending = new Map<string, Promise<AgentRecord>>();
 
+function rowVisibleTo(row: AgentRecord, tenant: TenantContext): boolean {
+  return row.visibility === "workspace" || row.createdByUserId === tenant.userId || canAdminister(tenant.role);
+}
+
 async function insertVirtualAgentRow(tenant: TenantContext, agent: VirtualAgent): Promise<AgentRecord> {
   const existing = (await repo.listAgents(tenant.organizationId, tenant.workspaceId)).find(
-    (row) => row.slug === agent.slug,
+    (row) => row.slug === agent.slug && rowVisibleTo(row, tenant),
   );
   if (existing) {
     return existing;
@@ -180,10 +185,11 @@ export type VirtualAgentCatalog = {
 async function modeRowStatus(
   tenant: TenantContext,
   mode: ProductMode,
-): Promise<{ live: AgentRecord | null; hasArchived: boolean }> {
+): Promise<{ live: AgentRecord | null; hasArchived: boolean; hasPrivateOther: boolean }> {
   const rows = await repo.listAgents(tenant.organizationId, tenant.workspaceId);
   let live: AgentRecord | null = null;
   let hasArchived = false;
+  let hasPrivateOther = false;
   for (const row of rows) {
     const versions = await repo.listVersions(tenant.organizationId, row.id);
     const matchesSlug = row.slug === `va-${mode}`;
@@ -198,19 +204,21 @@ async function modeRowStatus(
       hasArchived = true;
       continue;
     }
-    if (row.visibility === "workspace" || row.createdByUserId === tenant.userId) {
+    if (rowVisibleTo(row, tenant)) {
       if (!live || row.slug === `va-${mode}`) {
         live = row;
       }
+    } else {
+      hasPrivateOther = true;
     }
   }
-  return { live, hasArchived };
+  return { live, hasArchived, hasPrivateOther };
 }
 
 /**
  * The desk's agents as the renderer draws them, and the ones it could still hire. No prompt: it is
- * the host's, and the screen has no use for it. Never resurrects a deleted template agent or returns
- * a tombstoned row as live.
+ * the host's, and the screen has no use for it. Never resurrects a deleted template agent, returns
+ * a tombstoned row as live, or exposes another user's private agent ID.
  */
 export async function listVirtualAgents(tenant: TenantContext): Promise<VirtualAgentCatalog> {
   await migrateDeskToUnifiedAgents(tenant);
@@ -228,7 +236,7 @@ export async function listVirtualAgents(tenant: TenantContext): Promise<VirtualA
     if (status.live) {
       agents.push(viewOf(agent, status.live.id));
       hired.add(agent.id);
-    } else if (!status.hasArchived) {
+    } else if (!status.hasArchived && !status.hasPrivateOther) {
       const row = await ensureVirtualAgentRow(tenant, agent);
       agents.push(viewOf(agent, row.id));
       hired.add(agent.id);
@@ -368,7 +376,8 @@ export function runPolicyFor(
     budget: FULL_CHAT_BUDGET,
     ...(isAgentModelTier(tierValue) ? { preferredTier: tierValue } : {}),
     longRunningTools: toolKeys.some(
-      (toolKey) => GENERALIST_WORKER_TOOLS.includes(toolKey) || toolKey === DELEGATE_TOOL_KEY,
+      (toolKey) =>
+        GENERALIST_WORKER_TOOLS.includes(toolKey) || toolKey === DELEGATE_TOOL_KEY || toolKey === "video_generate",
     ),
   };
 }

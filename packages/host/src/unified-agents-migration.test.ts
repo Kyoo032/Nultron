@@ -251,5 +251,12 @@ describe("migrateDeskToUnifiedAgents", () => {
 
     const rowBAfter = await repo.findAgentById(tenant.organizationId, "legacy-priv-fin-b");
     expect(rowBAfter?.visibility).toBe("private");
+
+    // A third member calling GET /api/v1/virtual-agents must NEVER receive User B's private agentId.
+    const { listVirtualAgents } = await import("./virtual-agents");
+    setModes(["chat", "research", "documents", "finance"]);
+    const userC = { ...tenant, userId: "user-charlie", role: "member" as const };
+    const catalog = await listVirtualAgents(userC);
+    expect(catalog.agents.some((entry) => entry.agentId === "legacy-priv-fin-b")).toBe(false);
   });
 });
