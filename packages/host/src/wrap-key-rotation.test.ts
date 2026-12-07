@@ -24,6 +24,7 @@ delete process.env.AGENTFORGE_SERVER;
 
 const { rotateWrapKey, sqlSessionTokens, WrapKeyRotationError } = await import("./wrap-key-rotation");
 const { openRefresh, sealRefresh } = await import("./auth/session-secrets");
+const { dataSourceSealingKeyFor, tryOpenDataSourceColumnWithWrapKey } = await import("./data-sources/store");
 const stateStore = await import("./tenant-state-store");
 const { TENANTS_DIR } = await import("./tenant-paths");
 
@@ -658,6 +659,10 @@ describe("rotating every encrypted database store and desk file object", () => {
         deskFiles: 1,
         knowledgeSources: 1,
         knowledgeGraphNodes: 1,
+        knowledgeVectors: 0,
+        fileProposals: 0,
+        delegations: 0,
+        dataSources: 0,
         apiJobs: 0,
       });
 
@@ -840,6 +845,122 @@ describe("rotating every encrypted database store and desk file object", () => {
         process.env.AGENTFORGE_SECRETS_KEY = previousSecretsKey;
       }
       knowledgeSql.close();
+    }
+  });
+
+  it("re-seals file_proposals, knowledge_vectors, delegation session files, and data_sources so the retired key cannot open them (DFIND-161)", () => {
+    const now = Date.now();
+    const oldBuf = wrappingKeyFromSecret(OLD_KEY);
+    const newBuf = wrappingKeyFromSecret(NEW_KEY);
+    const oldDsKey = dataSourceSealingKeyFor(oldBuf);
+
+    seedAllStores(OLD_KEY);
+
+    sqlite
+      .prepare(
+        `INSERT INTO file_proposals
+           (id, workspace_id, run_id, path, kind, before_sha256, after_body, status, created_at, decided_at)
+         VALUES (?, ?, ?, 'notes/draft.md', 'write', NULL, ?, 'pending', ?, NULL)`,
+      )
+      .run("prop-1", "ws-1", "run-1", sealStr("Proposed secret body", OLD_KEY), now);
+
+    sqlite
+      .prepare(
+        `INSERT INTO knowledge_vectors
+           (id, workspace_id, source_id, chunk_index, body, embedding, model, created_at)
+         VALUES (?, ?, ?, 0, ?, '[0.1,0.2]', 'text-embedding-3-small', ?)`,
+      )
+      .run("vec-1", "ws-1", "source-thread-1", sealStr("Secret vector chunk", OLD_KEY), now);
+
+    const dsCtx = { id: "ds-1", tenantId: A, organizationId: "org-1" };
+    sqlite
+      .prepare(
+        `INSERT INTO data_sources
+           (id, tenant_id, organization_id, workspace_id, kind, name, config_sealed, secret_sealed, secret_last4,
+            status, table_allowlist_sealed, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'postgres', 'ERP', ?, ?, '9999', 'active', ?, ?, ?)`,
+      )
+      .run(
+        dsCtx.id,
+        dsCtx.tenantId,
+        dsCtx.organizationId,
+        "ws-1",
+        JSON.stringify(
+          encryptJson({ kind: "postgres", host: "db.internal", port: 5432, database: "erp", user: "ro" }, oldDsKey, {
+            aad: `data-source-v2:${dsCtx.id}:${dsCtx.tenantId}:${dsCtx.organizationId}:config_sealed`,
+            kid: "ds-aad-v2",
+          }),
+        ),
+        JSON.stringify(
+          encryptJson({ secret: "pg-super-secret-9999" }, oldDsKey, {
+            aad: `data-source-v2:${dsCtx.id}:${dsCtx.tenantId}:${dsCtx.organizationId}:secret_sealed`,
+            kid: "ds-aad-v2",
+          }),
+        ),
+        JSON.stringify(
+          encryptJson(["orders"], oldDsKey, {
+            aad: `data-source-v2:${dsCtx.id}:${dsCtx.tenantId}:${dsCtx.organizationId}:table_allowlist_sealed`,
+            kid: "ds-aad-v2",
+          }),
+        ),
+        now,
+        now,
+      );
+
+    const delegRoot = mkdtempSync(path.join(tmpdir(), "agentforge-rotate-deleg-"));
+    const prevDataDir = process.env.AGENTFORGE_DATA_DIR;
+    process.env.AGENTFORGE_DATA_DIR = delegRoot;
+    mkdirSync(path.join(delegRoot, "delegations", "tenants", A, "ws-1", "user-1"), { recursive: true });
+    const realDelegFile = path.join(delegRoot, "delegations", "tenants", A, "ws-1", "user-1", "thread-1.json");
+    writeFileSync(
+      realDelegFile,
+      sealStr([{ id: "del-1", task: "secret delegated task", summary: "classified result" }], OLD_KEY),
+      "utf8",
+    );
+
+    try {
+      const result = rotateWrapKey({ from: OLD_KEY, to: NEW_KEY, backend: stateStore.dbTenantStateBackend });
+      expect(result.encryptedStores.fileProposals).toBe(1);
+      expect(result.encryptedStores.knowledgeVectors).toBe(1);
+      expect(result.encryptedStores.delegations).toBe(1);
+      expect(result.encryptedStores.dataSources).toBe(1);
+
+      const prop = sqlite.prepare("SELECT after_body FROM file_proposals WHERE id = 'prop-1'").get() as {
+        after_body: string;
+      };
+      expect(openStr(prop.after_body, NEW_KEY)).toBe("Proposed secret body");
+      expect(() => openStr(prop.after_body, OLD_KEY)).toThrow();
+
+      const vec = sqlite.prepare("SELECT body FROM knowledge_vectors WHERE id = 'vec-1'").get() as { body: string };
+      expect(openStr(vec.body, NEW_KEY)).toBe("Secret vector chunk");
+      expect(() => openStr(vec.body, OLD_KEY)).toThrow();
+
+      const delegRaw = readFileSync(realDelegFile, "utf8");
+      expect(openStr(delegRaw, NEW_KEY)).toEqual([
+        { id: "del-1", task: "secret delegated task", summary: "classified result" },
+      ]);
+      expect(() => openStr(delegRaw, OLD_KEY)).toThrow();
+
+      const ds = sqlite
+        .prepare("SELECT config_sealed, secret_sealed, table_allowlist_sealed FROM data_sources WHERE id = 'ds-1'")
+        .get() as { config_sealed: string; secret_sealed: string; table_allowlist_sealed: string };
+      expect(tryOpenDataSourceColumnWithWrapKey(ds.secret_sealed, newBuf, dsCtx, "secret_sealed")).toEqual({
+        ok: true,
+        value: { secret: "pg-super-secret-9999" },
+      });
+      expect(tryOpenDataSourceColumnWithWrapKey(ds.secret_sealed, oldBuf, dsCtx, "secret_sealed")).toEqual({
+        ok: false,
+      });
+      expect(
+        tryOpenDataSourceColumnWithWrapKey(ds.table_allowlist_sealed, newBuf, dsCtx, "table_allowlist_sealed"),
+      ).toEqual({
+        ok: true,
+        value: ["orders"],
+      });
+    } finally {
+      process.env.AGENTFORGE_DATA_DIR = prevDataDir;
+      rmSync(delegRoot, { recursive: true, force: true });
+      rmSync(deskMediaRoot, { recursive: true, force: true });
     }
   });
 });

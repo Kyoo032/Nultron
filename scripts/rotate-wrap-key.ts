@@ -30,6 +30,7 @@
  * per-tenant files). Rotating the wrong store is a no-op that reports 0 tenants, not a loss.
  */
 import { isServerMode } from "../packages/core/src/server-mode";
+import { loadAgentforgeDotenv } from "../packages/db/src/load-env";
 
 /**
  * Every import of the host below is dynamic, and they all have to stay that way.
@@ -96,16 +97,34 @@ function parseArgs(argv: string[]): Args {
  * up as a crash instead of a rotation that quietly did nothing. Every test until now injected a
  * backend, so none of them went near it.
  */
-async function loadRotation(): Promise<HostRotation> {
+async function loadRotation(dryRun: boolean): Promise<{ host: HostRotation; closeDb?: () => void }> {
   if (isServerMode()) {
+    if (dryRun) {
+      const { registerReadOnlyTenantStateDb } = await import("../packages/host/src/tenant-state-db-readonly");
+      let handle: { close: () => void };
+      try {
+        handle = registerReadOnlyTenantStateDb();
+      } catch (error) {
+        fail(`Refused: ${error instanceof Error ? error.message : String(error)}`, 1);
+      }
+      try {
+        const host = await import("../packages/host/src/wrap-key-rotation");
+        return { host, closeDb: handle.close };
+      } catch (error) {
+        handle.close();
+        throw error;
+      }
+    }
     await import("../packages/host/src/tenant-state-db");
   }
-  return await import("../packages/host/src/wrap-key-rotation");
+  return { host: await import("../packages/host/src/wrap-key-rotation") };
 }
 
 async function main(): Promise<void> {
+  loadAgentforgeDotenv();
   const args = parseArgs(process.argv.slice(2));
-  const { rotateWrapKey, WrapKeyRotationError } = await loadRotation();
+  const { host, closeDb } = await loadRotation(args.dryRun);
+  const { rotateWrapKey, WrapKeyRotationError } = host;
   try {
     const result = rotateWrapKey({ from: args.from, to: args.to, dryRun: args.dryRun });
     const verb = result.dryRun ? "would re-seal" : "re-sealed";
@@ -133,9 +152,15 @@ async function main(): Promise<void> {
     }
   } catch (error) {
     if (error instanceof WrapKeyRotationError) {
-      fail(error.tenantId ? `Refused (tenant ${error.tenantId}): ${error.message}` : `Refused: ${error.message}`, 1);
+      console.error(
+        error.tenantId ? `Refused (tenant ${error.tenantId}): ${error.message}` : `Refused: ${error.message}`,
+      );
+      process.exitCode = 1;
+      return;
     }
     throw error;
+  } finally {
+    closeDb?.();
   }
 }
 

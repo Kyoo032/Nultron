@@ -8664,5 +8664,13 @@ Gate: `pnpm --filter @agentforge/portal test` (`mfa.test.ts`, `totp.test.ts`, `t
 - `packages/host/src/gateway-gate.ts:188-239,358-360,526-532,791-795,906-916`, `packages/host/src/handlers/settings.ts:370-405`: standalone preview assignments now participate in `assignedEndpointOf()` / `ownerOf()` / `verdictEndpointMatches()` so endpoint-less stale `invalid_key` verdicts from the default gateway do not block upgraded preview desks, and `resolveKeyProbeEndpoint()` / `probeCandidateGatewayKey()` fail closed without contacting the default gateway during key save or rollback when a preview endpoint is misconfigured.
 - Gate: `packages/core/src/secrets.test.ts`, `packages/core/src/gateway/pinned.test.ts`, `packages/host/src/gateway-gate.test.ts`, `packages/host/src/endpoint-key-isolation.test.ts`, and `packages/host/src/handlers/settings.test.ts`.
 
+### SR-291 {#sr-291}
+
+**Wrap-key rotation omitted `file_proposals.after_body`, `knowledge_vectors.body`, delegation session files, and `data_sources` sealed columns (DFIND-161).** High. Status: fixed on `cursor/fix-wrap-key-rotation-completeness-ffea` (PR #355, `nultron-enterprise`); not deployed.
+
+- `packages/host/src/wrap-key-rotation.ts:147-185,388-389,618-680,716-740,789-825` and `packages/host/src/data-sources/crypto.ts`: added `file_proposals.after_body` and `knowledge_vectors.body` to `SINGLE_COLUMN_TABLES`, wired two-phase decrypt/re-seal + read-back verification for `data_sources` (`config_sealed`, `secret_sealed`, `table_allowlist_sealed` under `dataSourceSealingKeyFor(wrapKey)` with `ds-aad-v2` AAD) and `<dataDir>/delegations/**/*.json` (atomic `0o600` writes), and extracted the data-source envelope helpers into DB-free `data-sources/crypto.ts` (re-exported by `data-sources/store.ts`) so desk-mode `--dry-run` drills never open or create SQLite.
+- Gate: `packages/host/src/wrap-key-rotation.test.ts` (verifying every store opens under the new wrap key and fails under the retired key), `packages/host/src/wrap-key-rotation-script.test.ts` (including zero-write desk `--dry-run` database invariants), and `packages/host/src/data-sources/org-isolation.test.ts`.
+
+
 
 
