@@ -6,7 +6,7 @@ import { AgentChatHeader } from "@/components/agent-chat-controls";
 import { AgentChatDetails, contextNearlyFull } from "@/components/agent-chat-details";
 import { AgentHome } from "@/components/agent-home";
 import { TierPicker } from "@/components/tier-picker";
-import { unifiedAgentHref } from "@/lib/unified-agents";
+import { unifiedAgentHref, useUnifiedAgents } from "@/lib/unified-agents";
 import type { UnifiedAgentView } from "@agentforge/core";
 import { BuddyStage } from "@/components/buddy-stage";
 import { ChatAccountChip } from "@/components/chat-account-chip";
@@ -111,6 +111,8 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
   const [tierId, setTierId] = useState<ModelTierId>(() => initialChatTier(initialThreadId, undefined, agentTier));
   const [defaultTier, setDefaultTier] = useState<ModelTierId>(DEFAULT_MODEL_TIER);
   const [messages, setMessages] = useState<Message[]>([]);
+  /** A retained thread whose agent was deleted: shown as a transcript, with no composer to continue it. */
+  const [archivedTranscript, setArchivedTranscript] = useState(false);
   const [streaming, setStreaming] = useState("");
   const [thinking, setThinking] = useState("");
   const [tools, setTools] = useState<LiveTool[]>([]);
@@ -138,6 +140,10 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
   toolsRef.current = tools;
   /** Read inside the load effect, which must not run again because the shell object is a new one. */
   const shellRef = useRef(shell);
+  // The roster decides whether a foreign thread's owner still exists; read inside the load effect.
+  const roster = useUnifiedAgents();
+  const rosterRef = useRef(roster);
+  rosterRef.current = roster;
   shellRef.current = shell;
   const runningRef = useRef(running);
   runningRef.current = running;
@@ -374,14 +380,21 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
             return;
           }
           const threadAgentId = payload.thread?.agentId as string | undefined;
-          if (shellRef.current && threadAgentId && readyId && threadAgentId !== readyId) {
-            // An agent's address only ever shows that agent's threads.
-            shellRef.current.onForeignThread?.(threadAgentId, initialThreadId);
-            return;
-          }
-          if (threadAgentId && readyId && threadAgentId !== readyId && !agentId) {
-            router.replace(`/agents/${threadAgentId}?thread=${initialThreadId}`);
-            return;
+          if (threadAgentId && readyId && threadAgentId !== readyId) {
+            // A thread with a live owner opens on that agent's address. A deleted agent has no address
+            // left, so its retained conversation shows here as a transcript instead of vanishing.
+            const owner = rosterRef.current.agents.find((entry) => entry.id === threadAgentId);
+            if (owner) {
+              if (shellRef.current) {
+                shellRef.current.onForeignThread?.(threadAgentId, initialThreadId);
+              } else if (!agentId) {
+                router.replace(`/agents/${threadAgentId}?thread=${initialThreadId}`);
+              }
+              return;
+            }
+            setArchivedTranscript(true);
+          } else {
+            setArchivedTranscript(false);
           }
           threadIdRef.current = payload.thread.id;
           pendingThreadRef.current = payload.thread.id;
@@ -659,7 +672,12 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
           />
         ) : null}
       </div>
-      {agentIdReady ? (
+      {archivedTranscript ? (
+        <p className="chat-archived-note" data-testid="chat-archived-note">
+          {t("chat.archived")}
+        </p>
+      ) : null}
+      {agentIdReady && !archivedTranscript ? (
         <div className="chat-composer-ledge">
           {/* In a thread Nultron peeks over the composer and is the one status character; the empty
             Chat has the hero instead. Not in the chat-first shell (owner, 2026-10-09: the character

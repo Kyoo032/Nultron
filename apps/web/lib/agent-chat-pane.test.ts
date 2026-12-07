@@ -44,3 +44,17 @@ describe("an agent that is gone", () => {
     expect(pane).toMatch(/if \(missing\) \{[\s\S]*?\/chat\?thread=[\s\S]*?unifiedAgentHref/);
   });
 });
+
+describe("a retained thread whose agent was deleted", () => {
+  it("renders as a transcript in the default pane with no composer to continue it", () => {
+    const session = readFileSync(join(web, "components/chat-session.tsx"), "utf8").replace(/\r\n/g, "\n");
+    expect(session).toContain("setArchivedTranscript(true)");
+    expect(session).toMatch(/rosterRef\.current\.agents\.find\(\(entry\) => entry\.id === threadAgentId\)/);
+    expect(session).toContain("agentIdReady && !archivedTranscript ?");
+    expect(session).toContain('t("chat.archived")');
+    for (const locale of ["en", "id"]) {
+      const catalog = JSON.parse(readFileSync(join(web, "locales", locale, "chat.json"), "utf8"));
+      expect(typeof catalog.archived, locale).toBe("string");
+    }
+  });
+});
