@@ -74,7 +74,7 @@ Line numbers are as of the sync commit below.
 | `PersistFinal`, `FinishCompleted`, `AfterFinish` | `persistAssistant()` (`:973`), `finishRun(..., "completed")` at `:974` with `recordChatRunUsage` (`:978`), then the knowledge tail before the `finally` at `:1054` |
 | `Catch`, `CatchFinish` | The `catch` at `:1019` with its `if (settled)` (`:1020`), then `persistAssistant()` at `:1025` and `finishRun` with `status` (`:1028`) |
 | `MeterOk` | `meterSettledRun` at `:578` and its `settledRunMetered` flag |
-| `Applies`, `FinishTo` | `finishRun` at `packages/host/src/threads.ts:380`, which updates only a `streaming` row (`:395`) |
+| `Applies`, `FinishTo` | `finishRun` at `packages/host/src/threads.ts:388`, which updates only a `streaming` row (`:403`) |
 | `metered` | `recordChatRunUsage` at `packages/host/src/usage-record.ts:300`, which writes only when `finished` |
 
 The switches the script reads, and where:
@@ -135,7 +135,7 @@ A write that rejects after the claim is not modeled. The catch path calls `persi
 - The fallback retry on a second model (`heldNext`, `:944-955`) and tier fallback (`fallbackFor`, `:681`) are folded into the one `"model"` wait.
 - `workerChannel.alive` (`runs.ts:756-761`, used by `keepRunAlive` for long `video_generate` polls) resets the stall watchdog only while `!queueClosed && !settled` inside `"model"`, before any claim or settle.
 - `AiSdkRuntime.consume`'s `usageDrainTimer` (`USAGE_DRAIN_MS = 5000`, `ai-sdk-runtime.ts:804`) and `finished` / `stopWhen` checks happen inside `"model"` before `run.completed` or failure.
-- A write that never returns ends the person's stream, but the run itself never finishes. `work` stays pending on the `await`, and the row stays `streaming`. `EndsSettled` and `BilledIsMetered` hold only vacuously there, because the run never reaches `"done"`. Nothing closes such a row later: no code sweeps `streaming` rows at boot (`threads.ts` writes `streaming` in `insertRun`, `:369`, and tests it in `finishRun`, `:395`). A move off SQLite (open decision 1, K-D9 in `AGENTS.md`) still owes a timeout on each write, or such a sweep. The hosted run slot is freed when the stream ends (`guardRunStream`, `packages/host/src/run-limits.ts:236`, wrapped around the run at `packages/host/src/handlers/runs.ts:54`), while that write may still be pending. The gateway is not affected (the model call has returned by the claim), but on a yielding driver the SR-138 run cap then stops limiting database work in flight, so a stalled database can pile up hung writes or pool connections; the per-write timeout above closes that too.
+- A write that never returns ends the person's stream, but the run itself never finishes. `work` stays pending on the `await`, and the row stays `streaming`. `EndsSettled` and `BilledIsMetered` hold only vacuously there, because the run never reaches `"done"`. Nothing closes such a row later: no code sweeps `streaming` rows at boot (`threads.ts` writes `streaming` in `insertRun`, `:377`, and tests it in `finishRun`, `:403`). A move off SQLite (open decision 1, K-D9 in `AGENTS.md`) still owes a timeout on each write, or such a sweep. The hosted run slot is freed when the stream ends (`guardRunStream`, `packages/host/src/run-limits.ts:236`, wrapped around the run at `packages/host/src/handlers/runs.ts:54`), while that write may still be pending. The gateway is not affected (the model call has returned by the claim), but on a yielding driver the SR-138 run cap then stops limiting database work in flight, so a stalled database can pile up hung writes or pool connections; the per-write timeout above closes that too.
 - The person can be told that saving took too long and later find the answer saved and billed, when a slow save lands after the watchdog. The sentence says to reload the chat for that reason.
 - The watchdog's timing is not modeled. `StandDown` has weak fairness, which stands for the real timer: `armRunStallGuard` fires once, one idle window after the last runtime event, and nothing touches it after the claim (`packages/host/src/run-stall.ts`).
 - The rule that a run sends at most one `run.failed` is not a property. The finishing branch keeps it by checking `failedMessage`, and the partial-answer case in `packages/host/src/runs-settle-async-db.test.ts` holds it (`failedFrames: 1`).
@@ -154,7 +154,9 @@ A write that rejects after the claim is not modeled. The catch path calls `persi
 
 Coverage: `packages/host/src/runs.ts` (`startModalityRun`), `packages/host/src/threads.ts` (`finishRun`), `packages/host/src/usage-record.ts` (`recordChatRunUsage`), `packages/db/src/client.ts` (driver import), and `packages/core/src/runtime/ai-sdk-runtime.ts` (stream completion and usage drain).
 
-Sync commit: `bb7fc67a` (`t3/unified-agents-orchestrator-rollout`, 2026-12-07). Unified Agents updated `prepareChatRun` in `packages/host/src/runs.ts` (resolving `agentPolicy.preferredTier` and reasoning effort defaults) without touching `startModalityRun`, the sixteen settlement switches, `finishRun`, or `recordChatRunUsage`; line references above shifted +12 lines and were refreshed. Default (44 distinct states) and `--hazard` (`PASS: nothing breaks`) passed under `eclipse-temurin:17-jre` (OpenJDK 17) and pinned TLC 1.7.4 (`sha256: 936a2620...050e88`).
+Sync commit: `aabacd40` (`dev`, 2026-12-07). Verified after PR #349 (`packages/host/src/threads.ts`: added optional `allowedAgentIds` SQL predicate to `listWorkspaceThreads`, shifting `insertRun`/`finishRun` +8 lines without touching `finishRun`) and PR #355 (`packages/db/src/client.ts`: extracted `dotenv` loading to `loadAgentforgeDotenv` without touching the `better-sqlite3` driver or settlement switches). Default (44 distinct states) and `--hazard` (`PASS: nothing breaks`) passed under `eclipse-temurin:17-jre` (OpenJDK 17) and pinned TLC 1.7.4 (`sha256: 936a2620...050e88`).
+
+Earlier sync (`bb7fc67a`, `t3/unified-agents-orchestrator-rollout`, 2026-12-07): Unified Agents updated `prepareChatRun` in `packages/host/src/runs.ts` (resolving `agentPolicy.preferredTier` and reasoning effort defaults) without touching `startModalityRun`, the sixteen settlement switches, `finishRun`, or `recordChatRunUsage`.
 
 At the previous sync (`cfe89504`, `dev`, 2026-12-05), no covered source or proof code changed since `1b5d98d7`; `1b5d98d7` moved synchronous modality validation and `admitInternalGenerativeCall` ahead of `knowledgeInjection` (wrapping Knowledge retrieval in a zero-outer-credit guard scope so lazy vector rebuilds cannot starve the reply) without changing the sixteen settlement switches.
 
@@ -163,7 +165,7 @@ To check whether the verification needs another look:
 ```bash
 pnpm formal:sync-check
 # or manually:
-git log --oneline cfe89504..HEAD -- packages/host/src/runs.ts packages/host/src/threads.ts packages/host/src/usage-record.ts packages/db/src/client.ts packages/core/src/runtime/ai-sdk-runtime.ts
+git log --oneline aabacd40..HEAD -- packages/host/src/runs.ts packages/host/src/threads.ts packages/host/src/usage-record.ts packages/db/src/client.ts packages/core/src/runtime/ai-sdk-runtime.ts
 ```
 
 `ai-sdk-runtime.ts` is included in `Coverage` so line references for `run.completed` (`:665`) and model stream outcomes stay current.
