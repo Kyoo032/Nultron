@@ -5,3 +5,15 @@
 Dockerfile text eol=lf
 *.Dockerfile text eol=lf
 scripts/hooks/pre-push text eol=lf
+
+# Devin Review diff-size budget: tests and docs don't count toward the limit (Devin still lists their line counts).
+*.test.ts linguist-generated
+*.test.tsx linguist-generated
+*.test.mjs linguist-generated
+*.test.js linguist-generated
+*.spec.ts linguist-generated
+docs/** linguist-generated
+.cursor/** linguist-generated
+.claude/** linguist-generated
+.agents/** linguist-generated
+*.md linguist-generated
