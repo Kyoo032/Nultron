@@ -2,14 +2,12 @@ import {
   DELEGATE_BUDGET,
   DELEGATE_SUMMARY_MAX,
   DELEGATE_TOOL_KEY,
-  FULL_CHAT_TOOLS,
   createRuntime,
   delegateToolKeys,
   delegatedRunPrompt,
   delegatedTaskMessage,
   delegatedThreadTitle,
   isRunUntrusted,
-  productModeLabel,
   redactSecrets,
   redactSecretsDeep,
   takeLastToolIo,
@@ -21,7 +19,7 @@ import {
   type ToolBindingRecord,
   type ToolCallPart,
 } from "@agentforge/core";
-import { DEFAULT_MODEL_TIER } from "@agentforge/core/tiers";
+import { DEFAULT_MODEL_TIER, type ModelTierId } from "@agentforge/core/tiers";
 import { getRunContext, localeForRun, withRunContext } from "../run-context";
 import { loadSettings } from "../settings-store";
 import { defaultSelectableModel, toolMediaModels } from "../selectable-models";
@@ -120,10 +118,13 @@ function clip(text: string, max: number): { text: string; truncated: boolean } {
  * already bounds the cost, and a hand-off whose answer the asking agent has to trust is worth the
  * better model. Changing the tier is this one line.
  */
-function delegateModel(tenant: TenantContext): { model: string; effort: ReasoningEffort; explicit: boolean } {
+function delegateModel(
+  tenant: TenantContext,
+  preferredTier?: ModelTierId,
+): { model: string; effort: ReasoningEffort; explicit: boolean } {
   const catalog = catalogFor(tenant, allowanceFor(tenant));
   try {
-    const tier = chooseTierRun({ tier: DEFAULT_MODEL_TIER }, "text", catalog, tenant);
+    const tier = chooseTierRun({ tier: preferredTier ?? DEFAULT_MODEL_TIER }, "text", catalog, tenant);
     if (tier) {
       return { model: tier.model, effort: tier.reasoning.effort, explicit: tier.reasoning.explicit };
     }
@@ -174,7 +175,7 @@ export async function runDelegation(args: DelegateArgs, tenant: TenantContext): 
   const target = await resolveDelegatable(tenant, asked);
   if (!target) {
     const roster = await delegationRoster(tenant);
-    const names = [...roster.modes, ...roster.bots.map((bot) => bot.name)];
+    const names = roster.agents.flatMap((agent) => (agent.slug === agent.name ? [agent.name] : [agent.slug, agent.name]));
     return refused(
       "not_hired",
       names.length > 0
@@ -184,21 +185,25 @@ export async function runDelegation(args: DelegateArgs, tenant: TenantContext): 
     );
   }
 
-  // A mode agent runs its registry prompt and tool set; a team bot runs its own published prompt
-  // with the full chat tool set minus the delegation exclusions, as a `chat`-mode run.
-  const agentKey = target.kind === "mode" ? target.agent.id : target.bot.slug;
-  const agentName = target.kind === "mode" ? productModeLabel(target.agent.id) : target.bot.name;
-  const label = target.kind === "mode" ? `${agentName} agent` : agentName;
-  const toolRunMode = target.kind === "mode" ? target.agent.id : "chat";
+  // Unified agents always run their stored, editable prompt. `delegateToolKeys` is still the only
+  // source of the delegation tool ceiling: it keeps paid media generation out, applies team-bot
+  // exclusions, and intersects the target's stored bindings without ever widening them.
+  const agentKey = target.agent.templateId ?? target.row.slug;
+  const agentName = target.agent.name;
+  const label = `${agentName} agent`;
+  const toolRunMode = target.template?.mode ?? target.agent.mode ?? "chat";
 
   const published = await agentService.getPublishedForRun(tenant, target.row.id);
-  const basePrompt = target.kind === "mode" ? target.agent.prompt : published.version.systemPrompt;
+  const basePrompt = published.version.systemPrompt;
   const isVoice = asking.voice === true;
-  const baseToolKeys =
-    target.kind === "mode" ? delegateToolKeys(target.agent) : delegateToolKeys({ tools: FULL_CHAT_TOOLS });
+  const boundKeys = target.bindings.filter((binding) => binding.enabled).map((binding) => binding.toolKey);
+  const baseToolKeys = delegateToolKeys({ tools: boundKeys });
   const toolKeys = isVoice ? voiceDelegateToolKeys(baseToolKeys) : baseToolKeys;
   const locale = localeForRun();
-  const { model, effort, explicit } = delegateModel(tenant);
+  const configuredTier = target.version.config?.tier;
+  const preferredTier =
+    configuredTier === "fastest" ? "fast" : configuredTier === "daily" || configuredTier === "reasoning" ? configuredTier : undefined;
+  const { model, effort, explicit } = delegateModel(tenant, preferredTier);
   const message = delegatedTaskMessage(args.task, args.context);
   const knownSites = await personText(tenant, asking.threadId);
 
@@ -210,7 +215,7 @@ export async function runDelegation(args: DelegateArgs, tenant: TenantContext): 
     parentThreadId: asking.threadId,
     childThreadId: thread.id,
     agentKey,
-    agentKind: target.kind,
+    agentKind: "agent",
     agentName,
     task: args.task,
   });

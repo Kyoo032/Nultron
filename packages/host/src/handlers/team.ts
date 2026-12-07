@@ -4,11 +4,11 @@ import {
   isProductMode,
   isServerMode,
   MAX_TEAM_BOTS,
-  requireProductModes,
-  resolveWorkspaceModes,
   sanitizeTeamBotProposal,
   teamBotSlug,
   TEAM_BOT_SLUG_PREFIX,
+  requireProductModes,
+  resolveWorkspaceModes,
   type ProductMode,
   type TenantContext,
 } from "@agentforge/core";
@@ -17,14 +17,20 @@ import { sql } from "@agentforge/db";
 import type { HostRequest, HostResult } from "../types";
 import { jsonError, jsonOk } from "../errors";
 import { getTenant } from "../tenant";
-import { createTeamBot, delegationRoster, listTeamBots, releaseTeamBot } from "../team-bots";
+import {
+  createTeamBot,
+  deleteTeamModeAgent,
+  ensureTemplateAgentForMode,
+  legacyTeamRoster,
+  listTeamBots,
+  releaseTeamBot,
+} from "../team-bots";
 import { proposeTeam } from "../team-propose";
 
 /**
- * The team routes: who `delegate` may ask on this desk. `GET` reads the roster (hired modes plus
- * live bots); `propose` drafts a team from a brief; `hire` unions modes into the desk's
- * `productModes` and creates the bots; `release` removes a mode or tombstones a bot. Every answer
- * is the roster afterwards, so the caller never has to re-read.
+ * Compatibility team routes. The response keeps the retired `{ modes, bots }` shape, but both are
+ * projections of unified desk agents: hiring a mode copies its template, and releasing one tombstones
+ * that copy. `workspaces.productModes` remains only the studio/dashboard activation list.
  */
 
 const BRIEF_MAX = 2_000;
@@ -41,8 +47,8 @@ function parseStoredModes(raw: string | null | undefined): unknown {
 }
 
 /**
- * Atomically read-modify-write a workspace's `product_modes` under SQLite `BEGIN IMMEDIATE` so
- * concurrent hires/releases/patches cannot overwrite each other's mode additions.
+ * Compatibility team hires still activate studios. Unified agent rows are the roster, but this
+ * workspace array remains the studio/dashboard activation list and is updated atomically here.
  */
 function mutateDeskModesInTx(
   tenant: Pick<TenantContext, "organizationId" | "workspaceId" | "role">,
@@ -72,8 +78,7 @@ function mutateDeskModesInTx(
 
 export async function handleGetTeam(request: HostRequest): Promise<HostResult> {
   try {
-    const tenant = await getTenant(request);
-    return jsonOk(await delegationRoster(tenant));
+    return jsonOk(await legacyTeamRoster(await getTenant(request)));
   } catch (error) {
     return jsonError(error);
   }
@@ -99,11 +104,15 @@ export async function handlePostTeamHire(request: HostRequest): Promise<HostResu
     const body = (request.body ?? {}) as { modes?: unknown; bots?: unknown };
 
     if (body.modes !== undefined) {
-      // The team page always sends the array, even when the hire is bots-only. An empty array is a
-      // no-op mode selection, while unknown or non-string mode ids fail fast with 400.
       const checked = validateProductModes(body.modes);
       if (!checked.ok) {
         throw new ApiError("invalid_request", `Unknown product mode(s): ${checked.invalid.join(", ")}`, 400);
+      }
+      if (checked.modes.length > 0 && isServerMode() && !canAdminister(tenant.role)) {
+        throw new ApiError("forbidden", "Only an owner or an admin can change this.", 403);
+      }
+      for (const mode of checked.modes) {
+        await ensureTemplateAgentForMode(tenant, mode);
       }
       if (checked.modes.length > 0) {
         mutateDeskModesInTx(tenant, (current) => requireProductModes([...current, ...checked.modes]));
@@ -123,7 +132,6 @@ export async function handlePostTeamHire(request: HostRequest): Promise<HostResu
         if (hired >= remaining) {
           break;
         }
-        // Re-hiring the same set changes nothing: a live bot with this slug is skipped, not duplicated.
         if (takenSlugs.has(`${TEAM_BOT_SLUG_PREFIX}${teamBotSlug(proposal.name)}`)) {
           continue;
         }
@@ -133,7 +141,7 @@ export async function handlePostTeamHire(request: HostRequest): Promise<HostResu
       }
     }
 
-    return jsonOk(await delegationRoster(tenant));
+    return jsonOk(await legacyTeamRoster(tenant));
   } catch (error) {
     return jsonError(error);
   }
@@ -156,6 +164,9 @@ export async function handlePostTeamRelease(request: HostRequest): Promise<HostR
       if (mode === "chat") {
         throw new ApiError("invalid_request", "The generalist agent cannot be released", 400);
       }
+      if (!(await deleteTeamModeAgent(tenant, mode))) {
+        throw new ApiError("not_found", "No live agent for that mode", 404);
+      }
       mutateDeskModesInTx(tenant, (current) => current.filter((entry) => entry !== mode));
     } else if (bot) {
       const released = await releaseTeamBot(tenant, bot);
@@ -166,9 +177,8 @@ export async function handlePostTeamRelease(request: HostRequest): Promise<HostR
       throw new ApiError("invalid_request", "Name a mode or a bot to release", 400);
     }
 
-    return jsonOk(await delegationRoster(tenant));
+    return jsonOk(await legacyTeamRoster(tenant));
   } catch (error) {
     return jsonError(error);
   }
 }
-

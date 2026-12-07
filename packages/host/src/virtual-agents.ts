@@ -2,29 +2,41 @@ import { db, DrizzleAgentRepository, listLocalWorkspaces } from "@agentforge/db"
 import {
   DEFAULT_CHAT_MODALITIES,
   DEFAULT_CHAT_MODEL,
+  DELEGATE_TOOL_KEY,
+  FULL_CHAT_BUDGET,
+  FULL_CHAT_TOOLS,
   GENERALIST_EXTRA_TOOLS,
+  GENERALIST_WORKER_TOOLS,
+  UNIFIED_AGENT_CONFIG_KEYS,
   VIRTUAL_AGENTS,
+  buildUnifiedAgentClosing,
+  clampAgentTools,
+  isAgentModelTier,
+  templateIdFromConfig,
   productModeLabel,
   resolveWorkspaceModes,
   virtualAgentBySlug,
+  virtualAgentFor,
   virtualAgentsForDesk,
   type AgentRecord,
   type AgentVersionRecord,
   type ProductMode,
   type RunBudget,
   type TenantContext,
+  type AgentModelTier,
   type ToolBindingRecord,
   type VirtualAgent,
 } from "@agentforge/core";
+import { getAgentTemplate } from "./agent-templates";
 import { agentService } from "./tenant";
 
 /**
  * Virtual agents on the host (tester code, `docs/internal/chat-first-plan.md` track B).
  *
  * Every mode agent on a desk owns one agent row there, slug `va-<mode>`, so its threads are
- * its own and the thread list can be asked for by agent. The row is only an owner for threads: the
- * prompt, the tools and the budget of a run come from the registry in code (`runPolicyFor`), never
- * from the row or its binding rows, so nothing stored on a desk can widen what an agent may do.
+ * its own and the thread list can be asked for by agent. Unified rows run their stored editable
+ * prompt; `runPolicyFor` still owns the tool ceiling, the budget and the identity closing, so
+ * nothing stored on a desk can widen what an agent may do.
  */
 
 const repo = new DrizzleAgentRepository(db);
@@ -34,7 +46,7 @@ const pending = new Map<string, Promise<AgentRecord>>();
 
 async function insertVirtualAgentRow(tenant: TenantContext, agent: VirtualAgent): Promise<AgentRecord> {
   const existing = (await repo.listAgents(tenant.organizationId, tenant.workspaceId)).find(
-    (row) => row.slug === agent.slug && row.createdByUserId === tenant.userId,
+    (row) => row.slug === agent.slug,
   );
   if (existing) {
     return existing;
@@ -49,7 +61,7 @@ async function insertVirtualAgentRow(tenant: TenantContext, agent: VirtualAgent)
     name: productModeLabel(agent.id),
     slug: agent.slug,
     description: "",
-    visibility: "private",
+    visibility: "workspace",
     createdByUserId: tenant.userId,
     currentVersionId: versionId,
     createdAt: timestamp,
@@ -68,11 +80,32 @@ async function insertVirtualAgentRow(tenant: TenantContext, agent: VirtualAgent)
     // `chat`, not the agent's own mode: a job mode reads other agents' `productModes` for its
     // generation defaults, and this row must never be read as one of those.
     productModes: ["chat"],
-    config: { virtualAgent: agent.id },
+    config: {
+      virtualAgent: agent.id,
+      ...(getAgentTemplate(agent.id)
+        ? {
+            template: agent.id,
+            templateHash: getAgentTemplate(agent.id)?.versionHash,
+            role: getAgentTemplate(agent.id)?.role,
+            tier: getAgentTemplate(agent.id)?.recommendedModel,
+            edited: false,
+          }
+        : {}),
+    },
     createdAt: timestamp,
   };
   await repo.insertAgent(row);
   await repo.insertVersion(version);
+  for (const toolKey of FULL_CHAT_TOOLS) {
+    await repo.insertBinding({
+      id: crypto.randomUUID(),
+      agentVersionId: versionId,
+      organizationId: tenant.organizationId,
+      toolKey,
+      config: {},
+      enabled: true,
+    });
+  }
   return row;
 }
 
@@ -94,7 +127,12 @@ export async function ensureVirtualAgentRow(tenant: TenantContext, agent: Virtua
 async function deskModes(tenant: TenantContext): Promise<ProductMode[]> {
   const rows = await listLocalWorkspaces(db, tenant.organizationId);
   const desk = rows.find((row) => row.id === tenant.workspaceId);
-  return resolveWorkspaceModes(desk?.productModes);
+  // A legacy null mode list means "no explicit hires" for agent rows. Studios still apply their
+  // own fallback; the unified migration must never materialize thirteen unrequested agents here.
+  if (!Array.isArray(desk?.productModes)) {
+    return ["chat"];
+  }
+  return resolveWorkspaceModes(desk.productModes);
 }
 
 /** The agents on the caller's desk: the generalist, then the desk's own modes. What a member may bring into a Workspace. */
@@ -200,32 +238,80 @@ export type VirtualAgentRunPolicy = {
   readonly closingPrompt: string;
   readonly bindings: ToolBindingRecord[];
   readonly budget: RunBudget;
+  readonly preferredTier?: AgentModelTier;
+  readonly longRunningTools: boolean;
 };
 
 /**
- * What a run of a mode agent's conversation is allowed, or null when the row is not a mode agent's
- * (the generalist keeps its own path, an agent a person built keeps its bindings). The bindings are
- * made here from the registry, so a binding row added to the agent by hand is never read.
+ * What a run of a unified agent's conversation is allowed, or null for the default chat path and
+ * for legacy custom rows outside the unified shape. Effective bindings are clamped back through
+ * core's ceiling, so a binding row added by hand narrows but never widens the agent.
  */
 export function runPolicyFor(
-  published: { agent: Pick<AgentRecord, "slug">; version: Pick<AgentVersionRecord, "id" | "organizationId"> },
+  published: {
+    agent: Pick<AgentRecord, "slug"> & Partial<Pick<AgentRecord, "name">>;
+    version: Pick<AgentVersionRecord, "id" | "organizationId"> &
+      Partial<Pick<AgentVersionRecord, "systemPrompt" | "config">>;
+    bindings?: readonly ToolBindingRecord[];
+  },
 ): VirtualAgentRunPolicy | null {
-  const agent = virtualAgentBySlug(published.agent.slug);
-  if (!agent || agent.generalist) {
+  const registryAgent = virtualAgentBySlug(published.agent.slug);
+  if (registryAgent?.generalist || published.agent.slug === "quick-chat") {
     return null;
   }
+  const config = published.version.config ?? {};
+  const configuredTemplate = config[UNIFIED_AGENT_CONFIG_KEYS.template];
+  const hasUnifiedShape =
+    typeof configuredTemplate === "string" ||
+    published.agent.slug.startsWith("va-") ||
+    published.agent.slug.startsWith("tb-") ||
+    config[UNIFIED_AGENT_CONFIG_KEYS.role] !== undefined ||
+    config[UNIFIED_AGENT_CONFIG_KEYS.tier] !== undefined ||
+    config[UNIFIED_AGENT_CONFIG_KEYS.edited] !== undefined;
+  if (!registryAgent && !hasUnifiedShape) {
+    return null;
+  }
+  if (!hasUnifiedShape) {
+    return null;
+  }
+
+  const templateId = templateIdFromConfig(config, published.agent.slug);
+  const template = templateId ? (getAgentTemplate(templateId) ?? undefined) : undefined;
+  const legacyVirtual = published.agent.slug.startsWith("va-") && typeof configuredTemplate !== "string";
+  const legacyUneditedVirtual = published.agent.slug.startsWith("va-") && config[UNIFIED_AGENT_CONFIG_KEYS.edited] !== true;
+  const baseAgent = registryAgent && !registryAgent.generalist ? registryAgent : virtualAgentFor(template?.mode ?? "chat");
+  const enabledKeys = (published.bindings ?? [])
+    .filter((binding) => binding.enabled)
+    .map((binding) => binding.toolKey);
+  const toolKeys =
+    (published.bindings?.length ?? 0) > 0
+      ? clampAgentTools(enabledKeys, template)
+      : legacyUneditedVirtual
+        ? [...FULL_CHAT_TOOLS]
+        : [];
+  const bindings = toolKeys.map((toolKey) => ({
+    id: `unified-${published.agent.slug}-${toolKey}`,
+    agentVersionId: published.version.id,
+    organizationId: published.version.organizationId,
+    toolKey,
+    config: {},
+    enabled: true,
+  }));
+  const systemPrompt = legacyVirtual
+    ? baseAgent.prompt
+    : (published.version.systemPrompt ?? baseAgent.prompt);
+  const tierValue = config[UNIFIED_AGENT_CONFIG_KEYS.tier];
   return {
-    agent,
-    systemPrompt: agent.prompt,
-    closingPrompt: agent.closing,
-    bindings: agent.tools.map((toolKey) => ({
-      id: `virtual-${agent.id}-${toolKey}`,
-      agentVersionId: published.version.id,
-      organizationId: published.version.organizationId,
-      toolKey,
-      config: {},
-      enabled: true,
-    })),
-    budget: agent.budget,
+    agent: { ...baseAgent, prompt: systemPrompt },
+    systemPrompt,
+    closingPrompt: legacyVirtual
+      ? baseAgent.closing
+      : buildUnifiedAgentClosing(published.agent.name ?? baseAgent.id),
+    bindings,
+    budget: FULL_CHAT_BUDGET,
+    ...(isAgentModelTier(tierValue) ? { preferredTier: tierValue } : {}),
+    longRunningTools: toolKeys.some(
+      (toolKey) => GENERALIST_WORKER_TOOLS.includes(toolKey) || toolKey === DELEGATE_TOOL_KEY,
+    ),
   };
 }

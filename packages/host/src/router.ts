@@ -50,6 +50,14 @@ import {
   handlePostWorkspaceAgents,
 } from "./handlers/agents";
 import {
+  handleCreateUnifiedAgent,
+  handleDeleteUnifiedAgent,
+  handleInstallUnifiedAgents,
+  handleListUnifiedAgents,
+  handlePatchUnifiedAgent,
+  handleProposeUnifiedAgents,
+} from "./handlers/unified-agents";
+import {
   handleDeleteArtifact,
   handleGetArtifact,
   handleGetArtifactFile,
@@ -618,7 +626,14 @@ const routes: Route[] = [
   compile("POST", "/api/v1/knowledge/sources/:sourceId/reindex", handlePostKnowledgeSourceReindex),
   compile("POST", "/api/v1/knowledge/reindex", handlePostKnowledgeReindex),
   compile("DELETE", "/api/v1/knowledge/sources/:sourceId", handleDeleteKnowledgeSource),
+  compile("GET", "/api/v1/agents", handleListUnifiedAgents),
+  compile("POST", "/api/v1/agents", handleCreateUnifiedAgent),
+  compile("POST", "/api/v1/agents/propose", handleProposeUnifiedAgents),
+  compile("POST", "/api/v1/agents/install", handleInstallUnifiedAgents),
+  compile("PATCH", "/api/v1/agents/:agentId", handlePatchUnifiedAgent),
+  compile("DELETE", "/api/v1/agents/:agentId", handleDeleteUnifiedAgent),
   compile("GET", "/api/v1/agents/:agentId", handleGetAgent),
+
   compile("GET", "/api/v1/agents/:agentId/capabilities", handleGetAgentCapabilities),
   compile("GET", "/api/v1/agents/:agentId/threads", handleGetAgentThreads),
   compile("POST", "/api/v1/agents/:agentId/tools", handlePostAgentTools),

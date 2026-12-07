@@ -1,87 +1,174 @@
-import { db, DrizzleAgentRepository } from "@agentforge/db";
 import {
   ApiError,
   canAdminister,
   canBuild,
-  DEFAULT_CHAT_TOOLS,
-  isDelegableAgent,
-  isTeamBotSlug,
+  FULL_CHAT_TOOLS,
   productModeLabel,
   TEAM_BOT_CONFIG_KEY,
   TEAM_BOT_ROLE_KEY,
   TEAM_BOT_SLUG_PREFIX,
   teamBotSlug,
   sanitizeTeamBotProposal,
+  UNIFIED_AGENT_CONFIG_KEYS,
   type AgentRecord,
+  type AgentTemplate,
   type AgentVersionRecord,
+  type ProductMode,
   type TeamBotProposal,
   type TeamBotView,
   type TeamRoster,
   type TenantContext,
-  type VirtualAgent,
+  type ToolBindingRecord,
+  type UnifiedAgentView,
+  type UnifiedDelegationAgent,
 } from "@agentforge/core";
+import { db, DrizzleAgentRepository } from "@agentforge/db";
 import { agentService } from "./tenant";
 import { defaultSelectableModel, listSelectableModels } from "./selectable-models";
-import { hiredAgentModes, hiredAgentRow } from "./virtual-agents";
+import {
+  createUnifiedAgent,
+  deleteUnifiedAgent,
+  listUnifiedAgentSnapshots,
+  type UnifiedAgentSnapshot,
+} from "./unified-agents";
 
 /**
- * Team bots on the host: the custom agents a desk hires next to the catalog specialists, so
- * `delegate` has more than the mode list to ask. A bot is an ordinary agent row — slug `tb-…`,
- * published version `config.teamBot === true` with its `role` — that owns its own threads like any
- * agent. What a delegated run of a bot may do is decided in code at ask time
- * (`delegation/run-delegation.ts`), never from the row's stored bindings, the same rule a mode
- * agent's row follows.
- *
- * Releasing a bot is a tombstone, not a delete: the published version's `config.teamBot` flips to
- * `false`, so the row and every conversation it owns stay, and it simply stops being delegatable.
+ * Delegation targets in the unified model: every live non-default agent on the desk. The `tb-`
+ * compatibility helpers below still create and tombstone those rows, but there is no separate bot
+ * type at ask time.
  */
 
 const repo = new DrizzleAgentRepository(db);
 
-function roleOf(version: AgentVersionRecord): string {
+export type DelegationTarget = {
+  readonly kind: "agent";
+  readonly agent: UnifiedAgentView;
+  readonly row: AgentRecord;
+  readonly version: AgentVersionRecord;
+  readonly bindings: readonly ToolBindingRecord[];
+  readonly template: AgentTemplate | null;
+};
+
+export type UnifiedDelegationRoster = {
+  readonly agents: readonly UnifiedDelegationAgent[];
+};
+
+function targetOf(snapshot: UnifiedAgentSnapshot): DelegationTarget {
+  return {
+    kind: "agent",
+    agent: snapshot.view,
+    row: snapshot.row,
+    version: snapshot.version,
+    bindings: snapshot.bindings,
+    template: snapshot.template,
+  };
+}
+
+function nonDefault(snapshots: readonly UnifiedAgentSnapshot[]): UnifiedAgentSnapshot[] {
+  return snapshots.filter((snapshot) => !snapshot.view.isDefault);
+}
+
+function byDeterministicNameOrder(tenant: TenantContext) {
+  return (left: UnifiedAgentSnapshot, right: UnifiedAgentSnapshot) => {
+    const owned = Number(right.row.createdByUserId === tenant.userId) - Number(left.row.createdByUserId === tenant.userId);
+    if (owned !== 0) {
+      return owned;
+    }
+    const time = left.row.createdAt.getTime() - right.row.createdAt.getTime();
+    return time !== 0 ? time : left.row.id.localeCompare(right.row.id);
+  };
+}
+
+/** Resolves a delegate handle: slug, then mode/template shorthand, then exact name (all case-insensitive). */
+export async function resolveDelegatable(tenant: TenantContext, handleOrName: string): Promise<DelegationTarget | null> {
+  const asked = handleOrName.trim().toLowerCase();
+  if (!asked) {
+    return null;
+  }
+  const candidates = nonDefault(await listUnifiedAgentSnapshots(tenant));
+  const bySlug = candidates.find((snapshot) => snapshot.row.slug.toLowerCase() === asked);
+  if (bySlug) {
+    return targetOf(bySlug);
+  }
+  const byTemplate = candidates.find((snapshot) => {
+    const templateId = snapshot.view.templateId?.toLowerCase();
+    return templateId === asked || snapshot.template?.mode === asked || snapshot.template?.id.toLowerCase() === asked;
+  });
+  if (byTemplate) {
+    return targetOf(byTemplate);
+  }
+  const byName = [...candidates]
+    .sort(byDeterministicNameOrder(tenant))
+    .find((snapshot) => snapshot.row.name.trim().toLowerCase() === asked);
+  return byName ? targetOf(byName) : null;
+}
+
+/** The unified roster `delegate` may ask. */
+export async function delegationRoster(tenant: TenantContext): Promise<UnifiedDelegationRoster> {
+  const agents = nonDefault(await listUnifiedAgentSnapshots(tenant)).map((snapshot) => ({
+    id: snapshot.row.id,
+    slug: snapshot.row.slug,
+    name: snapshot.row.name,
+    role: snapshot.view.role,
+    templateId: snapshot.view.templateId,
+  }));
+  return { agents };
+}
+
+function projectionMode(snapshot: UnifiedAgentSnapshot): ProductMode | null {
+  return snapshot.view.mode ?? snapshot.template?.mode ?? null;
+}
+
+/** Legacy `/api/v1/team` projection: built-in modes in catalog order, every other non-default agent as a bot. */
+export async function legacyTeamRoster(tenant: TenantContext): Promise<TeamRoster> {
+  const snapshots = nonDefault(await listUnifiedAgentSnapshots(tenant));
+  const modes = snapshots.flatMap((snapshot) => {
+    const mode = projectionMode(snapshot);
+    return mode && mode !== "chat" ? [mode] : [];
+  });
+  const bots = snapshots
+    .filter((snapshot) => !projectionMode(snapshot))
+    .map((snapshot) => ({
+      id: snapshot.row.id,
+      slug: snapshot.row.slug,
+      name: snapshot.row.name,
+      role: snapshot.view.role,
+      description: snapshot.row.description,
+    }));
+  return { modes: [...new Set(modes)], bots };
+}
+
+/** One flat prompt sentence. A legacy `{ modes, bots }` argument is accepted for compatibility. */
+export function delegationTargetsLine(roster: UnifiedDelegationRoster | TeamRoster): string {
+  const agents =
+    "agents" in roster
+      ? roster.agents.map((agent) => `${agent.name} (${agent.role})`)
+      : [
+          ...roster.modes.map((mode) => productModeLabel(mode)),
+          ...roster.bots.map((bot) => `${bot.name} (${bot.role})`),
+        ];
+  return agents.length > 0 ? `Agents you may delegate to: ${agents.join(", ")}.` : "";
+}
+
+function teamBotRole(version: AgentVersionRecord): string {
   const role = version.config?.[TEAM_BOT_ROLE_KEY];
   return typeof role === "string" ? role : "";
 }
 
-function viewOf(row: AgentRecord, version: AgentVersionRecord): TeamBotView {
-  return {
-    id: row.id,
-    slug: row.slug,
-    name: row.name,
-    role: roleOf(version),
-    description: row.description,
-  };
-}
-
-/** The desk's live team bots with their published versions, in row order. Tombstones are out. */
-async function teamBotRows(
-  tenant: TenantContext,
-): Promise<Array<{ row: AgentRecord; version: AgentVersionRecord }>> {
-  const rows = await repo.listAgents(tenant.organizationId, tenant.workspaceId);
-  const bots: Array<{ row: AgentRecord; version: AgentVersionRecord }> = [];
-  for (const row of rows) {
-    if (!isTeamBotSlug(row.slug) || !row.currentVersionId) {
-      continue;
-    }
-    const version = await repo.findVersionById(tenant.organizationId, row.currentVersionId);
-    if (version && version.config?.[TEAM_BOT_CONFIG_KEY] === true) {
-      bots.push({ row, version });
-    }
-  }
-  return bots;
-}
-
-/** The desk's live team bots, as the team routes and `delegate`'s roster line see them. */
+/** Compatibility read for the retired team API: live `tb-` rows only. */
 export async function listTeamBots(tenant: TenantContext): Promise<TeamBotView[]> {
-  return (await teamBotRows(tenant)).map(({ row, version }) => viewOf(row, version));
+  return nonDefault(await listUnifiedAgentSnapshots(tenant))
+    .filter((snapshot) => snapshot.row.slug.startsWith(TEAM_BOT_SLUG_PREFIX))
+    .map((snapshot) => ({
+      id: snapshot.row.id,
+      slug: snapshot.row.slug,
+      name: snapshot.row.name,
+      role: teamBotRole(snapshot.version) || snapshot.view.role,
+      description: snapshot.row.description,
+    }));
 }
 
-/**
- * Hires one bot: an agent row with a `tb-` slug, the desk's default model, Chat's input modalities
- * minus video (a bot is asked in text), and Chat's own tool set bound so it can also hold a
- * conversation of its own. The slug is suffixed until free, so a tombstoned bot's slug is never
- * reused — its old conversations keep their owner.
- */
+/** Hires one compatibility team bot as an ordinary unified agent row with a `tb-` handle. */
 export async function createTeamBot(tenant: TenantContext, proposal: TeamBotProposal): Promise<TeamBotView> {
   const parsed = sanitizeTeamBotProposal(proposal);
   if (!parsed) {
@@ -107,37 +194,34 @@ export async function createTeamBot(tenant: TenantContext, proposal: TeamBotProp
       model,
       inputModalities: ["text", "image"],
       productModes: ["chat"],
-      visibility: "private",
-      config: { [TEAM_BOT_CONFIG_KEY]: true, [TEAM_BOT_ROLE_KEY]: parsed.role },
+      visibility: "workspace",
+      config: {
+        [TEAM_BOT_CONFIG_KEY]: true,
+        [TEAM_BOT_ROLE_KEY]: parsed.role,
+        [UNIFIED_AGENT_CONFIG_KEYS.tier]: "daily",
+        [UNIFIED_AGENT_CONFIG_KEYS.edited]: false,
+      },
     },
     catalog,
   );
   await agentService.publish(tenant, created.agent.id, created.version.id);
-  for (const toolKey of DEFAULT_CHAT_TOOLS) {
+  for (const toolKey of FULL_CHAT_TOOLS) {
     await agentService.bindTool(tenant, created.agent.id, created.version.id, toolKey);
   }
-  // `agentService.create` slugifies the display name; a bot's slug is the `tb-` handle `delegate` takes.
   await repo.updateAgent(tenant.organizationId, created.agent.id, { slug, updatedAt: new Date() });
-  const row = (await repo.findAgentById(tenant.organizationId, created.agent.id)) ?? {
-    ...created.agent,
-    slug,
-  };
-  return viewOf(row, created.version);
+  return { id: created.agent.id, slug, name: parsed.name, role: parsed.role, description: parsed.role };
 }
 
-/**
- * Tombstones a bot by slug (or, failing that, by name): the published version's `config.teamBot`
- * flips to `false` in place — the same narrow update `updateGenerateDefaults` uses — so the row,
- * its threads and its runs all stay. True when a live bot was released.
- */
+/** Compatibility release: tombstones the unified row and every version while keeping its threads. */
 export async function releaseTeamBot(tenant: TenantContext, slugOrName: string): Promise<boolean> {
   if (!canBuild(tenant.role)) {
     throw new ApiError("forbidden", "Builder role required", 403);
   }
   const wanted = slugOrName.trim().toLowerCase();
-  const bots = await teamBotRows(tenant);
-  const found = bots.find(
-    ({ row }) => row.slug.toLowerCase() === wanted || row.name.toLowerCase() === wanted,
+  const found = (await listUnifiedAgentSnapshots(tenant)).find(
+    (snapshot) =>
+      snapshot.row.slug.startsWith(TEAM_BOT_SLUG_PREFIX) &&
+      (snapshot.row.slug.toLowerCase() === wanted || snapshot.row.name.toLowerCase() === wanted),
   );
   if (!found) {
     return false;
@@ -145,66 +229,45 @@ export async function releaseTeamBot(tenant: TenantContext, slugOrName: string):
   if (found.row.createdByUserId !== tenant.userId && !canAdminister(tenant.role)) {
     throw new ApiError("forbidden", "Only the creator can edit this agent", 403);
   }
-  await repo.updateVersion(tenant.organizationId, found.version.id, {
-    config: { ...found.version.config, [TEAM_BOT_CONFIG_KEY]: false },
-  });
+  await deleteUnifiedAgent(tenant, found.row.id);
   return true;
 }
 
-/** Who `delegate` may ask: a hired catalog mode, or one of the desk's live bots. */
-export type DelegationTarget =
-  | { readonly kind: "mode"; readonly agent: VirtualAgent; readonly row: AgentRecord }
-  | {
-      readonly kind: "bot";
-      readonly bot: TeamBotView;
-      readonly row: AgentRecord;
-      readonly version: AgentVersionRecord;
-    };
+const pendingModeHires = new Map<string, Promise<void>>();
 
-/**
- * Resolves the `agent` argument of `delegate`: a mode id goes through the same hired-agent path
- * as before; anything else is tried as a `tb-` slug and then as a bot's name, case-insensitively.
- * Null when the desk has nothing by that name.
- */
-export async function resolveDelegatable(tenant: TenantContext, name: string): Promise<DelegationTarget | null> {
-  const asked = name.trim();
-  if (isDelegableAgent(asked)) {
-    const hired = await hiredAgentRow(tenant, asked);
-    return hired ? { kind: "mode", agent: hired.agent, row: hired.row } : null;
+/** Used by compatibility hire routes: create one live template copy when none exists. */
+export async function ensureTemplateAgentForMode(tenant: TenantContext, mode: ProductMode): Promise<void> {
+  if (mode === "chat") {
+    return;
   }
-  const wanted = asked.toLowerCase();
-  const bots = await teamBotRows(tenant);
-  const found = bots.find(({ row }) => row.slug.toLowerCase() === wanted || row.name.toLowerCase() === wanted);
+  const key = `${tenant.organizationId}:${tenant.workspaceId}:${mode}`;
+  const previous = pendingModeHires.get(key) ?? Promise.resolve();
+  const work = previous.catch(() => undefined).then(async () => {
+    const existing = nonDefault(await listUnifiedAgentSnapshots(tenant)).find(
+      (snapshot) => projectionMode(snapshot) === mode,
+    );
+    if (!existing) {
+      await createUnifiedAgent(tenant, { templateId: mode });
+    }
+  });
+  pendingModeHires.set(key, work);
+  try {
+    await work;
+  } finally {
+    if (pendingModeHires.get(key) === work) {
+      pendingModeHires.delete(key);
+    }
+  }
+}
+
+/** Compatibility release for one built-in mode: tombstone its live template copy. */
+export async function deleteTeamModeAgent(tenant: TenantContext, mode: ProductMode): Promise<boolean> {
+  const found = nonDefault(await listUnifiedAgentSnapshots(tenant)).find(
+    (snapshot) => projectionMode(snapshot) === mode,
+  );
   if (!found) {
-    return null;
+    return false;
   }
-  return { kind: "bot", bot: viewOf(found.row, found.version), row: found.row, version: found.version };
-}
-
-/** Everyone `delegate` may ask on this desk: the hired modes, then the live bots. */
-export async function delegationRoster(tenant: TenantContext): Promise<TeamRoster> {
-  const [modes, bots] = await Promise.all([hiredAgentModes(tenant), listTeamBots(tenant)]);
-  return { modes, bots };
-}
-
-/**
- * The sentence a run's prompt gains so the model knows `delegate`'s real targets: the mode labels
- * and each bot's `name (role)`. Empty when the desk could ask nobody, so the prompt gains nothing.
- */
-export function delegationTargetsLine(roster: TeamRoster): string {
-  const parts: string[] = [];
-  if (roster.modes.length > 0) {
-    parts.push(roster.modes.map((mode) => productModeLabel(mode)).join(", "));
-  }
-  if (roster.bots.length > 0) {
-    parts.push(roster.bots.map((bot) => `${bot.name} (${bot.role})`).join(", "));
-  }
-  if (parts.length === 0) {
-    return "";
-  }
-  const [modes, ...rest] = parts;
-  const bots = rest.join(", ");
-  return bots
-    ? `Agents you may delegate to: ${modes}; desk bots: ${bots}.`
-    : `Agents you may delegate to: ${modes}.`;
+  await deleteUnifiedAgent(tenant, found.row.id);
+  return true;
 }

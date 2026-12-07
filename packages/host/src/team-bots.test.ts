@@ -167,14 +167,15 @@ describe("resolveDelegatable", () => {
   it("resolves a mode id, a tb- slug and a bot name, and misses on the rest", async () => {
     const { resolveDelegatable } = await import("./team-bots");
     const mode = await resolveDelegatable(tenant, "research");
-    expect(mode?.kind).toBe("mode");
+    expect(mode?.kind).toBe("agent");
+    expect(mode?.agent.templateId).toBe("research");
 
     const bySlug = await resolveDelegatable(tenant, "tb-tide-analyst");
-    expect(bySlug?.kind).toBe("bot");
-    expect(bySlug?.kind === "bot" && bySlug.bot.name).toBe("Tide Analyst");
+    expect(bySlug?.kind).toBe("agent");
+    expect(bySlug?.agent.name).toBe("Tide Analyst");
 
     const byName = await resolveDelegatable(tenant, "tide analyst");
-    expect(byName?.kind).toBe("bot");
+    expect(byName?.kind).toBe("agent");
 
     expect(await resolveDelegatable(tenant, "tb-nobody")).toBeNull();
     expect(await resolveDelegatable(tenant, "finance")).toBeNull();
