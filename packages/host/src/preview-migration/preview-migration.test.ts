@@ -2322,4 +2322,72 @@ main();
       importWave(ownerFirstManifest, { destDataDir: blockedDest, wrapKey, wave: "owner" }),
     ).rejects.toThrow(/foreign workspace_id/i);
   });
+
+  it("enforces declared knownWorkspaceIds across same-wave desks while keeping a desk's own deleted declaration importable", async () => {
+    const manifest = fixture();
+    const owner = manifest.desks.find((d) => d.username === "nultron");
+    const tester = manifest.desks.find((d) => d.username === "tester02");
+    if (!owner || !tester) throw new Error("expected nultron and tester02 in fixture");
+
+    // Non-array string in JSON manifest must be rejected instead of iterating characters.
+    const badManifest = {
+      ...manifest,
+      desks: manifest.desks.map((d) =>
+        d.username === tester.username
+          ? { ...d, knownWorkspaceIds: "ws-string-not-array" as unknown as readonly string[] }
+          : d,
+      ),
+    };
+    await expect(
+      importWave(badManifest, { destDataDir: temp("dest-bad-known-ws"), wrapKey, wave: "all" }),
+    ).rejects.toThrow(/knownWorkspaceIds must be an array/i);
+
+    // Tester declares a historical workspace deleted before the snapshot; tester's own usage
+    // referencing it normalizes to NULL and passes G6, while owner referencing it is rejected.
+    const deletedTesterWs = "ws-tester-declared-deleted";
+    const testerSrc = new Database(path.join(tester.dataDir, "agentforge.sqlite"));
+    try {
+      const testerOrg = testerSrc.prepare("SELECT id FROM organizations LIMIT 1").get() as { id: string };
+      const sampleUsage = testerSrc.prepare("SELECT * FROM tenant_usage LIMIT 1").get() as Row;
+      put(testerSrc, "tenant_usage", {
+        ...sampleUsage,
+        id: "tester-own-declared-deleted-usage",
+        organization_id: testerOrg.id,
+        workspace_id: deletedTesterWs,
+      });
+    } finally {
+      testerSrc.close();
+    }
+
+    const declaredManifest = {
+      ...manifest,
+      desks: manifest.desks.map((d) =>
+        d.username === tester.username ? { ...d, knownWorkspaceIds: [deletedTesterWs] } : d,
+      ),
+    };
+
+    const destOk = temp("dest-declared-own-ok");
+    const imported = await importWave(declaredManifest, { destDataDir: destOk, wrapKey, wave: "all" });
+    expect(imported.ok).toBe(true);
+    const verified = await verifyMigration(declaredManifest, { destDataDir: destOk, wrapKey, wave: "all" });
+    expect(verified.ok).toBe(true);
+
+    const ownerSrc = new Database(path.join(owner.dataDir, "agentforge.sqlite"));
+    try {
+      const ownerOrg = ownerSrc.prepare("SELECT id FROM organizations LIMIT 1").get() as { id: string };
+      const sampleUsage = ownerSrc.prepare("SELECT * FROM tenant_usage LIMIT 1").get() as Row;
+      put(ownerSrc, "tenant_usage", {
+        ...sampleUsage,
+        id: "owner-referencing-tester-declared-ws",
+        organization_id: ownerOrg.id,
+        workspace_id: deletedTesterWs,
+      });
+    } finally {
+      ownerSrc.close();
+    }
+
+    await expect(
+      importWave(declaredManifest, { destDataDir: temp("dest-declared-foreign-blocked"), wrapKey, wave: "all" }),
+    ).rejects.toThrow(/foreign workspace_id/i);
+  });
 });

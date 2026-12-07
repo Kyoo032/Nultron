@@ -502,7 +502,7 @@ function copyContent(
   tenantId: string,
   desk: NormalisedDesk,
   wrapKey: Buffer,
-  manifestWorkspaceIds: ReadonlySet<string>,
+  workspaceIdsByDesk: ReadonlyMap<string, ReadonlySet<string>>,
 ): void {
   const pathIssues = validatePrivateUploadPaths(src, desk, wrapKey);
   if (pathIssues.length > 0) {
@@ -511,10 +511,7 @@ function copyContent(
   const srcTables = new Set(tableNames(src));
   const destTables = new Set(tableNames(dest));
   const ownWorkspaceIds = new Set(workspaceRows(src).map((ws) => String(ws.id)));
-  const foreignWorkspaceIds = new Set(manifestWorkspaceIds);
-  if (destTables.has("workspaces")) {
-    for (const ws of rows(dest, "workspaces")) foreignWorkspaceIds.add(String(ws.id));
-  }
+  const foreignWorkspaceIds = foreignWorkspaceIdsForDesk(desk, workspaceIdsByDesk, dest, destTables);
   const workspaceIdScope = { ownWorkspaceIds, foreignWorkspaceIds };
   for (const table of CONTENT_TABLES) {
     if (!srcTables.has(table) || !destTables.has(table)) continue;
@@ -792,7 +789,10 @@ function resolveSourceDesk(desk: NormalisedDesk): EffectiveDesk {
 }
 
 function collectDeclaredWorkspaceIds(desk: NormalisedDesk): string[] {
-  if (!desk.knownWorkspaceIds) return [];
+  if (desk.knownWorkspaceIds === undefined) return [];
+  if (!Array.isArray(desk.knownWorkspaceIds)) {
+    throw new Error(`${desk.username}: knownWorkspaceIds must be an array of non-empty strings`);
+  }
   const ids: string[] = [];
   for (const id of desk.knownWorkspaceIds) {
     if (typeof id !== "string" || id.trim().length === 0) {
@@ -806,32 +806,55 @@ function collectDeclaredWorkspaceIds(desk: NormalisedDesk): string[] {
 function resolveWaveScope(
   allDesks: readonly NormalisedDesk[],
   wave: string,
-): { desks: EffectiveDesk[]; manifestWorkspaceIds: Set<string> } {
+): { desks: EffectiveDesk[]; workspaceIdsByDesk: Map<string, Set<string>> } {
+  const workspaceIdsByDesk = new Map<string, Set<string>>();
   for (const desk of allDesks) {
-    collectDeclaredWorkspaceIds(desk);
+    workspaceIdsByDesk.set(desk.username, new Set(collectDeclaredWorkspaceIds(desk)));
   }
   const selectedDesks = allDesks.filter((desk) => wave === "all" || desk.wave === wave);
   const desks = selectedDesks.map(resolveSourceDesk);
-  const manifestWorkspaceIds = new Set(desks.flatMap((desk) => desk.workspaceIds));
+  for (const desk of desks) {
+    const known = workspaceIdsByDesk.get(desk.username);
+    for (const id of desk.workspaceIds) known?.add(id);
+  }
   if (wave !== "all") {
     for (const other of allDesks) {
       if (other.wave === wave) continue;
-      for (const id of collectDeclaredWorkspaceIds(other)) {
-        manifestWorkspaceIds.add(id);
-      }
       const dbPath = path.join(other.dataDir, "agentforge.sqlite");
       if (!fs.existsSync(dbPath)) continue;
       const src = openSource(other);
       try {
+        const known = workspaceIdsByDesk.get(other.username);
         for (const ws of workspaceRows(src)) {
-          manifestWorkspaceIds.add(String(ws.id));
+          known?.add(String(ws.id));
         }
       } finally {
         src.close();
       }
     }
   }
-  return { desks, manifestWorkspaceIds };
+  return { desks, workspaceIdsByDesk };
+}
+
+function foreignWorkspaceIdsForDesk(
+  desk: NormalisedDesk,
+  workspaceIdsByDesk: ReadonlyMap<string, ReadonlySet<string>>,
+  dest: SourceDb,
+  destTables: ReadonlySet<string>,
+): Set<string> {
+  const foreign = new Set<string>();
+  for (const [username, ids] of workspaceIdsByDesk) {
+    if (username === desk.username) continue;
+    for (const id of ids) foreign.add(id);
+  }
+  if (destTables.has("workspaces")) {
+    for (const ws of rows(dest, "workspaces")) {
+      if (ws.organization_id !== desk.orgId) {
+        foreign.add(String(ws.id));
+      }
+    }
+  }
+  return foreign;
 }
 
 function scanDesk(desk: NormalisedDesk, wrapKey?: Buffer) {
@@ -1296,7 +1319,7 @@ export async function importWave(manifest: MigrationManifest, options: Migration
       report: { preflight: false },
       extractedEndpointKeys: [] as ExtractedEndpointKey[],
     };
-  const { desks, manifestWorkspaceIds } = resolveWaveScope(normalised.desks, wave);
+  const { desks, workspaceIdsByDesk } = resolveWaveScope(normalised.desks, wave);
   fs.mkdirSync(options.destDataDir, { recursive: true });
   const destDbPath = path.join(options.destDataDir, "agentforge.sqlite");
   const stageName = `${MIGRATION_STAGE_PREFIX}${randomUUID()}`;
@@ -1426,7 +1449,7 @@ export async function importWave(manifest: MigrationManifest, options: Migration
           try {
             const inserted = insertIdentity(db, tenantId, desk, src);
             if (!inserted) continue;
-            copyContent(src, db, tenantId, desk, options.wrapKey, manifestWorkspaceIds);
+            copyContent(src, db, tenantId, desk, options.wrapKey, workspaceIdsByDesk);
             auditHeads[desk.username] = appendAudit(src, db, tenantId, desk);
             dbInsertedDesks.push(desk.username);
             const sourceWorkspaces = workspaceRows(src);
@@ -1779,7 +1802,7 @@ export async function verifyMigration(manifest: MigrationManifest, options: Migr
   const normalised = normaliseManifest(manifest);
   const tenantId = normalised.tenantId;
   const wave = options.wave ?? "all";
-  const { desks, manifestWorkspaceIds: foreignWorkspaceIds } = resolveWaveScope(normalised.desks, wave);
+  const { desks, workspaceIdsByDesk } = resolveWaveScope(normalised.desks, wave);
   const destPath = path.join(options.destDataDir, "agentforge.sqlite");
   const dest = new Database(destPath, { readonly: true, fileMustExist: true });
   const gates: GateResult[] = [];
@@ -1872,10 +1895,6 @@ export async function verifyMigration(manifest: MigrationManifest, options: Migr
       ),
     );
 
-    if (tableNames(dest).includes("workspaces")) {
-      for (const ws of rows(dest, "workspaces")) foreignWorkspaceIds.add(String(ws.id));
-    }
-
     const countDetails: string[] = [];
     for (const desk of desks) {
       const src = openSource(desk);
@@ -1883,6 +1902,7 @@ export async function verifyMigration(manifest: MigrationManifest, options: Migr
         const srcTableSet = new Set(tableNames(src));
         const destTableSet = new Set(tableNames(dest));
         const ownWorkspaceIds = new Set(workspaceRows(src).map((ws) => String(ws.id)));
+        const foreignWorkspaceIds = foreignWorkspaceIdsForDesk(desk, workspaceIdsByDesk, dest, destTableSet);
         const workspaceIdScope = { ownWorkspaceIds, foreignWorkspaceIds };
         for (const table of CONTENT_TABLES) {
           if (!srcTableSet.has(table) || !destTableSet.has(table) || table === "destination_allowlist") continue;
