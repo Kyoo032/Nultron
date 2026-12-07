@@ -55,7 +55,8 @@ describe("a retained thread whose agent was deleted", () => {
     expect(session).toContain("voice.shown && !archivedTranscript ?");
     expect(session).toContain("!archivedTranscript && mayOfferContinue(");
     expect(session).toContain("!archivedTranscript && canOfferRetry(");
-    expect(session).toMatch(/blankConversationRef\.current = true;\s*setArchivedTranscript\(false\);/);
+    expect(session).toMatch(/blankConversationRef\.current = true;[\s\S]*?setArchivedTranscript\(false\);/);
+    expect(session).toMatch(/blankConversationRef\.current = true;\s*threadIdRef\.current = null;/);
     expect(session).toContain("if (archivedTranscriptRef.current) {");
     expect(session).toMatch(/if \(archivedTranscript\) \{\s*voice\.close\(\);/);
     expect(session).toContain('t("chat.archived")');
