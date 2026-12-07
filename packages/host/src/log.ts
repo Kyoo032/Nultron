@@ -14,7 +14,8 @@
  * The call site can still be careless; the logger stays the floor.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { maskPii, redactSecrets } from "@agentforge/core";
+import { maskPii } from "@agentforge/core/pii";
+import { redactSecrets } from "@agentforge/core/redact";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 

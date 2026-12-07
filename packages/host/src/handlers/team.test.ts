@@ -65,7 +65,7 @@ describe("POST /api/v1/team/hire strict validation and serialized transactions",
     expect(res.status).toBe(200);
   });
 
-  it("preserves all modes across concurrent hires without lost updates", async () => {
+  it("creates every asked agent across concurrent hires without lost updates", async () => {
     const [a, b, c] = await Promise.all([
       json("POST", "/api/v1/team/hire", { modes: ["images"] }),
       json("POST", "/api/v1/team/hire", { modes: ["videos"] }),
@@ -75,6 +75,8 @@ describe("POST /api/v1/team/hire strict validation and serialized transactions",
     expect(b.status).toBe(200);
     expect(c.status).toBe(200);
 
+    const roster = await json("GET", "/api/v1/team");
+    expect(roster.body.modes).toEqual(expect.arrayContaining(["research", "market", "images", "videos"]));
     const ws = await json("GET", "/api/v1/workspaces");
     const workspaces = ws.body.workspaces as Array<{ productModes: string[] }>;
     expect(workspaces[0]?.productModes).toEqual(["chat", "research", "market", "images", "videos"]);
