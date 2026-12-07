@@ -341,6 +341,26 @@ describe("PORTAL_SIGNIN_MODE", () => {
     expect(loadConfig({ ...env, PORTAL_SIGNING_KEY: Buffer.alloc(32, 1).toString("hex") }).mfaRequired).toBe("owners");
   });
 
+  it("requires owner TOTP in production password mode when the policy is unset or blank", () => {
+    expect(loadConfig({ ...PRODUCTION, PORTAL_SIGNIN_MODE: "password" }).mfaRequired).toBe("owners");
+    expect(loadConfig({ ...PRODUCTION, PORTAL_SIGNIN_MODE: "password", PORTAL_TOTP_REQUIRED: "  " }).mfaRequired).toBe(
+      "owners",
+    );
+  });
+
+  it("keeps 2FA optional in production only when PORTAL_TOTP_REQUIRED=off is explicit", () => {
+    expect(loadConfig({ ...PRODUCTION, PORTAL_SIGNIN_MODE: "password", PORTAL_TOTP_REQUIRED: "off" }).mfaRequired).toBe(
+      "off",
+    );
+  });
+
+  it("keeps explicit owner and administrator TOTP policies working in production password mode", () => {
+    for (const required of ["owners", "administrators"] as const) {
+      const config = loadConfig({ ...PRODUCTION, PORTAL_SIGNIN_MODE: "password", PORTAL_TOTP_REQUIRED: required });
+      expect(config.mfaRequired).toBe(required);
+    }
+  });
+
   it("refuses to start on anything else, and names the variable and what it may be", () => {
     for (const value of ["Password", "CODE", "passwd", "totp", "password+totp", "1", "true", "email"]) {
       const message = problemsOf({ ...BASE, PORTAL_SIGNIN_MODE: value }).join();

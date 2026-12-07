@@ -1,17 +1,14 @@
-import { config } from "dotenv";
 import { mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname } from "node:path";
 import SqliteDatabase, { type Database as SqliteConnection } from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { ensureSchema } from "./ensure-schema";
+import { loadAgentforgeDotenv } from "./load-env";
 import { applyPendingDataReset, resetOutcomeSummary } from "./reset";
 import * as schema from "./schema";
 import { localDataDir, sqliteFilePath } from "./vault-key";
 
-config({ path: resolve(process.cwd(), "../../.env") });
-config({ path: resolve(process.cwd(), "../../.env.local") });
-config({ path: resolve(process.cwd(), ".env") });
-config({ path: resolve(process.cwd(), ".env.local") });
+loadAgentforgeDotenv();
 
 const file = sqliteFilePath();
 mkdirSync(dirname(file), { recursive: true });

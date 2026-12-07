@@ -21,22 +21,28 @@ Nultron is an AI workspace where each kind of work has its own screen in one app
 | **Images / Videos / Music** | A prompt | Generated images, clips and songs in a shared gallery |
 | **Edit** | Clips and images | A timeline video editor with an assistant, and an approval step before export |
 | **Presentation** | A prompt, optionally with source material | A slide outline, downloadable as `.pptx` |
+| **Education** | A lesson topic or source material | A lesson deck, an exam built from your Knowledge Base, local page reading, and a presenter plan |
 
 Alongside the modes, every desk has a Knowledge Base, Workspaces with presets (Legal, Marketing, Students), Telegram Channels, Usage, and Settings. The whole app, and everything it writes, is available in English and Bahasa Indonesia.
 
 ## Signing in
 
-- **There are no passwords.** People sign in with a one-time code sent to their work email.
+- **Password or one-time code.** The deploy bundle signs people in with a username and password (`PORTAL_SIGNIN_MODE=password`, the bundle default). Alternatively, the portal's own default sends a one-time code to the person's work email (`code` mode). Optional OIDC SSO can be wired to your organisation's identity provider.
+- **Two-factor authentication.** A TOTP authenticator app is required for owners by default (configurable for administrators), with single-use recovery codes as a backup. Sensitive key and account actions additionally ask for fresh step-up verification — a recent sign-in alone is not enough.
 - **Your organisation manages access.** Seats, plans and access are managed centrally. When a sign-in is refused, the app shows the reason in plain words, such as *all seats are taken*.
-- **A gateway key still works.** Pasting a Toko Token gateway key from [api.tokotokenai.com](https://api.tokotokenai.com) runs the models directly.
+- **A gateway key still works.** Pasting a Toko Token gateway key from [api.tokotokenai.com](https://api.tokotokenai.com) runs the models directly. Optional multi-provider keys (BYOK) can be set per company or per person on the server.
 
 ## Security
 
-- **Traffic is encrypted.** It is served over HTTPS only, behind a reverse proxy that obtains and renews its own certificate.
-- **Secrets are encrypted at rest.** Keys and session tokens are stored with AES-256-GCM under a server key that comes from the environment. They never reach the browser.
-- **Personal details are masked before a request leaves the server.** Email addresses, phone numbers, card and account numbers, names, and Indonesian identifiers (NIK and NPWP) are masked before any text is sent to a model.
-- **Documents are read on the server.** There is no cloud OCR.
+- **Traffic is encrypted.** It is served over HTTPS only (TLS), behind a reverse proxy that obtains and renews its own certificate.
+- **Secrets are encrypted at rest.** Settings, sessions, message bodies, tool inputs and outputs, and Knowledge vector bodies and graph labels are sealed with AES-256-GCM under a server key that comes from the environment. They never reach the browser.
+- **Personal details are masked before a request leaves the server.** Email addresses, phone numbers, card and account numbers, names, and Indonesian identifiers (NIK and NPWP) are masked before any text is sent to a model — while financial figures are preserved exactly.
+- **Documents are read on the server, in isolation.** Extraction runs locally in isolated parser processes. There is no cloud OCR.
+- **External connectors are read-only.** Gmail, Google Drive, OneDrive and Notion connectors can read but never write, delete or mutate.
+- **Spend is capped independently.** Organisation, desk and key spend limits are enforced separately in UTC day/month windows, with hourly spike notices to the owner.
+- **The owner can audit.** An owner-only Activity log records sensitive changes, and security notices can be delivered by email, webhook or Telegram.
 - **Prompts are not logged.** Message bodies, tool results, thread titles, and Knowledge vector bodies are encrypted at rest with AES-256-GCM; Knowledge full-text search index chunks store pattern-masked searchable text, and SQLite runs with `secure_delete` and FTS5 `secure-delete` so deleted text is cleared on checkpoint.
+- **Backups are encrypted.** Backup archives are AEAD-encrypted (`NAEAD001`, AES-256-GCM) before they leave the server.
 
 ## Get access
 
@@ -48,10 +54,12 @@ Each release on `main` contains:
 
 | File | What it is |
 |---|---|
-| `compose.yml` | The app plus a Caddy reverse proxy, with the container image pinned to this release |
+| `compose.yml` | The app, a Caddy reverse proxy, and the sign-in portal with its Postgres database, with both container images pinned to this release |
 | `.env.example` | Every variable the app refuses to start without |
+| `portal.env.example` | Every variable the sign-in portal reads, including the signing key, database passwords and sign-in mode |
 | `DEPLOY.md` | The deploy, upgrade and rollback steps for this release |
 | `Caddyfile` | The HTTPS reverse-proxy configuration |
+| `sites/` | The optional company-site placeholders and the proxy's switch script for hosting static sites on the same server |
 
 In short:
 

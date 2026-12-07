@@ -30,6 +30,9 @@ The interface is available in English and Indonesian. You can also build a knowl
 
 - Hosted connections use HTTPS.
 - Stored chat messages, settings, and knowledge records are encrypted at rest.
+- Sign-in supports TOTP authenticator multi-factor authentication with recovery codes, plus fresh step-up verification for sensitive key and account actions.
+- Personal identifiers are masked before any text leaves the server for a model.
+- Backup archives are encrypted before they leave the server.
 - Documents are processed without sending them to a hosted OCR service.
 - Connected services such as Gmail and Google Drive are read-only inside Nultron.
 

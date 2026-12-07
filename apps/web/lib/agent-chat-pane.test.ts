@@ -21,12 +21,12 @@ describe("the agent pane", () => {
   });
 
   it("names the default agent for the brand's character and every other agent for its mode", () => {
-    expect(pane).toContain("virtualAgentName(agent, assistantNameOf(brand))");
+    expect(pane).toContain("unifiedAgentDisplayName(agent, assistantNameOf(brand))");
   });
 
   it("hands over the Dashboard way in for every non-generalist specialist agent", () => {
-    expect(pane).toMatch(/const openStudio =\s*!agent\.generalist\s*\?/);
-    expect(pane).toContain("studioHref(agentKey)");
+    expect(pane).toContain('const openStudio = agent.mode && agent.mode !== "chat"');
+    expect(pane).toContain("productModeHref(agent.mode ?? \"chat\")");
     // The same way in goes to the empty conversation and to the panel, which stays after the first message.
     expect(pane).toContain("onOpenStudio: openStudio");
     // Lazy, not `[^>]*`: the panel's `onClose` is an arrow function, and its `>` is not the tag's end.
@@ -35,5 +35,34 @@ describe("the agent pane", () => {
 
   it("keys the session by agent, so each agent keeps its own threads and live state", () => {
     expect(pane).toMatch(/key=\{agent\.id\}/);
+  });
+});
+
+describe("an agent that is gone", () => {
+  it("keeps the thread in the URL so its retained conversation still opens", () => {
+    expect(pane).toContain("encodeURIComponent(threadId)");
+    expect(pane).toMatch(/if \(missing\) \{[\s\S]*?\/chat\?thread=[\s\S]*?unifiedAgentHref/);
+  });
+});
+
+describe("a retained thread whose agent was deleted", () => {
+  it("renders as a transcript in the default pane with no composer to continue it", () => {
+    const session = readFileSync(join(web, "components/chat-session.tsx"), "utf8").replace(/\r\n/g, "\n");
+    expect(session).toContain("setArchivedTranscript(true)");
+    expect(session).toMatch(/rosterRef\.current\.agents\.find\(\(entry\) => entry\.id === threadAgentId\)/);
+    expect(session).toContain("agentIdReady && !archivedTranscript ?");
+    expect(session).toContain("allowed: voiceEnabled && !archivedTranscript");
+    expect(session).toContain("voice.shown && !archivedTranscript ?");
+    expect(session).toContain("!archivedTranscript && mayOfferContinue(");
+    expect(session).toContain("!archivedTranscript && canOfferRetry(");
+    expect(session).toMatch(/blankConversationRef\.current = true;[\s\S]*?setArchivedTranscript\(false\);/);
+    expect(session).toMatch(/blankConversationRef\.current = true;\s*threadIdRef\.current = null;/);
+    expect(session).toContain("if (archivedTranscriptRef.current) {");
+    expect(session).toMatch(/if \(archivedTranscript\) \{\s*voice\.close\(\);/);
+    expect(session).toContain('t("chat.archived")');
+    for (const locale of ["en", "id"]) {
+      const catalog = JSON.parse(readFileSync(join(web, "locales", locale, "chat.json"), "utf8"));
+      expect(typeof catalog.archived, locale).toBe("string");
+    }
   });
 });

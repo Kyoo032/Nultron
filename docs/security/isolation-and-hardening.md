@@ -1,8 +1,9 @@
 # Isolation and hardening (F7a)
 
 How an untrusted file is kept from taking the host down, and what the deployed container actually
-enforces. Written against `webapp-deploy/compose.yml` and `webapp-deploy/Dockerfile` line by line;
-the live-container proof runs once the deploy hold lifts (AC-7.4).
+enforces. Written against `webapp-deploy/compose.yml` and `webapp-deploy/Dockerfile` line by line
+and verified against `c4e2167f` on 2026-12-07; these compose/Dockerfile controls are deployed in
+production on `43.165.195.135` (AC-7.4, live since the 2026-12-01 cutover).
 
 ## Parser isolation
 
@@ -42,13 +43,13 @@ process. A zip bomb, a broken PDF or a runaway napi conversion costs a disposabl
   components volume are writable.
 - `tmpfs` `/tmp` is `nosuid,nodev,noexec`, 512m (`compose.yml:92-93`).
 - Volumes: `nultron-data:/data` and `nultron-components:/opt/agentforge/components`
-  (`compose.yml:95-127`): executable content lives on the second volume only, never in the tenant
+  (`compose.yml:95-99`): executable content lives on the second volume only, never in the tenant
   volume, which stays free to be mounted `noexec` on the host.
-- `security_opt: no-new-privileges`, `cap_drop: ALL` (`compose.yml:119-121`): the app binds 3000 and
+- `security_opt: no-new-privileges`, `cap_drop: ALL` (`compose.yml:119-122`): the app binds 3000 and
   holds no capabilities.
-- `init: true`, `pids_limit: 512` (`compose.yml:123-125`): worker/parse children are reaped; a stuck
+- `init: true`, `pids_limit: 512` (`compose.yml:126-127`): worker/parse children are reaped; a stuck
   run cannot exhaust pids.
-- `mem_limit: 6g`, `mem_reservation: 1g` (`compose.yml:126-127`): parse children share this envelope;
+- `mem_limit: 6g`, `mem_reservation: 1g` (`compose.yml:128-129`): parse children share this envelope;
   the 384 MiB default child cap keeps a parse well inside the 768 MiB desk figure (AC-7.3).
-- `USER node`, `WORKDIR /app/apps/web`, `EXPOSE 3000` (`Dockerfile:242-246`): the app never runs as
-  root; `VOLUME /opt/agentforge/components` (`Dockerfile:239-241`) matches the compose mount above.
+- `USER node`, `WORKDIR /app/apps/web`, `EXPOSE 3000` (`Dockerfile:242-244`): the app never runs as
+  root; `VOLUME /opt/agentforge/components` (`Dockerfile:240`) matches the compose mount above.

@@ -14,7 +14,7 @@ const schema = z.object({
     .min(1)
     .max(64)
     .describe(
-      "Which agent to ask — a specialist's mode id (research, documents, …) or one of the desk's bots (its `tb-` slug or name). It must be on the owner's desk; if it is not, the answer names the ones that are.",
+      "Which agent to ask — any live non-default agent on the owner's desk, by slug, template shorthand, or exact name. If it is not there, the answer names the ones that are.",
     ),
   task: z
     .string()
