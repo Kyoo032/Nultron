@@ -139,9 +139,23 @@ export function writeThreadChatTier(
  * pane starts from this rather than from Daily because `pickChatTier` ranks the tier on screen above the
  * last choice, so a pane that began on Daily would never read the last choice at all.
  */
-export function initialChatTier(threadId?: string, storage: MemoryStore | undefined = browserStore()): ModelTierId {
+export function initialChatTier(
+  threadId?: string,
+  storage: MemoryStore | undefined = browserStore(),
+  agentTier: ModelTierId | "" = "",
+): ModelTierId {
   const thread = threadId ? readThreadChatTier(threadId, storage) : "";
-  return thread || readLastChatTier(storage) || DEFAULT_MODEL_TIER;
+  return thread || agentTier || readLastChatTier(storage) || DEFAULT_MODEL_TIER;
+}
+
+/**
+ * A specialist's saved tier (`UnifiedAgentView.tier`, set in the agent editor) as a chat tier id:
+ * the editor's `fastest` is the chat picker's `fast`. Anything else unknown reads as no preference.
+ * A new conversation with that agent starts on it, ahead of the person's last global choice.
+ */
+export function agentChatTier(tier: unknown): ModelTierId | "" {
+  const id = tier === "fastest" ? "fast" : tier;
+  return isModelTierId(id) ? id : "";
 }
 
 /**
@@ -155,12 +169,14 @@ export function pickChatTier(input: {
   tiers: readonly { id: string; available: boolean }[];
   current?: string;
   threadTier?: string;
+  /** The specialist's saved tier (`agentChatTier`), ranked above the person's last global choice. */
+  agentTier?: string;
   lastTier?: string;
   defaultTier?: string;
 }): ModelTierId {
   const fallback = isModelTierId(input.defaultTier) ? input.defaultTier : DEFAULT_MODEL_TIER;
   const live = new Set(input.tiers.filter((tier) => tier.available).map((tier) => tier.id));
-  for (const candidate of [input.threadTier, input.current, input.lastTier, fallback]) {
+  for (const candidate of [input.threadTier, input.current, input.agentTier, input.lastTier, fallback]) {
     if (isModelTierId(candidate) && live.has(candidate)) {
       return candidate;
     }
