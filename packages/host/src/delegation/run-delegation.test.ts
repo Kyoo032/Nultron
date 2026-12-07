@@ -325,4 +325,46 @@ describe("unified delegation tool clamping and multi-copy addressing", () => {
     const sessions = listDelegatedSessions(tenant, parentThreadId);
     expect(sessions.at(-1)?.agentKey).toBe(secondResearch.slug);
   });
+
+  it("records the selected agent ID as agentKey when two visible legacy rows share a slug", async () => {
+    const { db, DrizzleAgentRepository } = await import("@agentforge/db");
+    const { listDelegatedSessions } = await import("./session-store");
+    const repo = new DrizzleAgentRepository(db);
+    const now = new Date();
+    for (const [id, name, visibility] of [
+      ["dup-va-fin-1", "Shared Finance", "workspace"],
+      ["dup-va-fin-2", "Personal Finance", "private"],
+    ] as const) {
+      await repo.insertAgent({
+        id,
+        organizationId: tenant.organizationId,
+        workspaceId: tenant.workspaceId,
+        name,
+        slug: "va-finance",
+        description: name,
+        visibility,
+        createdByUserId: tenant.userId,
+        currentVersionId: `${id}-v1`,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await repo.insertVersion({
+        id: `${id}-v1`,
+        agentId: id,
+        organizationId: tenant.organizationId,
+        version: 1,
+        systemPrompt: `You are ${name}.`,
+        model: "gpt-4o-mini",
+        inputModalities: ["text"],
+        productModes: ["chat"],
+        config: { template: "finance", role: name, tier: "daily", edited: false },
+        createdAt: now,
+      });
+    }
+    const seen: ExecuteInput[] = [];
+    answeringRuntime(seen);
+    const result = await delegateFrom({ agent: "dup-va-fin-2", task: "Check Q4 cash flow." });
+    expect(result).toMatchObject({ ok: true, agent: "dup-va-fin-2" });
+    expect(listDelegatedSessions(tenant, parentThreadId).at(-1)?.agentKey).toBe("dup-va-fin-2");
+  });
 });

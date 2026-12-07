@@ -255,8 +255,9 @@ export function unifiedAgentHref(slugOrId: string, threadId?: string | null): st
 }
 
 /**
- * Resolve a URL or delegation handle: exact slug first, then legacy mode shorthand (`research` ->
- * `va-research`, a template copy, or a mode-backed row), then the row id.
+ * Resolve a URL or delegation handle: exact row id first (unambiguous for colliding legacy slugs),
+ * then exact slug, then legacy mode shorthand (`research` -> `va-research`, a template copy, or a
+ * mode-backed row).
  */
 export function resolveUnifiedAgent(
   agents: readonly UnifiedAgentView[],
@@ -267,21 +268,31 @@ export function resolveUnifiedAgent(
     return undefined;
   }
   const lower = wanted.toLowerCase();
+  const exactId = agents.find((agent) => agent.id === wanted || agent.id.toLowerCase() === lower);
+  if (exactId) {
+    return exactId;
+  }
   const exactSlug = agents.find((agent) => agent.slug.toLowerCase() === lower);
   if (exactSlug) {
     return exactSlug;
   }
   const legacySlug = `va-${lower}`;
-  const modeMatch = agents.find(
+  return agents.find(
     (agent) =>
       agent.slug.toLowerCase() === legacySlug ||
       agent.templateId?.toLowerCase() === lower ||
       agent.mode?.toLowerCase() === lower,
   );
-  if (modeMatch) {
-    return modeMatch;
-  }
-  return agents.find((agent) => agent.id === wanted || agent.id.toLowerCase() === lower);
+}
+
+/** Returns an unambiguous chat navigation handle (agent ID when visible agents share a slug). */
+export function unifiedAgentNavHandle(
+  agents: readonly UnifiedAgentView[],
+  agent: Pick<UnifiedAgentView, "id" | "slug">,
+): string {
+  const slugLower = agent.slug.toLowerCase();
+  const collisions = agents.filter((entry) => entry.slug.toLowerCase() === slugLower).length;
+  return collisions > 1 ? agent.id : agent.slug;
 }
 
 /** The default agent is the desk character; every other agent keeps the name its owner saved. */

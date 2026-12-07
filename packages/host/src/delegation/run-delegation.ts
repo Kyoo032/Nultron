@@ -190,10 +190,18 @@ export async function runDelegation(args: DelegateArgs, tenant: TenantContext): 
   // Unified agents always run their stored, editable prompt. Every stored binding is clamped back
   // through `clampAgentTools` (host `FULL_CHAT_TOOLS` ceiling + required template worker) before
   // `delegateToolKeys` strips `delegate`, `image_generate`, and `video_generate` (SR-167).
+  // When multiple visible legacy rows share a slug, record the unambiguous agent ID as `agentKey`
+  // so conversation links and team session cards always open the delegated copy.
+  const roster = await delegationRoster(tenant);
+  const slugCount = roster.agents.filter(
+    (entry) => entry.slug.toLowerCase() === target.row.slug.toLowerCase(),
+  ).length;
   const agentKey =
-    target.agent.templateId && target.row.slug === `${VIRTUAL_AGENT_SLUG_PREFIX}${target.agent.templateId}`
-      ? target.agent.templateId
-      : target.row.slug;
+    slugCount > 1
+      ? target.row.id
+      : target.agent.templateId && target.row.slug === `${VIRTUAL_AGENT_SLUG_PREFIX}${target.agent.templateId}`
+        ? target.agent.templateId
+        : target.row.slug;
   const agentName = target.agent.name;
   const label = `${agentName} agent`;
   const toolRunMode = target.template?.mode ?? target.agent.mode ?? "chat";

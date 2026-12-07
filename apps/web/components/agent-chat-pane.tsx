@@ -14,6 +14,7 @@ import {
   resolveUnifiedAgent,
   unifiedAgentDisplayName,
   unifiedAgentHref,
+  unifiedAgentNavHandle,
   useUnifiedAgents,
 } from "@/lib/unified-agents";
 
@@ -80,7 +81,11 @@ export function AgentChatPane({ agentHandle, threadId }: Props) {
   const currentAgent = agent;
   function openForeignThread(ownerAgentId: string, foreignThreadId: string) {
     const owner = agents.find((entry) => entry.id === ownerAgentId);
-    router.replace(owner ? unifiedAgentHref(owner.slug, foreignThreadId) : unifiedAgentHref(currentAgent.slug));
+    router.replace(
+      owner
+        ? unifiedAgentHref(unifiedAgentNavHandle(agents, owner), foreignThreadId)
+        : unifiedAgentHref(unifiedAgentNavHandle(agents, currentAgent)),
+    );
   }
 
   const openStudio = agent.mode && agent.mode !== "chat" ? () => router.push(productModeHref(agent.mode ?? "chat")) : undefined;

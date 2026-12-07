@@ -205,9 +205,9 @@ async function modeRowStatus(
     }
     if (rowVisibleTo(row, tenant)) {
       const candidateRank =
-        (row.createdByUserId === tenant.userId ? 2 : 0) + (row.slug === `va-${mode}` ? 1 : 0);
+        (row.slug === `va-${mode}` ? 2 : 0) + (row.createdByUserId === tenant.userId ? 1 : 0);
       const liveRank = live
-        ? (live.createdByUserId === tenant.userId ? 2 : 0) + (live.slug === `va-${mode}` ? 1 : 0)
+        ? (live.slug === `va-${mode}` ? 2 : 0) + (live.createdByUserId === tenant.userId ? 1 : 0)
         : -1;
       if (!live || candidateRank > liveRank) {
         live = row;

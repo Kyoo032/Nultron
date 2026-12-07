@@ -294,5 +294,13 @@ describe("migrateDeskToUnifiedAgents", () => {
     await repo.updateAgent(tenant.organizationId, "legacy-priv-fin-b", { visibility: "workspace", updatedAt: now });
     expect((await resolveDelegatable(adminUser, "legacy-priv-fin-admin"))?.row.id).toBe("legacy-priv-fin-admin");
     expect((await resolveDelegatable(adminUser, "legacy-priv-fin-b"))?.row.id).toBe("legacy-priv-fin-b");
+
+    // Adding an owned template copy does NOT displace an existing shared canonical va-<mode> agent in listVirtualAgents.
+    const { createUnifiedAgent } = await import("./unified-agents");
+    const colleague = { ...tenant, userId: "user-colleague-copy", role: "builder" as const };
+    const extraCopy = await createUnifiedAgent(colleague, { templateId: "finance", name: "Colleague Finance Copy" });
+    expect(extraCopy.slug).not.toBe("va-finance");
+    const colleagueCatalog = await listVirtualAgents(colleague);
+    expect(colleagueCatalog.agents.find((entry) => entry.id === "finance")?.agentId).toBe("legacy-priv-fin-b");
   });
 });

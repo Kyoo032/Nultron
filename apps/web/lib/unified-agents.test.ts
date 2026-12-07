@@ -9,6 +9,7 @@ import {
   resolveUnifiedAgent,
   unifiedAgentDisplayName,
   unifiedAgentHref,
+  unifiedAgentNavHandle,
 } from "./unified-agents";
 import { defaultAgentFixture, unifiedAgentFixture } from "./unified-agent-fixtures";
 
@@ -42,6 +43,17 @@ describe("unified agent helpers", () => {
     expect(resolveUnifiedAgent(agents, "research")?.slug).toBe("va-research");
     expect(resolveUnifiedAgent(agents, "RESEARCH")?.slug).toBe("va-research");
     expect(resolveUnifiedAgent(agents, "missing")).toBeUndefined();
+  });
+
+  it("uses agent ID as an unambiguous nav handle when legacy visible agents share a slug", () => {
+    const dupes = [
+      ...agents,
+      unifiedAgentFixture({ id: "row-research-2", slug: "va-research", name: "Archives", templateId: "research" }),
+    ];
+    expect(unifiedAgentNavHandle(dupes, dupes[1])).toBe("row-research");
+    expect(unifiedAgentNavHandle(dupes, dupes[3])).toBe("row-research-2");
+    expect(unifiedAgentNavHandle(dupes, dupes[2])).toBe("copywriter");
+    expect(resolveUnifiedAgent(dupes, "row-research-2")?.id).toBe("row-research-2");
   });
 
   it("uses the assistant name only for the default agent", () => {
