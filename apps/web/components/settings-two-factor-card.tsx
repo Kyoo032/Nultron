@@ -111,6 +111,7 @@ function errorCode(payload: unknown): string | null {
 
 export function mfaErrorCopy(payload: unknown): string {
   switch (errorCode(payload)) {
+    case "invalid_request":
     case "mfa_invalid":
       return t("settings.mfa.errorInvalid");
     case "mfa_refused":
@@ -125,6 +126,7 @@ export function mfaErrorCopy(payload: unknown): string {
       return t("settings.mfa.errorNotEnabled");
     case "mfa_setup_expired":
       return t("settings.mfa.errorSetupExpired");
+    case "mfa_password_mode_only":
     case "mfa_signing_key_required":
     case "mfa_busy":
     case "portal_unavailable":
@@ -214,6 +216,9 @@ export function SettingsTwoFactorCard({
   }
 
   const passwordMode = (status?.signInMode ?? session.signInMode) === "password";
+  if (status && !status.enabled && status.signInMode !== "password") {
+    return null;
+  }
 
   function clearSetupFields() {
     setPassword("");
@@ -224,6 +229,7 @@ export function SettingsTwoFactorCard({
     clearSetupFields();
     setSetup(null);
     setRecoveryCodes([]);
+    setError(null);
     setStage("idle");
   }
 
@@ -338,14 +344,14 @@ export function SettingsTwoFactorCard({
         setError(mfaErrorCopy(result.payload));
         return;
       }
-      setDisablePassword("");
       setDisableCode("");
       setStage("idle");
-      setStatus((current) => current ? { ...current, enabled: false, canEnroll: true, recoveryCodesRemaining: 0 } : current);
+      setStatus((current) => current ? { ...current, enabled: false, canEnroll: current.signInMode === "password", recoveryCodesRemaining: 0 } : current);
       void refreshStatus();
     } catch {
       setError(t("settings.mfa.errorFailed"));
     } finally {
+      setDisablePassword("");
       setBusy(false);
     }
   }
@@ -360,7 +366,7 @@ export function SettingsTwoFactorCard({
     anchor.href = url;
     anchor.download = "nultron-recovery-codes.txt";
     anchor.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   const statusWord = status?.required
@@ -399,7 +405,9 @@ export function SettingsTwoFactorCard({
           {t("settings.mfa.recoveryRemaining", { count: status.recoveryCodesRemaining })}
         </p>
       ) : null}
-      {!status?.enabled ? <p className="mt-2 text-xs text-[var(--text-2)]">{t("settings.mfa.optIn")}</p> : null}
+      {status && !status.enabled && !status.required ? (
+        <p className="mt-2 text-xs text-[var(--text-2)]">{t("settings.mfa.optIn")}</p>
+      ) : null}
       {error ? <p className="mt-2 text-sm text-[var(--danger)]" role="alert">{error}</p> : null}
 
       <details
@@ -535,7 +543,7 @@ export function SettingsTwoFactorCard({
                 required
                 inputMode="numeric"
                 autoComplete="one-time-code"
-                maxLength={6}
+                maxLength={12}
                 pattern="[0-9]{6}"
                 onChange={(event) => setCode(event.currentTarget.value.replace(/\D/g, "").slice(0, 6))}
                 data-testid="settings-mfa-code"
@@ -553,31 +561,37 @@ export function SettingsTwoFactorCard({
         </div>
       ) : null}
 
-      {stage === "recovery" && recoveryCodes.length > 0 ? (
+      {stage === "recovery" ? (
         <div className="mt-3 space-y-3 rounded-xl border border-[var(--accent)]/40 bg-[var(--surface-2)]/45 p-3" data-testid="settings-mfa-recovery">
           <div>
             <h4 className="text-sm font-medium text-[var(--text)]">{t("settings.mfa.recoveryTitle")}</h4>
             <p className="mt-1 text-xs text-[var(--danger)]">{t("settings.mfa.recoveryWarning")}</p>
           </div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {recoveryCodes.map((recovery) => (
-              <code key={recovery} className="rounded-lg bg-[var(--surface)] px-2 py-1.5 text-center font-mono text-sm text-[var(--text)]">
-                {recovery}
-              </code>
-            ))}
-          </div>
+          {recoveryCodes.length > 0 ? (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {recoveryCodes.map((recovery) => (
+                <code key={recovery} className="rounded-lg bg-[var(--surface)] px-2 py-1.5 text-center font-mono text-sm text-[var(--text)]">
+                  {recovery}
+                </code>
+              ))}
+            </div>
+          ) : null}
           <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              className={secondaryButtonClass}
-              onClick={() => void copyText(recoveryCodes.join("\n")).then((ok) => setCopiedRecovery(ok))}
-              data-testid="settings-mfa-copy-recovery"
-            >
-              {copiedRecovery ? t("settings.mfa.copied") : t("settings.mfa.copyAll")}
-            </button>
-            <button type="button" className={secondaryButtonClass} onClick={downloadRecoveryCodes} data-testid="settings-mfa-download-recovery">
-              {t("settings.mfa.download")}
-            </button>
+            {recoveryCodes.length > 0 ? (
+              <>
+                <button
+                  type="button"
+                  className={secondaryButtonClass}
+                  onClick={() => void copyText(recoveryCodes.join("\n")).then((ok) => setCopiedRecovery(ok))}
+                  data-testid="settings-mfa-copy-recovery"
+                >
+                  {copiedRecovery ? t("settings.mfa.copied") : t("settings.mfa.copyAll")}
+                </button>
+                <button type="button" className={secondaryButtonClass} onClick={downloadRecoveryCodes} data-testid="settings-mfa-download-recovery">
+                  {t("settings.mfa.download")}
+                </button>
+              </>
+            ) : null}
             <button type="button" className={primaryButtonClass} onClick={finishRecovery} data-testid="settings-mfa-done">
               {t("settings.mfa.done")}
             </button>
@@ -610,7 +624,9 @@ export function SettingsTwoFactorCard({
         >
           <div>
             <h4 className="text-sm font-medium text-[var(--text)]">{t("settings.mfa.disableTitle")}</h4>
-            <p className="mt-1 text-xs text-[var(--text-3)]">{t("settings.mfa.disableHelp")}</p>
+            <p className="mt-1 text-xs text-[var(--text-3)]">
+              {passwordMode ? t("settings.mfa.disableHelp") : t("settings.mfa.disableHelpCode")}
+            </p>
           </div>
           {passwordMode ? (
             <label className="block text-sm text-[var(--text-2)]">
@@ -649,6 +665,7 @@ export function SettingsTwoFactorCard({
               onClick={() => {
                 setDisablePassword("");
                 setDisableCode("");
+                setError(null);
                 setStage("idle");
               }}
             >

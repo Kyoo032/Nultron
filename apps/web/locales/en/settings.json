@@ -338,6 +338,7 @@
   "mfa.disableOpen": "Turn off 2FA",
   "mfa.disableTitle": "Turn off two-factor authentication",
   "mfa.disableHelp": "Confirm with your current password and either a current authenticator code or one recovery code.",
+  "mfa.disableHelpCode": "Confirm with either a current authenticator code or one recovery code.",
   "mfa.disableCodeLabel": "Authenticator or recovery code",
   "mfa.disableSubmit": "Turn off 2FA",
   "mfa.policyNote": "Your organization requires two-factor authentication, so it cannot be turned off.",

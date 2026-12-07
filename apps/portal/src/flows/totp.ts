@@ -11,10 +11,11 @@ import {
   totpSetupKey,
   verifyTotp,
 } from "../security/totp";
+import type { AccessClaims } from "../jwt/sign";
 import type { PortalOps, User } from "../store/types";
 import type { StoredTotp } from "../store/postgres/totp";
 import type { PortalRuntime } from "./context";
-import { revokeWebSessions } from "./web-session";
+import { mustChangePasswordFirst, revokeWebSessions, ssoStandsInForChange } from "./web-session";
 
 const SETUP_TTL_MS = 10 * 60_000;
 const LOCK_MS = 15 * 60_000;
@@ -34,10 +35,21 @@ export type FactorInput = {
   readonly userAgent: string | null;
 } & ({ readonly stepUp: true } | { readonly stepUp?: never; readonly passwordHash: Buffer });
 
+function encodeQrSafe(otpauthUri: string): readonly string[] {
+  try {
+    return encodeQrMatrix(otpauthUri);
+  } catch (error) {
+    if (error instanceof RangeError) {
+      return Object.freeze([]);
+    }
+    throw error;
+  }
+}
+
 function setupFactor(user: User, seed: Buffer): Extract<FactorResult, { kind: "factor_setup" }> {
   const setupKey = totpSetupKey(seed);
   const otpauthUri = totpOtpAuthUri("Nultron", user.email, setupKey);
-  return { kind: "factor_setup", setupKey, otpauthUri, qrModules: encodeQrMatrix(otpauthUri) };
+  return { kind: "factor_setup", setupKey, otpauthUri, qrModules: encodeQrSafe(otpauthUri) };
 }
 
 export function requiresTotp(runtime: PortalRuntime, user: User): boolean {
@@ -220,14 +232,52 @@ export interface MfaStatusBody {
   readonly recoveryCodesRemaining: number;
 }
 
+export async function liveMfaUserInTx(
+  runtime: PortalRuntime,
+  ops: PortalOps,
+  claims: AccessClaims,
+): Promise<User | null> {
+  const session = await ops.sessions.findById(claims.sid);
+  if (
+    !session ||
+    session.userId !== claims.sub ||
+    session.orgId !== claims.oid ||
+    session.deviceId !== claims.did ||
+    session.revokedAt !== null ||
+    Date.parse(session.absoluteExpiresAt) <= runtime.clock.now().getTime()
+  ) {
+    return null;
+  }
+  if ((await ops.loginPrecheck({ userId: claims.sub, deviceId: claims.did, sessionId: claims.sid })) !== "ok") {
+    return null;
+  }
+  const user = await ops.users.findById(claims.sub);
+  if (!user || user.orgId !== claims.oid || user.status !== "active") {
+    return null;
+  }
+  if ((await mustChangePasswordFirst(runtime, ops, user.id)) && !(await ssoStandsInForChange(ops, user))) {
+    return null;
+  }
+  return user;
+}
+
+export async function liveMfaUser(runtime: PortalRuntime, claims: AccessClaims): Promise<User | null> {
+  return runtime.store.tx(claims.tid, (ops) => liveMfaUserInTx(runtime, ops, claims));
+}
+
 export async function readMfaStatus(runtime: PortalRuntime, user: User): Promise<MfaStatusBody> {
   return runtime.store.tx(user.tenantId, async (ops) => {
     const current = await readState(ops, user.id);
     const enabled = activeTotp(current);
+    const passwordSignIn = runtime.config.signInMode === "password";
+    const canUsePassword =
+      passwordSignIn &&
+      (await ops.credentials.findByUserId(user.id)) !== null &&
+      !(await ssoStandsInForChange(ops, user));
     return Object.freeze({
       enabled,
       required: requiresTotp(runtime, user),
-      canEnroll: !enabled && !runtime.keys.ephemeral,
+      canEnroll: !enabled && !runtime.keys.ephemeral && canUsePassword,
       pending: pendingTotp(current, runtime.clock.now().getTime()),
       signInMode: runtime.config.signInMode,
       recoveryCodesRemaining: enabled ? current.recoveryDigests.length : 0,
@@ -247,16 +297,33 @@ export type MfaSetupResult =
       readonly expiresAt: string;
     }
   | { readonly kind: "already_enabled" }
+  | { readonly kind: "password_mode_only" }
   | { readonly kind: "signing_key_required" }
   | { readonly kind: "password_changed" }
+  | { readonly kind: "unauthorized" }
   | { readonly kind: "locked" };
 
-export async function beginMfaSetup(runtime: PortalRuntime, user: User, passwordHash?: Buffer): Promise<MfaSetupResult> {
+export async function beginMfaSetup(
+  runtime: PortalRuntime,
+  user: User,
+  passwordHash?: Buffer,
+  claims?: AccessClaims,
+): Promise<MfaSetupResult> {
+  if (runtime.config.signInMode !== "password") {
+    return { kind: "password_mode_only" as const };
+  }
   return runtime.store.tx(user.tenantId, async (ops) => {
-    if (passwordHash && !(await ops.credentials.matchesStoredHash(user.id, passwordHash, true))) {
+    const freshUser = claims ? await liveMfaUserInTx(runtime, ops, claims) : user;
+    if (!freshUser || freshUser.id !== user.id) {
+      return { kind: "unauthorized" as const };
+    }
+    if (await ssoStandsInForChange(ops, freshUser)) {
+      return { kind: "password_mode_only" as const };
+    }
+    if (!passwordHash || !(await ops.credentials.matchesStoredHash(freshUser.id, passwordHash, true))) {
       return { kind: "password_changed" as const };
     }
-    const current = await readState(ops, user.id, true);
+    const current = await readState(ops, freshUser.id, true);
     if (activeTotp(current)) {
       return { kind: "already_enabled" as const };
     }
@@ -270,22 +337,22 @@ export async function beginMfaSetup(runtime: PortalRuntime, user: User, password
     const seed = newTotpSecret();
     const expiresAt = new Date(now + SETUP_TTL_MS);
     const lockExpired = current.lockedUntil !== null && current.lockedUntil.getTime() <= now;
-    await ops.totp.put(user.id, {
-      sealed: sealTotp(seed, runtime.keys.current, user.tenantId, user.id),
+    await ops.totp.put(freshUser.id, {
+      sealed: sealTotp(seed, runtime.keys.current, freshUser.tenantId, freshUser.id),
       pendingUntil: expiresAt,
       lastCounter: -1,
       recoveryDigests: [],
       failures: lockExpired ? 0 : current.failures,
       lockedUntil: lockExpired ? null : current.lockedUntil,
     });
-    const factor = setupFactor(user, seed);
+    const factor = setupFactor(freshUser, seed);
     return {
       kind: "setup" as const,
       setupKey: factor.setupKey,
       formattedSetupKey: formatSetupKey(factor.setupKey),
       otpauthUri: factor.otpauthUri,
       issuer: "Nultron",
-      accountName: user.email,
+      accountName: freshUser.email,
       qrModules: factor.qrModules,
       expiresAt: expiresAt.toISOString(),
     };
@@ -314,6 +381,7 @@ export type MfaConfirmResult =
   | { readonly kind: "confirmed"; readonly recoveryCodes: readonly string[] }
   | { readonly kind: "already_enabled" }
   | { readonly kind: "setup_expired" }
+  | { readonly kind: "unauthorized" }
   | { readonly kind: "locked" }
   | { readonly kind: "refused"; readonly locked: boolean };
 
@@ -322,9 +390,14 @@ export async function confirmMfaSetup(
   user: User,
   code: string,
   input: MfaManageInput,
+  claims?: AccessClaims,
 ): Promise<MfaConfirmResult> {
   return runtime.store.tx(user.tenantId, async (ops) => {
-    const current = await readState(ops, user.id, true);
+    const freshUser = claims ? await liveMfaUserInTx(runtime, ops, claims) : user;
+    if (!freshUser || freshUser.id !== user.id) {
+      return { kind: "unauthorized" as const };
+    }
+    const current = await readState(ops, freshUser.id, true);
     if (activeTotp(current)) {
       return { kind: "already_enabled" as const };
     }
@@ -335,14 +408,14 @@ export async function confirmMfaSetup(
     if (isLocked(current, now)) {
       return { kind: "locked" as const };
     }
-    const seed = openTotp(current.sealed, runtime.keys, user.tenantId, user.id);
+    const seed = openTotp(current.sealed, runtime.keys, freshUser.tenantId, freshUser.id);
     const counter = seed ? verifyTotp(seed, code, now, current.lastCounter) : null;
     if (counter === null) {
-      return { kind: "refused" as const, locked: await recordMfaFailure(ops, user, current, input, now) };
+      return { kind: "refused" as const, locked: await recordMfaFailure(ops, freshUser, current, input, now) };
     }
 
     const recoveryCodes = newRecoveryCodes();
-    await ops.totp.put(user.id, {
+    await ops.totp.put(freshUser.id, {
       ...current,
       pendingUntil: null,
       lastCounter: counter,
@@ -350,8 +423,8 @@ export async function confirmMfaSetup(
       failures: 0,
       lockedUntil: null,
     });
-    await revokeOtherSessions(ops, user, input);
-    await audit(ops, user, "mfa.enrolled", input);
+    await revokeOtherSessions(ops, freshUser, input);
+    await audit(ops, freshUser, "mfa.enrolled", input);
     return { kind: "confirmed" as const, recoveryCodes };
   });
 }
@@ -361,6 +434,7 @@ export type MfaDisableResult =
   | { readonly kind: "required" }
   | { readonly kind: "not_enabled" }
   | { readonly kind: "password_changed" }
+  | { readonly kind: "unauthorized" }
   | { readonly kind: "locked" }
   | { readonly kind: "refused"; readonly locked: boolean };
 
@@ -370,15 +444,20 @@ export async function disableMfa(
   code: string,
   input: MfaManageInput,
   passwordHash?: Buffer,
+  claims?: AccessClaims,
 ): Promise<MfaDisableResult> {
   return runtime.store.tx(user.tenantId, async (ops) => {
-    if (requiresTotp(runtime, user)) {
+    const freshUser = claims ? await liveMfaUserInTx(runtime, ops, claims) : user;
+    if (!freshUser || freshUser.id !== user.id) {
+      return { kind: "unauthorized" as const };
+    }
+    if (requiresTotp(runtime, freshUser)) {
       return { kind: "required" as const };
     }
-    if (passwordHash && !(await ops.credentials.matchesStoredHash(user.id, passwordHash, true))) {
+    if (passwordHash && !(await ops.credentials.matchesStoredHash(freshUser.id, passwordHash, true))) {
       return { kind: "password_changed" as const };
     }
-    const current = await readState(ops, user.id, true);
+    const current = await readState(ops, freshUser.id, true);
     if (!activeTotp(current)) {
       return { kind: "not_enabled" as const };
     }
@@ -386,14 +465,14 @@ export async function disableMfa(
     if (isLocked(current, now)) {
       return { kind: "locked" as const };
     }
-    const seed = current.sealed ? openTotp(current.sealed, runtime.keys, user.tenantId, user.id) : null;
+    const seed = current.sealed ? openTotp(current.sealed, runtime.keys, freshUser.tenantId, freshUser.id) : null;
     const counter = seed ? verifyTotp(seed, code, now, current.lastCounter) : null;
     const recovery = recoveryIndex(current.recoveryDigests, code);
     if (counter === null && recovery < 0) {
-      return { kind: "refused" as const, locked: await recordMfaFailure(ops, user, current, input, now) };
+      return { kind: "refused" as const, locked: await recordMfaFailure(ops, freshUser, current, input, now) };
     }
 
-    await ops.totp.put(user.id, {
+    await ops.totp.put(freshUser.id, {
       sealed: null,
       pendingUntil: null,
       lastCounter: -1,
@@ -401,27 +480,36 @@ export async function disableMfa(
       failures: 0,
       lockedUntil: null,
     });
-    await revokeOtherSessions(ops, user, input);
+    await revokeOtherSessions(ops, freshUser, input);
     if (recovery >= 0) {
-      await audit(ops, user, "mfa.recovered", input);
+      await audit(ops, freshUser, "mfa.recovered", input);
     }
-    await audit(ops, user, "mfa.disabled", input);
+    await audit(ops, freshUser, "mfa.disabled", input);
     return { kind: "disabled" as const };
   });
 }
 
-export async function cancelMfaSetup(runtime: PortalRuntime, user: User): Promise<void> {
-  await runtime.store.tx(user.tenantId, async (ops) => {
-    const current = await readState(ops, user.id, true);
-    if (current.pendingUntil === null) {
-      return;
+export async function cancelMfaSetup(
+  runtime: PortalRuntime,
+  user: User,
+  claims?: AccessClaims,
+): Promise<"cancelled" | "unauthorized"> {
+  return runtime.store.tx(user.tenantId, async (ops) => {
+    const freshUser = claims ? await liveMfaUserInTx(runtime, ops, claims) : user;
+    if (!freshUser || freshUser.id !== user.id) {
+      return "unauthorized" as const;
     }
-    await ops.totp.put(user.id, {
+    const current = await readState(ops, freshUser.id, true);
+    if (current.pendingUntil === null) {
+      return "cancelled" as const;
+    }
+    await ops.totp.put(freshUser.id, {
       ...current,
       sealed: null,
       pendingUntil: null,
       lastCounter: -1,
       recoveryDigests: [],
     });
+    return "cancelled" as const;
   });
 }

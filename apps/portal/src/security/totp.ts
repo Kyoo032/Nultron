@@ -127,6 +127,7 @@ export interface MfaChallengePayload {
   readonly userId: string;
   readonly identifier: string;
   readonly passwordHash: Buffer;
+  readonly sessionVersion: number;
   readonly expiresAt: number;
 }
 
@@ -141,6 +142,7 @@ export function sealMfaChallenge(payload: MfaChallengePayload, key: PortalKey, b
       u: payload.userId,
       i: payload.identifier,
       h: payload.passwordHash.toString("hex"),
+      v: payload.sessionVersion,
       e: payload.expiresAt,
     }),
     "utf8",
@@ -188,6 +190,9 @@ export function openMfaChallenge(
       parsed.h.length === 0 ||
       parsed.h.length % 2 !== 0 ||
       !/^[a-f0-9]+$/i.test(parsed.h) ||
+      typeof parsed.v !== "number" ||
+      !Number.isSafeInteger(parsed.v) ||
+      parsed.v < 1 ||
       typeof parsed.e !== "number" ||
       !Number.isSafeInteger(parsed.e) ||
       parsed.e <= nowMs
@@ -199,6 +204,7 @@ export function openMfaChallenge(
       userId: parsed.u,
       identifier: parsed.i,
       passwordHash: Buffer.from(parsed.h, "hex"),
+      sessionVersion: parsed.v,
       expiresAt: parsed.e,
     });
   } catch {

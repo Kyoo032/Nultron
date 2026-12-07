@@ -21,7 +21,9 @@ type MfaProxyInput = {
 };
 
 const KNOWN_MFA_ERRORS: ReadonlySet<string> = new Set([
+  "session_required",
   "mfa_invalid",
+  "mfa_password_mode_only",
   "mfa_signing_key_required",
   "mfa_refused",
   "mfa_already_enabled",
@@ -34,8 +36,12 @@ const KNOWN_MFA_ERRORS: ReadonlySet<string> = new Set([
 
 function messageFor(code: string): string {
   switch (code) {
+    case "session_required":
+      return "Sign in again.";
     case "mfa_invalid":
       return "Check the two-factor authentication details and try again.";
+    case "mfa_password_mode_only":
+      return "Two-factor authenticator setup is only available for password sign-in accounts.";
     case "mfa_signing_key_required":
       return "The sign-in service is not configured for two-factor authentication.";
     case "mfa_refused":
@@ -59,8 +65,8 @@ function messageFor(code: string): string {
 
 function fallbackCode(status: number): string {
   if (status === 400) return "mfa_invalid";
-  if (status === 401) return "mfa_refused";
-  if (status === 403) return "mfa_required";
+  if (status === 401) return "session_required";
+  if (status === 403) return "mfa_refused";
   if (status === 409) return "mfa_invalid";
   if (status === 429) return "mfa_rate_limited";
   return "portal_unavailable";
@@ -143,12 +149,12 @@ async function portalMfa(request: HostRequest, input: MfaProxyInput): Promise<un
   if (!response.ok) {
     const sent = typeof payload?.error === "string" ? payload.error : null;
     const code = sent && KNOWN_MFA_ERRORS.has(sent) ? sent : fallbackCode(response.status);
-    // On mutating routes after a freshly rotated session bearer, a Portal 401 `mfa_refused`
-    // represents a bad password or factor proof rather than an expired session; return 403
-    // (matching `requireActionProof`) so the renderer shows an inline retry error instead of
-    // triggering global 401 session-loss sign-out.
+    // Portal returns 401 `session_required` for dead/revoked sessions (which must propagate as 401)
+    // and 403 `mfa_refused` for wrong password/factor proof (which stays inline without signing out).
+    // If an older Portal still sends 401 `mfa_refused` on password/code POSTs, map only those to 403.
+    const isProofPost = input.path === "/auth/mfa/setup" || input.path === "/auth/mfa/confirm" || input.path === "/auth/mfa/disable";
     const status =
-      input.method === "POST" && response.status === 401 && code === "mfa_refused"
+      isProofPost && response.status === 401 && code === "mfa_refused"
         ? 403
         : [400, 401, 403, 409, 429, 503].includes(response.status)
           ? response.status

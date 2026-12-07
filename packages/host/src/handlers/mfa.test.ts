@@ -244,13 +244,15 @@ describe("settings MFA routes", () => {
 
   it.each([
     [400, "mfa_invalid", 400],
-    [401, "mfa_refused", 403],
+    [401, "session_required", 401],
+    [403, "mfa_refused", 403],
     [403, "mfa_required", 403],
+    [403, "mfa_password_mode_only", 403],
     [409, "mfa_already_enabled", 409],
     [429, "mfa_rate_limited", 429],
     [503, "mfa_busy", 503],
-  ] as const)("maps Portal POST %s (%s) to host status %s without signing out on bad credentials", async (portalStatus, code, hostStatus) => {
-    const session = await provision("owner", `error-${portalStatus}`);
+  ] as const)("maps Portal POST %s (%s) to host status %s", async (portalStatus, code, hostStatus) => {
+    const session = await provision("owner", `error-${portalStatus}-${code}`);
     mockPortal(() => portalJson(portalStatus, { error: code }));
     const response = await json(dispatch(request(session, "POST", "/api/v1/settings/mfa/setup", {})));
     expect(response.status).toBe(hostStatus);
@@ -258,11 +260,13 @@ describe("settings MFA routes", () => {
     expect(JSON.stringify(response.body)).not.toContain(ACCESS_TOKEN);
   });
 
-  it("keeps 401 on GET /api/v1/settings/mfa when Portal rejects the session and strips spaces from 6-digit codes", async () => {
+  it("keeps 401 on GET and POST cancel when Portal rejects the session and strips spaces from 6-digit codes", async () => {
     const session = await provision("owner", "get-401-and-spaces");
-    mockPortal(() => portalJson(401, { error: "mfa_refused" }));
+    mockPortal(() => portalJson(401, { error: "session_required" }));
     const getRes = await json(dispatch(request(session, "GET", "/api/v1/settings/mfa")));
     expect(getRes.status).toBe(401);
+    const cancelRes = await json(dispatch(request(session, "POST", "/api/v1/settings/mfa/cancel", {})));
+    expect(cancelRes.status).toBe(401);
 
     let forwardedCode: unknown = null;
     mockPortal((_url, init) => {

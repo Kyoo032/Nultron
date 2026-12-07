@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { identifyAccount, verifyPasswordStep } from "../flows/password-sign-in";
-import { beginMfaSetup } from "../flows/totp";
+import { beginMfaSetup, disableMfa } from "../flows/totp";
+import { revokeWebSessions } from "../flows/web-session";
 import { encodeQrMatrix } from "../security/qr";
 import { formatSetupKey, newRecoveryCodes, newTotpSecret, openTotp, recoveryCodeDigest, sealTotp, totpCode } from "../security/totp";
 import { fixedClock } from "../testing/pg";
@@ -128,7 +129,7 @@ describe("authenticated in-app MFA management over HTTP", () => {
 
     const unauthenticated = await first.agent.get("/auth/mfa");
     expect(unauthenticated.status).toBe(401);
-    expect(unauthenticated.json()).toEqual({ error: "mfa_refused" });
+    expect(unauthenticated.json()).toEqual({ error: "session_required" });
     expectNoStore(unauthenticated);
 
     const initial = await one.status();
@@ -144,7 +145,9 @@ describe("authenticated in-app MFA management over HTTP", () => {
     });
 
     expect((await one.setup({})).status).toBe(400);
-    expect((await one.setup({ password: "fixture-incorrect-password" })).json()).toEqual({ error: "mfa_refused" });
+    const badSetup = await one.setup({ password: "fixture-incorrect-password" });
+    expect(badSetup.status).toBe(403);
+    expect(badSetup.json()).toEqual({ error: "mfa_refused" });
     const setup = await one.setup({ password: person.current });
     expect(setup.status).toBe(200);
     expectNoStore(setup);
@@ -183,7 +186,7 @@ describe("authenticated in-app MFA management over HTTP", () => {
     seed = await seedFor(person.userId);
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const bad = await one.confirm({ code: wrongCode(seed) });
-      expect(bad.status).toBe(401);
+      expect(bad.status).toBe(403);
       expect(bad.json()).toEqual({ error: "mfa_refused" });
     }
     const fifth = await one.confirm({ code: wrongCode(seed) });
@@ -211,7 +214,7 @@ describe("authenticated in-app MFA management over HTTP", () => {
     expect((await one.status()).json()).toMatchObject({ enabled: true, recoveryCodesRemaining: 8 });
 
     expect((await one.disable({ code: currentCode(seed) })).status).toBe(400);
-    expect((await one.disable({ code: currentCode(seed), password: "fixture-incorrect-password" })).status).toBe(401);
+    expect((await one.disable({ code: currentCode(seed), password: "fixture-incorrect-password" })).status).toBe(403);
     clock.advance(30_000);
     const disabled = await one.disable({ code: currentCode(seed), password: person.current });
     expect(disabled.status).toBe(200);
@@ -225,7 +228,7 @@ describe("authenticated in-app MFA management over HTTP", () => {
     ]));
   });
 
-  it("runs setup, confirmation, session revocation and recovery-code disable in code mode", async () => {
+  it("refuses unproved in-app enrollment in code mode while still letting already-enrolled users disable with a recovery code", async () => {
     const portalClock = fixedClock();
     const portal = await startTestPortal({ clock: portalClock, config: { signInMode: "code", mfaRequired: "off" }, trustProxy: true });
     const fixture = await setupPilot(portal, "codepilot");
@@ -235,26 +238,33 @@ describe("authenticated in-app MFA management over HTTP", () => {
       const second = await codeAccess(portal, fixture.clientSecret, email, "code-two");
       const one = api(first);
       const two = api(second);
-      expect((await one.status()).json()).toMatchObject({ enabled: false, signInMode: "code", canEnroll: true });
 
-      const setup = await one.setup();
-      expect(setup.status).toBe(200);
-      const begun = setup.json<{ setupKey: string; otpauthUri: string; qrModules: string[]; accountName: string }>();
-      expect(begun.accountName).toBe(email);
-      validQr(begun.qrModules, begun.otpauthUri);
-      const stored = await portal.store.store.tx(fixture.tenant.id, (ops) => ops.totp.get(fixture.user.id));
-      const seed = must(openTotp(must(stored?.sealed), portal.runtime.keys, fixture.tenant.id, fixture.user.id));
-      const confirmed = await one.confirm({ code: totpCode(seed, Math.floor(portalClock.now().getTime() / 30_000)) });
-      expect(confirmed.status).toBe(200);
-      const recoveryCodes = confirmed.json<{ recoveryCodes: string[] }>().recoveryCodes;
-      expect((await one.status()).json()).toMatchObject({ enabled: true, recoveryCodesRemaining: 8 });
-      expect((await two.status()).status).toBe(401);
-      expect((await one.cancel()).status).toBe(200);
-      expect((await one.status()).json()).toMatchObject({ enabled: true });
+      // A bearer session alone cannot enroll in code mode (prevents step-up takeover / session revocation).
+      expect((await one.status()).json()).toMatchObject({ enabled: false, signInMode: "code", canEnroll: false });
+      const blockedSetup = await one.setup({});
+      expect(blockedSetup.status).toBe(403);
+      expect(blockedSetup.json()).toEqual({ error: "mfa_password_mode_only" });
+      expect((await two.status()).status).toBe(200);
 
-      const disabled = await one.disable({ code: recoveryCodes[0] });
+      // If a user already has an enrolled authenticator in code mode, they can view status and disable with proof.
+      const existingSeed = newTotpSecret();
+      const existingRecovery = newRecoveryCodes();
+      await portal.store.store.tx(fixture.tenant.id, (ops) =>
+        ops.totp.put(fixture.user.id, {
+          sealed: sealTotp(existingSeed, portal.runtime.keys.current, fixture.tenant.id, fixture.user.id),
+          pendingUntil: null,
+          lastCounter: -1,
+          recoveryDigests: existingRecovery.flatMap((value) => recoveryCodeDigest(value) ?? []),
+          failures: 0,
+          lockedUntil: null,
+        }),
+      );
+      expect((await one.status()).json()).toMatchObject({ enabled: true, canEnroll: false, recoveryCodesRemaining: 8 });
+
+      const disabled = await one.disable({ code: existingRecovery[0] });
       expect(disabled.status).toBe(200);
       expect(disabled.json()).toEqual({ enabled: false });
+      expect((await two.status()).status).toBe(401);
       expect((await one.status()).json()).toMatchObject({ enabled: false, recoveryCodesRemaining: 0 });
     } finally {
       await portal.close();
@@ -518,5 +528,181 @@ describe("authenticated in-app MFA management over HTTP", () => {
     });
     expect(disabled.status).toBe(200);
     expect(disabled.json()).toEqual({ enabled: false });
+  });
+
+  it("closes interrogate findings: SSO users get 200 canEnroll=false, long emails fall back to manual key, challenge fails closed on cross-browser/logout/disable, and disableMfa re-checks role in-tx", async () => {
+    const tenantId = pilot.fixture.tenant.id;
+
+    // 1. OIDC SSO-required member in password mode gets 200 { canEnroll: false } (never 401 sign-out).
+    const ssoMember = await makePerson(pilot, { role: "member", chosen: "fixture-sso-member-password-42" });
+    const ssoAccess = await passwordAccess(pilot, ssoMember, "sso-member-state");
+    await pilot.portal.store.store.tx(tenantId, async (ops) => {
+      await ops.orgs.setSsoRequired(pilot.fixture.org.id, true);
+      await ops.credentials.setPassword({
+        userId: ssoMember.userId,
+        secret: await pilot.hasher.hash("fixture-sso-temp-password-42"),
+        mustChange: true,
+        now: clock.now(),
+      });
+    });
+    try {
+      const ssoStatus = await api(ssoAccess).status();
+      expect(ssoStatus.status).toBe(200);
+      expect(ssoStatus.json()).toMatchObject({ enabled: false, canEnroll: false });
+    } finally {
+      await pilot.portal.store.store.tx(tenantId, (ops) => ops.orgs.setSsoRequired(pilot.fixture.org.id, false));
+    }
+
+    // 2. Long email (> 101 URL-encoded bytes) succeeds with qrModules=[] (manual key fallback, never 500).
+    const longLocal = "a".repeat(60);
+    const longDomain = `${"b".repeat(55)}.${"c".repeat(30)}.example.test`;
+    const longEmail = `${longLocal}@${longDomain}`;
+    const longPerson = await makePerson(pilot, {
+      role: "member",
+      email: longEmail,
+      chosen: "fixture-long-email-password-42",
+    });
+    const longAccess = await passwordAccess(pilot, longPerson, "long-email-state");
+    const longSetup = await api(longAccess).setup({ password: longPerson.current });
+    expect(longSetup.status).toBe(200);
+    expect(longSetup.json<{ qrModules: string[]; setupKey: string }>()).toMatchObject({
+      qrModules: [],
+      setupKey: expect.stringMatching(/^[A-Z2-7]{32}$/),
+    });
+    const longSeed = await seedFor(longPerson.userId);
+    const longConfirmed = await api(longAccess).confirm({ code: currentCode(longSeed) });
+    expect(longConfirmed.status).toBe(200);
+
+    // 3. Challenge fails closed on cross-browser CSRF mismatch, logout all_devices, and concurrent disable.
+    const browserA = createAgent(pilot.portal.origin, { headers: { "x-forwarded-for": "192.0.2.111" } });
+    const browserB = createAgent(pilot.portal.origin, { headers: { "x-forwarded-for": "192.0.2.112" } });
+    const pageA = await browserA.get(authorizeUrl("challenge-hardening"));
+    const pageB = await browserB.get(authorizeUrl("challenge-hardening"));
+    const step2A = await browserA.postForm("/authorize/password", {
+      csrf_token: must(hiddenValue(pageA.text, "csrf_token")),
+      response_type: "code",
+      client_id: CLIENT_ID,
+      redirect_uri: REDIRECT,
+      state: "challenge-hardening",
+      identifier: longPerson.username,
+      password: longPerson.current,
+    });
+    const challengeA = must(hiddenValue(step2A.text, "mfa_challenge"));
+    clock.advance(30_000);
+    // Cross-browser replay (Browser B's CSRF cookie does not match Browser A's challenge AAD).
+    const crossBrowser = await browserB.postForm("/authorize/password", {
+      csrf_token: must(hiddenValue(pageB.text, "csrf_token")),
+      response_type: "code",
+      client_id: CLIENT_ID,
+      redirect_uri: REDIRECT,
+      state: "challenge-hardening",
+      mfa_challenge: challengeA,
+      factor_code: currentCode(longSeed),
+    });
+    expect(crossBrowser.status).toBe(400);
+    expect(crossBrowser.text).toContain('id="password"');
+
+    // Revoking web sessions (logout all_devices) invalidates Browser A's live challenge.
+    await pilot.portal.store.store.tx(tenantId, (ops) =>
+      revokeWebSessions(ops, { tenantId, orgId: pilot.fixture.org.id, userId: longPerson.userId, ip: null }),
+    );
+    const afterLogout = await browserA.postForm("/authorize/password", {
+      csrf_token: must(hiddenValue(step2A.text, "csrf_token")),
+      response_type: "code",
+      client_id: CLIENT_ID,
+      redirect_uri: REDIRECT,
+      state: "challenge-hardening",
+      mfa_challenge: challengeA,
+      factor_code: currentCode(longSeed),
+    });
+    expect(afterLogout.status).toBe(400);
+    expect(afterLogout.text).toContain('id="password"');
+
+    // Concurrent 2FA disable while a challenge is open fails closed even with an arbitrary code.
+    const step2BeforeDisable = await browserA.postForm("/authorize/password", {
+      csrf_token: must(hiddenValue(afterLogout.text, "csrf_token")),
+      response_type: "code",
+      client_id: CLIENT_ID,
+      redirect_uri: REDIRECT,
+      state: "challenge-hardening",
+      identifier: longPerson.username,
+      password: longPerson.current,
+    });
+    const challengeBeforeDisable = must(hiddenValue(step2BeforeDisable.text, "mfa_challenge"));
+    await pilot.portal.store.store.tx(tenantId, (ops) =>
+      ops.totp.put(longPerson.userId, {
+        sealed: null,
+        pendingUntil: null,
+        lastCounter: -1,
+        recoveryDigests: [],
+        failures: 0,
+        lockedUntil: null,
+      }),
+    );
+    const afterConcurrentDisable = await browserA.postForm("/authorize/password", {
+      csrf_token: must(hiddenValue(step2BeforeDisable.text, "csrf_token")),
+      response_type: "code",
+      client_id: CLIENT_ID,
+      redirect_uri: REDIRECT,
+      state: "challenge-hardening",
+      mfa_challenge: challengeBeforeDisable,
+      factor_code: "arbitrary",
+    });
+    expect(afterConcurrentDisable.status).toBe(400);
+    expect(afterConcurrentDisable.text).toContain('id="password"');
+
+    // 4. disableMfa re-reads fresh role inside its write transaction (closes TOCTOU promotion window).
+    const requiredPilot = await startPasswordPilot({ clock, config: { mfaRequired: "owners" }, slug: "toctoupilot" });
+    try {
+      const target = await makePerson(requiredPilot, { role: "member", chosen: "fixture-toctou-password-42" });
+      const targetAccess = await passwordAccess(requiredPilot, target, "toctou-state");
+      const reqTenantId = requiredPilot.fixture.tenant.id;
+      const targetSeed = newTotpSecret();
+      await requiredPilot.portal.store.store.tx(reqTenantId, (ops) =>
+        ops.totp.put(target.userId, {
+          sealed: sealTotp(targetSeed, requiredPilot.portal.runtime.keys.current, reqTenantId, target.userId),
+          pendingUntil: null,
+          lastCounter: -1,
+          recoveryDigests: [],
+          failures: 0,
+          lockedUntil: null,
+        }),
+      );
+      const staleMember = must(
+        await requiredPilot.portal.store.store.tx(reqTenantId, (ops) => ops.users.findById(target.userId)),
+      );
+      expect(staleMember.role).toBe("member");
+      // Promote to owner after `staleMember` was read.
+      await requiredPilot.portal.store.store.tx(reqTenantId, (ops) => ops.users.setRole(target.userId, "owner"));
+      const verified = await (async () => {
+        const found = await identifyAccount(requiredPilot.portal.runtime, {
+          identifier: target.username,
+          requiredTenantId: reqTenantId,
+        });
+        const permit = must(requiredPilot.portal.runtime.passwords.admit());
+        try {
+          return await verifyPasswordStep(requiredPilot.portal.runtime, found, target.current, null, "192.0.2.113");
+        } finally {
+          permit.release();
+        }
+      })();
+      if (verified.kind !== "verified") throw new Error("expected verified password");
+      // Passing staleMember with live claims still sees the promoted owner role inside tx and refuses disable.
+      const claims = must(
+        (await import("../flows/session")).authenticate(requiredPilot.portal.runtime, targetAccess.token),
+      );
+      if (!claims.ok) throw new Error("expected valid token claims");
+      const result = await disableMfa(
+        requiredPilot.portal.runtime,
+        staleMember,
+        currentCode(targetSeed),
+        { ip: null, userAgent: null, sessionId: claims.claims.sid },
+        verified.currentHash,
+        claims.claims,
+      );
+      expect(result).toEqual({ kind: "required" });
+    } finally {
+      await requiredPilot.portal.close();
+    }
   });
 });

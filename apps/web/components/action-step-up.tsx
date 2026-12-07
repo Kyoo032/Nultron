@@ -9,8 +9,10 @@ type Action = "gateway_key_change" | "gateway_key_delete" | "data_reset";
 export type StepUpMethod = "password" | "totp" | "emailCode";
 
 export function stepUpMethods(passwordMode: boolean, totpEnabled: boolean): readonly StepUpMethod[] {
-  const first: StepUpMethod = passwordMode ? "password" : "emailCode";
-  return totpEnabled ? [first, "totp"] : [first];
+  if (!passwordMode) {
+    return totpEnabled ? ["totp"] : ["emailCode"];
+  }
+  return totpEnabled ? ["password", "totp"] : ["password"];
 }
 
 export function defaultStepUpMethod(passwordMode: boolean, totpEnabled: boolean): StepUpMethod {
@@ -50,8 +52,12 @@ export function useActionStepUp() {
       setTotpEnabled(enabled);
       setMethod((current) => {
         const methods = stepUpMethods(passwordMode, enabled);
-        if (!passwordMode && enabled && current === "emailCode") return "totp";
-        return methods.includes(current) ? current : defaultStepUpMethod(passwordMode, enabled);
+        if (!methods.includes(current)) {
+          return defaultStepUpMethod(passwordMode, enabled);
+        }
+        const typed = (element.current?.querySelector('input[name="proof"]') as HTMLInputElement | null)?.value ?? "";
+        if (!passwordMode && enabled && current === "emailCode" && typed === "") return "totp";
+        return current;
       });
     } catch {
       // Step-up still works with password or email proof when the status check cannot answer.
@@ -111,7 +117,8 @@ export function useActionStepUp() {
         event.preventDefault();
         event.stopPropagation();
         const fields = new FormData(event.currentTarget);
-        const code = String(fields.get("proof") ?? "");
+        const raw = String(fields.get("proof") ?? "");
+        const code = method === "password" ? raw : raw.replace(/\s+/g, "");
         if (!code || (method !== "password" && !/^\d{6}$/.test(code))) {
           const input = event.currentTarget.elements.namedItem("proof") as HTMLInputElement;
           input.setCustomValidity(t("settings.actionProofInvalid"));

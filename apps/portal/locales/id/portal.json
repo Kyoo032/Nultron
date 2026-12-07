@@ -30,6 +30,7 @@
     "invalid": "Kode autentikator tidak dapat diverifikasi. Coba kode baru atau kode pemulihan.",
     "required": "Kebijakan akun Anda mewajibkan autentikator dan tidak mengizinkan Anda menonaktifkannya.",
     "codeHint": "Masukkan kode enam digit terbaru, atau satu kode pemulihan yang belum dipakai.",
+    "setupCodeHint": "Masukkan kode enam digit yang ditampilkan aplikasi autentikator Anda.",
     "setupStep1": "Buka aplikasi autentikator Anda dan pilih tambah akun berbasis waktu.",
     "setupStep2": "Pindai kode QR ini, atau masukkan kunci penyiapan manual di bawah.",
     "setupStep3": "Masukkan kode enam digit yang ditampilkan aplikasi untuk menyelesaikan penyiapan.",

@@ -19,6 +19,7 @@
  * password in a URL, a log line, an audit row or a page. The only value a page gets back is the
  * identifier, and only to save a retype.
  */
+import { createHash } from "node:crypto";
 import type { OidcSsoLink } from "./oidc";
 import { changePasswordAndSignIn, normaliseIdentifier, signInWithPassword } from "../flows/password-sign-in";
 import type { PortalRuntime } from "../flows/context";
@@ -180,9 +181,12 @@ const BUSY_RETRY_AFTER_SECONDS = 2;
 /** Short-lived window for finishing a second-factor step without re-entering the password. */
 const MFA_CHALLENGE_TTL_MS = 5 * 60_000;
 
-function challengeBinding(spec: PasswordSpec): string {
+function challengeBinding(runtime: PortalRuntime, context: RequestContext, spec: PasswordSpec): string {
   const entries = Object.entries(spec.hidden).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return JSON.stringify([spec.paths.password, spec.requiredTenantId ?? "", entries]);
+  const csrfDigest = createHash("sha256")
+    .update(context.cookies[runtime.cookies.csrf] ?? "")
+    .digest("hex");
+  return JSON.stringify([spec.paths.password, spec.requiredTenantId ?? "", entries, csrfDigest]);
 }
 
 /**
@@ -320,17 +324,24 @@ export async function handlePasswordStep(
       }
       const nextChallenge =
         state.kind === "factor_required" && verifiedAccount !== null
-          ? sealMfaChallenge(
-              {
-                tenantId: (verifiedAccount as { readonly user: User; readonly passwordHash: Buffer }).user.tenantId,
-                userId: (verifiedAccount as { readonly user: User; readonly passwordHash: Buffer }).user.id,
-                identifier,
-                passwordHash: (verifiedAccount as { readonly user: User; readonly passwordHash: Buffer }).passwordHash,
-                expiresAt: runtime.clock.now().getTime() + MFA_CHALLENGE_TTL_MS,
-              },
-              runtime.keys.current,
-              challengeBinding(spec),
-            )
+          ? await (async () => {
+              const verified = verifiedAccount as { readonly user: User; readonly passwordHash: Buffer };
+              const sessionVersion = await runtime.store.tx(verified.user.tenantId, (ops) =>
+                ops.webSessions.version(verified.user.id),
+              );
+              return sealMfaChallenge(
+                {
+                  tenantId: verified.user.tenantId,
+                  userId: verified.user.id,
+                  identifier,
+                  passwordHash: verified.passwordHash,
+                  sessionVersion,
+                  expiresAt: runtime.clock.now().getTime() + MFA_CHALLENGE_TTL_MS,
+                },
+                runtime.keys.current,
+                challengeBinding(runtime, context, spec),
+              );
+            })()
           : undefined;
       return { kind: "response", response: passwordEntryResponse(runtime, context, spec, {
         identifier, ...factorResponse(context, state), factorAction: factor.action, mfaChallenge: nextChallenge,
@@ -387,7 +398,8 @@ async function handleMfaChallengeStep(
   token: string,
   code: string,
 ): Promise<PasswordStepResult> {
-  const challenge = openMfaChallenge(token, runtime.keys, challengeBinding(spec), runtime.clock.now().getTime());
+  const now = runtime.clock.now().getTime();
+  const challenge = openMfaChallenge(token, runtime.keys, challengeBinding(runtime, context, spec), now);
   if (!challenge || (spec.requiredTenantId !== null && spec.requiredTenantId !== challenge.tenantId)) {
     logAuthRefusal(runtime, context, "mfa_challenge_invalid");
     return {
@@ -431,8 +443,13 @@ async function handleMfaChallengeStep(
     if (!user || user.status !== "active") return { kind: "invalid" as const };
     const org = await ops.orgs.findById(user.orgId);
     if (org?.ssoRequired === true && user.role !== "owner") return { kind: "sso_required" as const };
+    const currentVersion = await ops.webSessions.version(user.id);
+    if (currentVersion !== challenge.sessionVersion) return { kind: "expired" as const };
     const credential = await ops.credentials.findByUserId(user.id);
     if (!credential) return { kind: "invalid" as const };
+    if (credential.lockedUntil !== null && Date.parse(credential.lockedUntil) > now) {
+      return { kind: "invalid" as const };
+    }
     if (credential.mustChange) return { kind: "change_required" as const };
     if (!(await ops.credentials.matchesStoredHash(user.id, challenge.passwordHash, false))) {
       return { kind: "expired" as const };
@@ -472,10 +489,33 @@ async function handleMfaChallengeStep(
     passwordHash: challenge.passwordHash,
   });
   if (outcome === "proved") {
+    const versionStillLive = await runtime.store.tx(challenge.tenantId, async (ops) =>
+      (await ops.webSessions.version(live.user.id)) === challenge.sessionVersion,
+    );
+    if (!versionStillLive) {
+      logAuthRefusal(runtime, context, "mfa_challenge_invalid");
+      return {
+        kind: "response",
+        response: passwordEntryResponse(runtime, context, spec, {
+          identifier: challenge.identifier,
+          error: context.t("error.expiredForm"),
+          status: 400,
+        }),
+      };
+    }
     return { kind: "signed_in", tenantId: challenge.tenantId, user: live.user, mfa: true };
   }
   if (outcome === null) {
-    return { kind: "signed_in", tenantId: challenge.tenantId, user: live.user };
+    // Fail closed if 2FA was concurrently disabled while this challenge was in flight.
+    logAuthRefusal(runtime, context, "mfa_challenge_invalid");
+    return {
+      kind: "response",
+      response: passwordEntryResponse(runtime, context, spec, {
+        identifier: challenge.identifier,
+        error: context.t("error.expiredForm"),
+        status: 400,
+      }),
+    };
   }
   if (outcome.kind === "factor_invalid") {
     logAuthRefusal(runtime, context, outcome.kind);

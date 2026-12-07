@@ -37,6 +37,24 @@ SELECT user_id, tenant_id, totp_sealed, totp_pending_until, totp_counter, totp_r
     OR totp_locked_until IS NOT NULL
 ON CONFLICT (user_id) DO NOTHING;
 
+DO $$
+DECLARE
+  missing_count integer;
+BEGIN
+  SELECT count(*)::integer INTO missing_count
+    FROM user_credentials c
+   WHERE (c.totp_sealed IS NOT NULL
+       OR c.totp_pending_until IS NOT NULL
+       OR c.totp_counter <> -1
+       OR cardinality(c.totp_recovery_digests) <> 0
+       OR c.totp_failures <> 0
+       OR c.totp_locked_until IS NOT NULL)
+     AND NOT EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = c.user_id);
+  IF missing_count > 0 THEN
+    RAISE EXCEPTION '0022_user_totp backfill missed % enrolled credential row(s)', missing_count;
+  END IF;
+END $$;
+
 ALTER TABLE user_totp ENABLE ROW LEVEL SECURITY;
 ALTER TABLE user_totp FORCE ROW LEVEL SECURITY;
 

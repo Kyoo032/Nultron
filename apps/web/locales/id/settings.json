@@ -338,6 +338,7 @@
   "mfa.disableOpen": "Matikan 2FA",
   "mfa.disableTitle": "Matikan autentikasi dua faktor",
   "mfa.disableHelp": "Konfirmasi dengan kata sandi Anda saat ini dan kode authenticator terbaru atau satu kode pemulihan.",
+  "mfa.disableHelpCode": "Konfirmasi dengan kode authenticator terbaru atau satu kode pemulihan.",
   "mfa.disableCodeLabel": "Kode authenticator atau pemulihan",
   "mfa.disableSubmit": "Matikan 2FA",
   "mfa.policyNote": "Organisasi Anda mewajibkan autentikasi dua faktor, jadi fitur ini tidak bisa dimatikan.",

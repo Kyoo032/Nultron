@@ -6,6 +6,7 @@ import {
   cancelMfaSetup,
   confirmMfaSetup,
   disableMfa,
+  liveMfaUser,
   readMfaStatus,
   type MfaManageInput,
 } from "../flows/totp";
@@ -25,8 +26,12 @@ function invalid(): PortalResponse {
   return mfaJson(400, { error: "mfa_invalid" });
 }
 
+function unauthorized(): PortalResponse {
+  return mfaJson(401, { error: "session_required" });
+}
+
 function refused(): PortalResponse {
-  return mfaJson(401, { error: "mfa_refused" });
+  return mfaJson(403, { error: "mfa_refused" });
 }
 
 function limited(retryAfter = 0): PortalResponse {
@@ -43,33 +48,6 @@ export function mfaRoutes(runtime: PortalRuntime): readonly PortalRoute[] {
   ]);
 }
 
-async function liveUser(runtime: PortalRuntime, claims: AccessClaims): Promise<User | null> {
-  return runtime.store.tx(claims.tid, async (ops) => {
-    const session = await ops.sessions.findById(claims.sid);
-    if (
-      !session ||
-      session.userId !== claims.sub ||
-      session.orgId !== claims.oid ||
-      session.deviceId !== claims.did ||
-      session.revokedAt !== null ||
-      Date.parse(session.absoluteExpiresAt) <= runtime.clock.now().getTime()
-    ) {
-      return null;
-    }
-    if ((await ops.loginPrecheck({ userId: claims.sub, deviceId: claims.did, sessionId: claims.sid })) !== "ok") {
-      return null;
-    }
-    const user = await ops.users.findById(claims.sub);
-    if (!user || user.orgId !== claims.oid || user.status !== "active") {
-      return null;
-    }
-    if (runtime.config.signInMode === "password" && (await ops.credentials.findByUserId(claims.sub))?.mustChange !== false) {
-      return null;
-    }
-    return user;
-  });
-}
-
 async function authenticatedUser(
   runtime: PortalRuntime,
   request: PortalRequest,
@@ -78,7 +56,7 @@ async function authenticatedUser(
   if (!authenticated.ok) {
     return null;
   }
-  const user = await liveUser(runtime, authenticated.claims);
+  const user = await liveMfaUser(runtime, authenticated.claims);
   return user ? { claims: authenticated.claims, user } : null;
 }
 
@@ -126,7 +104,7 @@ function passwordFieldValid(fields: Readonly<Record<string, unknown>>, required:
 async function status(runtime: PortalRuntime, request: PortalRequest): Promise<PortalResponse> {
   const authenticated = await authenticatedUser(runtime, request);
   if (!authenticated) {
-    return refused();
+    return unauthorized();
   }
   return mfaJson(200, await readMfaStatus(runtime, authenticated.user));
 }
@@ -135,14 +113,21 @@ async function setup(runtime: PortalRuntime, request: PortalRequest): Promise<Po
   const context = requestContext(runtime, request);
   const token = authenticate(runtime, readBearer(request.headers));
   if (!token.ok) {
-    return refused();
+    return unauthorized();
   }
   const body = readJson(request);
   if (!body.ok) {
     return invalid();
   }
   const passwordMode = runtime.config.signInMode === "password";
-  if (!passwordFieldValid(body.fields, passwordMode)) {
+  if (!passwordMode) {
+    const user = await liveMfaUser(runtime, token.claims);
+    if (!user) {
+      return unauthorized();
+    }
+    return mfaJson(403, { error: "mfa_password_mode_only" });
+  }
+  if (!passwordFieldValid(body.fields, true)) {
     return invalid();
   }
   const source = sourceBucket(context.ip);
@@ -150,23 +135,25 @@ async function setup(runtime: PortalRuntime, request: PortalRequest): Promise<Po
   if (!budget.ok) {
     return limited(budget.retryAfter);
   }
-  const user = await liveUser(runtime, token.claims);
+  const user = await liveMfaUser(runtime, token.claims);
   if (!user) {
+    return unauthorized();
+  }
+  const proof = await provePassword(runtime, context, user, body.fields.password as string, source);
+  if (proof.kind === "busy") {
+    return mfaJson(503, { error: "mfa_busy" });
+  }
+  if (proof.kind !== "ok") {
     return refused();
   }
-  let passwordHash: Buffer | undefined;
-  if (passwordMode) {
-    const proof = await provePassword(runtime, context, user, body.fields.password as string, source);
-    if (proof.kind === "busy") {
-      return mfaJson(503, { error: "mfa_busy" });
-    }
-    if (proof.kind !== "ok") {
-      return refused();
-    }
-    passwordHash = proof.passwordHash;
-  }
 
-  const result = await beginMfaSetup(runtime, user, passwordHash);
+  const result = await beginMfaSetup(runtime, user, proof.passwordHash, token.claims);
+  if (result.kind === "unauthorized") {
+    return unauthorized();
+  }
+  if (result.kind === "password_mode_only") {
+    return mfaJson(403, { error: "mfa_password_mode_only" });
+  }
   if (result.kind === "already_enabled") {
     return mfaJson(409, { error: "mfa_already_enabled" });
   }
@@ -194,7 +181,7 @@ async function confirm(runtime: PortalRuntime, request: PortalRequest): Promise<
   const context = requestContext(runtime, request);
   const token = authenticate(runtime, readBearer(request.headers));
   if (!token.ok) {
-    return refused();
+    return unauthorized();
   }
   const body = readJson(request);
   const rawCode = body.ok ? body.fields.code : null;
@@ -207,12 +194,15 @@ async function confirm(runtime: PortalRuntime, request: PortalRequest): Promise<
   if (!budget.ok) {
     return limited(budget.retryAfter);
   }
-  const user = await liveUser(runtime, token.claims);
+  const user = await liveMfaUser(runtime, token.claims);
   if (!user) {
-    return refused();
+    return unauthorized();
   }
 
-  const result = await confirmMfaSetup(runtime, user, code, inputFor(context, token.claims));
+  const result = await confirmMfaSetup(runtime, user, code, inputFor(context, token.claims), token.claims);
+  if (result.kind === "unauthorized") {
+    return unauthorized();
+  }
   if (result.kind === "confirmed") {
     return mfaJson(200, {
       enabled: true,
@@ -236,7 +226,7 @@ async function disable(runtime: PortalRuntime, request: PortalRequest): Promise<
   const context = requestContext(runtime, request);
   const token = authenticate(runtime, readBearer(request.headers));
   if (!token.ok) {
-    return refused();
+    return unauthorized();
   }
   const body = readJson(request);
   const code = body.ok ? body.fields.code : null;
@@ -249,9 +239,9 @@ async function disable(runtime: PortalRuntime, request: PortalRequest): Promise<
   if (!budget.ok) {
     return limited(budget.retryAfter);
   }
-  const user = await liveUser(runtime, token.claims);
+  const user = await liveMfaUser(runtime, token.claims);
   if (!user) {
-    return refused();
+    return unauthorized();
   }
   let passwordHash: Buffer | undefined;
   if (passwordMode) {
@@ -265,7 +255,10 @@ async function disable(runtime: PortalRuntime, request: PortalRequest): Promise<
     passwordHash = proof.passwordHash;
   }
 
-  const result = await disableMfa(runtime, user, code, inputFor(context, token.claims), passwordHash);
+  const result = await disableMfa(runtime, user, code, inputFor(context, token.claims), passwordHash, token.claims);
+  if (result.kind === "unauthorized") {
+    return unauthorized();
+  }
   if (result.kind === "disabled") {
     return mfaJson(200, { enabled: false });
   }
@@ -287,8 +280,11 @@ async function disable(runtime: PortalRuntime, request: PortalRequest): Promise<
 async function cancel(runtime: PortalRuntime, request: PortalRequest): Promise<PortalResponse> {
   const authenticated = await authenticatedUser(runtime, request);
   if (!authenticated) {
-    return refused();
+    return unauthorized();
   }
-  await cancelMfaSetup(runtime, authenticated.user);
+  const result = await cancelMfaSetup(runtime, authenticated.user, authenticated.claims);
+  if (result === "unauthorized") {
+    return unauthorized();
+  }
   return mfaJson(200, { cancelled: true });
 }

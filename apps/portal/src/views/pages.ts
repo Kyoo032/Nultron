@@ -165,10 +165,10 @@ function hiddenFactorAction(action?: "enroll" | "disable"): SafeHtml | "" {
   return action ? html`<input type="hidden" name="factor_action" value="${action}">` : "";
 }
 
-function factorCodeField(t: ScreenBase["t"], required: boolean, autofocus = false): SafeHtml {
+function factorCodeField(t: ScreenBase["t"], required: boolean, autofocus = false, hintKey = "mfa.codeHint"): SafeHtml {
   return html`<label for="factor_code">${t("mfa.code")}</label>
 <input id="factor_code" name="factor_code" type="text" autocomplete="one-time-code" maxlength="40"${required ? raw(" required") : raw("")}${autofocus ? raw(" autofocus") : raw("")}>
-<p class="hint">${t("mfa.codeHint")}</p>`;
+<p class="hint">${t(hintKey)}</p>`;
 }
 
 function factorFields(t: ScreenBase["t"], factor: FactorResult | undefined, action?: "enroll" | "disable") {
@@ -176,6 +176,9 @@ function factorFields(t: ScreenBase["t"], factor: FactorResult | undefined, acti
     return "";
   }
   if (factor?.kind === "factor_setup") {
+    const qrBlock = factor.qrModules.length > 0
+      ? html`<div class="qr">${raw(qrMatrixToSvg(factor.qrModules, { label: t("mfa.qrLabel") }))}</div>`
+      : "";
     return html`<section class="mfa-setup">
 <p>${t("mfa.setup")}</p>
 <ol class="mfa-steps">
@@ -183,10 +186,10 @@ function factorFields(t: ScreenBase["t"], factor: FactorResult | undefined, acti
 <li>${t("mfa.setupStep2")}</li>
 <li>${t("mfa.setupStep3")}</li>
 </ol>
-<div class="qr">${raw(qrMatrixToSvg(factor.qrModules, { label: t("mfa.qrLabel") }))}</div>
+${qrBlock}
 <p><span>${t("mfa.manualKeyLabel")}</span><br><code class="manual-key">${formatSetupKey(factor.setupKey)}</code></p>
 <input type="hidden" name="factor_action" value="enroll">
-${factorCodeField(t, true)}
+${factorCodeField(t, true, false, "mfa.setupCodeHint")}
 </section>`;
   }
   if (factor?.kind === "factor_enrolled") {

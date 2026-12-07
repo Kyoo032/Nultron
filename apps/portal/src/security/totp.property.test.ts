@@ -67,6 +67,7 @@ describe("TOTP and recovery material", () => {
       userId: "user-nultron",
       identifier: "nultron",
       passwordHash: Buffer.from("0123456789abcdef0123456789abcdef", "hex"),
+      sessionVersion: 1,
       expiresAt: 1_700_000_300_000,
     };
     const binding = JSON.stringify(["/authorize/password", "tenant-1", [["client_id", "c1"], ["state", "s1"]]]);

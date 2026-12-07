@@ -30,6 +30,7 @@
     "invalid": "The authenticator code could not be verified. Try a new code or a recovery code.",
     "required": "Your account policy requires an authenticator and does not allow you to disable it.",
     "codeHint": "Enter the current six-digit code, or one unused recovery code.",
+    "setupCodeHint": "Enter the six-digit code shown by your authenticator app.",
     "setupStep1": "Open your authenticator app and choose to add a time-based account.",
     "setupStep2": "Scan this QR code, or enter the manual setup key below.",
     "setupStep3": "Enter the six-digit code shown by the app to finish setup.",

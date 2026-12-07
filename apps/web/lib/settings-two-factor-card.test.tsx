@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { defaultStepUpMethod, stepUpMethods } from "@/components/action-step-up";
 import {
   formatMfaSetupKey,
+  mfaErrorCopy,
   qrPathFromModules,
   qrViewBoxFromModules,
   SettingsTwoFactorCard,
@@ -85,6 +86,17 @@ describe("SettingsTwoFactorCard", () => {
     expect(markup).toContain("cannot be turned off");
     expect(markup).not.toContain('data-testid="settings-mfa-disable-open"');
   });
+
+  it("hides the card for unenrolled code-mode users and avoids flashing opt-in copy while loading or policy-required", () => {
+    applyLocale("en");
+    expect(render({ ...SIGNED_IN, signInMode: undefined }, status({ signInMode: "code", enabled: false, canEnroll: false }))).toBe("");
+    const loadingMarkup = render(SIGNED_IN, null);
+    expect(loadingMarkup).not.toContain("optional and off by default");
+    const requiredOffMarkup = render(SIGNED_IN, status({ enabled: false, required: true, canEnroll: true }));
+    expect(requiredOffMarkup).not.toContain("optional and off by default");
+    expect(mfaErrorCopy({ error: { code: "invalid_request" } })).toContain("Check the details");
+    expect(mfaErrorCopy({ error: { code: "mfa_password_mode_only" } })).toContain("unavailable");
+  });
 });
 
 describe("locally rendered QR helpers", () => {
@@ -114,9 +126,9 @@ describe("action step-up authenticator decluttering", () => {
     expect(defaultStepUpMethod(false, false)).toBe("emailCode");
   });
 
-  it("shows authenticator code when 2FA is enabled and defaults to it in code mode", () => {
+  it("shows authenticator code when 2FA is enabled and restricts code mode to authenticator only", () => {
     expect(stepUpMethods(true, true)).toEqual(["password", "totp"]);
-    expect(stepUpMethods(false, true)).toEqual(["emailCode", "totp"]);
+    expect(stepUpMethods(false, true)).toEqual(["totp"]);
     expect(defaultStepUpMethod(false, true)).toBe("totp");
     expect(defaultStepUpMethod(true, true)).toBe("password");
   });

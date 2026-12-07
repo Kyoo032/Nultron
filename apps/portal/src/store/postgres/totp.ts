@@ -12,6 +12,10 @@ export interface StoredTotp {
 export function totpOps(client: PoolClient) {
   return Object.freeze({
     async get(userId: string, lock = false): Promise<StoredTotp | null> {
+      if (lock) {
+        // Serialize first-time enrollment even before a `user_totp` row exists.
+        await client.query(`SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, [userId]);
+      }
       const { rows } = await client.query<{
         sealed: string | null;
         pending_until: Date | null;
