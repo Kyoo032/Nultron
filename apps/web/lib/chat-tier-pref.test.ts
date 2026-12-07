@@ -3,6 +3,7 @@ import {
   CHAT_TIER_LAST_KEY,
   CHAT_TIER_THREAD_KEY,
   CHAT_TIER_THREAD_MAX,
+  agentChatTier,
   initialChatTier,
   pickChatTier,
   readLastChatTier,
@@ -159,6 +160,39 @@ describe("initialChatTier", () => {
     };
     expect(initialChatTier("thread-a", hostile)).toBe("daily");
     expect(initialChatTier(undefined, undefined)).toBe("daily");
+  });
+});
+
+describe("a specialist's saved tier", () => {
+  it("maps the editor's tiers onto chat tiers and ignores anything else", () => {
+    expect(agentChatTier("fastest")).toBe("fast");
+    expect(agentChatTier("daily")).toBe("daily");
+    expect(agentChatTier("reasoning")).toBe("reasoning");
+    expect(agentChatTier(undefined)).toBe("");
+    expect(agentChatTier("turbo")).toBe("");
+  });
+
+  it("starts a new conversation on the agent's tier, ahead of the last global choice but behind the thread's own", () => {
+    const storage = memoryStore();
+    // A browser with no prior choice: the saved Fastest wins over Daily.
+    expect(initialChatTier(undefined, storage, agentChatTier("fastest"))).toBe("fast");
+    writeLastChatTier("reasoning", storage);
+    expect(initialChatTier(undefined, storage, agentChatTier("fastest"))).toBe("fast");
+    writeThreadChatTier("thread-a", "daily", storage);
+    expect(initialChatTier("thread-a", storage, agentChatTier("fastest"))).toBe("daily");
+  });
+
+  it("is kept when the catalog arrives, and stands in when the tier on screen is unavailable", () => {
+    const shown = initialChatTier(undefined, memoryStore(), "fast");
+    expect(pickChatTier({ tiers: ALL, defaultTier: "daily", current: shown, agentTier: "fast", lastTier: "reasoning" })).toBe(
+      "fast",
+    );
+    expect(
+      pickChatTier({ tiers: NO_REASONING, defaultTier: "daily", current: "reasoning", agentTier: "fast", lastTier: "daily" }),
+    ).toBe("fast");
+    expect(
+      pickChatTier({ tiers: ALL, defaultTier: "daily", threadTier: "reasoning", current: "fast", agentTier: "fast" }),
+    ).toBe("reasoning");
   });
 });
 

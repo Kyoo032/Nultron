@@ -46,6 +46,7 @@ import { apiFetch } from "@/lib/api-client";
 import { useHostedNeedsKey } from "@/lib/use-desk-needs-key";
 import { DEFAULT_MODEL_TIER, type ModelTierId } from "@agentforge/core/tiers";
 import {
+  agentChatTier,
   initialChatTier,
   pickChatTier,
   readLastChatTier,
@@ -105,7 +106,9 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
   const [agentModalities, setAgentModalities] = useState<string[]>(["text"]);
   /** The three choices as the host reports them, and the one a send carries. The host picks the model. */
   const [tiers, setTiers] = useState<readonly ChatTierInfo[]>([]);
-  const [tierId, setTierId] = useState<ModelTierId>(() => initialChatTier(initialThreadId));
+  // A specialist's saved tier (agent editor) starts its new conversations; the default agent has none.
+  const agentTier = shell && !shell.agent.isDefault ? agentChatTier(shell.agent.tier) : "";
+  const [tierId, setTierId] = useState<ModelTierId>(() => initialChatTier(initialThreadId, undefined, agentTier));
   const [defaultTier, setDefaultTier] = useState<ModelTierId>(DEFAULT_MODEL_TIER);
   const [messages, setMessages] = useState<Message[]>([]);
   const [streaming, setStreaming] = useState("");
@@ -396,11 +399,12 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
         tiers,
         current,
         threadTier: threadKey ? readThreadChatTier(threadKey) : "",
+        agentTier,
         lastTier: readLastChatTier(),
         defaultTier,
       }),
     );
-  }, [tiers, defaultTier, initialThreadId, threadId]);
+  }, [tiers, defaultTier, initialThreadId, threadId, agentTier]);
 
   /** Reload a thread's messages — unless the pane has moved to another session while they loaded. */
   async function refreshMessages(id: string) {

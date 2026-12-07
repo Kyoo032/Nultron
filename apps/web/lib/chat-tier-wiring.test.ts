@@ -126,8 +126,8 @@ describe("the chat pane", () => {
     }
   });
 
-  it("starts on the thread's tier or the last choice, not on Daily, so the last choice can seed a new pane", () => {
-    expect(session).toContain("useState<ModelTierId>(() => initialChatTier(initialThreadId))");
+  it("starts on the thread's tier, the agent's saved tier or the last choice, not on Daily, so they can seed a new pane", () => {
+    expect(session).toContain("useState<ModelTierId>(() => initialChatTier(initialThreadId, undefined, agentTier))");
   });
 
   it("seeds the tier from the thread, then the current one, then the last, then the default", () => {
@@ -179,5 +179,16 @@ describe("the chat pane", () => {
     expect(session).toContain("contextLength={selectedTier?.contextLength ?? undefined}");
     expect(session).toContain("selectedTier?.inputModalities");
     expect(session).not.toContain("selectedModel");
+  });
+});
+
+describe("a specialist's saved tier", () => {
+  it("seeds a specialist's new conversation and stays a candidate when the catalog arrives", () => {
+    expect(session).toContain(
+      'const agentTier = shell && !shell.agent.isDefault ? agentChatTier(shell.agent.tier) : "";',
+    );
+    expect(session).toContain("initialChatTier(initialThreadId, undefined, agentTier)");
+    expect(session).toMatch(/pickChatTier\(\{[\s\S]*?agentTier,[\s\S]*?\}\)/);
+    expect(session).toContain("[tiers, defaultTier, initialThreadId, threadId, agentTier]");
   });
 });
