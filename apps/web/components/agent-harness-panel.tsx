@@ -3,7 +3,8 @@
 import "./agent-harness.css";
 import { callsLine, loopLine, repairLine, skillLabel, stepsLine, toolLabel } from "@/lib/harness-copy";
 import { t } from "@/lib/i18n";
-import type { VirtualAgentInfo } from "@/lib/virtual-agents";
+import type { UnifiedAgentView } from "@agentforge/core";
+import { Link } from "@/lib/nav";
 
 /**
  * What an agent is made of, as a panel beside its conversation. It is in two parts, because they are
@@ -25,7 +26,7 @@ export function AgentHarnessPanel({
   onOpenStudio,
   detailsRef,
 }: {
-  agent: VirtualAgentInfo;
+  agent: UnifiedAgentView;
   name: string;
   onClose: () => void;
   /**
@@ -37,11 +38,13 @@ export function AgentHarnessPanel({
 }) {
   const title = t("harness.panel.title", { name });
   const ownRunsHere = agent.conversation === "harness";
+  const modeKey = agent.mode ?? agent.templateId ?? "chat";
+  const provenance = agent.provenance === "default" ? t("agents.provenance.default") : agent.provenance === "custom" ? t("agents.provenance.custom") : t("agents.provenance.template", { label: agent.templateLabel ?? agent.templateId ?? "" });
   return (
     <aside
       className="agent-harness-panel"
       data-testid="agent-harness-panel"
-      data-mode={agent.id}
+      data-mode={modeKey}
       role="complementary"
       aria-label={title}
     >
@@ -72,6 +75,18 @@ export function AgentHarnessPanel({
 
       <div className="agent-harness-body">
         {detailsRef ? <div ref={detailsRef} className="agent-harness-details-slot" /> : null}
+        <div className="agent-harness-part" data-testid="agent-harness-agent-details">
+          <h3 className="agent-harness-part-title">{t("agents.details.title")}</h3>
+          <p className="agent-harness-note">{agent.role}</p>
+          <div className="agent-harness-facts">
+            <span className="agent-harness-chip" data-testid="agent-harness-provenance">{provenance}</span>
+            {agent.canEdit ? (
+              <Link href={`/agents/${agent.id}`} className="agent-harness-chip" data-testid="agent-harness-edit">
+                {t("agents.page.edit")}
+              </Link>
+            ) : null}
+          </div>
+        </div>
         <div className="agent-harness-part" data-testid="agent-harness-in-chat">
           <h3 className="agent-harness-part-title">{t("harness.panel.inChat")}</h3>
 
@@ -79,13 +94,13 @@ export function AgentHarnessPanel({
             <h4 className="agent-harness-heading" id="agent-harness-tools">
               {t("harness.panel.tools")}
             </h4>
-            {agent.tools.length === 0 ? (
+            {agent.toolKeys.length === 0 ? (
               <p className="agent-harness-note" data-testid="agent-harness-no-tools">
                 {t("harness.panel.noTools")}
               </p>
             ) : (
               <ul className="agent-harness-chips" data-testid="agent-harness-tools">
-                {agent.tools.map((key) => (
+                {agent.toolKeys.map((key) => (
                   <li key={key} className="agent-harness-chip" data-tool={key}>
                     {toolLabel(key)}
                   </li>
@@ -95,7 +110,7 @@ export function AgentHarnessPanel({
           </section>
 
           {/* A step and call budget bounds a tool loop. An agent that binds no tools has none to bound. */}
-          {agent.tools.length > 0 ? (
+          {agent.toolKeys.length > 0 ? (
             <section className="agent-harness-section" aria-labelledby="agent-harness-limits">
               <h4 className="agent-harness-heading" id="agent-harness-limits">
                 {t("harness.panel.limits")}
@@ -117,7 +132,7 @@ export function AgentHarnessPanel({
           <p className="agent-harness-where" data-testid="agent-harness-where">
             {ownRunsHere ? t("harness.panel.runsInChat") : t("harness.panel.runsInStudio", { name })}
           </p>
-          {!agent.generalist && onOpenStudio ? (
+          {!agent.isDefault && onOpenStudio ? (
             <button
               type="button"
               className="btn btn-secondary agent-harness-open-studio"
@@ -138,7 +153,7 @@ export function AgentHarnessPanel({
             <ul className="agent-harness-list" data-testid="agent-harness-skills">
               {agent.skills.map((skill) => (
                 <li key={skill.id} className="agent-harness-skill" data-status={skill.status}>
-                  <span className="agent-harness-skill-name">{skillLabel(agent.id, skill)}</span>
+                  <span className="agent-harness-skill-name">{skillLabel(modeKey, skill)}</span>
                   {skill.status === "new" ? (
                     <span className="agent-harness-mark">{t("harness.panel.statusNew")}</span>
                   ) : null}

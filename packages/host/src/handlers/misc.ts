@@ -1,5 +1,4 @@
 import {
-  defaultAgentPack,
   hostCapabilities,
   listToolRoutes,
   listTools,
@@ -8,10 +7,8 @@ import {
   resolvedGatewayName,
   resolvedProductName,
 } from "@agentforge/core";
-import { legalAgentPacks } from "@agentforge/legal";
-import { marketingAgentPacks } from "@agentforge/marketing";
-import { agentPacks } from "@agentforge/university";
 import { db, organizationMembers, organizations, workspaces } from "@agentforge/db";
+import { listAgentTemplates } from "../agent-templates";
 import { eq } from "drizzle-orm";
 import type { HostRequest, HostResult } from "../types";
 import { jsonError, jsonOk } from "../errors";
@@ -61,9 +58,7 @@ export async function handleGetContext(request: HostRequest): Promise<HostResult
 export async function handleGetTemplates(request: HostRequest): Promise<HostResult> {
   try {
     await getTenant(request);
-    return jsonOk({
-      packs: [defaultAgentPack, ...agentPacks, ...marketingAgentPacks, ...legalAgentPacks],
-    });
+    return jsonOk({ templates: listAgentTemplates() });
   } catch (error) {
     return jsonError(error);
   }

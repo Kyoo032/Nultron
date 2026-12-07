@@ -79,7 +79,7 @@ describe("NotOnDeskCard", () => {
     );
     expect(html).toContain('data-testid="mode-not-on-desk"');
     expect(html).toContain('data-testid="mode-not-on-desk-activate"');
-    expect(html).toContain('href="/workspaces"');
+    expect(html).toContain('href="/agents"');
     expect(html).toContain('href="/dashboard/images"');
   });
 

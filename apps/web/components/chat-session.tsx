@@ -6,7 +6,8 @@ import { AgentChatHeader } from "@/components/agent-chat-controls";
 import { AgentChatDetails, contextNearlyFull } from "@/components/agent-chat-details";
 import { AgentHome } from "@/components/agent-home";
 import { TierPicker } from "@/components/tier-picker";
-import { virtualAgentHref, type VirtualAgentInfo } from "@/lib/virtual-agents";
+import { unifiedAgentHref } from "@/lib/unified-agents";
+import type { UnifiedAgentView } from "@agentforge/core";
 import { BuddyStage } from "@/components/buddy-stage";
 import { ChatAccountChip } from "@/components/chat-account-chip";
 import { ChatComposer } from "@/components/chat-composer";
@@ -65,7 +66,9 @@ type Message = { id: string; role: string; content: unknown };
  * this conversation is with. Absent, the session draws as the published Chat does.
  */
 export type ChatSessionShell = {
-  agent: VirtualAgentInfo;
+  agent: UnifiedAgentView;
+  /** Unambiguous URL handle (agent ID when visible legacy copies share a slug). */
+  navHandle?: string;
   /** The agent's name on screen: the product's name for the generalist. */
   name: string;
   /** New chat, Conversations, How it works: the header's own controls. */
@@ -217,7 +220,7 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
       return hrefForThread(id);
     }
     if (shell) {
-      return virtualAgentHref(shell.agent.id, id);
+      return unifiedAgentHref(shell.navHandle ?? shell.agent.slug, id);
     }
     return `${agentId ? `/agents/${agentId}` : "/chat"}?thread=${id}`;
   }
@@ -427,7 +430,7 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
   });
 
   const empty = messages.length === 0 && !streaming && !thinking && !running && tools.length === 0;
-  const greeting = empty && !error && shell?.agent.generalist === true;
+  const greeting = empty && !error && shell?.agent.isDefault === true;
   const hasReply = messages.some((message) => message.role === "assistant");
   const conversationTokens = estimateConversationTokens(messages, [thinking, streaming]);
   const knowledgeTokens = knowledgeParts.reduce((sum, part) => sum + part.tokens, 0);
@@ -471,7 +474,7 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
       data-testid="chat-home"
       data-agent={shell?.agent.id}
       // A mode agent's pane takes its mode's colour, as its studio does. The generalist keeps Chat's.
-      data-mode={shell && !shell.agent.generalist ? shell.agent.id : undefined}
+      data-mode={shell && !shell.agent.isDefault ? (shell.agent.mode ?? undefined) : undefined}
     >
       {shell ? (
         <AgentChatHeader
@@ -545,7 +548,7 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
           data-testid="message-list"
         >
           {empty && !error ? (
-            shell && !shell.agent.generalist ? (
+            shell && !shell.agent.isDefault ? (
               <AgentHome agent={shell.agent} name={shell.name} onOpenStudio={shell.onOpenStudio} />
             ) : shell ? (
               <ChatGreeting />

@@ -2,6 +2,8 @@
 
 Product: both · Instance: main :3000
 
+Last verified: 2026-12-07 on `t3/unified-agents-phase6-docs` (Unified Agents rollout, [`../unified-agents-plan.md`](../unified-agents-plan.md)): `apps/web/locales/en/team.json` and `apps/web/locales/id/team.json` are retired, and `"team"` is removed from `apps/web/lib/i18n.ts`, bringing the renderer catalog from 33 namespaces to 32. All unified agent management, template catalog, editor, provenance, brief-proposal, and greeting CTA strings (`agents.greeting.cta` replacing `team.greeting.cta`) live in `apps/web/locales/{en,id}/agents.json`, covered by EN/ID key-parity tests in `apps/web/lib/agents-locale.test.ts` and `apps/web/lib/team-locale.test.ts`.
+
 Last verified: 2026-11-20 on `feat/team-ui`, for the catalog wiring only: `i18n.ts` gains a `team` namespace (NAMESPACES plus the en/id catalog maps) backed by new `locales/en/team.json` and `locales/id/team.json` (44 keys each, key sets identical), and `rail.json` gains the `team`/`teamBots` labels in both locales. Unit-tested (`team-locale.test.ts`); not driven. Nothing else on the page was re-read.
 
 Last verified: 2026-11-10 at fc855d7d on `tester` for the `voice` catalog namespace only: `apps/web/lib/i18n.ts:32,35,98,135,168` loads `apps/web/locales/{en,id}/voice.json` under the `voice` namespace (see [`voice-mode.md`](voice-mode.md)), and `apps/web/lib/voice-locale.test.ts` checks English/Indonesian key parity. Nothing else on the page was re-read.
@@ -62,9 +64,9 @@ from another browser is judged on its own header. The HTTP adapter forwards the 
 did and no code reads one. Not covered: the anonymous `GET /api/v1/ping` (no person, so no language but the
 install's), and the sign-in screen, which is drawn before any settings read.
 
-## Chat-first shell (2026-10-12)
+## Chat-first shell (updated 2026-12-07)
 
-The renderer has two more namespaces, `agents` (the Virtual agents page and the rail) and `harness` (what an agent is made of), imported at `apps/web/lib/i18n.ts:29-32` and listed at `:90-91`. Both have `en` and `id` catalogs, and `apps/web/lib/agents-locale.test.ts` holds their key parity. Agent conversations are Chat runs, so their output language comes from the Chat rule in this page; no new harness surface was added.
+The renderer keeps `agents` (the unified `/agents` page, template catalog, editor, brief builder, greeting CTA, and rail) and `harness` (what an agent is made of) in `apps/web/lib/i18n.ts`. Both have `en` and `id` catalogs. The legacy `team` namespace (`locales/{en,id}/team.json`) is retired, leaving 32 namespaces total. `apps/web/lib/agents-locale.test.ts` and `apps/web/lib/team-locale.test.ts` hold EN/ID key parity for `agents` and verify that the retired `team` namespace is no longer registered. Agent conversations are Chat runs, so their output language comes from the Chat rule in this page.
 
 ## How it works
 
@@ -248,7 +250,7 @@ while the screen reads "That key didn't work. Check it at Toko Token and paste i
 | `packages/host/src/settings-store.ts:594-640` | `loadUserLocale` / `loadUserLocaleChoice` / `saveUserLocale` — Phase 4, the person's own locale, and "never chose" told apart from "chose English" |
 | `packages/host/src/handlers/settings.ts` | Save, and `handleApplyLocale` behind `POST /api/v1/settings/apply-locale` (`:206`) |
 | `apps/web/lib/i18n.ts` | Catalogs, `t()`, `freezeLocale` / `applyLocale`, `LOCALE_RESTART_EVENT` |
-| `apps/web/locales/{en,id}/*.json` | 22 namespaces, ~1,500 keys each |
+| `apps/web/locales/{en,id}/*.json` | 32 namespaces (`team.json` retired in Unified Agents) |
 | `apps/web/components/settings-page.tsx:255-333` | The restart handler, the select, the banner and its button |
 | `packages/core/src/output-language.ts` | `withOutputLanguage`, `outputLanguageRule`, `gatewayRequiredMessage` |
 | `packages/core/src/mode-messages.ts` | `modeMessage` — empty-result and failure fallbacks |

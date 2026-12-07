@@ -2,7 +2,7 @@
 
 Target: `nultron-enterprise`. Lanes: `enterprise`, `tester`.
 
-Last verified: 2026-12-02, working tree over `608a267c`. GitHub and the local preview worktree use `dev`. Branch trigger and promotion gates are implemented but not active. Hosted rollout requires isolated endpoints and environment credentials.
+Last verified: 2026-12-07 on `t3/unified-agents-orchestrator-rollout`: added four Unified Agents ownership globs to `lanes.json` (`packages/core/src/agents/{templates,unified-agent}*.ts`, `packages/host/src/{agent-templates,unified-agents*}.ts`, `apps/web/components/{agents-page,agent-editor}.{tsx,css}`, `apps/web/lib/unified-agents*.ts`), all mapped to `docs/internal/maps/virtual-agents.md` under lanes `["enterprise", "tester"]`. Earlier: 2026-12-02, working tree over `608a267c`. GitHub and the local preview worktree use `dev`. Branch trigger and promotion gates are implemented but not active. Hosted rollout requires isolated endpoints and environment credentials.
 
 ## Branch and environment map
 

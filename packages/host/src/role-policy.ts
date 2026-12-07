@@ -175,6 +175,10 @@ export function routeGate(method: string, routePath: string): RouteGate {
   if (AUDITOR_READ_ROUTES.has(key)) {
     return "auditor-read";
   }
+  // Unified desk agents intentionally use these defaults: creating, patching, deleting,
+  // proposing and installing are `agents` mutations (the service then applies builder and
+  // creator-or-admin ownership), while the list/read routes are ordinary `read`s. They are not
+  // administer routes because a builder owns the agents it creates.
   // A mutation nobody classified is an agent action — safe against the auditor by default.
   if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
     return "agents";
