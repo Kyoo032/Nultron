@@ -791,8 +791,47 @@ function resolveSourceDesk(desk: NormalisedDesk): EffectiveDesk {
   }
 }
 
-function resolveSourceDesks(desks: readonly NormalisedDesk[]): EffectiveDesk[] {
-  return desks.map(resolveSourceDesk);
+function collectDeclaredWorkspaceIds(desk: NormalisedDesk): string[] {
+  if (!desk.knownWorkspaceIds) return [];
+  const ids: string[] = [];
+  for (const id of desk.knownWorkspaceIds) {
+    if (typeof id !== "string" || id.trim().length === 0) {
+      throw new Error(`${desk.username}: knownWorkspaceIds entries must be non-empty strings`);
+    }
+    ids.push(id.trim());
+  }
+  return ids;
+}
+
+function resolveWaveScope(
+  allDesks: readonly NormalisedDesk[],
+  wave: string,
+): { desks: EffectiveDesk[]; manifestWorkspaceIds: Set<string> } {
+  for (const desk of allDesks) {
+    collectDeclaredWorkspaceIds(desk);
+  }
+  const selectedDesks = allDesks.filter((desk) => wave === "all" || desk.wave === wave);
+  const desks = selectedDesks.map(resolveSourceDesk);
+  const manifestWorkspaceIds = new Set(desks.flatMap((desk) => desk.workspaceIds));
+  if (wave !== "all") {
+    for (const other of allDesks) {
+      if (other.wave === wave) continue;
+      for (const id of collectDeclaredWorkspaceIds(other)) {
+        manifestWorkspaceIds.add(id);
+      }
+      const dbPath = path.join(other.dataDir, "agentforge.sqlite");
+      if (!fs.existsSync(dbPath)) continue;
+      const src = openSource(other);
+      try {
+        for (const ws of workspaceRows(src)) {
+          manifestWorkspaceIds.add(String(ws.id));
+        }
+      } finally {
+        src.close();
+      }
+    }
+  }
+  return { desks, manifestWorkspaceIds };
 }
 
 function scanDesk(desk: NormalisedDesk, wrapKey?: Buffer) {
@@ -1257,9 +1296,7 @@ export async function importWave(manifest: MigrationManifest, options: Migration
       report: { preflight: false },
       extractedEndpointKeys: [] as ExtractedEndpointKey[],
     };
-  const sourceDesks = resolveSourceDesks(normalised.desks);
-  const desks = sourceDesks.filter((desk) => wave === "all" || desk.wave === wave);
-  const manifestWorkspaceIds = new Set(sourceDesks.flatMap((desk) => desk.workspaceIds));
+  const { desks, manifestWorkspaceIds } = resolveWaveScope(normalised.desks, wave);
   fs.mkdirSync(options.destDataDir, { recursive: true });
   const destDbPath = path.join(options.destDataDir, "agentforge.sqlite");
   const stageName = `${MIGRATION_STAGE_PREFIX}${randomUUID()}`;
@@ -1742,9 +1779,7 @@ export async function verifyMigration(manifest: MigrationManifest, options: Migr
   const normalised = normaliseManifest(manifest);
   const tenantId = normalised.tenantId;
   const wave = options.wave ?? "all";
-  const sourceDesks = resolveSourceDesks(normalised.desks);
-  const desks = sourceDesks.filter((desk) => wave === "all" || desk.wave === wave);
-  const foreignWorkspaceIds = new Set(sourceDesks.flatMap((desk) => desk.workspaceIds));
+  const { desks, manifestWorkspaceIds: foreignWorkspaceIds } = resolveWaveScope(normalised.desks, wave);
   const destPath = path.join(options.destDataDir, "agentforge.sqlite");
   const dest = new Database(destPath, { readonly: true, fileMustExist: true });
   const gates: GateResult[] = [];

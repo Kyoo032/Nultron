@@ -2276,4 +2276,50 @@ main();
       dest.close();
     }
   });
+
+  it("imports and verifies owner wave before later-wave snapshots exist while still blocking known foreign workspaces", async () => {
+    const manifest = fixture();
+    const owner = manifest.desks.find((d) => d.wave === "owner");
+    const tester = manifest.desks.find((d) => d.wave !== "owner");
+    if (!owner || !tester) throw new Error("expected owner and non-owner desks in fixture");
+
+    const missingTesterDir = path.join(temp("missing-tester-root"), "not-snapshotted-yet");
+    const ownerFirstManifest = {
+      ...manifest,
+      desks: manifest.desks.map((d) =>
+        d.wave === "owner"
+          ? d
+          : { ...d, dataDir: missingTesterDir, knownWorkspaceIds: ["ws-future-tester-known"] },
+      ),
+    };
+
+    const destDataDir = temp("dest-owner-first-wave");
+    const imported = await importWave(ownerFirstManifest, { destDataDir, wrapKey, wave: "owner" });
+    expect(imported.ok).toBe(true);
+    expect(imported.importedDesks).toEqual([owner.username]);
+
+    const verified = await verifyMigration(ownerFirstManifest, { destDataDir, wrapKey, wave: "owner" });
+    expect(verified.ok).toBe(true);
+
+    // Even before the tester snapshot exists on disk, a historical row referencing a declared
+    // future-wave workspace ID is rejected as foreign.
+    const ownerSrc = new Database(path.join(owner.dataDir, "agentforge.sqlite"));
+    try {
+      const ownerOrg = ownerSrc.prepare("SELECT id FROM organizations LIMIT 1").get() as { id: string };
+      const sampleUsage = ownerSrc.prepare("SELECT * FROM tenant_usage LIMIT 1").get() as Row;
+      put(ownerSrc, "tenant_usage", {
+        ...sampleUsage,
+        id: "injected-future-tester-workspace",
+        organization_id: ownerOrg.id,
+        workspace_id: "ws-future-tester-known",
+      });
+    } finally {
+      ownerSrc.close();
+    }
+
+    const blockedDest = temp("dest-owner-first-blocked");
+    await expect(
+      importWave(ownerFirstManifest, { destDataDir: blockedDest, wrapKey, wave: "owner" }),
+    ).rejects.toThrow(/foreign workspace_id/i);
+  });
 });
