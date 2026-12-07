@@ -10,6 +10,7 @@
  * disclaimer is stamped by code.
  */
 import { ApiError } from "@agentforge/core";
+import { parseServerOutput } from "./output-schema";
 import {
   marketBriefingSchema,
   marketBriefingToMarkdown,
@@ -265,23 +266,24 @@ export function buildMarketBriefing(
     ...guarded.flatMap((entry, index) => entry.flagged.map((token) => ({ section: index, text: token }))),
   ];
   const adviceReplaced = guarded.reduce((sum, entry) => sum + entry.adviceReplaced, title.replaced);
-  const parsedBriefing = marketBriefingSchema.safeParse({
-    title: title.text,
-    language: input.language,
-    specialist: input.specialist ?? DEFAULT_MARKET_SPECIALIST,
-    depth: input.depth ?? DEFAULT_MARKET_DEPTH,
-    ...(input.team ? { team: input.team } : {}),
-    generatedAt: input.generatedAt,
-    sections: guarded.map((entry) => entry.section),
-    packet,
-    sources: briefingSources(packet),
-    guardedSections: guarded.filter((entry) => entry.adviceReplaced > 0).length,
-    disclaimer: MARKET_DISCLAIMER,
-  });
-  if (!parsedBriefing.success) {
-    throw new ApiError("market_output_invalid", "The generated market briefing could not be validated", 502);
-  }
-  const briefing = parsedBriefing.data;
+  const briefing = parseServerOutput(
+    marketBriefingSchema,
+    {
+      title: title.text,
+      language: input.language,
+      specialist: input.specialist ?? DEFAULT_MARKET_SPECIALIST,
+      depth: input.depth ?? DEFAULT_MARKET_DEPTH,
+      ...(input.team ? { team: input.team } : {}),
+      generatedAt: input.generatedAt,
+      sections: guarded.map((entry) => entry.section),
+      packet,
+      sources: briefingSources(packet),
+      guardedSections: guarded.filter((entry) => entry.adviceReplaced > 0).length,
+      disclaimer: MARKET_DISCLAIMER,
+    },
+    "market_output_invalid",
+    "The generated market briefing could not be validated",
+  );
   return { briefing, guard: { flagged, total: flagged.length, adviceReplaced } };
 }
 
