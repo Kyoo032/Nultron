@@ -58,10 +58,32 @@ jobs:
           node scripts/hosted-deploy-gate.mjs preview "$PREVIEW_SHA"
       - name: Install dependencies
         run: |
-          npm install --global pnpm@9.15.9
-          pnpm install --frozen-lockfile
-      - name: Build the sandbox runtime
-        run: pnpm sandbox:build
+          if ! command -v pnpm >/dev/null 2>&1 || [[ "$(pnpm --version)" != "9.15.9" ]]; then
+            npm install --global pnpm@9.15.9
+          fi
+          pnpm install --frozen-lockfile --prefer-offline
+      - name: Build the sandbox runtime (when required)
+        env:
+          BASE: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          need_sandbox=0
+          if [[ "$BASE" == main ]]; then
+            need_sandbox=1
+          elif ! changed="$(git diff --name-only "$BASE_SHA...HEAD")"; then
+            need_sandbox=1
+          elif printf '%s\n' "$changed" | grep -qE '^(packages/host/src/code-runner/|packages/core/|scripts/build-sandbox-runtime\.mjs|scripts/ci-local\.mjs|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|biome\.json|turbo\.json|tsconfig.*\.json|\.github/workflows/)'; then
+            need_sandbox=1
+          fi
+          if [[ "$need_sandbox" == "1" ]]; then
+            if [[ -f vendor/sandbox-runtime/MANIFEST.json ]] && node scripts/build-sandbox-runtime.mjs --verify --if-present; then
+              echo "Sandbox runtime already verified on runner."
+            else
+              pnpm sandbox:build
+            fi
+          else
+            echo "Skipping sandbox build (code-runner/core unaffected on topic PR)."
+          fi
       - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
         if: github.base_ref == 'main'
         with:
@@ -71,16 +93,19 @@ jobs:
         if: github.base_ref == 'main'
         run: |
           jar="$RUNNER_TEMP/tla2tools-1.7.4.jar"
-          curl --fail --silent --show-error --location --output "$jar" https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+          if [[ ! -f "$jar" ]]; then
+            curl --fail --silent --show-error --location --output "$jar" https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+          fi
           echo "TLA2TOOLS_JAR=$jar" >> "$GITHUB_ENV"
       - name: Run required checks
         env:
           BASE: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           if [[ "$BASE" == main ]]; then
             pnpm ci:local --formal
           else
-            pnpm ci:local
+            pnpm ci:local --affected "$BASE_SHA"
           fi
       - name: Publish check summary
         if: always()

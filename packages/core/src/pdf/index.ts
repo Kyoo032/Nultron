@@ -25,13 +25,10 @@ import { PdfExtractError } from "./errors";
 import { pdfjsEntryUrl, runWorkerTask } from "./worker";
 import { PDF_WORKER_SOURCE } from "./worker-source";
 
-export { PdfExtractError, isPdfExtractError, type PdfExtractErrorCode } from "./errors";
+import { PDF_MAX_BYTES, PDF_MAX_PAGES, PDF_MIN_TEXT_CHARS, PDF_TIMEOUT_MS } from "./limits";
 
-export const PDF_MAX_BYTES = 25 * 1024 * 1024;
-export const PDF_TIMEOUT_MS = 20_000;
-export const PDF_MAX_PAGES = 500;
-/** Under this many trimmed characters a document is treated as a scan with no text layer. */
-export const PDF_MIN_TEXT_CHARS = 20;
+export { PdfExtractError, isPdfExtractError, type PdfExtractErrorCode } from "./errors";
+export { PDF_MAX_BYTES, PDF_MAX_PAGES, PDF_MIN_TEXT_CHARS, PDF_TIMEOUT_MS } from "./limits";
 
 export type PdfExtractOptions = {
   maxBytes?: number;

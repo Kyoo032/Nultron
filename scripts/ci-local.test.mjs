@@ -6,12 +6,18 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  affectedWorkspaces,
   checkVitestLog,
+  computeAffectedSelection,
   exitCodeFor,
+  filterAffectedSteps,
   formatDuration,
   formatSummary,
+  isGlobalTrigger,
   judgeStep,
   parseArgs,
+  partitionStepsByPhase,
+  runWithConcurrency,
   selectSteps,
   stripAnsi,
   workspaceGlobs,
@@ -293,4 +299,154 @@ test("--help lists sandbox:integration as a required step beside the advisory ma
   assert.ok(integration, `no sandbox:integration row in:\n${help}`);
   assert.ok(!integration.includes("(advisory)"), "the engine run must be required");
   assert.ok(rows.some((line) => line.includes("sandbox:manifest") && line.includes("(advisory)")));
+});
+
+// ---------------------------------------------------------------------------------------------
+// Affected selection & bounded parallel scheduling
+// ---------------------------------------------------------------------------------------------
+
+const MOCK_WORKSPACES = [
+  { dir: "apps/portal", pkg: { name: "@agentforge/portal", dependencies: {} } },
+  {
+    dir: "apps/web",
+    pkg: { name: "@agentforge/web", dependencies: { "@agentforge/core": "workspace:*", "@agentforge/host": "workspace:*" } },
+  },
+  { dir: "packages/core", pkg: { name: "@agentforge/core", dependencies: {} } },
+  {
+    dir: "packages/db",
+    pkg: { name: "@agentforge/db", dependencies: { "@agentforge/core": "workspace:*", "@agentforge/university": "workspace:*" } },
+  },
+  {
+    dir: "packages/host",
+    pkg: {
+      name: "@agentforge/host",
+      dependencies: {
+        "@agentforge/core": "workspace:*",
+        "@agentforge/db": "workspace:*",
+        "@agentforge/legal": "workspace:*",
+      },
+    },
+  },
+  { dir: "packages/legal", pkg: { name: "@agentforge/legal", dependencies: { "@agentforge/core": "workspace:*" } } },
+  { dir: "packages/university", pkg: { name: "@agentforge/university", dependencies: { "@agentforge/core": "workspace:*" } } },
+];
+
+const MOCK_ALL_STEPS = [
+  { group: "where", name: "where-am-i", required: true },
+  { group: "lint", name: "lint", required: true },
+  ...MOCK_WORKSPACES.map(({ dir }) => ({ group: "tsc", name: `tsc:${dir}`, required: true })),
+  ...MOCK_WORKSPACES.map(({ dir }) => ({ group: "test", name: `test:${dir}`, required: true })),
+  { group: "node-test", name: "node-test:scripts", required: true },
+  { group: "bundle", name: "bundle:plan-guard", required: true },
+  { group: "audit", name: "audit:deployed", required: true },
+  { group: "audit", name: "audit:workspace", required: false },
+  { group: "maps", name: "maps:check", required: false },
+  { group: "formal", name: "formal:sync-check", required: false },
+  { group: "lanes", name: "lane-guard", required: true },
+  { group: "lanes", name: "lane-guard:map", required: false },
+  { group: "sandbox", name: "sandbox:manifest", required: false },
+  { group: "sandbox", name: "sandbox:integration", required: true },
+];
+
+test("parseArgs parses --affected and --concurrency in both spellings and validates bounds", () => {
+  assert.equal(parseArgs(["--affected"]).affected, "origin/dev");
+  assert.equal(parseArgs(["--affected", "origin/main"]).affected, "origin/main");
+  assert.equal(parseArgs(["--affected=abc123"]).affected, "abc123");
+  assert.equal(parseArgs(["--affected", "--concurrency", "3"]).affected, "origin/dev");
+  assert.equal(parseArgs(["--concurrency", "3"]).concurrency, 3);
+  assert.equal(parseArgs(["--concurrency=1"]).concurrency, 1);
+  assert.throws(() => parseArgs(["--affected="]), /--affected needs a git ref/);
+  assert.throws(() => parseArgs(["--concurrency", "0"]), /--concurrency needs an integer/);
+  assert.throws(() => parseArgs(["--concurrency=99"]), /--concurrency needs an integer/);
+  assert.throws(() => parseArgs(["--concurrency=abc"]), /--concurrency needs an integer/);
+});
+
+test("affectedWorkspaces computes exact transitive closure without leaking across isolated portal", () => {
+  assert.deepEqual([...affectedWorkspaces(["apps/portal/src/routes/mfa.ts"], MOCK_WORKSPACES)].sort(), ["apps/portal"]);
+  assert.deepEqual([...affectedWorkspaces(["apps/web/components/a.tsx"], MOCK_WORKSPACES)].sort(), ["apps/web"]);
+  assert.deepEqual([...affectedWorkspaces(["packages/host/src/router.ts"], MOCK_WORKSPACES)].sort(), [
+    "apps/web",
+    "packages/host",
+  ]);
+  assert.deepEqual([...affectedWorkspaces(["packages/core/src/errors.ts"], MOCK_WORKSPACES)].sort(), [
+    "apps/web",
+    "packages/core",
+    "packages/db",
+    "packages/host",
+    "packages/legal",
+    "packages/university",
+  ]);
+  assert.deepEqual([...affectedWorkspaces(["docs/internal/security-register.md"], MOCK_WORKSPACES)], []);
+});
+
+test("computeAffectedSelection fails closed to full suite on global triggers or unreadable git diff", () => {
+  assert.equal(computeAffectedSelection(null, MOCK_WORKSPACES).full, true);
+  for (const file of [
+    "package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "biome.json",
+    "tsconfig.base.json",
+    ".github/workflows/pr-validation.yml",
+    "scripts/ci-local.mjs",
+  ]) {
+    assert.equal(isGlobalTrigger(file), true, file);
+    assert.equal(computeAffectedSelection([file], MOCK_WORKSPACES).full, true, file);
+  }
+  assert.equal(computeAffectedSelection(["apps/portal/src/config.ts"], MOCK_WORKSPACES).full, false);
+});
+
+test("filterAffectedSteps targets only affected checks for docs, portal, host, and code-runner PRs while --formal stays full", () => {
+  const docsSelection = computeAffectedSelection(["docs/internal/maps/portal-service.md"], MOCK_WORKSPACES);
+  const docsSteps = names(filterAffectedSteps(MOCK_ALL_STEPS, docsSelection, parseArgs(["--affected"])));
+  assert.deepEqual(docsSteps, ["where-am-i", "lint", "maps:check", "formal:sync-check", "lane-guard", "lane-guard:map"]);
+
+  const portalSelection = computeAffectedSelection(["apps/portal/src/routes/mfa.ts"], MOCK_WORKSPACES);
+  const portalSteps = names(filterAffectedSteps(MOCK_ALL_STEPS, portalSelection, parseArgs(["--affected"])));
+  assert.ok(portalSteps.includes("tsc:apps/portal"));
+  assert.ok(portalSteps.includes("test:apps/portal"));
+  assert.ok(!portalSteps.includes("test:packages/host"));
+  assert.ok(!portalSteps.includes("sandbox:integration"));
+  assert.ok(!portalSteps.includes("bundle:plan-guard"));
+
+  const hostOnlySelection = computeAffectedSelection(["packages/host/src/router.ts"], MOCK_WORKSPACES);
+  const hostOnlySteps = names(filterAffectedSteps(MOCK_ALL_STEPS, hostOnlySelection, parseArgs(["--affected"])));
+  assert.ok(hostOnlySteps.includes("tsc:packages/host"));
+  assert.ok(hostOnlySteps.includes("test:packages/host"));
+  assert.ok(hostOnlySteps.includes("tsc:apps/web"));
+  assert.ok(hostOnlySteps.includes("test:apps/web"));
+  assert.ok(hostOnlySteps.includes("bundle:plan-guard"));
+  assert.ok(!hostOnlySteps.includes("sandbox:integration"));
+  assert.ok(!hostOnlySteps.includes("test:apps/portal"));
+
+  const sandboxSelection = computeAffectedSelection(["packages/host/src/code-runner/run-code.ts"], MOCK_WORKSPACES);
+  const sandboxSteps = names(filterAffectedSteps(MOCK_ALL_STEPS, sandboxSelection, parseArgs(["--affected"])));
+  assert.ok(sandboxSteps.includes("sandbox:integration"));
+  assert.ok(sandboxSteps.includes("sandbox:manifest"));
+
+  // Formal promotion runs NEVER filter steps even if --affected was somehow passed.
+  const formalSteps = names(filterAffectedSteps(MOCK_ALL_STEPS, docsSelection, parseArgs(["--affected", "--formal"])));
+  assert.deepEqual(formalSteps, names(MOCK_ALL_STEPS));
+});
+
+test("partitionStepsByPhase separates preflight, static, and heaviest-first test phases and runWithConcurrency bounds workers", async () => {
+  const { phase0, phase1, phase2 } = partitionStepsByPhase(MOCK_ALL_STEPS);
+  assert.deepEqual(names(phase0), ["where-am-i"]);
+  assert.ok(names(phase1).includes("lint"));
+  assert.ok(names(phase1).includes("tsc:apps/web"));
+  assert.ok(names(phase1).includes("bundle:plan-guard"));
+  assert.equal(names(phase2)[0], "test:packages/host");
+  assert.equal(names(phase2)[1], "sandbox:integration");
+
+  let active = 0;
+  let peak = 0;
+  const output = await runWithConcurrency([1, 2, 3, 4, 5, 6], 2, async (item) => {
+    active += 1;
+    peak = Math.max(peak, active);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    active -= 1;
+    return item * 10;
+  });
+  assert.equal(peak, 2);
+  assert.deepEqual(output, [10, 20, 30, 40, 50, 60]);
 });

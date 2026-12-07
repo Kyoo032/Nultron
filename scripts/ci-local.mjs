@@ -84,15 +84,48 @@ export function javaSupportsTlc(probe = spawnSync("java", ["-version"], { encodi
 // Pure helpers (tested in ci-local.test.mjs)
 // ---------------------------------------------------------------------------------------------
 
+export function defaultConcurrency(cpus = os.cpus().length) {
+  return Math.min(4, Math.max(2, Math.floor(Math.max(1, cpus) / 2)));
+}
+
 export function parseArgs(argv) {
-  const args = { only: [], skip: [], e2e: false, install: false, formal: false, help: false };
+  const args = {
+    only: [],
+    skip: [],
+    e2e: false,
+    install: false,
+    formal: false,
+    affected: null,
+    concurrency: defaultConcurrency(),
+    help: false,
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
     if (flag === "--e2e") args.e2e = true;
     else if (flag === "--install") args.install = true;
     else if (flag === "--formal") args.formal = true;
     else if (flag === "--help" || flag === "-h") args.help = true;
-    else if (flag === "--only" || flag === "--skip") {
+    else if (flag === "--affected") {
+      const next = argv[i + 1];
+      if (next && !next.startsWith("--")) {
+        args.affected = next;
+        i += 1;
+      } else {
+        args.affected = "origin/dev";
+      }
+    } else if (flag.startsWith("--affected=")) {
+      const value = flag.slice("--affected=".length);
+      if (!value) throw new Error("--affected needs a git ref");
+      args.affected = value;
+    } else if (flag === "--concurrency" || flag.startsWith("--concurrency=")) {
+      const raw = flag === "--concurrency" ? argv[i + 1] : flag.slice("--concurrency=".length);
+      if (flag === "--concurrency") i += 1;
+      const n = Number(raw);
+      if (!raw || !Number.isInteger(n) || n < 1 || n > 16) {
+        throw new Error("--concurrency needs an integer between 1 and 16");
+      }
+      args.concurrency = n;
+    } else if (flag === "--only" || flag === "--skip") {
       const value = argv[i + 1];
       if (!value || value.startsWith("--")) throw new Error(`${flag} needs a step name`);
       args[flag.slice(2)].push(value);
@@ -104,6 +137,223 @@ export function parseArgs(argv) {
     } else throw new Error(`unknown argument: ${flag}`);
   }
   return args;
+}
+
+const normalizePath = (p) => p.replaceAll("\\", "/").replace(/^\.\//, "");
+
+/** Files whose edits can affect every workspace or CI itself — always fall back to the full suite. */
+export function isGlobalTrigger(filePath) {
+  const f = normalizePath(filePath);
+  return (
+    f === "package.json" ||
+    f === "pnpm-lock.yaml" ||
+    f === "pnpm-workspace.yaml" ||
+    f === "biome.json" ||
+    f === "turbo.json" ||
+    /^tsconfig(?:\.[^/]+)?\.json$/.test(f) ||
+    f.startsWith(".github/workflows/") ||
+    f === "scripts/ci-local.mjs"
+  );
+}
+
+/**
+ * Transitive closure of workspaces affected by `changedFiles`.
+ * Reads workspace `package.json` dependency edges dynamically so new internal deps are never missed.
+ */
+export function affectedWorkspaces(changedFiles, workspaceList) {
+  const nameToDir = new Map();
+  for (const { dir, pkg } of workspaceList) {
+    if (pkg?.name) nameToDir.set(pkg.name, normalizePath(dir));
+  }
+  const reverseDeps = new Map();
+  for (const { dir, pkg } of workspaceList) {
+    const d = normalizePath(dir);
+    const deps = {
+      ...(pkg?.dependencies ?? {}),
+      ...(pkg?.devDependencies ?? {}),
+      ...(pkg?.peerDependencies ?? {}),
+      ...(pkg?.optionalDependencies ?? {}),
+    };
+    for (const depName of Object.keys(deps)) {
+      const depDir = nameToDir.get(depName);
+      if (!depDir || depDir === d) continue;
+      if (!reverseDeps.has(depDir)) reverseDeps.set(depDir, new Set());
+      reverseDeps.get(depDir).add(d);
+    }
+  }
+  const affected = new Set();
+  const queue = [];
+  for (const raw of changedFiles) {
+    const file = normalizePath(raw);
+    for (const { dir } of workspaceList) {
+      const d = normalizePath(dir);
+      if (file === d || file.startsWith(`${d}/`)) {
+        if (!affected.has(d)) {
+          affected.add(d);
+          queue.push(d);
+        }
+      }
+    }
+  }
+  while (queue.length > 0) {
+    const current = queue.shift();
+    for (const dependent of reverseDeps.get(current) ?? []) {
+      if (!affected.has(dependent)) {
+        affected.add(dependent);
+        queue.push(dependent);
+      }
+    }
+  }
+  return affected;
+}
+
+export function computeAffectedSelection(changedFiles, workspaceList) {
+  if (!Array.isArray(changedFiles)) {
+    return { full: true, reason: "could not determine changed files from git", files: [], workspaces: new Set() };
+  }
+  const files = changedFiles.map(normalizePath).filter(Boolean);
+  const globalHit = files.find(isGlobalTrigger);
+  if (globalHit) {
+    return { full: true, reason: `global config changed (${globalHit})`, files, workspaces: new Set() };
+  }
+  return {
+    full: false,
+    reason: null,
+    files,
+    workspaces: affectedWorkspaces(files, workspaceList),
+  };
+}
+
+const ALWAYS_RUN_STEPS = new Set([
+  "where-am-i",
+  "lint",
+  "lane-guard",
+  "lane-guard:map",
+  "formal:sync-check",
+]);
+
+function anyFile(files, predicate) {
+  return files.some(predicate);
+}
+
+export function filterAffectedSteps(steps, selection, args) {
+  if (selection.full || args.formal) return steps;
+  const { files, workspaces } = selection;
+  const hasWeb = workspaces.has("apps/web");
+  const hasDepsChange = anyFile(files, (f) => f === "pnpm-lock.yaml" || /(?:^|\/)package\.json$/.test(f) || f === "scripts/audit-deployed.mjs");
+  const hasScriptsOrDeploy =
+    hasDepsChange ||
+    anyFile(
+      files,
+      (f) =>
+        f.startsWith("scripts/") ||
+        f.startsWith("webapp-deploy/") ||
+        f === "lanes.json" ||
+        f.startsWith("docs/public/"),
+    );
+  const hasSandboxChange = anyFile(
+    files,
+    (f) =>
+      f.startsWith("packages/host/src/code-runner/") ||
+      f.startsWith("packages/core/") ||
+      f === "scripts/build-sandbox-runtime.mjs" ||
+      f.startsWith("vendor/sandbox-runtime/"),
+  );
+  const hasMapsChange = anyFile(files, (f) => f.startsWith("docs/internal/maps/") || f === "scripts/map-rot.mjs");
+  const hasEditStarters = anyFile(files, (f) => f === "scripts/edit-starters.mjs" || f.startsWith("apps/web/") || f.startsWith("packages/core/"));
+  const hasVideoExamples = anyFile(files, (f) => f === "scripts/video-examples.mjs" || f.startsWith("apps/web/") || f.startsWith("packages/core/"));
+
+  return steps.filter((step) => {
+    if (args.only.length > 0 && matches(step, args.only)) return true;
+    if (optInFor(step)) return true;
+    if (ALWAYS_RUN_STEPS.has(step.name)) return true;
+    if (step.name.startsWith("tsc:") || step.name.startsWith("test:")) {
+      const dir = step.name.slice(step.name.indexOf(":") + 1);
+      return workspaces.has(dir);
+    }
+    if (step.name === "node-test:scripts") return hasScriptsOrDeploy;
+    if (step.name === "bundle:plan-guard") return hasWeb || anyFile(files, (f) => f === "scripts/plan-bundle-guard.mjs");
+    if (step.name === "audit:deployed" || step.name === "audit:workspace") return hasDepsChange;
+    if (step.name === "sandbox:manifest" || step.name === "sandbox:integration") return hasSandboxChange;
+    if (step.name === "maps:check") return hasMapsChange;
+    if (step.name === "edit:starters:check") return hasEditStarters;
+    if (step.name === "videos:examples:check") return hasVideoExamples;
+    return true;
+  });
+}
+
+const PHASE1_WEIGHT = {
+  "tsc:apps/web": 100,
+  "tsc:packages/host": 90,
+  "tsc:packages/core": 70,
+  "bundle:plan-guard": 60,
+  "tsc:packages/db": 50,
+  "node-test:scripts": 45,
+  "tsc:apps/portal": 40,
+  "tsc:packages/legal": 35,
+  "tsc:packages/marketing": 35,
+  "tsc:packages/university": 35,
+  lint: 30,
+  "audit:deployed": 25,
+  "audit:workspace": 20,
+};
+
+const HEAVY_STEP_WEIGHT = {
+  "test:packages/host": 100,
+  "sandbox:integration": 90,
+  "test:apps/web": 80,
+  "test:apps/portal": 75,
+  "test:packages/core": 60,
+  "formal:settle": 55,
+  "formal:settle:hazard": 55,
+  "formal:paid-gate": 50,
+  "test:packages/db": 40,
+};
+
+/**
+ * Split steps into 3 safe phases:
+ * - phase0 (serial): preflight (`where-am-i`, `install`)
+ * - phase1 (parallel, heaviest-first): single-threaded / read-only static & tooling checks (`tsc:*`, `lint`, `audit:*`, `lane-guard*`, `bundle:*`, `node-test:*`)
+ * - phase2 (serial, heaviest-first): multi-threaded Vitest / sandbox / TLC suites that already saturate all CPU cores internally
+ */
+export function partitionStepsByPhase(steps) {
+  const phase0 = [];
+  const phase1 = [];
+  const phase2 = [];
+  for (const step of steps) {
+    if (step.group === "where" || step.group === "install") {
+      phase0.push(step);
+    } else if (
+      step.group === "test" ||
+      step.group === "e2e" ||
+      step.name === "sandbox:integration" ||
+      (step.group === "formal" && step.name !== "formal:sync-check")
+    ) {
+      phase2.push(step);
+    } else {
+      phase1.push(step);
+    }
+  }
+  phase1.sort((a, b) => (PHASE1_WEIGHT[b.name] ?? 10) - (PHASE1_WEIGHT[a.name] ?? 10));
+  phase2.sort((a, b) => (HEAVY_STEP_WEIGHT[b.name] ?? 10) - (HEAVY_STEP_WEIGHT[a.name] ?? 10));
+  return { phase0, phase1, phase2 };
+}
+
+export async function runWithConcurrency(items, limit, worker) {
+  if (items.length === 0) return [];
+  const cap = Math.max(1, Math.min(limit, items.length));
+  const results = new Array(items.length);
+  let cursor = 0;
+  async function next() {
+    while (true) {
+      const index = cursor;
+      cursor += 1;
+      if (index >= items.length) return;
+      results[index] = await worker(items[index], index);
+    }
+  }
+  await Promise.all(Array.from({ length: cap }, () => next()));
+  return results;
 }
 
 const matches = (step, names) => names.some((n) => n === step.group || n === step.name);
@@ -537,7 +787,48 @@ async function runStep(step, ctx) {
   };
 }
 
+function readChangedFilesFromGit(baseRef) {
+  const mergeBase = spawnSync("git", ["merge-base", baseRef, "HEAD"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  if (mergeBase.error || mergeBase.status !== 0) return null;
+  const baseSha = mergeBase.stdout.trim();
+  if (!baseSha) return null;
+  const committed = spawnSync("git", ["diff", "--name-only", `${baseSha}..HEAD`], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  if (committed.error || committed.status !== 0) return null;
+  const working = spawnSync("git", ["diff", "--name-only"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  const staged = spawnSync("git", ["diff", "--cached", "--name-only"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  const untracked = spawnSync("git", ["ls-files", "--others", "--exclude-standard"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  const combined = new Set();
+  for (const out of [committed.stdout, working.stdout, staged.stdout, untracked.stdout]) {
+    for (const line of (out ?? "").split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (trimmed) combined.add(trimmed);
+    }
+  }
+  return [...combined].sort();
+}
+
 async function main() {
+  const runStarted = Date.now();
   const args = parseArgs(process.argv.slice(2));
   const rootPkg = readJson(path.join(repoRoot, "package.json"));
   const pnpmVersion = (rootPkg.packageManager ?? "pnpm@9.15.9").split("@")[1];
@@ -558,30 +849,61 @@ async function main() {
 
   if (args.help) {
     console.log(
-      `Steps (group → name):\n${all.map((s) => `  ${s.group.padEnd(10)} ${s.name}${s.required ? "" : "  (advisory)"}${optInFor(s) ? `  (opt in with --${optInFor(s)} or --only)` : ""}`).join("\n")}`,
+      `Steps (group → name):\n${all.map((s) => `  ${s.group.padEnd(10)} ${s.name}${s.required ? "" : "  (advisory)"}${optInFor(s) ? `  (opt in with --${optInFor(s)} or --only)` : ""}`).join("\n")}\n\nFlags:\n  --affected [baseRef]   run only steps affected since baseRef (default origin/dev; full suite on global edits or --formal)\n  --concurrency <N>      parallel step limit (default ${defaultConcurrency()}, 1 for serial)`,
     );
     return 0;
   }
-  const selected = selectSteps(all, args);
+  let selected = selectSteps(all, args);
+  let affectedNote = null;
+  if (args.affected && !args.formal) {
+    const changed = readChangedFilesFromGit(args.affected);
+    const selection = computeAffectedSelection(changed, ctx.workspaces);
+    const beforeCount = selected.length;
+    selected = filterAffectedSteps(selected, selection, args);
+    affectedNote = selection.full
+      ? `Mode: full (${selection.reason}; base=${args.affected})`
+      : `Mode: affected (base=${args.affected}, ${selection.files.length} changed file(s), workspaces=[${[...selection.workspaces].sort().join(", ") || "none"}], ran ${selected.length}/${beforeCount} step(s))`;
+  }
   if (selected.length === 0) {
     console.error(`No step matches. Groups: ${[...new Set(all.map((s) => s.group))].join(", ")}`);
     return 1;
   }
   mkdirSync(logDir, { recursive: true });
-  console.log(`ci-local: ${selected.length} step(s), logs in ${path.relative(repoRoot, logDir)}`);
+  console.log(
+    `ci-local: ${selected.length} step(s), concurrency=${args.concurrency}, logs in ${path.relative(repoRoot, logDir)}`,
+  );
+  if (affectedNote) console.log(affectedNote);
   console.log(`pnpm: ${ctx.pnpmEntry ?? `npx pnpm@${pnpmVersion} (fallback)`}\n`);
 
-  const results = [];
-  for (const step of selected) {
-    const result = await runStep(step, ctx);
-    results.push(result);
+  const byName = new Map();
+  const printResult = (step, result) => {
+    byName.set(step.name, result);
     const mark = result.status === "pass" ? "pass" : result.required ? "FAIL" : "warn";
     console.log(
       `${mark.padEnd(4)}  ${step.name.padEnd(34)} ${formatDuration(result.durationMs).padStart(9)}${result.status === "pass" ? "" : `  → ${path.relative(repoRoot, result.logFile)}${result.reason ? ` (${result.reason})` : ""}`}`,
     );
+    return result;
+  };
+
+  const { phase0, phase1, phase2 } = partitionStepsByPhase(selected);
+  for (const step of phase0) {
+    printResult(step, await runStep(step, ctx));
+  }
+  await runWithConcurrency(phase1, args.concurrency, async (step) => printResult(step, await runStep(step, ctx)));
+  // Multi-threaded suites (Vitest, sandbox integration, TLC) already saturate every CPU core on
+  // their own; running multiple Vitest pools concurrently oversubscribes workers and slows total time.
+  for (const step of phase2) {
+    printResult(step, await runStep(step, ctx));
   }
 
-  const summary = formatSummary(results);
+  const results = selected.map((step) => byName.get(step.name));
+  const wallMs = Date.now() - runStarted;
+  const summaryBody = formatSummary(results);
+  const summary = [
+    ...(affectedNote ? [affectedNote, ""] : []),
+    summaryBody,
+    `Wall-clock: ${formatDuration(wallMs)} (concurrency=${args.concurrency}).`,
+  ].join("\n");
   writeFileSync(path.join(logDir, "summary.md"), `${summary}\n`);
   console.log(`\n${summary}`);
   return exitCodeFor(

@@ -1,5 +1,12 @@
 # Unreleased changes (web / OPC desk)
 
+### Parallel + affected-graph CI pipeline and lean `parse-worker` boot (target `nultron-enterprise`)
+
+Lanes: enterprise, tester
+
+- **Lean `parse-worker` import graph (`packages/core`, `packages/db`, `packages/host`):** Added narrow zero-dep subpath exports (`./server-mode`, `./redact`, `./crypto/envelope`, `./pdf/limits`, `./finance/limits`) in `packages/core/package.json`, extracted `extractFileInProcess` into `packages/host/src/file-extract/in-process.ts` with lazy `./fallback` loading, and switched `file-extract`, `components/types`, `components/paths`, `tenant-paths`, `concurrency`, `log`, and `db/vault-key` off the `@agentforge/core` barrel. Cuts isolated `parse-worker.ts` boot from ~2.8 s to ~0.65 s (~6x faster file-extract tests and ~2 s faster live document parses).
+- **Parallel + fail-closed `--affected` CI (`scripts/ci-local.mjs`, `.github/workflows/pr-validation.yml`):** Replaced strictly serial step execution with a 3-phase bounded-concurrency scheduler (preflight → parallel static/`tsc`/audit/lane-guard → heaviest-first bounded test pool) and added sound `--affected [baseRef]` targeting using the transitive workspace dependency graph (falling back to the full suite on global/root/workflow/lockfile edits or `--formal`). Topic PRs to `dev` run `pnpm ci:local --affected "$BASE_SHA"` and skip redundant pnpm reinstalls / unaffected sandbox rebuilds, while promotion PRs to `main` keep the full `pnpm ci:local --formal` gate.
+
 ### Unified agents rollout (Phases 1 to 6, target `nultron-enterprise`)
 
 Lanes: enterprise, tester

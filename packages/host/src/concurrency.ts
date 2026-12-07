@@ -15,7 +15,8 @@
  *
  * Caps are global, not per tenant — per-tenant caps are Phase 5.
  */
-import { ApiError, type EnvLike, isServerMode } from "@agentforge/core";
+import { ApiError } from "@agentforge/core/errors";
+import { type EnvLike, isServerMode } from "@agentforge/core/server-mode";
 
 /** Reason code for a job refused because the pool and its waiting room are both full. */
 export const TOO_MANY_JOBS = "too_many_jobs";
