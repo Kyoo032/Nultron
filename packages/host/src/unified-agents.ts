@@ -4,7 +4,9 @@ import {
   canBuild,
   clampAgentTools,
   DEFAULT_CHAT_SLUG,
+  applyCuration,
   FULL_CHAT_TOOLS,
+  getChatModel,
   isAgentModelTier,
   isArchivedVersionConfig,
   isDefaultChatAgent,
@@ -38,6 +40,7 @@ import { db, DrizzleAgentRepository } from "@agentforge/db";
 import { getAgentTemplate, listAgentTemplates } from "./agent-templates";
 import { emailStore } from "./channels/email/db";
 import { agentService } from "./tenant";
+import { tenantAllowedModelIds } from "./model-allowlist-store";
 import { defaultSelectableModel, listSelectableModels } from "./selectable-models";
 import { chooseTierRun } from "./tier-resolve";
 import { migrateDeskToUnifiedAgents } from "./unified-agents-migration";
@@ -247,6 +250,21 @@ export async function getUnifiedAgent(
   return { agent: snapshot.view, template: snapshot.template };
 }
 
+/**
+ * The catalog an agent revision is validated against, matching the one `create` selects from.
+ * A desk whose catalog is empty still gets the built-in fallback `modelForTier` would name, so a
+ * rename or reset does not fail with `unknown_model`. An active allowlist that permits no chat model
+ * is a policy, not a missing list: nothing is added outside it.
+ */
+function revisionModelCatalog(tenant: TenantContext): ReturnType<typeof listSelectableModels> {
+  const catalog = listSelectableModels(tenant);
+  if (catalog.length > 0 || tenantAllowedModelIds(tenant)) {
+    return catalog;
+  }
+  const fallback = getChatModel(defaultSelectableModel(catalog, tenant));
+  return fallback ? applyCuration([fallback]) : catalog;
+}
+
 function modelForTier(tenant: TenantContext, tier: AgentModelTier): string {
   const catalog = listSelectableModels(tenant);
   try {
@@ -326,7 +344,7 @@ export async function createUnifiedAgent(tenant: TenantContext, input: CreateUni
   );
   return withDeskCreateLock(tenant, async () => {
     const slug = await uniqueDeskSlug(tenant, name);
-    const catalog = listSelectableModels(tenant);
+    const catalog = revisionModelCatalog(tenant);
     const created = await agentService.create(
       tenant,
       {
@@ -411,7 +429,7 @@ export async function patchUnifiedAgent(
           [UNIFIED_AGENT_CONFIG_KEYS.edited]: false,
         },
       },
-      listSelectableModels(tenant),
+      revisionModelCatalog(tenant),
     );
     await repo.updateAgent(tenant.organizationId, row.id, {
       name: template.label,
@@ -455,7 +473,7 @@ export async function patchUnifiedAgent(
           [UNIFIED_AGENT_CONFIG_KEYS.edited]: true,
         },
       },
-      listSelectableModels(tenant),
+      revisionModelCatalog(tenant),
     );
   }
 
