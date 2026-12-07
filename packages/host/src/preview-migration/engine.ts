@@ -74,6 +74,13 @@ export interface MigrationOptions {
 type Row = Record<string, unknown>;
 type SourceDb = InstanceType<typeof DatabaseConstructor>;
 
+const HISTORICAL_WORKSPACE_ATTRIBUTION_TABLES = new Set(["tenant_usage", "data_sources"]);
+
+type WorkspaceIdScope = {
+  readonly ownWorkspaceIds: ReadonlySet<string>;
+  readonly foreignWorkspaceIds: ReadonlySet<string>;
+};
+
 function sha256File(file: string): string {
   return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 }
@@ -412,7 +419,7 @@ function rewriteRow(
   tenantId: string,
   desk: NormalisedDesk,
   wrapKey: Buffer,
-  allowedWorkspaceIds: ReadonlySet<string>,
+  workspaceIdScope: WorkspaceIdScope,
 ): Row {
   const row = { ...input };
   if ("tenant_id" in row && typeof row.tenant_id === "string" && row.tenant_id !== "") {
@@ -437,11 +444,15 @@ function rewriteRow(
       );
     }
   }
-  if ("workspace_id" in row && typeof row.workspace_id === "string" && row.workspace_id !== "") {
-    if (!allowedWorkspaceIds.has(row.workspace_id)) {
-      throw new Error(
-        `${desk.username}: ${table} row references foreign workspace_id "${row.workspace_id}" outside source desk workspaces`,
-      );
+  const workspaceId = row.workspace_id;
+  if ("workspace_id" in row && typeof workspaceId === "string" && workspaceId !== "") {
+    if (!workspaceIdScope.ownWorkspaceIds.has(workspaceId)) {
+      if (workspaceIdScope.foreignWorkspaceIds.has(workspaceId) || !HISTORICAL_WORKSPACE_ATTRIBUTION_TABLES.has(table)) {
+        throw new Error(
+          `${desk.username}: ${table} row references foreign workspace_id "${workspaceId}" outside source desk workspaces`,
+        );
+      }
+      row.workspace_id = null;
     }
   }
   if (table === "data_sources" && typeof row.id === "string" && typeof row.tenant_id === "string") {
@@ -485,19 +496,31 @@ function rewriteRow(
   return row;
 }
 
-function copyContent(src: SourceDb, dest: SourceDb, tenantId: string, desk: NormalisedDesk, wrapKey: Buffer): void {
+function copyContent(
+  src: SourceDb,
+  dest: SourceDb,
+  tenantId: string,
+  desk: NormalisedDesk,
+  wrapKey: Buffer,
+  manifestWorkspaceIds: ReadonlySet<string>,
+): void {
   const pathIssues = validatePrivateUploadPaths(src, desk, wrapKey);
   if (pathIssues.length > 0) {
     throw new Error(pathIssues[0]);
   }
   const srcTables = new Set(tableNames(src));
   const destTables = new Set(tableNames(dest));
-  const allowedWorkspaceIds = new Set(workspaceRows(src).map((ws) => String(ws.id)));
+  const ownWorkspaceIds = new Set(workspaceRows(src).map((ws) => String(ws.id)));
+  const foreignWorkspaceIds = new Set(manifestWorkspaceIds);
+  if (destTables.has("workspaces")) {
+    for (const ws of rows(dest, "workspaces")) foreignWorkspaceIds.add(String(ws.id));
+  }
+  const workspaceIdScope = { ownWorkspaceIds, foreignWorkspaceIds };
   for (const table of CONTENT_TABLES) {
     if (!srcTables.has(table) || !destTables.has(table)) continue;
     if (table === "destination_allowlist" && countRows(src, table) > 0)
       throw new Error("destination_allowlist rows require explicit re-MACing");
-    const mapped = rows(src, table).map((row) => rewriteRow(table, row, tenantId, desk, wrapKey, allowedWorkspaceIds));
+    const mapped = rows(src, table).map((row) => rewriteRow(table, row, tenantId, desk, wrapKey, workspaceIdScope));
     if (table === "tools") {
       insertRows(
         dest,
@@ -1223,7 +1246,6 @@ export async function importWave(manifest: MigrationManifest, options: Migration
   const wave = options.wave ?? "all";
   const normalised = normaliseManifest(manifest);
   const tenantId = normalised.tenantId;
-  const desks = resolveSourceDesks(normalised.desks.filter((desk) => wave === "all" || desk.wave === wave));
   const preflight = await preflightDesks({ ...manifest, tenantId }, { wrapKey: options.wrapKey, wave });
   if (!preflight.ok)
     return {
@@ -1235,6 +1257,9 @@ export async function importWave(manifest: MigrationManifest, options: Migration
       report: { preflight: false },
       extractedEndpointKeys: [] as ExtractedEndpointKey[],
     };
+  const sourceDesks = resolveSourceDesks(normalised.desks);
+  const desks = sourceDesks.filter((desk) => wave === "all" || desk.wave === wave);
+  const manifestWorkspaceIds = new Set(sourceDesks.flatMap((desk) => desk.workspaceIds));
   fs.mkdirSync(options.destDataDir, { recursive: true });
   const destDbPath = path.join(options.destDataDir, "agentforge.sqlite");
   const stageName = `${MIGRATION_STAGE_PREFIX}${randomUUID()}`;
@@ -1364,7 +1389,7 @@ export async function importWave(manifest: MigrationManifest, options: Migration
           try {
             const inserted = insertIdentity(db, tenantId, desk, src);
             if (!inserted) continue;
-            copyContent(src, db, tenantId, desk, options.wrapKey);
+            copyContent(src, db, tenantId, desk, options.wrapKey, manifestWorkspaceIds);
             auditHeads[desk.username] = appendAudit(src, db, tenantId, desk);
             dbInsertedDesks.push(desk.username);
             const sourceWorkspaces = workspaceRows(src);
@@ -1717,7 +1742,9 @@ export async function verifyMigration(manifest: MigrationManifest, options: Migr
   const normalised = normaliseManifest(manifest);
   const tenantId = normalised.tenantId;
   const wave = options.wave ?? "all";
-  const desks = resolveSourceDesks(normalised.desks.filter((desk) => wave === "all" || desk.wave === wave));
+  const sourceDesks = resolveSourceDesks(normalised.desks);
+  const desks = sourceDesks.filter((desk) => wave === "all" || desk.wave === wave);
+  const foreignWorkspaceIds = new Set(sourceDesks.flatMap((desk) => desk.workspaceIds));
   const destPath = path.join(options.destDataDir, "agentforge.sqlite");
   const dest = new Database(destPath, { readonly: true, fileMustExist: true });
   const gates: GateResult[] = [];
@@ -1810,19 +1837,24 @@ export async function verifyMigration(manifest: MigrationManifest, options: Migr
       ),
     );
 
+    if (tableNames(dest).includes("workspaces")) {
+      for (const ws of rows(dest, "workspaces")) foreignWorkspaceIds.add(String(ws.id));
+    }
+
     const countDetails: string[] = [];
     for (const desk of desks) {
       const src = openSource(desk);
       try {
         const srcTableSet = new Set(tableNames(src));
         const destTableSet = new Set(tableNames(dest));
-        const allowedWorkspaceIds = new Set(workspaceRows(src).map((ws) => String(ws.id)));
+        const ownWorkspaceIds = new Set(workspaceRows(src).map((ws) => String(ws.id)));
+        const workspaceIdScope = { ownWorkspaceIds, foreignWorkspaceIds };
         for (const table of CONTENT_TABLES) {
           if (!srcTableSet.has(table) || !destTableSet.has(table) || table === "destination_allowlist") continue;
           if (table === "tools") {
             const sourceOrgTools = rows(src, table)
               .filter((row) => row.organization_id !== null && row.organization_id !== undefined)
-              .map((row) => rewriteRow(table, row, tenantId, desk, options.wrapKey, allowedWorkspaceIds));
+              .map((row) => rewriteRow(table, row, tenantId, desk, options.wrapKey, workspaceIdScope));
             const destOrgTools = dest.prepare("SELECT * FROM tools WHERE organization_id=?").all(desk.orgId) as Row[];
             if (sourceOrgTools.length !== destOrgTools.length) {
               countDetails.push(
@@ -1844,7 +1876,7 @@ export async function verifyMigration(manifest: MigrationManifest, options: Migr
             countDetails.push(`${desk.username}.${table}: source ${sourceRows.length}, destination ${destRows.length}`);
           } else if (sourceRows.length > 0) {
             const mappedSourceRows = sourceRows.map((row) =>
-              rewriteRow(table, row, tenantId, desk, options.wrapKey, allowedWorkspaceIds),
+              rewriteRow(table, row, tenantId, desk, options.wrapKey, workspaceIdScope),
             );
             const destCols = columns(dest, table);
             const srcDigest = rowsDigest(table, mappedSourceRows, destCols, options.wrapKey);
