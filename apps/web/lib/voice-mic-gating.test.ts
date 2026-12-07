@@ -15,7 +15,6 @@ const read = (path: string) => readFileSync(join(web, path), "utf8").replace(/\r
 const session = read("components/chat-session.tsx");
 const hook = read("components/voice/use-voice-session.ts");
 const agentPane = read("components/agent-chat-pane.tsx");
-const botPane = read("components/team-bot-chat-pane.tsx");
 
 describe("the microphone is the orchestrator's alone", () => {
   it("defaults on in the session and hands it to the voice hook as `allowed`", () => {
@@ -28,11 +27,7 @@ describe("the microphone is the orchestrator's alone", () => {
     expect(hook).toContain("available && options.allowed !== false");
   });
 
-  it("keeps the mic for the generalist and takes it from a hired specialist", () => {
-    expect(agentPane).toContain("voiceEnabled={agent.generalist}");
-  });
-
-  it("takes the mic from a team bot's chat", () => {
-    expect(botPane).toContain("voiceEnabled={false}");
+  it("keeps the mic for the default agent and takes it from every other unified agent", () => {
+    expect(agentPane).toContain("voiceEnabled={agent.isDefault}");
   });
 });

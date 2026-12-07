@@ -9,7 +9,8 @@ import { t } from "@/lib/i18n";
 import { useProductBrand, usesBundledMark } from "@/lib/product-brand";
 import { RAIL_RECENT_THREADS, takeRecentThreads } from "@/lib/thread-groups";
 import { useChatThreads, type ChatThread } from "@/lib/use-chat-threads";
-import { virtualAgentHref, type VirtualAgentInfo } from "@/lib/virtual-agents";
+import type { UnifiedAgentView } from "@agentforge/core";
+import { unifiedAgentHref } from "@/lib/unified-agents";
 import "@/components/agent-chat.css";
 
 /**
@@ -19,12 +20,17 @@ import "@/components/agent-chat.css";
  * icons only.
  */
 
-type AgentRef = Pick<VirtualAgentInfo, "id" | "generalist" | "agentId">;
+type AgentRef = Pick<UnifiedAgentView, "id" | "slug" | "mode" | "templateId" | "isDefault">;
+
+function iconFor(agent: Pick<UnifiedAgentView, "mode" | "templateId">) {
+  const candidate = agent.mode ?? agent.templateId ?? "chat";
+  return isModeIconName(candidate) ? candidate : "documents";
+}
 
 /** The agent's face: the product mark for the generalist, its mode icon in its mode colour otherwise. */
-export function AgentTile({ agent, size = 32 }: { agent: Pick<VirtualAgentInfo, "id" | "generalist">; size?: number }) {
+export function AgentTile({ agent, size = 32 }: { agent: Pick<UnifiedAgentView, "mode" | "templateId" | "isDefault">; size?: number }) {
   const brand = useProductBrand();
-  if (agent.generalist) {
+  if (agent.isDefault) {
     return (
       <span className="agent-tile agent-tile-brand" style={{ width: size, height: size }} aria-hidden="true">
         {usesBundledMark(brand) ? (
@@ -39,14 +45,14 @@ export function AgentTile({ agent, size = 32 }: { agent: Pick<VirtualAgentInfo, 
     );
   }
   return (
-    <span className="agent-tile" style={{ width: size, height: size }} data-mode={agent.id} aria-hidden="true">
-      <ModeIcon name={isModeIconName(agent.id) ? agent.id : "documents"} size={Math.round(size * 0.5)} strokeWidth={2} />
+    <span className="agent-tile" style={{ width: size, height: size }} data-mode={agent.mode ?? agent.templateId ?? "chat"} aria-hidden="true">
+      <ModeIcon name={iconFor(agent)} size={Math.round(size * 0.5)} strokeWidth={2} />
     </span>
   );
 }
 
 type HeaderProps = {
-  agent: Pick<VirtualAgentInfo, "id" | "generalist">;
+  agent: Pick<UnifiedAgentView, "slug" | "mode" | "templateId" | "isDefault">;
   name: string;
   /** The model tier choice, drawn as a chip beside the name. */
   tier?: ReactNode;
@@ -58,7 +64,7 @@ type HeaderProps = {
 
 export function AgentChatHeader({ agent, name, tier, chips, controls }: HeaderProps) {
   return (
-    <header className="agent-chat-header px-[var(--chat-gutter)]" data-testid="chat-header" data-agent={agent.id}>
+    <header className="agent-chat-header px-[var(--chat-gutter)]" data-testid="chat-header" data-agent={agent.slug}>
       <div className="agent-chat-identity">
         <AgentTile agent={agent} />
         <h1 className="agent-chat-name" data-testid="agent-name">
@@ -97,11 +103,11 @@ function IconButtonShape({ children }: { children: ReactNode }) {
   );
 }
 
-export function AgentNewChatLink({ agent }: { agent: AgentRef }) {
+export function AgentNewChatLink({ agent, navHandle }: { agent: AgentRef; navHandle?: string }) {
   const label = t("agents.header.newChat");
   return (
     <Link
-      href={virtualAgentHref(agent.id)}
+      href={unifiedAgentHref(navHandle ?? agent.slug)}
       className="agent-chat-btn"
       aria-label={label}
       title={label}
@@ -137,6 +143,7 @@ export function AgentHarnessToggle({ name, open, onToggle }: { name: string; ope
 
 type HistoryProps = {
   agent: AgentRef;
+  navHandle?: string;
   name: string;
   /** The conversation on screen, so its row is marked. */
   activeThreadId?: string | null;
@@ -145,6 +152,7 @@ type HistoryProps = {
 /** The list itself, apart from its popover, so it can be drawn and tested without a click. */
 export function AgentHistoryList({
   agent,
+  navHandle,
   threads,
   loaded,
   error,
@@ -154,6 +162,7 @@ export function AgentHistoryList({
   onPick,
 }: {
   agent: AgentRef;
+  navHandle?: string;
   threads: readonly ChatThread[];
   loaded: boolean;
   error: string | null;
@@ -164,6 +173,7 @@ export function AgentHistoryList({
 }) {
   const [expanded, setExpanded] = useState(false);
   const shown = expanded ? threads : takeRecentThreads([...threads], RAIL_RECENT_THREADS * 2);
+  const handle = navHandle ?? agent.slug;
   return (
     <div className="agent-history-list" data-testid="rail-thread-list">
       {error ? (
@@ -181,7 +191,7 @@ export function AgentHistoryList({
         return (
           <div key={thread.id} className="agent-history-row">
             <Link
-              href={virtualAgentHref(agent.id, thread.id)}
+              href={unifiedAgentHref(handle, thread.id)}
               className="agent-history-item"
               aria-current={active ? "true" : undefined}
               title={thread.title}
@@ -232,14 +242,15 @@ export function AgentHistoryList({
 }
 
 /** Conversations with this agent, in a panel under the header button. */
-export function AgentHistoryButton({ agent, name, activeThreadId }: HistoryProps) {
+export function AgentHistoryButton({ agent, navHandle, name, activeThreadId }: HistoryProps) {
   const router = useRouter();
   const panelId = useId();
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const handle = navHandle ?? agent.slug;
   const { threads, error, deletingId, removeThread, loaded } = useChatThreads(
-    agent.generalist ? { scope: "chat" } : { scope: "agent", agentId: agent.agentId ?? undefined },
+    agent.isDefault ? { scope: "chat" } : { scope: "agent", agentId: agent.id },
   );
 
   useEffect(() => {
@@ -269,7 +280,7 @@ export function AgentHistoryButton({ agent, name, activeThreadId }: HistoryProps
     const removed = await removeThread(thread);
     // The pane keeps a deleted thread alive in its own ref, so leave it.
     if (removed && activeThreadId === thread.id) {
-      router.push(virtualAgentHref(agent.id));
+      router.push(unifiedAgentHref(handle));
     }
   }
 
@@ -304,6 +315,7 @@ export function AgentHistoryButton({ agent, name, activeThreadId }: HistoryProps
           <p className="agent-history-title">{label}</p>
           <AgentHistoryList
             agent={agent}
+            navHandle={handle}
             threads={threads}
             loaded={loaded}
             error={error}

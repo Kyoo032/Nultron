@@ -232,6 +232,14 @@ export interface PortalLimiters {
    */
   readonly passwordAttemptIdentifier: RateLimiter;
   /**
+   * 30 / 15 min per SOURCE on authenticated Step-2 MFA challenge submissions (`POST .../password`
+   * carrying a valid sealed `mfa_challenge`). Kept separate from `passwordAttemptIp` so an office
+   * behind one NAT address retains full 20-sign-in/15-min password capacity when every user has 2FA
+   * enabled; per-account brute force remains bounded by `passwordAttemptIdentifier` and the 5-failure
+   * DB lockout in `user_totp`.
+   */
+  readonly mfaChallengeIp: RateLimiter;
+  /**
    * The OIDC `start` route mints one login-state row per redirect to an IdP. Thirty per
    * quarter-hour per IP, like `otpSendIp` above it -- the row a start abandons dies at its
    * `expires_at`, so the bound is about code-challenge guessing, not table size.
@@ -261,6 +269,7 @@ export function createPortalLimiters(clock: Clock): PortalLimiters {
     inviteAttemptIp: createRateLimiter({ clock, windowMs: FIFTEEN_MINUTES, max: 10 }),
     passwordAttemptIp: createRateLimiter({ clock, windowMs: FIFTEEN_MINUTES, max: 20 }),
     passwordAttemptIdentifier: createRateLimiter({ clock, windowMs: FIFTEEN_MINUTES, max: 10 }),
+    mfaChallengeIp: createRateLimiter({ clock, windowMs: FIFTEEN_MINUTES, max: 30 }),
     oidcStartIp: createRateLimiter({ clock, windowMs: FIFTEEN_MINUTES, max: 30 }),
     oidcCallbackIp: createRateLimiter({ clock, windowMs: FIFTEEN_MINUTES, max: 60 }),
   });

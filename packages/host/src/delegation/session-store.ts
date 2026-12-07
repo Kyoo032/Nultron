@@ -15,7 +15,7 @@ export type DelegatedSessionRecord = {
   readonly parentThreadId: string;
   readonly childThreadId: string;
   readonly agentKey: string;
-  readonly agentKind: "mode" | "bot";
+  readonly agentKind: "agent" | "mode" | "bot";
   readonly agentName: string;
   readonly task: string;
   readonly status: DelegatedSessionStatus;
@@ -133,7 +133,7 @@ export function recordDelegationStart(
     parentThreadId: string;
     childThreadId: string;
     agentKey: string;
-    agentKind: "mode" | "bot";
+    agentKind: "agent" | "mode" | "bot";
     agentName: string;
     task: string;
   },

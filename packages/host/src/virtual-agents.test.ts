@@ -295,7 +295,7 @@ describe("GET /api/v1/virtual-agents on a fresh desk", () => {
 });
 
 describe("GET /api/v1/chat", () => {
-  it("lists no mode agent among the specialists", async () => {
+  it("lists live unified desk agents among the specialists", async () => {
     const chat = await call<{ agent: { id: string; slug: string }; specialists: Array<{ id: string; name: string }> }>(
       "GET",
       "/api/v1/chat",
@@ -303,8 +303,8 @@ describe("GET /api/v1/chat", () => {
 
     expect(chat.status).toBe(200);
     expect(chat.body.agent.id).toBe(chatAgentId);
-    expect(chat.body.specialists.map((agent) => agent.id)).not.toContain(researchAgentId);
-    expect(chat.body.specialists).toEqual([]);
+    expect(chat.body.specialists.map((agent) => agent.id)).toContain(researchAgentId);
+    expect(chat.body.specialists.length).toBeGreaterThan(0);
   });
 });
 
@@ -386,8 +386,8 @@ describe("runPolicyFor", () => {
 
   it("returns null for an agent a person built, whatever its name", () => {
     expect(runPolicyFor({ agent: { slug: "my-own-agent" }, version })).toBeNull();
-    // The prefix alone does not make a mode agent: the slug must be in the registry.
-    expect(runPolicyFor({ agent: { slug: "va-not-a-mode" }, version })).toBeNull();
+    // A va-prefixed row is a unified agent shape even when it is not a built-in mode.
+    expect(runPolicyFor({ agent: { slug: "va-not-a-mode" }, version })).not.toBeNull();
   });
 
   it("gives a studio agent the same full bindings and budget as Chat, under its own identity", () => {
@@ -468,7 +468,7 @@ describe("a run on the Research agent's thread", () => {
     const prompt = input.version.systemPrompt;
     expect(prompt.startsWith("You are the Images agent")).toBe(true);
     const soul = prompt.indexOf("Name:");
-    const speaking = prompt.indexOf("Who is speaking: in this chat you are the Images agent.");
+    const speaking = prompt.indexOf("Who is speaking: in this chat you are Images.");
     expect(soul).toBeGreaterThan(-1);
     expect(speaking).toBeGreaterThan(soul);
   });
