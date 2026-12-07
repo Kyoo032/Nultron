@@ -13,7 +13,12 @@ export function totpOps(client: PoolClient) {
   return Object.freeze({
     async get(userId: string, lock = false): Promise<StoredTotp | null> {
       if (lock) {
-        // Serialize first-time enrollment even before a `user_totp` row exists.
+        // Canonical lock order: `user_credentials` -> `users` -> `user_totp`.
+        // Acquiring any existing password credential row lock before `users` matches
+        // `credentials.matchesStoredHash(..., true)` so concurrent `confirmMfaSetup` /
+        // `cancelMfaSetup` / step-up cannot deadlock with password sign-in, while locking
+        // `users` still serializes first-time enrollment before a `user_totp` row exists.
+        await client.query(`SELECT 1 FROM user_credentials WHERE user_id = $1 FOR UPDATE`, [userId]);
         await client.query(`SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, [userId]);
       }
       const { rows } = await client.query<{
@@ -39,6 +44,9 @@ export function totpOps(client: PoolClient) {
       }) : null;
     },
     async put(userId: string, state: StoredTotp): Promise<void> {
+      // Preserve canonical `user_credentials` -> `users` -> `user_totp` order even if a
+      // caller writes directly without a preceding `get(userId, true)`.
+      await client.query(`SELECT 1 FROM user_credentials WHERE user_id = $1 FOR UPDATE`, [userId]);
       await client.query(
         `INSERT INTO user_totp (user_id, tenant_id, sealed, pending_until, counter, recovery_digests, failures, locked_until)
          SELECT u.id, u.tenant_id, $2, $3, $4, $5, $6, $7 FROM users u WHERE u.id = $1

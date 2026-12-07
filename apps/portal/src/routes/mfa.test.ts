@@ -798,4 +798,40 @@ describe("authenticated in-app MFA management over HTTP", () => {
       await officePilot.portal.close();
     }
   });
+
+  it("never deadlocks when concurrent enrollment confirmation overlaps password sign-in on the same account", async () => {
+    for (let round = 0; round < 6; round += 1) {
+      const person = await makePerson(pilot, {
+        role: "member",
+        chosen: `fixture-lock-order-${round}-password-42`,
+      });
+      const access = await passwordAccess(pilot, person, `lock-order-setup-${round}`);
+      const setup = await api(access).setup({ password: person.current });
+      expect(setup.status).toBe(200);
+      const seed = await seedFor(person.userId);
+      const code = currentCode(seed);
+
+      const signInBrowser = createAgent(pilot.portal.origin, {
+        headers: { "x-forwarded-for": `192.0.2.${210 + round}` },
+      });
+      const loginPage = await signInBrowser.get(authorizeUrl(`lock-order-login-${round}`));
+      const csrf = must(hiddenValue(loginPage.text, "csrf_token"));
+
+      const [confirmed, signIn] = await Promise.all([
+        api(access).confirm({ code }),
+        signInBrowser.postForm("/authorize/password", {
+          csrf_token: csrf,
+          response_type: "code",
+          client_id: CLIENT_ID,
+          redirect_uri: REDIRECT,
+          state: `lock-order-login-${round}`,
+          identifier: person.username,
+          password: person.current,
+        }),
+      ]);
+
+      expect(confirmed.status).toBe(200);
+      expect([200, 302]).toContain(signIn.status);
+    }
+  });
 });
