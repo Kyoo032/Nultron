@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { randomBytes } from "crypto";
-import { type EnvLike, isServerMode, wrappingKeyFromSecret } from "@agentforge/core";
+import { wrappingKeyFromSecret } from "@agentforge/core/crypto/envelope";
+import { type EnvLike, isServerMode } from "@agentforge/core/server-mode";
 
 export function localDataDir(env: EnvLike = process.env): string {
   const settingsPath = env.AGENTFORGE_SETTINGS_PATH?.trim();

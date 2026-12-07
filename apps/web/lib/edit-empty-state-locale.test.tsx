@@ -50,7 +50,7 @@ describe("EditEmptyState starter localization & ChannelsPage agent names", () =>
       resolve(dirname(fileURLToPath(import.meta.url)), "../components/channels-page.tsx"),
       "utf8",
     );
-    expect(channels).toContain("virtualAgentName(agent, assistantName)");
+    expect(channels).toContain("unifiedAgentDisplayName(agent, assistantName)");
     expect(channels).not.toMatch(/<option key=\{agent\.agentId\}[^>]*>\s*\{agent\.id\}\s*<\/option>/);
   });
 });

@@ -341,6 +341,18 @@ describe("PORTAL_SIGNIN_MODE", () => {
     expect(loadConfig({ ...env, PORTAL_SIGNING_KEY: Buffer.alloc(32, 1).toString("hex") }).mfaRequired).toBe("owners");
   });
 
+  it("defaults TOTP policy to off in production password mode when unset", () => {
+    const config = loadConfig({ ...PRODUCTION, PORTAL_SIGNIN_MODE: "password" });
+    expect(config.mfaRequired).toBe("off");
+  });
+
+  it("keeps explicit owner and administrator TOTP policies working in production password mode", () => {
+    for (const required of ["owners", "administrators"] as const) {
+      const config = loadConfig({ ...PRODUCTION, PORTAL_SIGNIN_MODE: "password", PORTAL_TOTP_REQUIRED: required });
+      expect(config.mfaRequired).toBe(required);
+    }
+  });
+
   it("refuses to start on anything else, and names the variable and what it may be", () => {
     for (const value of ["Password", "CODE", "passwd", "totp", "password+totp", "1", "true", "email"]) {
       const message = problemsOf({ ...BASE, PORTAL_SIGNIN_MODE: value }).join();

@@ -527,4 +527,24 @@ describe("Key 112: POST /api/v1/team/propose enforces gateway gate and records u
     });
     expect(listTenantUsage(localTenant).length).toBe(before + 1);
   });
+
+  it("blocks member role with 403 on both /api/v1/agents/propose and /api/v1/team/propose", async () => {
+    process.env.AGENTFORGE_SERVER = "1";
+    const owner = personTenant("owner");
+    const { listTenantUsage } = await import("./tenant-usage");
+    const before = listTenantUsage(owner).length;
+
+    const unifiedRes = await callAs("member", "POST", "/api/v1/agents/propose", {
+      brief: "Build a contract reviewer",
+    });
+    expect(unifiedRes.status).toBe(403);
+    expect(unifiedRes.body).toMatchObject({ error: { code: "forbidden" } });
+
+    const teamRes = await callAs("member", "POST", "/api/v1/team/propose", {
+      brief: "Build a contract reviewer",
+    });
+    expect(teamRes.status).toBe(403);
+    expect(teamRes.body).toMatchObject({ error: { code: "forbidden" } });
+    expect(listTenantUsage(owner).length).toBe(before);
+  });
 });
