@@ -26,6 +26,7 @@ export const VALID_DASHBOARD_STUDIOS: ReadonlySet<string> = new Set([
 export const EXACT_SPA_ROUTES: ReadonlySet<string> = new Set([
   "/",
   "/chat",
+  "/agents",
   "/documents",
   "/research",
   "/finance",

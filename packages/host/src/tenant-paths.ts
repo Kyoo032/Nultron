@@ -17,7 +17,8 @@
  */
 import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { ApiError, LOCAL_TENANT_ID } from "@agentforge/core";
+import { ApiError } from "@agentforge/core/errors";
+import { LOCAL_TENANT_ID } from "@agentforge/core/local-owner";
 import { localDataDir } from "@agentforge/db/vault-key";
 
 /** The directory that holds every non-local tenant. Reserved: no id may be spelled this. */

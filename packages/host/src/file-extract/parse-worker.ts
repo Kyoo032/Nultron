@@ -124,7 +124,7 @@ function errorBody(error: unknown): { readonly code: string; readonly apiCode?: 
 async function runJob(message: JobMessage): Promise<void> {
   // Lazy: the seal above is in place before ANY of the pipeline's modules (anydoc binding included)
   // is evaluated in this process.
-  const { extractFileInProcess } = await import("./index");
+  const { extractFileInProcess } = await import("./in-process");
   try {
     const file = await extractFileInProcess(
       { bytes: message.bytes, filename: message.filename },

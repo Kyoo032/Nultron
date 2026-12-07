@@ -1,1 +1,1 @@
-export { legalTemplates, legalAgentPacks, LEGAL_PACK_ID } from "./templates";
+export { legalTemplates, LEGAL_PACK_ID } from "./templates";

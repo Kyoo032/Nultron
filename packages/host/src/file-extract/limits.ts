@@ -11,8 +11,8 @@ import {
   FINANCE_IMPORT_MAX_COLS,
   FINANCE_IMPORT_MAX_ROWS,
   FINANCE_IMPORT_MAX_BYTES,
-} from "@agentforge/core/finance";
-import { PDF_MAX_BYTES, PDF_TIMEOUT_MS } from "@agentforge/core/pdf";
+} from "@agentforge/core/finance/limits";
+import { PDF_MAX_BYTES, PDF_TIMEOUT_MS } from "@agentforge/core/pdf/limits";
 import { KNOWLEDGE_TEXT_MAX_CHARS } from "../knowledge-text";
 
 /**

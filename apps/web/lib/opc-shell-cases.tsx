@@ -3,12 +3,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import type { ProductMode } from "@agentforge/core/product-modes";
 import { DEFAULT_PRODUCT_BRAND, type ProductBrand, WEB_LOGO_SRC } from "./product-brand";
-import type { VirtualAgentInfo } from "./virtual-agents";
+import type { UnifiedAgentView } from "@agentforge/core";
+import { defaultAgentFixture, unifiedAgentFixture } from "./unified-agent-fixtures";
 
 type ViewProps = {
-  agents: readonly VirtualAgentInfo[];
+  agents: readonly UnifiedAgentView[];
   loaded: boolean;
-  activeId: ProductMode | null;
+  activeSlug: string | null;
   pathname: string;
   productName: string;
   logoSrc: string;
@@ -27,28 +28,18 @@ export type RailImplementation = {
   AppShell: ComponentType<ShellProps>;
 };
 
-function agent(id: VirtualAgentInfo["id"]): VirtualAgentInfo {
-  return {
-    id,
-    generalist: id === "chat",
-    conversation: "harness",
-    agentId: `agent_${id}`,
-    loop: "agent",
-    tools: [],
-    budget: { maxSteps: 8, maxToolCalls: 8 },
-    repairRounds: 0,
-    skills: [],
-  };
-}
-
-const AGENTS = [agent("chat"), agent("research"), agent("documents")];
+const AGENTS = [
+  defaultAgentFixture(),
+  unifiedAgentFixture({ slug: "va-research", mode: "research" }),
+  unifiedAgentFixture({ slug: "docs-agent", mode: "documents" }),
+];
 
 const noop = () => undefined;
 
 const VIEW_BASE: ViewProps = {
   agents: AGENTS,
   loaded: true,
-  activeId: "research",
+  activeSlug: "va-research",
   pathname: "/chat",
   productName: "Acme Desk",
   logoSrc: "",
@@ -81,7 +72,7 @@ export function renderOpcCases(impl: RailImplementation): Record<string, string>
     ),
     "rail-no-shell": inRouter("/chat", <AgentRail visibleModes={[]} />),
     "rail-opc-shell": inRouter("/chat", <AgentRail visibleModes={[]} />),
-    "rail-agent-path": inRouter("/agents/research", <AgentRail visibleModes={[]} />),
+    "rail-agent-path": inRouter("/agents/agent-va-research", <AgentRail visibleModes={[]} />),
     "shell-no-shell": inRouter(
       "/chat",
       <AppShell workspaceName="Desk" visibleModes={[]}>

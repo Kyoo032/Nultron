@@ -2,6 +2,8 @@
 
 Product: both · Instance: main :3000
 
+Last verified: 2026-12-07 on `t3/unified-agents-phase6-docs` (Unified Agents rollout, [`../unified-agents-plan.md`](../unified-agents-plan.md)): `/agents` and `/agents/:agentId` are unparked and render the unified `AgentsPage` and `AgentEditor`; `/workspaces` (in `chat-first` layout) and `/team` redirect to `/agents`; `/studio/*` remains parked and redirects to `/chat`; `workspaces.productModes` stays responsible for optional deep-work studio screens and preserves `FIRST_RUN_MODES = ["chat"]` and `HOSTED_FIRST_DESK_MODES = ["chat"]`; `AgentRail` lists unified desk agents from `useUnifiedAgents` (removing `rail-team-bots`) and points `workspaces-link` at `/agents`.
+
 Last verified: 2026-11-30 on `nultron-enterprise` integration (D6, D7, SEC-10): `packages/core/src/agents/product-modes.ts` keeps `FIRST_RUN_MODES` / `HOSTED_FIRST_DESK_MODES` as `["chat"]` and parked `/studio/*` + `/agents/*` redirects while stopping silent `/chat` redirects for valid non-hired studios (rendered as `NotOnDeskCard` by `WorkModeKeepAlive`); adds strict `validateProductModes` (`400 invalid_request` on unknown modes) wrapped in SQLite `BEGIN IMMEDIATE` transactions in `packages/host/src/handlers/team.ts` and `workspaces.ts`; `handleDeleteWorkspace` emits `workspace.delete` audit events. Before that: 2026-11-25 on working tree over `d9131193` for `packages/core/src/agents/product-modes.ts` (`redirectIfHiddenMode` now keeps `/dashboard` and `/dashboard/*` always reachable alongside `/chat*`, `/settings*`, `/workspaces*`, `/usage*`, and `/knowledge*`; `FIRST_RUN_MODES` and `HOSTED_FIRST_DESK_MODES` remain `["chat"]`).
 
 Last verified: 2026-11-24 on `chore/dfind-139-retire-desktop` (DFIND-139) for `packages/core/src/agents/product-modes.ts` wording only ("fresh Personal install" -> "fresh OPC desk"; `FIRST_RUN_MODES` and `HOSTED_FIRST_DESK_MODES` unchanged). Nothing else on this page was re-read.
@@ -22,9 +24,9 @@ The shell is everything around a mode page: the left rail, the desk switcher, th
 
 It is not a router. React Router owns the URL (`apps/web/src/App.tsx:213-448`); the shell only decides which links to draw and which paths to bounce. It is also not session state: collapse, width and theme are per-browser `localStorage`, never persisted server-side.
 
-## Chat-first shell (2026-10-12)
+## Chat-first shell (updated 2026-12-07)
 
-`SHELL_LAYOUT` (`packages/core/src/agents/product-modes.ts:29`) is `chat-first`. The rail then lists the default agent (the brand's assistant) and one virtual agent per harness on the desk, with the mode screens off the rail. "Workspaces" is shown as "Virtual agents" (`apps/web/components/virtual-agents-page.tsx`), where a person hires and lets go of agents. The page URL stays `/workspaces`, because `/agents/*` is the parked Build redirect. The agent list and run policy are in [`virtual-agents.md`](virtual-agents.md). The rail sections below describe the `modes` layout. They still hold for that value and were not re-read for `chat-first`.
+`SHELL_LAYOUT` (`packages/core/src/agents/product-modes.ts:29`) is `chat-first`. `AgentRail` lists the desk's unified agents from `useUnifiedAgents` (the default agent first, then every desk agent, with `rail-team-bots` removed and templates omitted from the rail), and `workspaces-link` opens `/agents`. `/agents` and `/agents/:agentId` render `AgentsPage` and `AgentEditor` inside `AgentsShell` (single tab); `/workspaces` (in `chat-first` layout) and `/team` redirect to `/agents`, while `/studio/*` remains parked and redirects to `/chat`. `workspaces.productModes` continues controlling optional studio screens (`/dashboard`, `/research`, `/finance`, and the rest) and keeps `FIRST_RUN_MODES` and `HOSTED_FIRST_DESK_MODES` at `["chat"]`. The unified agent lifecycle and run policy live in [`virtual-agents.md`](virtual-agents.md). The rail sections below describe the legacy `modes` layout. They still hold for that value and were not re-read for `chat-first`.
 
 ## How it works
 
@@ -59,10 +61,11 @@ Content lanes (`apps/web/app/globals.css:156-160`, steps at `:477-512`): `--cont
 
 `ModeRedirect` (`apps/web/components/mode-redirect.tsx:7-18`) calls the pure `redirectIfHiddenMode(pathname, visibleModes)` (`packages/core/src/agents/product-modes.ts:180-200`) on every render and, in an effect, `router.replace(target)` when it is non-null, but only once `settled`: the modes came from the host's answer, not from the remembered list or from nothing (`components/mode-redirect.tsx:14`; a remembered list narrower than the desk would bounce a deep link). The rule:
 
-1. `/chat*`, `/dashboard*`, `/settings*`, `/workspaces*`, `/usage*`, `/knowledge*` are **always** reachable (`:156-166`) — they are not modes, so no desk can hide them.
-2. Parked `/agents*` and `/studio*` go to `firstVisibleHref(visible)` (`:192-194`).
-3. Any other path that matches a mode href goes to `firstVisibleHref` **unless** that mode is visible (`:195-199`).
-4. A path matching nothing (a 404) is left alone here — `App`'s `<Route path="*">` sends it to `/chat` (`apps/web/src/App.tsx:447`).
+1. `/chat*`, `/agents*`, `/dashboard*`, `/settings*`, `/workspaces*`, `/usage*`, `/knowledge*` are **always** reachable (`redirectIfHiddenMode` in `packages/core/src/agents/product-modes.ts`) — they are not product modes, so no desk can hide them.
+2. Parked `/studio*` goes to `firstVisibleHref(visible)`.
+3. In `chat-first` layout, `/workspaces` and `/team` redirect to `/agents` in `apps/web/src/App.tsx`.
+4. Any other path that matches a mode href goes to `firstVisibleHref` **unless** that mode is visible (or renders `NotOnDeskCard` through `WorkModeKeepAlive`).
+5. A path matching nothing (a 404) is left alone here — `App`'s `<Route path="*">` sends it to `/chat`.
 
 `firstVisibleHref` prefers `/chat` and otherwise takes the first catalog id present (`packages/core/src/agents/product-modes.ts:152-158`).
 
@@ -318,7 +321,7 @@ Not changed, and why: the empty-state scenes (`mode-illustration.tsx`, owned by 
 - **`productModesForTemplate(null)` is `["chat"]`, not everything** (`packages/core/src/templates/library.ts:737-740`) — but the create form always sends an explicit `productModes`, so that branch only fires for an API caller that omits the field.
 - **`resolveWorkspaceModes` treats `[]` as "unset".** An empty stored array yields all work modes (`packages/core/src/agents/product-modes.ts:166-168`), while `requireProductModes` **rejects** an empty submitted array (`:147`). Storing "no modes" is impossible by design.
 - **`/usage`, `/knowledge`, `/settings`, `/workspaces` are never redirected** (`:181-189`). A Legal desk still opens `/usage`; do not treat that as a leak.
-- **Desk estimate and this-key wallet are different numbers by construction** and the page says so in its footer (`apps/web/components/usage-page.tsx:267`). One is local token math against a price catalog, the other is what the gateway says the key spent across every app using it.
+- **Desk estimate and this-key wallet are different numbers by construction** and the page says so in its footer (`apps/web/components/usage-page.tsx:241-243`). One is local token math against a price catalog, the other is what the gateway says the key spent across every app using it.
 - **Equal totals across Day / Week / Month are normal.** The three frames are 14 days / 8 weeks / 6 months (`packages/core/src/gateway/account.ts:568-596`); a desk whose runs are all recent lands every run in the newest bucket of all three. Only the bucket count and labels change. Observed on 2026-09-17: `$0.0018 · 1 model` in all three.
 - **`usage-range-empty` carries two different sentences** (`apps/web/components/usage-range-chart.tsx:56`, `:63`) — "No … runs in this range." and "Runs in this range are not priced yet." Matching the first one only will miss the has-runs-no-prices state.
 - **The chart's copy is hardcoded English** while `usage.chart.empty` / `unpriced` / `aria` / `barTitle` exist in both catalogs with zero call sites. Locale bug, recorded in `docs/internal/unreleased.md`, not something to work around in a recipe.

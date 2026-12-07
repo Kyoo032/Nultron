@@ -12,6 +12,7 @@
 import { maskPii } from "@agentforge/core";
 import { GLOBAL_NEWS_MAX, globalNewsItemSchema, type GlobalNewsItem } from "@agentforge/core/market";
 import { z } from "zod";
+import { parseServerOutput } from "../output-schema";
 import { errorMessage, withTimeout } from "./abort";
 import { mapLimit } from "./map-limit";
 import { sanitizeExternalText } from "./sanitize";
@@ -102,7 +103,14 @@ export function parseGlobalNews(query: string, payload: unknown, limit: number):
       }
       const publisher = cleanText(row.publisher, GLOBAL_NEWS_PUBLISHER_MAX);
       const at = toIso(row.providerPublishTime);
-      return [globalNewsItemSchema.parse({ title, ...(publisher ? { publisher } : {}), ...(at ? { at } : {}), query })];
+      return [
+        parseServerOutput(
+          globalNewsItemSchema,
+          { title, ...(publisher ? { publisher } : {}), ...(at ? { at } : {}), query },
+          "market_output_invalid",
+          "The global news item could not be validated",
+        ),
+      ];
     })
     .slice(0, Math.max(1, limit));
 }
@@ -137,7 +145,15 @@ export async function fetchGlobalNews(
   const wanted = [...new Set(queries.map((query) => query.trim()).filter(Boolean))];
   const observedAt = (opts.now ?? (() => new Date()))().toISOString();
   if (wanted.length === 0) {
-    return { news: globalNewsSchema.parse({ items: [], observedAt }), failures: [] };
+    return {
+      news: parseServerOutput(
+        globalNewsSchema,
+        { items: [], observedAt },
+        "market_output_invalid",
+        "The global news payload could not be validated",
+      ),
+      failures: [],
+    };
   }
   const client = opts.client ?? createYahooClient();
   const perQuery = Math.max(1, Math.floor(opts.perQuery ?? GLOBAL_NEWS_PER_QUERY) || 1);
@@ -160,5 +176,13 @@ export async function fetchGlobalNews(
       failures.push(`globalNews: ${wanted[index]} ${errorMessage(result.reason)}`);
     }
   });
-  return { news: globalNewsSchema.parse({ items: dedupe(items, max), observedAt }), failures };
+  return {
+    news: parseServerOutput(
+      globalNewsSchema,
+      { items: dedupe(items, max), observedAt },
+      "market_output_invalid",
+      "The global news payload could not be validated",
+    ),
+    failures,
+  };
 }

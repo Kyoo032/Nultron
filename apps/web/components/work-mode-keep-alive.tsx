@@ -19,7 +19,7 @@ import { ModeIcon } from "@/components/mode-icons";
 import { apiFetch } from "@/lib/api-client";
 import { t } from "@/lib/i18n";
 import { Link, useRouter } from "@/lib/nav";
-import { notifyTeamChanged } from "@/lib/team";
+import { notifyUnifiedAgentsChanged } from "@/lib/unified-agents";
 import { labeled } from "@/lib/ui-copy";
 import { useWorkspaceScope } from "@/lib/workspace-scope";
 import { deskPaneClass, deskPaneInnerClass, FILL_DESK_PATHS } from "@/components/desk-pane";
@@ -118,7 +118,7 @@ export function NotOnDeskCard({ mode, canAdminister }: { mode: Exclude<ProductMo
         setError(data.error?.message || t("agents.notOnDesk.error"));
         return;
       }
-      notifyTeamChanged();
+      notifyUnifiedAgentsChanged();
       if (typeof window !== "undefined") {
         window.dispatchEvent(new Event("agentforge-shell-refresh"));
       }
@@ -180,7 +180,7 @@ export function NotOnDeskCard({ mode, canAdminister }: { mode: Exclude<ProductMo
                 </button>
               ) : null}
               <Link
-                href="/workspaces"
+                href="/agents"
                 className="btn h-9 rounded-pill px-4 text-sm"
                 data-testid="mode-not-on-desk-agents"
               >

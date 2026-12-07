@@ -89,6 +89,7 @@ describe("runMigrations", () => {
       "auth_codes",
       "invites",
       "user_credentials",
+      "user_totp",
       "user_oidc_identities",
       "oidc_login_states",
     ]) {

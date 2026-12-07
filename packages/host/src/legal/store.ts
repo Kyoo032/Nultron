@@ -22,6 +22,7 @@ import type {
   MatterDocCard,
 } from "@agentforge/core/legal";
 import { localDataDir } from "@agentforge/db/vault-key";
+import { parseServerOutput } from "../output-schema";
 import { deleteArtifactsByOwner, sweepOrphanSources } from "../knowledge";
 import {
   type LegalMatterRecord,
@@ -203,7 +204,11 @@ export function createLegalStore(rootDir: string): LegalStore {
     }
     const parsed = schema.safeParse(raw);
     if (!parsed.success) {
-      throw new ApiError("internal_error", `Stored ${label} for ${id} is malformed: ${parsed.error.issues[0]?.message}`, 500);
+      throw new ApiError(
+        "internal_error",
+        `Stored ${label} for ${id} is malformed: ${parsed.error.issues[0]?.message}`,
+        500,
+      );
     }
     return parsed.data;
   };
@@ -399,7 +404,8 @@ export function createLegalStore(rootDir: string): LegalStore {
       }
       // The file is on disk and can be edited: keep only `¶n -> page` entries a record may hold.
       const pages = Object.entries(raw).filter(
-        (entry): entry is [string, number] => /^¶\d+$/.test(entry[0]) && Number.isInteger(entry[1]) && (entry[1] as number) > 0,
+        (entry): entry is [string, number] =>
+          /^¶\d+$/.test(entry[0]) && Number.isInteger(entry[1]) && (entry[1] as number) > 0,
       );
       return pages.length > 0 ? Object.fromEntries(pages) : null;
     },
@@ -413,7 +419,16 @@ export function createLegalStore(rootDir: string): LegalStore {
       if (record.matterId !== id) {
         throw new ApiError("invalid_request", "Extraction does not belong to this matter", 400);
       }
-      writeJsonAtomic(extractFilePath(dirFor(tenant, id)), legalExtractRecordSchema.parse(record));
+      writeJsonAtomic(
+        extractFilePath(dirFor(tenant, id)),
+        parseServerOutput(
+          legalExtractRecordSchema,
+          record,
+          "internal_error",
+          "The legal extraction record could not be validated",
+          500,
+        ),
+      );
     },
 
     getExtractEdits(tenant, id) {
@@ -428,7 +443,16 @@ export function createLegalStore(rootDir: string): LegalStore {
 
     saveExtractEdits(tenant, id, file) {
       require(tenant, id);
-      writeJsonAtomic(extractEditsFile(dirFor(tenant, id)), legalExtractEditsFileSchema.parse(file));
+      writeJsonAtomic(
+        extractEditsFile(dirFor(tenant, id)),
+        parseServerOutput(
+          legalExtractEditsFileSchema,
+          file,
+          "internal_error",
+          "The legal edits record could not be validated",
+          500,
+        ),
+      );
     },
 
     getAsks(tenant, id) {
@@ -437,7 +461,16 @@ export function createLegalStore(rootDir: string): LegalStore {
 
     saveAsks(tenant, id, file) {
       require(tenant, id);
-      writeJsonAtomic(asksFile(dirFor(tenant, id)), legalAsksFileSchema.parse(file));
+      writeJsonAtomic(
+        asksFile(dirFor(tenant, id)),
+        parseServerOutput(
+          legalAsksFileSchema,
+          file,
+          "internal_error",
+          "The legal questions record could not be validated",
+          500,
+        ),
+      );
     },
   };
 }
