@@ -122,9 +122,9 @@ function decode(row: Stored): DataSourceRow {
 
 function resolveSoleOrganizationId(tenantId: string): string | null {
   try {
-    const rows = sql
-      .prepare("SELECT id FROM organizations WHERE tenant_id = ? LIMIT 2")
-      .all(tenantId) as Array<{ id: string }>;
+    const rows = sql.prepare("SELECT id FROM organizations WHERE tenant_id = ? LIMIT 2").all(tenantId) as Array<{
+      id: string;
+    }>;
     return rows.length === 1 ? (rows[0]?.id ?? null) : null;
   } catch {
     return null;
@@ -164,11 +164,7 @@ function sealedColumnAadV2(
 }
 
 function corruptSealedColumn(column: SealedDataSourceColumn): ApiError {
-  return new ApiError(
-    "data_source_corrupt",
-    `Stored data-source ${column} is not an authentic sealed envelope`,
-    500,
-  );
+  return new ApiError("data_source_corrupt", `Stored data-source ${column} is not an authentic sealed envelope`, 500);
 }
 
 /**
@@ -229,6 +225,16 @@ function sealColumn(
       kid: DS_AAD_V2_KID,
     }),
   );
+}
+
+/** Migration / rotation helper: seal one `data_sources` column under a caller-provided wrap key. */
+export function sealDataSourceColumnWithWrapKey(
+  value: unknown,
+  wrapKey: Buffer,
+  context: { id: string; tenantId: string; organizationId: string | null | undefined },
+  column: SealedDataSourceColumn,
+): string {
+  return sealColumn(value, dataSourceSealingKeyFor(wrapKey), context, column);
 }
 
 /** Migration helper: try opening one sealed `data_sources` column under a caller-provided wrap key. */
@@ -327,7 +333,12 @@ export function insertDataSource(input: {
       sealColumn(input.secret, key, { id, tenantId: input.tenantId, organizationId }, "secret_sealed"),
       input.secretLast4,
       input.tableAllowlist
-        ? sealColumn(input.tableAllowlist, key, { id, tenantId: input.tenantId, organizationId }, "table_allowlist_sealed")
+        ? sealColumn(
+            input.tableAllowlist,
+            key,
+            { id, tenantId: input.tenantId, organizationId },
+            "table_allowlist_sealed",
+          )
         : null,
       input.createdBy,
       now,
@@ -336,9 +347,9 @@ export function insertDataSource(input: {
   if (organizationId !== null) {
     return getDataSource({ tenantId: input.tenantId, organizationId }, id);
   }
-  const row = sql
-    .prepare("SELECT * FROM data_sources WHERE id = ? AND tenant_id = ?")
-    .get(id, input.tenantId) as Stored | undefined;
+  const row = sql.prepare("SELECT * FROM data_sources WHERE id = ? AND tenant_id = ?").get(id, input.tenantId) as
+    | Stored
+    | undefined;
   if (!row) {
     throw new ApiError("not_found", "Data source not found", 404);
   }
@@ -347,7 +358,9 @@ export function insertDataSource(input: {
 
 export function markSourceStatus(scope: DataSourceScope, id: string, status: "active" | "disabled"): void {
   sql
-    .prepare("UPDATE data_sources SET status = ?, updated_at = ? WHERE id = ? AND tenant_id = ? AND organization_id = ?")
+    .prepare(
+      "UPDATE data_sources SET status = ?, updated_at = ? WHERE id = ? AND tenant_id = ? AND organization_id = ?",
+    )
     .run(status, Date.now(), id, scope.tenantId, scope.organizationId);
 }
 
