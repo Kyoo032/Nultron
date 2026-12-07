@@ -242,7 +242,10 @@ describe("resolvePublishedVersion", () => {
       version: 2,
       systemPrompt: "draft prompt should not run",
     });
-    const published = resolvePublishedVersion(publishedAgent!, repo.versions);
+    if (!publishedAgent) {
+      throw new Error("expected published agent");
+    }
+    const published = resolvePublishedVersion(publishedAgent, repo.versions);
     expect(published.id).toBe(created.version.id);
     expect(published.systemPrompt).toBe("v1 prompt");
   });
@@ -364,6 +367,71 @@ describe("createRevision", () => {
     const published = await service.getPublishedForRun(tenant(), created.agent.id);
     expect(published.version.version).toBe(2);
     expect(published.version.systemPrompt).toBe("v2 soul");
+  });
+  it("merges revision config over the published config without dropping existing keys", async () => {
+    const repo = new MemoryAgentRepository();
+    const service = new AgentService(repo);
+    const created = await service.create(tenant(), {
+      name: "Tutor",
+      systemPrompt: "v1 prompt",
+      model: "gpt-4o-mini",
+      config: { template: "research", role: "Research analyst", edited: false },
+    });
+    await service.publish(tenant(), created.agent.id, created.version.id);
+    const { version } = await service.createRevision(tenant(), created.agent.id, {
+      config: { role: "Source checker", edited: true },
+    });
+    expect(version.config).toEqual({ template: "research", role: "Source checker", edited: true });
+  });
+
+  it("never republishes an older unarchived version to resurrect a deleted agent", async () => {
+    const repo = new MemoryAgentRepository();
+    const service = new AgentService(repo);
+    const created = await service.create(tenant(), {
+      name: "Tutor",
+      systemPrompt: "v1 prompt",
+      model: "gpt-4o-mini",
+    });
+    await service.publish(tenant(), created.agent.id, created.version.id);
+    const archived = await service.createRevision(tenant(), created.agent.id, {
+      config: { archived: true },
+    });
+    expect(archived.version.config.archived).toBe(true);
+
+    try {
+      await service.publish(tenant(), created.agent.id, created.version.id);
+      throw new Error("expected throw");
+    } catch (error) {
+      expect(error).toBeInstanceOf(ApiError);
+      expect((error as ApiError).code).toBe("not_found");
+      expect((error as ApiError).status).toBe(404);
+    }
+    const stored = await service.get(tenant(), created.agent.id);
+    expect(stored?.currentVersionId).toBe(archived.version.id);
+  });
+
+  it("refuses a new revision once any version of the agent is archived", async () => {
+    const repo = new MemoryAgentRepository();
+    const service = new AgentService(repo);
+    const created = await service.create(tenant(), {
+      name: "Tutor",
+      systemPrompt: "v1 prompt",
+      model: "gpt-4o-mini",
+    });
+    await service.publish(tenant(), created.agent.id, created.version.id);
+    await service.createRevision(tenant(), created.agent.id, {
+      config: { archived: true },
+    });
+
+    try {
+      await service.createRevision(tenant(), created.agent.id, { systemPrompt: "resurrected" });
+      throw new Error("expected throw");
+    } catch (error) {
+      expect(error).toBeInstanceOf(ApiError);
+      expect((error as ApiError).code).toBe("not_found");
+      expect((error as ApiError).status).toBe(404);
+    }
+    expect(repo.versions.filter((version) => version.agentId === created.agent.id)).toHaveLength(2);
   });
 });
 

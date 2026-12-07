@@ -14,6 +14,7 @@ import {
 import { getChatModel, listChatModels, type ChatModel } from "../models/catalog";
 import { requireProductModes, resolveProductModes, type ProductMode } from "./product-modes";
 import { mergeGeneratePins } from "./generate-defaults";
+import { isArchivedVersionConfig } from "./unified-agent";
 
 export type AgentRecord = {
   id: string;
@@ -67,6 +68,7 @@ export type CreateRevisionInput = {
   model?: string;
   inputModalities?: InputModality[];
   toolKeys?: string[];
+  config?: Record<string, unknown>;
 };
 
 export interface AgentRepository {
@@ -291,9 +293,13 @@ export class AgentService {
 
   async publish(tenant: TenantContext, agentId: string, versionId: string): Promise<AgentRecord> {
     const agent = await this.requireOwned(tenant, agentId);
-    const version = await this.repo.findVersionById(tenant.organizationId, versionId);
-    if (!version || version.agentId !== agent.id) {
+    const versions = await this.repo.listVersions(tenant.organizationId, agentId);
+    const version = versions.find((entry) => entry.id === versionId);
+    if (!version) {
       throw new ApiError("not_found", "Version not found", 404);
+    }
+    if (versions.some((entry) => isArchivedVersionConfig(entry.config))) {
+      throw new ApiError("not_found", "Agent has been deleted", 404);
     }
     const updated = { ...agent, currentVersionId: versionId, updatedAt: this.now() };
     await this.repo.updateAgent(tenant.organizationId, agentId, {
@@ -314,6 +320,9 @@ export class AgentService {
       throw new ApiError("default_agent_soul", "Default chat agent soul cannot be edited", 400);
     }
     const versions = await this.repo.listVersions(tenant.organizationId, agentId);
+    if (versions.some((entry) => isArchivedVersionConfig(entry.config))) {
+      throw new ApiError("not_found", "Agent has been deleted", 404);
+    }
     const published = resolvePublishedVersion(agent, versions);
     const model = input.model ?? published.model;
     if (!getChatModel(model, knownModels)) {
@@ -332,7 +341,7 @@ export class AgentService {
         ? ensureModalities(input.inputModalities)
         : [...published.inputModalities],
       productModes: published.productModes ? [...published.productModes] : published.productModes,
-      config: { ...published.config },
+      config: { ...published.config, ...(input.config ?? {}) },
       createdAt: this.now(),
     };
     await this.repo.insertVersion(version);
