@@ -221,11 +221,6 @@ export async function prepareChatRun(options: {
     tenant: options.tenant,
     threadReplaysPicture: () => threadReplaysPicture(options.tenant, options.threadId),
   });
-  // `explicit` is what lets the runtime send a model it has never seen no effort at all unless the
-  // person picked one; the level alone cannot say that.
-  const { effort: reasoningEffort, explicit: reasoningEffortExplicit } =
-    tierRun?.reasoning ?? readReasoningEffortChoice(options.body);
-  const thinkingEnabled = reasoningEffort !== "none";
   const wire = readOptionalChatWire(options.body);
   const thread = await getThread(options.tenant, options.threadId);
   if (!thread) {
@@ -236,10 +231,11 @@ export async function prepareChatRun(options: {
   // `model` the body names — a pick outside it answers `unknown_model`.
   const catalog = listSelectableModels(options.tenant);
   const defaultChat = isDefaultChatAgent(published.agent);
+  const requestedModel = readOptionalModel(options.body);
   // Unified agent policy: the stored editable prompt, plus host-owned tool ceiling, budget and
   // closing (`./virtual-agents.ts`). Null for Chat and legacy custom rows outside the unified shape.
   const agentPolicy = runPolicyFor(published);
-  if (!tierRun && agentPolicy?.preferredTier) {
+  if (!tierRun && !requestedModel && agentPolicy?.preferredTier) {
     try {
       tierRun = chooseTierRun(
         { tier: agentPolicy.preferredTier === "fastest" ? "fast" : agentPolicy.preferredTier },
@@ -251,10 +247,15 @@ export async function prepareChatRun(options: {
       // A stored preference with no live candidate is only a preference; fall back to the host default.
     }
   }
+  // `explicit` is what lets the runtime send a model it has never seen no effort at all unless the
+  // person picked one; the level alone cannot say that. Computed after `agentPolicy.preferredTier`
+  // so an agent's saved tier applies its matching reasoning effort.
+  const { effort: reasoningEffort, explicit: reasoningEffortExplicit } =
+    tierRun?.reasoning ?? readReasoningEffortChoice(options.body);
+  const thinkingEnabled = reasoningEffort !== "none";
   // The host picks the model for Chat and unified agents; a legacy custom row is pinned to its own.
   const hostPicksModel = defaultChat || agentPolicy != null;
   const fallback = hostPicksModel ? defaultSelectableModel(catalog, options.tenant) : published.version.model;
-  const requestedModel = readOptionalModel(options.body);
   if (!tierRun && !requestedModel && tenantAllowedModelIds(options.tenant) && !getChatModel(fallback, catalog)) {
     throw new ApiError("unknown_model", `Model '${fallback}' is not available`, 400);
   }

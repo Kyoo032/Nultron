@@ -120,7 +120,8 @@ export function AgentEditor({ agent, templates, toolCeiling, onClose, onSaved }:
     );
   }
 
-  const canSave = name.trim().length > 0 && prompt.trim().length > 0 && busy === null;
+  const readOnly = !agent.canEdit;
+  const canSave = !readOnly && name.trim().length > 0 && prompt.trim().length > 0 && busy === null;
 
   return (
     <section className="agent-editor" data-testid="agent-editor" data-agent={agent.id} aria-labelledby="agent-editor-title">
@@ -145,32 +146,40 @@ export function AgentEditor({ agent, templates, toolCeiling, onClose, onSaved }:
         </p>
       ) : null}
 
+      {readOnly ? (
+        <p className="agents-muted" data-testid="agent-editor-readonly">
+          {t("agents.editor.readOnly")}
+        </p>
+      ) : null}
+
       {agent.templateUpdated ? (
         <div className="agent-template-update" data-testid="agent-template-updated">
           <div>
             <strong>{t("agents.editor.templateUpdatedTitle")}</strong>
             <p>{t("agents.editor.templateUpdatedBody")}</p>
           </div>
-          <div className="agent-inline-actions">
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={busy !== null}
-              onClick={() => void finish({ acknowledgeTemplateUpdate: true }, "keep")}
-              data-testid="agent-template-keep"
-            >
-              {busy === "keep" ? t("agents.editor.keeping") : t("agents.editor.keepEdits")}
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={busy !== null || !template}
-              onClick={() => void finish({ resetToTemplate: true }, "reset")}
-              data-testid="agent-template-reset"
-            >
-              {busy === "reset" ? t("agents.editor.resetting") : t("agents.editor.resetToTemplate")}
-            </button>
-          </div>
+          {!readOnly ? (
+            <div className="agent-inline-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={busy !== null}
+                onClick={() => void finish({ acknowledgeTemplateUpdate: true }, "keep")}
+                data-testid="agent-template-keep"
+              >
+                {busy === "keep" ? t("agents.editor.keeping") : t("agents.editor.keepEdits")}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={busy !== null || !template}
+                onClick={() => void finish({ resetToTemplate: true }, "reset")}
+                data-testid="agent-template-reset"
+              >
+                {busy === "reset" ? t("agents.editor.resetting") : t("agents.editor.resetToTemplate")}
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -183,6 +192,7 @@ export function AgentEditor({ agent, templates, toolCeiling, onClose, onSaved }:
                 className="input"
                 value={name}
                 maxLength={60}
+                disabled={readOnly}
                 onChange={(event) => setName(event.target.value)}
                 data-testid="agent-editor-name"
               />
@@ -193,6 +203,7 @@ export function AgentEditor({ agent, templates, toolCeiling, onClose, onSaved }:
                 className="input"
                 value={role}
                 maxLength={120}
+                disabled={readOnly}
                 onChange={(event) => setRole(event.target.value)}
                 data-testid="agent-editor-role"
               />
@@ -206,6 +217,7 @@ export function AgentEditor({ agent, templates, toolCeiling, onClose, onSaved }:
               rows={9}
               value={prompt}
               maxLength={8000}
+              disabled={readOnly}
               onChange={(event) => setPrompt(event.target.value)}
               data-testid="agent-editor-prompt"
             />
@@ -216,6 +228,7 @@ export function AgentEditor({ agent, templates, toolCeiling, onClose, onSaved }:
             <select
               className="input"
               value={tier}
+              disabled={readOnly}
               onChange={(event) => setTier(event.target.value as AgentModelTier)}
               data-testid="agent-editor-tier"
             >
@@ -253,7 +266,7 @@ export function AgentEditor({ agent, templates, toolCeiling, onClose, onSaved }:
                           <input
                             type="checkbox"
                             checked={checked}
-                            disabled={required || busy !== null}
+                            disabled={readOnly || required || busy !== null}
                             onChange={(event) => toggleTool(tool, event.target.checked)}
                             data-testid="agent-tool-checkbox"
                             data-tool={tool}
@@ -269,18 +282,20 @@ export function AgentEditor({ agent, templates, toolCeiling, onClose, onSaved }:
             })}
           </section>
 
-          <div className="agent-editor-actions">
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={!canSave}
-              onClick={save}
-              data-testid="agent-editor-save"
-            >
-              {busy === "save" ? t("agents.editor.saving") : t("agents.editor.save")}
-            </button>
-            <p className="agents-muted">{t("agents.editor.saveHint")}</p>
-          </div>
+          {!readOnly ? (
+            <div className="agent-editor-actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={!canSave}
+                onClick={save}
+                data-testid="agent-editor-save"
+              >
+                {busy === "save" ? t("agents.editor.saving") : t("agents.editor.save")}
+              </button>
+              <p className="agents-muted">{t("agents.editor.saveHint")}</p>
+            </div>
+          ) : null}
         </div>
 
         {template ? (
@@ -311,15 +326,17 @@ export function AgentEditor({ agent, templates, toolCeiling, onClose, onSaved }:
               >
                 {showTemplate ? t("agents.editor.hideTemplate") : t("agents.editor.viewTemplate")}
               </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={busy !== null}
-                onClick={() => void finish({ resetToTemplate: true }, "reset")}
-                data-testid="agent-editor-reset-template"
-              >
-                {busy === "reset" ? t("agents.editor.resetting") : t("agents.editor.resetToTemplate")}
-              </button>
+              {!readOnly ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={busy !== null}
+                  onClick={() => void finish({ resetToTemplate: true }, "reset")}
+                  data-testid="agent-editor-reset-template"
+                >
+                  {busy === "reset" ? t("agents.editor.resetting") : t("agents.editor.resetToTemplate")}
+                </button>
+              ) : null}
             </div>
             {showTemplate ? (
               <pre className="agent-template-prompt" data-testid="agent-template-prompt">

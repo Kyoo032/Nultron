@@ -307,6 +307,7 @@
     "save": "Save and publish",
     "saving": "Saving…",
     "saveHint": "The host clamps tools to the same ceiling before publishing.",
+    "readOnly": "Read-only view. Only this agent's creator or a workspace admin can edit it.",
     "templatePanelAria": "Template guidance",
     "templateEyebrow": "Template guidance",
     "whatItIsFor": "What it is for",

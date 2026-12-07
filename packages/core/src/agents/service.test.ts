@@ -406,8 +406,58 @@ describe("createRevision", () => {
       expect((error as ApiError).code).toBe("not_found");
       expect((error as ApiError).status).toBe(404);
     }
-    const stored = await service.get(tenant(), created.agent.id);
+    expect(await service.get(tenant(), created.agent.id)).toBeNull();
+    const stored = await repo.findAgentById(tenant().organizationId, created.agent.id);
     expect(stored?.currentVersionId).toBe(archived.version.id);
+  });
+
+  it("refuses archived agents across get, list, requireOwned, bindTool, share, and metadata updates", async () => {
+    const repo = new MemoryAgentRepository();
+    const service = new AgentService(repo);
+    const created = await service.create(tenant(), {
+      name: "Archived Guard",
+      systemPrompt: "v1 prompt",
+      model: "gpt-4o-mini",
+    });
+    await service.publish(tenant(), created.agent.id, created.version.id);
+    const archived = await service.createRevision(tenant(), created.agent.id, {
+      config: { archived: true },
+    });
+
+    expect(await service.get(tenant(), created.agent.id)).toBeNull();
+    expect((await service.list(tenant())).some((entry) => entry.id === created.agent.id)).toBe(false);
+    await expect(service.requireOwned(tenant(), created.agent.id)).rejects.toMatchObject({
+      code: "not_found",
+      status: 404,
+    });
+    await expect(service.bindTool(tenant(), created.agent.id, archived.version.id, "calculator")).rejects.toMatchObject({
+      code: "not_found",
+      status: 404,
+    });
+    await expect(service.share(tenant(), created.agent.id, "workspace")).rejects.toMatchObject({
+      code: "not_found",
+      status: 404,
+    });
+    await expect(service.updateProductModes(tenant(), created.agent.id, ["chat"])).rejects.toMatchObject({
+      code: "not_found",
+      status: 404,
+    });
+    await expect(
+      service.updateGenerateDefaults(tenant(), created.agent.id, { imageGenModel: "gpt-image-1" }),
+    ).rejects.toMatchObject({
+      code: "not_found",
+      status: 404,
+    });
+  });
+
+  it("refuses bindTool on the default chat agent", async () => {
+    const repo = new MemoryAgentRepository();
+    const service = new AgentService(repo);
+    const { agent, version } = await service.ensureDefaultChat(tenant());
+    await expect(service.bindTool(tenant(), agent.id, version.id, "run_sql")).rejects.toMatchObject({
+      code: "default_agent_soul",
+      status: 400,
+    });
   });
 
   it("refuses a new revision once any version of the agent is archived", async () => {

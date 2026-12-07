@@ -40,9 +40,25 @@ import { agentService } from "./tenant";
 import { defaultSelectableModel, listSelectableModels } from "./selectable-models";
 import { chooseTierRun } from "./tier-resolve";
 import { migrateDeskToUnifiedAgents } from "./unified-agents-migration";
+import { isUnifiedAgentShape } from "./virtual-agents";
 
 const repo = new DrizzleAgentRepository(db);
 const GENERIC_AGENT_ROLE = "Custom desk agent";
+const createLocks = new Map<string, Promise<unknown>>();
+
+export async function withDeskCreateLock<T>(tenant: TenantContext, work: () => Promise<T>): Promise<T> {
+  const key = `${tenant.organizationId}:${tenant.workspaceId}`;
+  const previous = createLocks.get(key) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(work);
+  createLocks.set(key, next);
+  try {
+    return await next;
+  } finally {
+    if (createLocks.get(key) === next) {
+      createLocks.delete(key);
+    }
+  }
+}
 
 export type UnifiedAgentSnapshot = {
   readonly row: AgentRecord;
@@ -152,7 +168,7 @@ async function snapshotOf(
     return null;
   }
   const version = versions.find((entry) => entry.id === row.currentVersionId) ?? null;
-  if (!version || isArchivedVersionConfig(version.config)) {
+  if (!version || isArchivedVersionConfig(version.config) || !isUnifiedAgentShape(row, version.config)) {
     return null;
   }
   const bindings = await repo.listBindings(tenant.organizationId, version.id);
@@ -307,38 +323,40 @@ export async function createUnifiedAgent(tenant: TenantContext, input: CreateUni
         tier !== template.recommendedModel ||
         !sameTools(toolKeys, templateTools)),
   );
-  const slug = await uniqueDeskSlug(tenant, name);
-  const catalog = listSelectableModels(tenant);
-  const created = await agentService.create(
-    tenant,
-    {
-      name,
-      description: textOf(input.description, 240) || role,
-      systemPrompt: prompt,
-      model: modelForTier(tenant, tier),
-      inputModalities: ["text", "image", "video"],
-      productModes: ["chat"],
-      visibility: "workspace",
-      config: {
-        ...(template
-          ? {
-              [UNIFIED_AGENT_CONFIG_KEYS.template]: template.id,
-              [UNIFIED_AGENT_CONFIG_KEYS.templateHash]: template.versionHash,
-            }
-          : {}),
-        [UNIFIED_AGENT_CONFIG_KEYS.role]: role,
-        [UNIFIED_AGENT_CONFIG_KEYS.tier]: tier,
-        [UNIFIED_AGENT_CONFIG_KEYS.edited]: edited,
+  return withDeskCreateLock(tenant, async () => {
+    const slug = await uniqueDeskSlug(tenant, name);
+    const catalog = listSelectableModels(tenant);
+    const created = await agentService.create(
+      tenant,
+      {
+        name,
+        description: textOf(input.description, 240) || role,
+        systemPrompt: prompt,
+        model: modelForTier(tenant, tier),
+        inputModalities: ["text", "image", "video"],
+        productModes: ["chat"],
+        visibility: "workspace",
+        config: {
+          ...(template
+            ? {
+                [UNIFIED_AGENT_CONFIG_KEYS.template]: template.id,
+                [UNIFIED_AGENT_CONFIG_KEYS.templateHash]: template.versionHash,
+              }
+            : {}),
+          [UNIFIED_AGENT_CONFIG_KEYS.role]: role,
+          [UNIFIED_AGENT_CONFIG_KEYS.tier]: tier,
+          [UNIFIED_AGENT_CONFIG_KEYS.edited]: edited,
+        },
       },
-    },
-    catalog,
-  );
-  await agentService.publish(tenant, created.agent.id, created.version.id);
-  for (const toolKey of toolKeys) {
-    await agentService.bindTool(tenant, created.agent.id, created.version.id, toolKey);
-  }
-  await repo.updateAgent(tenant.organizationId, created.agent.id, { slug, updatedAt: new Date() });
-  return (await getUnifiedAgent(tenant, created.agent.id)).agent;
+      catalog,
+    );
+    await agentService.publish(tenant, created.agent.id, created.version.id);
+    for (const toolKey of toolKeys) {
+      await agentService.bindTool(tenant, created.agent.id, created.version.id, toolKey);
+    }
+    await repo.updateAgent(tenant.organizationId, created.agent.id, { slug, updatedAt: new Date() });
+    return (await getUnifiedAgent(tenant, created.agent.id)).agent;
+  });
 }
 
 function assertPatchInput(input: PatchUnifiedAgentInput): void {

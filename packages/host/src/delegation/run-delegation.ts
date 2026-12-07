@@ -1,7 +1,9 @@
 import {
+  clampAgentTools,
   DELEGATE_BUDGET,
   DELEGATE_SUMMARY_MAX,
   DELEGATE_TOOL_KEY,
+  VIRTUAL_AGENT_SLUG_PREFIX,
   createRuntime,
   delegateToolKeys,
   delegatedRunPrompt,
@@ -185,10 +187,13 @@ export async function runDelegation(args: DelegateArgs, tenant: TenantContext): 
     );
   }
 
-  // Unified agents always run their stored, editable prompt. `delegateToolKeys` is still the only
-  // source of the delegation tool ceiling: it keeps paid media generation out, applies team-bot
-  // exclusions, and intersects the target's stored bindings without ever widening them.
-  const agentKey = target.agent.templateId ?? target.row.slug;
+  // Unified agents always run their stored, editable prompt. Every stored binding is clamped back
+  // through `clampAgentTools` (host `FULL_CHAT_TOOLS` ceiling + required template worker) before
+  // `delegateToolKeys` strips `delegate`, `image_generate`, and `video_generate` (SR-167).
+  const agentKey =
+    target.agent.templateId && target.row.slug === `${VIRTUAL_AGENT_SLUG_PREFIX}${target.agent.templateId}`
+      ? target.agent.templateId
+      : target.row.slug;
   const agentName = target.agent.name;
   const label = `${agentName} agent`;
   const toolRunMode = target.template?.mode ?? target.agent.mode ?? "chat";
@@ -197,7 +202,8 @@ export async function runDelegation(args: DelegateArgs, tenant: TenantContext): 
   const basePrompt = published.version.systemPrompt;
   const isVoice = asking.voice === true;
   const boundKeys = target.bindings.filter((binding) => binding.enabled).map((binding) => binding.toolKey);
-  const baseToolKeys = delegateToolKeys({ tools: boundKeys });
+  const clampedKeys = clampAgentTools(boundKeys, target.template ?? undefined);
+  const baseToolKeys = delegateToolKeys({ tools: clampedKeys });
   const toolKeys = isVoice ? voiceDelegateToolKeys(baseToolKeys) : baseToolKeys;
   const locale = localeForRun();
   const configuredTier = target.version.config?.tier;

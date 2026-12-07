@@ -307,6 +307,7 @@
     "save": "Simpan dan terbitkan",
     "saving": "Menyimpan…",
     "saveHint": "Host membatasi alat pada plafon yang sama sebelum menerbitkan.",
+    "readOnly": "Tampilan baca-saja. Hanya pembuat agen ini atau admin ruang kerja yang dapat mengeditnya.",
     "templatePanelAria": "Panduan templat",
     "templateEyebrow": "Panduan templat",
     "whatItIsFor": "Untuk apa",

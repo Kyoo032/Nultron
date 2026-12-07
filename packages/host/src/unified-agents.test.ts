@@ -246,4 +246,172 @@ describe("unified agents", () => {
     expect(chat.status).toBe(200);
     expect(chat.body.specialists.some((agent) => agent.id === id)).toBe(false);
   });
+
+  it("blocks tombstoned agents across legacy routes and threads creation while keeping existing threads readable", async () => {
+    const { dispatch } = await import("./router");
+    const service = await import("./unified-agents");
+    const created = await service.createUnifiedAgent(tenant, {
+      name: "Tombstone Route Check",
+      role: "Checks archived route rejection",
+      prompt: "You check archived route rejection.",
+    });
+    const req = (method: string, path: string, body?: unknown) =>
+      ({ method, path, query: {}, params: {}, headers: {}, body }) as never;
+
+    const madeThread = (await dispatch(req("POST", "/api/v1/threads", { agentId: created.id, title: "Survives" }))) as {
+      status: number;
+      body: { thread: { id: string } };
+    };
+    expect(madeThread.status).toBe(201);
+    const threadId = madeThread.body.thread.id;
+
+    await service.deleteUnifiedAgent(tenant, created.id);
+
+    for (const [method, path, body] of [
+      ["GET", `/api/v1/agents/${created.id}`, undefined],
+      ["GET", `/api/v1/agents/${created.id}/capabilities`, undefined],
+      ["POST", `/api/v1/agents/${created.id}/tools`, { toolKey: "web_search" }],
+      ["POST", `/api/v1/agents/${created.id}/soul`, { systemPrompt: "resurrect" }],
+      ["POST", `/api/v1/agents/${created.id}/share`, { visibility: "workspace" }],
+      ["POST", `/api/v1/agents/${created.id}/product-modes`, { productModes: ["chat"] }],
+      ["POST", `/api/v1/agents/${created.id}/generate-defaults`, { imageGenModel: null }],
+      ["POST", "/api/v1/threads", { agentId: created.id, title: "Should fail" }],
+    ] as const) {
+      const res = (await dispatch(req(method, path, body))) as { status: number };
+      expect(res.status, `${method} ${path}`).toBe(404);
+    }
+
+    const oldThread = (await dispatch(req("GET", `/api/v1/threads/${threadId}`))) as { status: number };
+    expect(oldThread.status).toBe(200);
+  });
+
+  it("never resurrects deleted template agents when GET /api/v1/virtual-agents is called", async () => {
+    const { dispatch } = await import("./router");
+    const service = await import("./unified-agents");
+    const req = (method: string, path: string, body?: unknown) =>
+      ({ method, path, query: {}, params: {}, headers: {}, body }) as never;
+
+    const legalCopy = await service.createUnifiedAgent(tenant, { templateId: "legal" });
+    await service.deleteUnifiedAgent(tenant, legalCopy.id);
+
+    const before = (await service.listUnifiedAgents(tenant)).agents.map((agent) => agent.id);
+    const va = (await dispatch(req("GET", "/api/v1/virtual-agents"))) as {
+      status: number;
+      body: { agents: Array<{ id: string; agentId: string | null }> };
+    };
+    expect(va.status).toBe(200);
+    expect(va.body.agents.some((entry) => entry.agentId === legalCopy.id)).toBe(false);
+
+    const after = (await service.listUnifiedAgents(tenant)).agents.map((agent) => agent.id);
+    expect(after).toEqual(before);
+  });
+
+  it("allocates distinct slugs under concurrent creates and hides legacy non-unified rows from /agents", async () => {
+    const service = await import("./unified-agents");
+    const { agentService } = await import("./tenant");
+    const [first, second] = await Promise.all([
+      service.createUnifiedAgent(tenant, {
+        name: "Race Analyst",
+        role: "First concurrent copy",
+        prompt: "You are the first concurrent copy.",
+      }),
+      service.createUnifiedAgent(tenant, {
+        name: "Race Analyst",
+        role: "Second concurrent copy",
+        prompt: "You are the second concurrent copy.",
+      }),
+    ]);
+    expect(first.slug).not.toBe(second.slug);
+    expect((await service.getUnifiedAgent(tenant, first.slug)).agent.id).toBe(first.id);
+    expect((await service.getUnifiedAgent(tenant, second.slug)).agent.id).toBe(second.id);
+
+    const legacy = await agentService.create(tenant, {
+      name: "Legacy Raw Row",
+      systemPrompt: "Legacy non-unified custom agent",
+      model: "gpt-4o-mini",
+      visibility: "workspace",
+    });
+    await agentService.publish(tenant, legacy.agent.id, legacy.version.id);
+    await agentService.bindTool(tenant, legacy.agent.id, legacy.version.id, "run_sql");
+
+    const listed = await service.listUnifiedAgents(tenant);
+    expect(listed.agents.some((agent) => agent.id === legacy.agent.id)).toBe(false);
+  });
+
+  it("retains required template worker, resolves preferredTier reasoning effort, and preserves explicit body.model", async () => {
+    const service = await import("./unified-agents");
+    const { agentService } = await import("./tenant");
+    const { prepareChatRun } = await import("./runs");
+    const { createThread } = await import("./threads");
+
+    const research = await service.createUnifiedAgent(tenant, {
+      templateId: "research",
+      tier: "reasoning",
+    });
+    // Simulate clearing all bindings directly via legacy /soul revision.
+    await agentService.createRevision(tenant, research.id, { toolKeys: [] });
+
+    const thread = await createThread(tenant, research.id, "Tier & worker test");
+    if (!thread) {
+      throw new Error("expected thread");
+    }
+
+    const preparedReasoning = await prepareChatRun({
+      tenant,
+      threadId: thread.id,
+      modality: "text",
+      body: { content: [{ type: "text", text: "Check filings" }] },
+    });
+    expect(preparedReasoning.bindings.map((binding) => binding.toolKey)).toContain("research_dossier");
+    expect(preparedReasoning.reasoningEffort).toBe("high");
+    expect(preparedReasoning.reasoningEffortExplicit).toBe(true);
+    expect(preparedReasoning.thinkingEnabled).toBe(true);
+
+    const preparedExplicit = await prepareChatRun({
+      tenant,
+      threadId: thread.id,
+      modality: "text",
+      body: { model: "gpt-4o-mini", content: [{ type: "text", text: "Check filings" }] },
+    });
+    expect(preparedExplicit.model).toBe("gpt-4o-mini");
+
+    const fastAgent = await service.createUnifiedAgent(tenant, {
+      name: "Fast Desk Helper",
+      role: "Answers briefly",
+      prompt: "Answer briefly.",
+      tier: "fastest",
+    });
+    const fastThread = await createThread(tenant, fastAgent.id, "Fast tier test");
+    if (!fastThread) {
+      throw new Error("expected fast thread");
+    }
+    const preparedFast = await prepareChatRun({
+      tenant,
+      threadId: fastThread.id,
+      modality: "text",
+      body: { content: [{ type: "text", text: "Hi" }] },
+    });
+    expect(preparedFast.reasoningEffort).toBe("none");
+    expect(preparedFast.thinkingEnabled).toBe(false);
+  });
+
+  it("validates brief and builder role before spending SEC-05 RPM quota on propose routes", async () => {
+    const { dispatch } = await import("./router");
+    const { resetSpendGuardState } = await import("./spend-guard");
+    const req = (method: string, path: string, body?: unknown) =>
+      ({ method, path, query: {}, params: {}, headers: {}, body }) as never;
+
+    resetSpendGuardState();
+    for (const path of ["/api/v1/agents/propose", "/api/v1/team/propose"] as const) {
+      for (let i = 0; i < 65; i += 1) {
+        const bad = (await dispatch(req("POST", path, { brief: "   " }))) as { status: number };
+        expect(bad.status, `${path} empty #${i}`).toBe(400);
+      }
+      const tooLong = (await dispatch(req("POST", path, { brief: "x".repeat(2001) }))) as { status: number };
+      expect(tooLong.status).toBe(400);
+      // A valid call immediately after 66 invalid requests must NOT hit 429 rate_limited.
+      const valid = (await dispatch(req("POST", path, { brief: "Review vendor contracts" }))) as { status: number };
+      expect(valid.status, `${path} valid after invalid burst`).toBe(200);
+    }
+  });
 });

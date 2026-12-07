@@ -1,6 +1,7 @@
 import {
   ApiError,
   canAdminister,
+  canBuild,
   isProductMode,
   isServerMode,
   MAX_TEAM_BOTS,
@@ -16,6 +17,9 @@ import { validateProductModes } from "@agentforge/core/product-modes";
 import { sql } from "@agentforge/db";
 import type { HostRequest, HostResult } from "../types";
 import { jsonError, jsonOk } from "../errors";
+import { requireGatewayAllowedFor } from "../gateway-gate";
+import { withRunSlot } from "../run-limits";
+import { enforceGenerativeRouteGuard, withGenerativeGuardScope } from "../spend-guard";
 import { getTenant } from "../tenant";
 import {
   createTeamBot,
@@ -87,12 +91,30 @@ export async function handleGetTeam(request: HostRequest): Promise<HostResult> {
 export async function handlePostTeamPropose(request: HostRequest): Promise<HostResult> {
   try {
     const tenant = await getTenant(request);
+    if (!canBuild(tenant.role)) {
+      throw new ApiError("forbidden", "Builder role required", 403);
+    }
     const body = (request.body ?? {}) as { brief?: unknown };
     const brief = typeof body.brief === "string" ? body.brief.trim() : "";
     if (!brief || brief.length > BRIEF_MAX) {
       return jsonOk({ error: { code: "invalid_request", message: "A brief of 1 to 2000 characters is required" } }, 400);
     }
-    return jsonOk(await proposeTeam(tenant, brief));
+    requireGatewayAllowedFor(tenant);
+    const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
+    if (!guard.ok) {
+      return guard.response;
+    }
+    try {
+      return await withRunSlot(tenant, async () =>
+        jsonOk(
+          await withGenerativeGuardScope(tenant, "text", () => proposeTeam(tenant, brief), {
+            reservedMicros: guard.reservedMicros,
+          }),
+        ),
+      );
+    } finally {
+      guard.release();
+    }
   } catch (error) {
     return jsonError(error);
   }

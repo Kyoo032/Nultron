@@ -50,4 +50,21 @@ describe("AgentEditor", () => {
     expect(html).toContain('data-testid="agent-template-updated"');
     expect(html).toContain('data-testid="agent-template-keep"');
   });
+
+  it("renders read-only controls without mutation actions when canEdit is false", () => {
+    const readOnlyAgent = unifiedAgentFixture({
+      ...agent,
+      canEdit: false,
+      canDelete: false,
+    });
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <AgentEditor agent={readOnlyAgent} templates={[template]} toolCeiling={["web_search", "research_dossier"]} />
+      </MemoryRouter>,
+    );
+    expect(html).toContain('data-testid="agent-editor-readonly"');
+    expect(html).not.toContain('data-testid="agent-editor-save"');
+    expect(html).not.toContain('data-testid="agent-template-reset"');
+    expect(html).not.toContain('data-testid="agent-template-keep"');
+  });
 });

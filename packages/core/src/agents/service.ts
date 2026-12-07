@@ -278,9 +278,17 @@ export class AgentService {
     return updated;
   }
 
+  private async isArchived(organizationId: string, agentId: string): Promise<boolean> {
+    const versions = await this.repo.listVersions(organizationId, agentId);
+    return versions.some((entry) => isArchivedVersionConfig(entry.config));
+  }
+
   async get(tenant: TenantContext, agentId: string): Promise<AgentRecord | null> {
     const agent = await this.repo.findAgentById(tenant.organizationId, agentId);
     if (!agent || !canView(agent, tenant)) {
+      return null;
+    }
+    if (await this.isArchived(tenant.organizationId, agent.id)) {
       return null;
     }
     return agent;
@@ -288,7 +296,17 @@ export class AgentService {
 
   async list(tenant: TenantContext): Promise<AgentRecord[]> {
     const agents = await this.repo.listAgents(tenant.organizationId, tenant.workspaceId);
-    return agents.filter((agent) => canView(agent, tenant));
+    const visible: AgentRecord[] = [];
+    for (const agent of agents) {
+      if (!canView(agent, tenant)) {
+        continue;
+      }
+      if (await this.isArchived(tenant.organizationId, agent.id)) {
+        continue;
+      }
+      visible.push(agent);
+    }
+    return visible;
   }
 
   async publish(tenant: TenantContext, agentId: string, versionId: string): Promise<AgentRecord> {
@@ -389,7 +407,10 @@ export class AgentService {
   }
 
   async bindTool(tenant: TenantContext, agentId: string, versionId: string, toolKey: string): Promise<ToolBindingRecord> {
-    await this.requireOwned(tenant, agentId);
+    const agent = await this.requireOwned(tenant, agentId);
+    if (isDefaultChatAgent(agent)) {
+      throw new ApiError("default_agent_soul", "Default chat agent tools cannot be edited", 400);
+    }
     const version = await this.repo.findVersionById(tenant.organizationId, versionId);
     if (!version || version.agentId !== agentId) {
       throw new ApiError("not_found", "Version not found", 404);
@@ -529,7 +550,7 @@ export class AgentService {
       throw new ApiError("forbidden", "Builder role required", 403);
     }
     const agent = await this.repo.findAgentById(tenant.organizationId, agentId);
-    if (!agent || agent.workspaceId !== tenant.workspaceId) {
+    if (!agent || agent.workspaceId !== tenant.workspaceId || (await this.isArchived(tenant.organizationId, agent.id))) {
       throw new ApiError("not_found", "Agent not found", 404);
     }
     if (agent.createdByUserId !== tenant.userId && !canAdminister(tenant.role)) {

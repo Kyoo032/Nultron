@@ -171,4 +171,85 @@ describe("migrateDeskToUnifiedAgents", () => {
     expect(versionRows.length).toBeGreaterThan(0);
     expect(versionRows.every((row) => JSON.parse(row.config).archived === true)).toBe(true);
   });
+
+  it("never re-enables tools the owner intentionally disabled across repeated migrations", async () => {
+    const { listUnifiedAgents, patchUnifiedAgent } = await import("./unified-agents");
+    const { migrateDeskToUnifiedAgents, resetUnifiedAgentMigrationCache } = await import("./unified-agents-migration");
+    const { runPolicyFor } = await import("./virtual-agents");
+    const docs = (await listUnifiedAgents(tenant)).agents.find((agent) => agent.slug === "va-documents");
+    if (!docs) {
+      throw new Error("expected va-documents");
+    }
+    const cleared = await patchUnifiedAgent(tenant, docs.id, { toolKeys: [] });
+    expect(cleared.toolKeys).toEqual([]);
+
+    resetUnifiedAgentMigrationCache();
+    await migrateDeskToUnifiedAgents(tenant);
+
+    const after = (await listUnifiedAgents(tenant)).agents.find((agent) => agent.id === docs.id);
+    expect(after?.toolKeys).toEqual([]);
+    const { agentService } = await import("./tenant");
+    const published = await agentService.getPublishedForRun(tenant, docs.id);
+    const policy = runPolicyFor(published);
+    expect(policy?.bindings).toEqual([]);
+  });
+
+  it("never promotes another user's private duplicate va-* row to workspace after one user deletes theirs", async () => {
+    const { db, DrizzleAgentRepository } = await import("@agentforge/db");
+    const { migrateDeskToUnifiedAgents, resetUnifiedAgentMigrationCache } = await import("./unified-agents-migration");
+    const { deleteUnifiedAgent } = await import("./unified-agents");
+    const repo = new DrizzleAgentRepository(db);
+    const now = new Date();
+    const userA = "user-alpha";
+    const userB = "user-beta";
+
+    for (const [suffix, userId, prompt] of [
+      ["a", userA, "User A private finance prompt"],
+      ["b", userB, "User B private finance prompt"],
+    ] as const) {
+      const agentId = `legacy-priv-fin-${suffix}`;
+      const versionId = `legacy-priv-fin-v-${suffix}`;
+      await repo.insertAgent({
+        id: agentId,
+        organizationId: tenant.organizationId,
+        workspaceId: tenant.workspaceId,
+        name: "Finance",
+        slug: "va-finance",
+        description: "Legacy private finance",
+        visibility: "private",
+        createdByUserId: userId,
+        currentVersionId: versionId,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await repo.insertVersion({
+        id: versionId,
+        agentId,
+        organizationId: tenant.organizationId,
+        version: 1,
+        systemPrompt: prompt,
+        model: "gpt-4o-mini",
+        inputModalities: ["text"],
+        productModes: ["chat"],
+        config: { virtualAgent: "finance" },
+        createdAt: now,
+      });
+    }
+
+    resetUnifiedAgentMigrationCache();
+    await migrateDeskToUnifiedAgents(tenant);
+
+    const rowABefore = await repo.findAgentById(tenant.organizationId, "legacy-priv-fin-a");
+    const rowBBefore = await repo.findAgentById(tenant.organizationId, "legacy-priv-fin-b");
+    expect(rowABefore?.visibility).toBe("private");
+    expect(rowBBefore?.visibility).toBe("private");
+
+    // User A deletes their private copy; a restart migration must NOT expose User B's private copy to the workspace.
+    await deleteUnifiedAgent({ ...tenant, userId: userA, role: "builder" }, "legacy-priv-fin-a");
+    resetUnifiedAgentMigrationCache();
+    await migrateDeskToUnifiedAgents(tenant);
+
+    const rowBAfter = await repo.findAgentById(tenant.organizationId, "legacy-priv-fin-b");
+    expect(rowBAfter?.visibility).toBe("private");
+  });
 });

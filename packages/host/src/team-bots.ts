@@ -29,6 +29,7 @@ import {
   createUnifiedAgent,
   deleteUnifiedAgent,
   listUnifiedAgentSnapshots,
+  withDeskCreateLock,
   type UnifiedAgentSnapshot,
 } from "./unified-agents";
 
@@ -79,7 +80,7 @@ function byDeterministicNameOrder(tenant: TenantContext) {
   };
 }
 
-/** Resolves a delegate handle: slug, then mode/template shorthand, then exact name (all case-insensitive). */
+/** Resolves a delegate handle: exact slug, then exact name, then mode/template shorthand (all case-insensitive). */
 export async function resolveDelegatable(tenant: TenantContext, handleOrName: string): Promise<DelegationTarget | null> {
   const asked = handleOrName.trim().toLowerCase();
   if (!asked) {
@@ -90,17 +91,19 @@ export async function resolveDelegatable(tenant: TenantContext, handleOrName: st
   if (bySlug) {
     return targetOf(bySlug);
   }
-  const byTemplate = candidates.find((snapshot) => {
-    const templateId = snapshot.view.templateId?.toLowerCase();
-    return templateId === asked || snapshot.template?.mode === asked || snapshot.template?.id.toLowerCase() === asked;
-  });
-  if (byTemplate) {
-    return targetOf(byTemplate);
-  }
   const byName = [...candidates]
     .sort(byDeterministicNameOrder(tenant))
     .find((snapshot) => snapshot.row.name.trim().toLowerCase() === asked);
-  return byName ? targetOf(byName) : null;
+  if (byName) {
+    return targetOf(byName);
+  }
+  const byTemplate = [...candidates]
+    .sort(byDeterministicNameOrder(tenant))
+    .find((snapshot) => {
+      const templateId = snapshot.view.templateId?.toLowerCase();
+      return templateId === asked || snapshot.template?.mode === asked || snapshot.template?.id.toLowerCase() === asked;
+    });
+  return byTemplate ? targetOf(byTemplate) : null;
 }
 
 /** The unified roster `delegate` may ask. */
@@ -176,40 +179,42 @@ export async function createTeamBot(tenant: TenantContext, proposal: TeamBotProp
   }
   const catalog = listSelectableModels(tenant);
   const model = defaultSelectableModel(catalog, tenant);
-  const taken = new Set((await repo.listAgents(tenant.organizationId, tenant.workspaceId)).map((row) => row.slug));
-  const base = teamBotSlug(parsed.name);
-  let slug = `${TEAM_BOT_SLUG_PREFIX}${base}`;
-  for (let suffix = 2; taken.has(slug); suffix += 1) {
-    slug = `${TEAM_BOT_SLUG_PREFIX}${base}-${suffix}`;
-    if (suffix > 99) {
-      throw new ApiError("invalid_request", "No free slug left for this bot name", 400);
+  return withDeskCreateLock(tenant, async () => {
+    const taken = new Set((await repo.listAgents(tenant.organizationId, tenant.workspaceId)).map((row) => row.slug));
+    const base = teamBotSlug(parsed.name);
+    let slug = `${TEAM_BOT_SLUG_PREFIX}${base}`;
+    for (let suffix = 2; taken.has(slug); suffix += 1) {
+      slug = `${TEAM_BOT_SLUG_PREFIX}${base}-${suffix}`;
+      if (suffix > 99) {
+        throw new ApiError("invalid_request", "No free slug left for this bot name", 400);
+      }
     }
-  }
-  const created = await agentService.create(
-    tenant,
-    {
-      name: parsed.name,
-      description: parsed.role,
-      systemPrompt: parsed.prompt,
-      model,
-      inputModalities: ["text", "image"],
-      productModes: ["chat"],
-      visibility: "workspace",
-      config: {
-        [TEAM_BOT_CONFIG_KEY]: true,
-        [TEAM_BOT_ROLE_KEY]: parsed.role,
-        [UNIFIED_AGENT_CONFIG_KEYS.tier]: "daily",
-        [UNIFIED_AGENT_CONFIG_KEYS.edited]: false,
+    const created = await agentService.create(
+      tenant,
+      {
+        name: parsed.name,
+        description: parsed.role,
+        systemPrompt: parsed.prompt,
+        model,
+        inputModalities: ["text", "image"],
+        productModes: ["chat"],
+        visibility: "workspace",
+        config: {
+          [TEAM_BOT_CONFIG_KEY]: true,
+          [TEAM_BOT_ROLE_KEY]: parsed.role,
+          [UNIFIED_AGENT_CONFIG_KEYS.tier]: "daily",
+          [UNIFIED_AGENT_CONFIG_KEYS.edited]: false,
+        },
       },
-    },
-    catalog,
-  );
-  await agentService.publish(tenant, created.agent.id, created.version.id);
-  for (const toolKey of FULL_CHAT_TOOLS) {
-    await agentService.bindTool(tenant, created.agent.id, created.version.id, toolKey);
-  }
-  await repo.updateAgent(tenant.organizationId, created.agent.id, { slug, updatedAt: new Date() });
-  return { id: created.agent.id, slug, name: parsed.name, role: parsed.role, description: parsed.role };
+      catalog,
+    );
+    await agentService.publish(tenant, created.agent.id, created.version.id);
+    for (const toolKey of FULL_CHAT_TOOLS) {
+      await agentService.bindTool(tenant, created.agent.id, created.version.id, toolKey);
+    }
+    await repo.updateAgent(tenant.organizationId, created.agent.id, { slug, updatedAt: new Date() });
+    return { id: created.agent.id, slug, name: parsed.name, role: parsed.role, description: parsed.role };
+  });
 }
 
 /** Compatibility release: tombstones the unified row and every version while keeping its threads. */

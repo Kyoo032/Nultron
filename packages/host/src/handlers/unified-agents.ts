@@ -1,4 +1,6 @@
 import {
+  ApiError,
+  canBuild,
   UNIFIED_AGENT_NAME_MAX,
   UNIFIED_AGENT_PROMPT_MAX,
   UNIFIED_AGENT_ROLE_MAX,
@@ -110,21 +112,30 @@ export async function handleDeleteUnifiedAgent(request: HostRequest): Promise<Ho
   }
 }
 
+const BRIEF_MAX = 2_000;
+
 /**
- * Agent drafting is a real model call. Its route edge checks the gateway, takes one SR-138 run
- * slot, and opens the SEC-05 guard before service code runs; nested admission inside the service
- * dedupes against this scope.
+ * Agent drafting is a real model call. Validate builder authorization and the brief before
+ * consuming SEC-05 RPM quota or an SR-138 run slot; nested admission inside the service dedupes
+ * against this scope.
  */
 export async function handleProposeUnifiedAgents(request: HostRequest): Promise<HostResult> {
   try {
     const tenant = await getTenant(request);
+    if (!canBuild(tenant.role)) {
+      throw new ApiError("forbidden", "Builder role required", 403);
+    }
+    const rawBrief = body(request).brief;
+    const brief = typeof rawBrief === "string" ? rawBrief.trim() : "";
+    if (!brief || brief.length > BRIEF_MAX) {
+      throw new ApiError("invalid_request", "A brief of 1 to 2000 characters is required", 400);
+    }
     requireGatewayAllowedFor(tenant);
     const guard = enforceGenerativeRouteGuard(request, tenant, { bucket: "text" });
     if (!guard.ok) {
       return guard.response;
     }
     try {
-      const brief = typeof body(request).brief === "string" ? (body(request).brief as string) : "";
       return await withRunSlot(tenant, async () =>
         jsonOk(
           await withGenerativeGuardScope(tenant, "text", () => proposeUnifiedAgents(tenant, brief), {

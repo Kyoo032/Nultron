@@ -36,10 +36,11 @@ describe("unified agent helpers", () => {
     expect(unifiedAgentHref("copywriter", "thread-1")).toBe("/chat?agent=copywriter&thread=thread-1");
   });
 
-  it("resolves exact slugs, row ids, and legacy mode shorthand", () => {
+  it("resolves exact slugs, row ids, and legacy mode shorthand case-insensitively", () => {
     expect(resolveUnifiedAgent(agents, "copywriter")?.id).toBe("row-custom");
     expect(resolveUnifiedAgent(agents, "row-custom")?.slug).toBe("copywriter");
     expect(resolveUnifiedAgent(agents, "research")?.slug).toBe("va-research");
+    expect(resolveUnifiedAgent(agents, "RESEARCH")?.slug).toBe("va-research");
     expect(resolveUnifiedAgent(agents, "missing")).toBeUndefined();
   });
 

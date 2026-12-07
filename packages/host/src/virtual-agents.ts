@@ -12,6 +12,8 @@ import {
   buildUnifiedAgentClosing,
   clampAgentTools,
   isAgentModelTier,
+  isArchivedVersionConfig,
+  isDefaultChatAgent,
   templateIdFromConfig,
   productModeLabel,
   resolveWorkspaceModes,
@@ -29,6 +31,7 @@ import {
 } from "@agentforge/core";
 import { getAgentTemplate } from "./agent-templates";
 import { agentService } from "./tenant";
+import { migrateDeskToUnifiedAgents } from "./unified-agents-migration";
 
 /**
  * Virtual agents on the host (tester code, `docs/internal/chat-first-plan.md` track B).
@@ -174,19 +177,63 @@ export type VirtualAgentCatalog = {
   readonly available: VirtualAgentView[];
 };
 
+async function modeRowStatus(
+  tenant: TenantContext,
+  mode: ProductMode,
+): Promise<{ live: AgentRecord | null; hasArchived: boolean }> {
+  const rows = await repo.listAgents(tenant.organizationId, tenant.workspaceId);
+  let live: AgentRecord | null = null;
+  let hasArchived = false;
+  for (const row of rows) {
+    const versions = await repo.listVersions(tenant.organizationId, row.id);
+    const matchesSlug = row.slug === `va-${mode}`;
+    const matchesTemplate = versions.some(
+      (version) => templateIdFromConfig(version.config, row.slug) === mode,
+    );
+    if (!matchesSlug && !matchesTemplate) {
+      continue;
+    }
+    const isArchived = versions.some((version) => isArchivedVersionConfig(version.config));
+    if (isArchived) {
+      hasArchived = true;
+      continue;
+    }
+    if (row.visibility === "workspace" || row.createdByUserId === tenant.userId) {
+      if (!live || row.slug === `va-${mode}`) {
+        live = row;
+      }
+    }
+  }
+  return { live, hasArchived };
+}
+
 /**
  * The desk's agents as the renderer draws them, and the ones it could still hire. No prompt: it is
- * the host's, and the screen has no use for it. A row is made only for an agent that is on the desk.
+ * the host's, and the screen has no use for it. Never resurrects a deleted template agent or returns
+ * a tombstoned row as live.
  */
 export async function listVirtualAgents(tenant: TenantContext): Promise<VirtualAgentCatalog> {
+  await migrateDeskToUnifiedAgents(tenant);
   const onDesk = virtualAgentsForDesk(await deskModes(tenant));
   const agents: VirtualAgentView[] = [];
+  const hired = new Set<ProductMode>();
   for (const agent of onDesk) {
-    // Every agent on the desk converses, so every one owns a row for its threads.
-    const row = await ensureVirtualAgentRow(tenant, agent);
-    agents.push(viewOf(agent, row.id));
+    if (agent.generalist) {
+      const row = await ensureVirtualAgentRow(tenant, agent);
+      agents.push(viewOf(agent, row.id));
+      hired.add(agent.id);
+      continue;
+    }
+    const status = await modeRowStatus(tenant, agent.id);
+    if (status.live) {
+      agents.push(viewOf(agent, status.live.id));
+      hired.add(agent.id);
+    } else if (!status.hasArchived) {
+      const row = await ensureVirtualAgentRow(tenant, agent);
+      agents.push(viewOf(agent, row.id));
+      hired.add(agent.id);
+    }
   }
-  const hired = new Set(onDesk.map((agent) => agent.id));
   const available = VIRTUAL_AGENTS.filter((agent) => !hired.has(agent.id)).map((agent) => viewOf(agent, null));
   return { agents, available };
 }
@@ -242,6 +289,26 @@ export type VirtualAgentRunPolicy = {
   readonly longRunningTools: boolean;
 };
 
+/** True when a row belongs to the unified agent model (default chat, template copy, team bot, or unified custom agent). */
+export function isUnifiedAgentShape(
+  agent: Pick<AgentRecord, "slug">,
+  config: Record<string, unknown> | undefined | null,
+): boolean {
+  if (isDefaultChatAgent(agent)) {
+    return true;
+  }
+  const cfg = config ?? {};
+  return (
+    typeof cfg[UNIFIED_AGENT_CONFIG_KEYS.template] === "string" ||
+    agent.slug.startsWith("va-") ||
+    agent.slug.startsWith("tb-") ||
+    cfg[UNIFIED_AGENT_CONFIG_KEYS.role] !== undefined ||
+    cfg[UNIFIED_AGENT_CONFIG_KEYS.tier] !== undefined ||
+    cfg[UNIFIED_AGENT_CONFIG_KEYS.edited] !== undefined ||
+    cfg[UNIFIED_AGENT_CONFIG_KEYS.teamBot] !== undefined
+  );
+}
+
 /**
  * What a run of a unified agent's conversation is allowed, or null for the default chat path and
  * for legacy custom rows outside the unified shape. Effective bindings are clamped back through
@@ -261,17 +328,7 @@ export function runPolicyFor(
   }
   const config = published.version.config ?? {};
   const configuredTemplate = config[UNIFIED_AGENT_CONFIG_KEYS.template];
-  const hasUnifiedShape =
-    typeof configuredTemplate === "string" ||
-    published.agent.slug.startsWith("va-") ||
-    published.agent.slug.startsWith("tb-") ||
-    config[UNIFIED_AGENT_CONFIG_KEYS.role] !== undefined ||
-    config[UNIFIED_AGENT_CONFIG_KEYS.tier] !== undefined ||
-    config[UNIFIED_AGENT_CONFIG_KEYS.edited] !== undefined;
-  if (!registryAgent && !hasUnifiedShape) {
-    return null;
-  }
-  if (!hasUnifiedShape) {
+  if (!isUnifiedAgentShape(published.agent, config)) {
     return null;
   }
 
@@ -288,7 +345,7 @@ export function runPolicyFor(
       ? clampAgentTools(enabledKeys, template)
       : legacyUneditedVirtual
         ? [...FULL_CHAT_TOOLS]
-        : [];
+        : clampAgentTools([], template);
   const bindings = toolKeys.map((toolKey) => ({
     id: `unified-${published.agent.slug}-${toolKey}`,
     agentVersionId: published.version.id,

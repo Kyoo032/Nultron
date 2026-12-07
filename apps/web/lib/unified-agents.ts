@@ -273,7 +273,10 @@ export function resolveUnifiedAgent(
   }
   const legacySlug = `va-${lower}`;
   const modeMatch = agents.find(
-    (agent) => agent.slug.toLowerCase() === legacySlug || agent.templateId === wanted || agent.mode === wanted,
+    (agent) =>
+      agent.slug.toLowerCase() === legacySlug ||
+      agent.templateId?.toLowerCase() === lower ||
+      agent.mode?.toLowerCase() === lower,
   );
   if (modeMatch) {
     return modeMatch;

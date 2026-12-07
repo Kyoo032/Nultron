@@ -164,14 +164,17 @@ async function migrateDesk(tenant: TenantContext): Promise<void> {
       return state.versions.some((version) => configuredTemplate(version) === mode);
     });
     const live = matching.filter((state) => !archived(state) && state.published);
+    const allExactRows = matching.filter((state) => state.row.slug === `${VIRTUAL_AGENT_SLUG_PREFIX}${mode}`);
     const exactRows = live.filter((state) => state.row.slug === `${VIRTUAL_AGENT_SLUG_PREFIX}${mode}`);
+    const distinctExactOwners = new Set(allExactRows.map((state) => state.row.createdByUserId));
 
     for (const state of exactRows) {
       const published = state.published;
       if (!published) {
         continue;
       }
-      if (!configuredTemplate(published)) {
+      const needsPromotion = !configuredTemplate(published);
+      if (needsPromotion) {
         await repo.updateVersion(tenant.organizationId, published.id, {
           config: {
             ...published.config,
@@ -182,24 +185,26 @@ async function migrateDesk(tenant: TenantContext): Promise<void> {
             [UNIFIED_AGENT_CONFIG_KEYS.edited]: false,
           },
         });
-      }
-      if (exactRows.length === 1 && state.row.visibility !== "workspace") {
-        await repo.updateAgent(tenant.organizationId, state.row.id, {
-          visibility: "workspace",
-          updatedAt: new Date(),
-        });
-      }
-      const bindings = await repo.listBindings(tenant.organizationId, published.id);
-      if (bindings.length === 0) {
-        for (const toolKey of FULL_CHAT_TOOLS) {
-          await repo.insertBinding({
-            id: crypto.randomUUID(),
-            agentVersionId: published.id,
-            organizationId: tenant.organizationId,
-            toolKey,
-            config: {},
-            enabled: true,
+        if (distinctExactOwners.size === 1 && state.row.visibility !== "workspace") {
+          await repo.updateAgent(tenant.organizationId, state.row.id, {
+            visibility: "workspace",
+            updatedAt: new Date(),
           });
+        }
+        if (published.config?.[UNIFIED_AGENT_CONFIG_KEYS.edited] !== true) {
+          const bindings = await repo.listBindings(tenant.organizationId, published.id);
+          if (bindings.length === 0) {
+            for (const toolKey of FULL_CHAT_TOOLS) {
+              await repo.insertBinding({
+                id: crypto.randomUUID(),
+                agentVersionId: published.id,
+                organizationId: tenant.organizationId,
+                toolKey,
+                config: {},
+                enabled: true,
+              });
+            }
+          }
         }
       }
     }
