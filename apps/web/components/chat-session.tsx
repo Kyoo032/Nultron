@@ -67,6 +67,8 @@ type Message = { id: string; role: string; content: unknown };
  */
 export type ChatSessionShell = {
   agent: UnifiedAgentView;
+  /** Unambiguous URL handle (agent ID when visible legacy copies share a slug). */
+  navHandle?: string;
   /** The agent's name on screen: the product's name for the generalist. */
   name: string;
   /** New chat, Conversations, How it works: the header's own controls. */
@@ -218,7 +220,7 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
       return hrefForThread(id);
     }
     if (shell) {
-      return unifiedAgentHref(shell.agent.slug, id);
+      return unifiedAgentHref(shell.navHandle ?? shell.agent.slug, id);
     }
     return `${agentId ? `/agents/${agentId}` : "/chat"}?thread=${id}`;
   }

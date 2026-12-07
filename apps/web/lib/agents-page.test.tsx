@@ -5,8 +5,9 @@ import { MemoryRouter } from "react-router-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it } from "vitest";
 import { AgentsPage } from "@/components/agents-page";
+import { AgentHistoryList, AgentNewChatLink } from "@/components/agent-chat-controls";
 import { applyLocale, resetLocaleForTests } from "./i18n";
-import { primeUnifiedAgentsCache } from "./unified-agents";
+import { primeUnifiedAgentsCache, unifiedAgentNavHandle } from "./unified-agents";
 import { defaultAgentFixture, templateFixture, unifiedAgentFixture } from "./unified-agent-fixtures";
 
 function renderPage() {
@@ -70,6 +71,38 @@ describe("AgentsPage", () => {
     expect(source).toContain("deleteUnifiedAgent(agent.id)");
     expect(source).toContain("proposeUnifiedAgents(text)");
     expect(source).toContain("installUnifiedAgents");
+  });
+
+  it("preserves the agent ID navHandle across New Chat and history links when legacy slugs collide", () => {
+    const shared = unifiedAgentFixture({ id: "fin-shared", slug: "va-finance", name: "Shared Finance" });
+    const personal = unifiedAgentFixture({ id: "fin-personal", slug: "va-finance", name: "Personal Finance" });
+    const navHandle = unifiedAgentNavHandle([shared, personal], personal);
+    expect(navHandle).toBe("fin-personal");
+
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <AgentNewChatLink agent={personal} navHandle={navHandle} />
+        <AgentHistoryList
+          agent={personal}
+          navHandle={navHandle}
+          threads={[
+            {
+              id: "thread-9",
+              title: "Q4 cash",
+              agentId: "fin-personal",
+              agentName: "Personal Finance",
+              isDefaultChat: false,
+              createdAt: "2026-12-07T00:00:00Z",
+            },
+          ]}
+          loaded
+          error={null}
+        />
+      </MemoryRouter>,
+    );
+    expect(html).toContain('href="/chat?agent=fin-personal"');
+    expect(html).toContain('href="/chat?agent=fin-personal&amp;thread=thread-9"');
+    expect(html).not.toContain("agent=va-finance");
   });
 });
 

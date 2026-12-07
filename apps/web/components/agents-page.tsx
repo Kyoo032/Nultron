@@ -25,6 +25,7 @@ import {
   resolveUnifiedAgent,
   unifiedAgentDisplayName,
   unifiedAgentHref,
+  unifiedAgentNavHandle,
   useUnifiedAgents,
 } from "@/lib/unified-agents";
 import "@/components/agents-page.css";
@@ -101,6 +102,7 @@ function toolsSummary(tools: readonly string[]): string {
 
 type AgentCardProps = {
   readonly agent: UnifiedAgentView;
+  readonly navHandle?: string;
   readonly assistantName: string;
   readonly busy: boolean;
   readonly confirmingDelete: boolean;
@@ -112,6 +114,7 @@ type AgentCardProps = {
 
 function UnifiedAgentCard({
   agent,
+  navHandle,
   assistantName,
   busy,
   confirmingDelete,
@@ -144,7 +147,7 @@ function UnifiedAgentCard({
       </div>
       <div className="agents-actions">
         <Link
-          href={unifiedAgentHref(agent.slug)}
+          href={unifiedAgentHref(navHandle ?? agent.slug)}
           className="agents-link-action"
           data-testid="agent-open"
           aria-label={t("agents.page.openChatAria", { name })}
@@ -489,6 +492,7 @@ export function AgentsPage() {
               <UnifiedAgentCard
                 key={agent.id}
                 agent={agent}
+                navHandle={unifiedAgentNavHandle(sortedAgents, agent)}
                 assistantName={assistantName}
                 busy={deleteBusyId === agent.id}
                 confirmingDelete={confirmingDeleteId === agent.id}
@@ -546,7 +550,7 @@ export function AgentsPage() {
                   </button>
                   {added ? (
                     <span className="agents-added" data-testid="template-added-actions">
-                      <Link href={unifiedAgentHref(added.slug)} data-testid="template-added-open">
+                      <Link href={unifiedAgentHref(unifiedAgentNavHandle(sortedAgents, added))} data-testid="template-added-open">
                         {t("agents.page.openChat")}
                       </Link>
                       <Link href={`/agents/${added.id}`} data-testid="template-added-edit">

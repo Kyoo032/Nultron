@@ -103,11 +103,11 @@ function IconButtonShape({ children }: { children: ReactNode }) {
   );
 }
 
-export function AgentNewChatLink({ agent }: { agent: AgentRef }) {
+export function AgentNewChatLink({ agent, navHandle }: { agent: AgentRef; navHandle?: string }) {
   const label = t("agents.header.newChat");
   return (
     <Link
-      href={unifiedAgentHref(agent.slug)}
+      href={unifiedAgentHref(navHandle ?? agent.slug)}
       className="agent-chat-btn"
       aria-label={label}
       title={label}
@@ -143,6 +143,7 @@ export function AgentHarnessToggle({ name, open, onToggle }: { name: string; ope
 
 type HistoryProps = {
   agent: AgentRef;
+  navHandle?: string;
   name: string;
   /** The conversation on screen, so its row is marked. */
   activeThreadId?: string | null;
@@ -151,6 +152,7 @@ type HistoryProps = {
 /** The list itself, apart from its popover, so it can be drawn and tested without a click. */
 export function AgentHistoryList({
   agent,
+  navHandle,
   threads,
   loaded,
   error,
@@ -160,6 +162,7 @@ export function AgentHistoryList({
   onPick,
 }: {
   agent: AgentRef;
+  navHandle?: string;
   threads: readonly ChatThread[];
   loaded: boolean;
   error: string | null;
@@ -170,6 +173,7 @@ export function AgentHistoryList({
 }) {
   const [expanded, setExpanded] = useState(false);
   const shown = expanded ? threads : takeRecentThreads([...threads], RAIL_RECENT_THREADS * 2);
+  const handle = navHandle ?? agent.slug;
   return (
     <div className="agent-history-list" data-testid="rail-thread-list">
       {error ? (
@@ -187,7 +191,7 @@ export function AgentHistoryList({
         return (
           <div key={thread.id} className="agent-history-row">
             <Link
-              href={unifiedAgentHref(agent.slug, thread.id)}
+              href={unifiedAgentHref(handle, thread.id)}
               className="agent-history-item"
               aria-current={active ? "true" : undefined}
               title={thread.title}
@@ -238,12 +242,13 @@ export function AgentHistoryList({
 }
 
 /** Conversations with this agent, in a panel under the header button. */
-export function AgentHistoryButton({ agent, name, activeThreadId }: HistoryProps) {
+export function AgentHistoryButton({ agent, navHandle, name, activeThreadId }: HistoryProps) {
   const router = useRouter();
   const panelId = useId();
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const handle = navHandle ?? agent.slug;
   const { threads, error, deletingId, removeThread, loaded } = useChatThreads(
     agent.isDefault ? { scope: "chat" } : { scope: "agent", agentId: agent.id },
   );
@@ -275,7 +280,7 @@ export function AgentHistoryButton({ agent, name, activeThreadId }: HistoryProps
     const removed = await removeThread(thread);
     // The pane keeps a deleted thread alive in its own ref, so leave it.
     if (removed && activeThreadId === thread.id) {
-      router.push(unifiedAgentHref(agent.slug));
+      router.push(unifiedAgentHref(handle));
     }
   }
 
@@ -310,6 +315,7 @@ export function AgentHistoryButton({ agent, name, activeThreadId }: HistoryProps
           <p className="agent-history-title">{label}</p>
           <AgentHistoryList
             agent={agent}
+            navHandle={handle}
             threads={threads}
             loaded={loaded}
             error={error}

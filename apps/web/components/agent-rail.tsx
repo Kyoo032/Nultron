@@ -18,7 +18,7 @@ import { t } from "@/lib/i18n";
 import { assistantNameOf, useProductBrand, usesBundledMark } from "@/lib/product-brand";
 import type { ShellModesSource } from "@/lib/shell-modes";
 import { RAIL_PHONE_QUERY, useMatchMedia, useRailCollapse, useRailDrawer } from "@/lib/agent-rail-state";
-import { resolveUnifiedAgent, unifiedAgentHref, useUnifiedAgents } from "@/lib/unified-agents";
+import { resolveUnifiedAgent, unifiedAgentHref, unifiedAgentNavHandle, useUnifiedAgents } from "@/lib/unified-agents";
 import { useChatThreads, type ChatThread } from "@/lib/use-chat-threads";
 import { Link } from "@/lib/nav";
 import "./agent-rail.css";
@@ -204,7 +204,7 @@ export function AgentRailView({
     return (
       <RailLink
         key={agent.id}
-        href={unifiedAgentHref(agent.slug)}
+        href={unifiedAgentHref(unifiedAgentNavHandle(list, agent))}
         label={label}
         testId={agent.isDefault ? "mode-chat" : `agent-${agent.slug}`}
         mode={agentRailMode(agent)}

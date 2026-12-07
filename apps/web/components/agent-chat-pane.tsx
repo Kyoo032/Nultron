@@ -77,14 +77,15 @@ export function AgentChatPane({ agentHandle, threadId }: Props) {
   }
 
   const name = unifiedAgentDisplayName(agent, assistantNameOf(brand));
-  /** A thread opened under the wrong agent's address moves to its own agent's, with the thread. */
   const currentAgent = agent;
+  const navHandle = unifiedAgentNavHandle(agents, currentAgent);
+  /** A thread opened under the wrong agent's address moves to its own agent's, with the thread. */
   function openForeignThread(ownerAgentId: string, foreignThreadId: string) {
     const owner = agents.find((entry) => entry.id === ownerAgentId);
     router.replace(
       owner
         ? unifiedAgentHref(unifiedAgentNavHandle(agents, owner), foreignThreadId)
-        : unifiedAgentHref(unifiedAgentNavHandle(agents, currentAgent)),
+        : unifiedAgentHref(navHandle),
     );
   }
 
@@ -104,11 +105,12 @@ export function AgentChatPane({ agentHandle, threadId }: Props) {
           voiceEnabled={agent.isDefault}
           shell={{
             agent,
+            navHandle,
             name,
             controls: (
               <>
-                <AgentNewChatLink agent={agent} />
-                <AgentHistoryButton agent={agent} name={name} activeThreadId={threadId ?? null} />
+                <AgentNewChatLink agent={agent} navHandle={navHandle} />
+                <AgentHistoryButton agent={agent} navHandle={navHandle} name={name} activeThreadId={threadId ?? null} />
                 {agent.isDefault ? (
                   <TeamSessionsToggle
                     count={teamSessions.length}
