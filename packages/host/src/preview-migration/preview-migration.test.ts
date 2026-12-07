@@ -2329,7 +2329,8 @@ main();
     const tester = manifest.desks.find((d) => d.username === "tester02");
     if (!owner || !tester) throw new Error("expected nultron and tester02 in fixture");
 
-    // Non-array string in JSON manifest must be rejected instead of iterating characters.
+    // Non-array string in JSON manifest must fail preflight (even across waves) and block import
+    // instead of iterating string characters.
     const badManifest = {
       ...manifest,
       desks: manifest.desks.map((d) =>
@@ -2338,9 +2339,20 @@ main();
           : d,
       ),
     };
-    await expect(
-      importWave(badManifest, { destDataDir: temp("dest-bad-known-ws"), wrapKey, wave: "all" }),
-    ).rejects.toThrow(/knownWorkspaceIds must be an array/i);
+    const badPreflight = await preflightDesks(badManifest, { wrapKey, wave: "owner" });
+    expect(badPreflight.ok).toBe(false);
+    expect(badPreflight.gates.find((g) => g.gate === "G3")?.details?.join("\n")).toMatch(
+      /knownWorkspaceIds must be an array/i,
+    );
+    const badImport = await importWave(badManifest, {
+      destDataDir: temp("dest-bad-known-ws"),
+      wrapKey,
+      wave: "all",
+    });
+    expect(badImport.ok).toBe(false);
+    expect(badImport.gates.find((g) => g.gate === "G3")?.details?.join("\n")).toMatch(
+      /knownWorkspaceIds must be an array/i,
+    );
 
     // Tester declares a historical workspace deleted before the snapshot; tester's own usage
     // referencing it normalizes to NULL and passes G6, while owner referencing it is rejected.

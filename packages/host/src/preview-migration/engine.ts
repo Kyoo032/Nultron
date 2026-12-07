@@ -911,6 +911,13 @@ function sourceGates(manifest: MigrationManifest, wrapKey: Buffer, wave?: string
   const integrityDetails: string[] = [];
   const schemaDetails: string[] = [];
   const assignedEndpointKeyDesks: string[] = [];
+  for (const desk of normalised.desks) {
+    try {
+      collectDeclaredWorkspaceIds(desk);
+    } catch (error) {
+      coverageDetails.push(error instanceof Error ? error.message : String(error));
+    }
+  }
   const ids = new Map<string, string>();
   const reference = new Database(":memory:");
   ensureSchema(reference);
