@@ -8644,3 +8644,11 @@ Gate: `pnpm --filter @agentforge/portal test` (`mfa.test.ts`, `totp.test.ts`, `t
 - `packages/host/src/handlers/settings.ts:1129-1143`: `resetThisTenant()` previously called `reportAuditEvent({ event: "settings.reset", targetKind: "tenant", outcome: "ok" })` before `await resetTenant(tenant, confirm)`. Because `audit_events` is excluded from tenant purge and protected by a retention-window delete trigger, a refused erase (`409` multi-company partner tenant or `400` non-purgeable tenant) permanently left a false `"ok"` success row in the audit log. Moved `reportAuditEvent` after `await resetTenant(tenant, confirm)` so `"ok"` is recorded only when the erase completes.
 - Gate: `packages/host/src/tenant-reset.test.ts:535-575` (`"does not write an ok settings.reset activity event when resetTenant refuses with 409 (DFIND-233)"`) verifies zero new `settings.reset` rows on `409` refusal and one `"ok"` row after a subsequent `200` erase.
 
+### SR-289 {#sr-289}
+
+**S3 data-source path-style requests allowed bucket and prefix traversal via dot segments (DFIND-224).** Medium. Status: fixed on `cursor/fix-s3-bucket-path-traversal-ffea` (PR #346, `nultron-enterprise`); not deployed.
+
+- `packages/host/src/data-sources/s3.ts:137-197`: `bucketPath()` previously encoded segments with `encodeURIComponent` (which leaves `.` and `..` literal) and passed the raw path to `new URL(...)`, letting WHATWG URL normalization collapse `/tenant-bucket/../other-bucket/secret.pdf` into `/other-bucket/secret.pdf` before SigV4 signing. Replaced raw path passing with `isDotSegment()`, `bucketPath()`, and `buildS3RequestUrl()`, which reject invalid bucket names, NUL bytes, literal or percent-encoded `.` / `..` segments, and keys escaping `config.prefix`, preserve valid leading-slash S3 keys (e.g. `/reports/q1.txt` -> `/<bucket>//reports/q1.txt`), and verify post-parse `url.origin === base.origin`, `url.pathname.startsWith("/<encodedBucket>/")`, and `url.pathname === path` before signing and `fetchPublicHttps()`.
+- Gate: `packages/host/src/data-sources/s3.property.test.ts` (400 seeded generated paths, literal and percent-encoded dot-segment rejections, leading-slash key preservation, and end-to-end `getS3Object` bucket/prefix escape checks) and `packages/host/src/data-sources/s3.test.ts`.
+
+
