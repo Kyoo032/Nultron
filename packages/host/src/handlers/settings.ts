@@ -11,6 +11,7 @@ import {
   hasValidPreviousOpenaiKey,
   HOME_WORKSPACE_NAME,
   isAppLocale,
+  isPreviewGatewayEndpointMisconfigured,
   isServerMode,
   maskSecrets,
   pinnedGatewayBaseUrl,
@@ -370,7 +371,10 @@ function resolveKeyProbeEndpoint(
   settings: ReturnType<typeof loadSettings>,
   tenant: TenantContext,
   serverMode: boolean,
-): string {
+): string | null {
+  if (isPreviewGatewayEndpointMisconfigured()) {
+    return null;
+  }
   const assigned = assignedGatewayEndpoint();
   if (assigned) {
     if (serverMode || Boolean(assignedGatewayKey())) {
@@ -391,6 +395,13 @@ async function probeCandidateGatewayKey(
     return null;
   }
   const baseUrl = resolveKeyProbeEndpoint(settings, tenant, serverMode);
+  if (!baseUrl) {
+    return {
+      status: "unreachable",
+      checkedAt: new Date().toISOString(),
+      message: "The preview gateway endpoint is misconfigured; the key was not sent to the default gateway.",
+    };
+  }
   try {
     return await checkGatewayLive({ key: candidateKey, baseUrl });
   } catch (error) {

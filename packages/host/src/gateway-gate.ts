@@ -13,6 +13,7 @@
 import {
   ApiError,
   assertAllowedEndpointUrl,
+  assignedGatewayEndpoint,
   type EnvLike,
   type GatewayGatePayload,
   type GatewayGateStatus,
@@ -116,6 +117,7 @@ export type DeriveGatewayGateInput = {
   /** Legacy unsalted `sha256:` fingerprint accepted alongside salted `key:` during zero-downtime upgrade (SEC-13). */
   legacyFingerprint?: string | null;
   endpoint: string;
+  endpointAssigned?: boolean;
   state: GateState | null;
   now: Date;
   graceMs?: number;
@@ -183,14 +185,14 @@ export type GateOwner = {
 /** What a hosted gate call that names no company is refused with (a bug in the caller, never a user's doing). */
 export const COMPANY_REQUIRED_CODE = "company_required";
 
-function assignedEndpointOf(scope: GateScope | undefined): string | null {
+function assignedEndpointOf(scope: GateScope | undefined, env: EnvLike = process.env): string | null {
   if (scope && typeof scope === "object" && "gatewayEndpoint" in scope) {
     const explicit = normalizeAssignedGatewayEndpoint(scope.gatewayEndpoint);
     if (explicit) {
       return explicit;
     }
   }
-  return currentAssignedGatewayEndpoint();
+  return currentAssignedGatewayEndpoint() ?? assignedGatewayEndpoint(env);
 }
 
 /**
@@ -206,7 +208,7 @@ function assignedEndpointOf(scope: GateScope | undefined): string | null {
  */
 function ownerOf(opts: GatewayGateOptions): GateOwner {
   const { tenantId } = resolveSettingsScope(opts.tenant);
-  const assignedEndpoint = assignedEndpointOf(opts.tenant);
+  const assignedEndpoint = assignedEndpointOf(opts.tenant, opts.env);
   if (tenantStateBackend().kind !== "db") {
     return { tenantId, companyId: null, assignedEndpoint };
   }
@@ -351,6 +353,10 @@ function fingerprintMatches(stored: string | null, current: string | null, legac
     return true;
   }
   return false;
+}
+
+function verdictEndpointMatches(stored: string | undefined, current: string, endpointAssigned: boolean): boolean {
+  return endpointAssigned ? stored === current : !stored || stored === current;
 }
 
 function saltedGateFingerprint(key: string | undefined, owner: GateOwner): string | null {
@@ -520,7 +526,7 @@ export function deriveGatewayGate(input: DeriveGatewayGateInput): GatewayGatePay
   if (
     !state ||
     !fingerprintMatches(state.fingerprint, input.fingerprint, input.legacyFingerprint) ||
-    (state.endpoint && state.endpoint !== input.endpoint)
+    !verdictEndpointMatches(state.endpoint, input.endpoint, input.endpointAssigned === true)
   ) {
     return unverified;
   }
@@ -553,12 +559,12 @@ export function deriveGatewayGate(input: DeriveGatewayGateInput): GatewayGatePay
  * `settings.openaiBaseUrl` can neither re-point a model call nor the live check that decides
  * whether model calls are allowed.
  */
-export function gatewayEndpointFor(settings: StoredSecrets, scope?: GateScope): string {
-  const assigned = assignedEndpointOf(scope);
+export function gatewayEndpointFor(settings: StoredSecrets, scope?: GateScope, env: EnvLike = process.env): string {
+  const assigned = assignedEndpointOf(scope, env);
   if (assigned) {
     return assigned;
   }
-  return resolveProviderKeys(settings).openaiBaseUrl ?? resolvedGatewayBaseUrl();
+  return resolveProviderKeys(settings, env).openaiBaseUrl ?? resolvedGatewayBaseUrl(env);
 }
 
 /**
@@ -657,7 +663,8 @@ export function reportGatewayGate(settings: StoredSecrets, opts: GatewayGateOpti
     hasKey: Boolean(key),
     fingerprint,
     legacyFingerprint,
-    endpoint: gatewayEndpointFor(settings, opts.tenant),
+    endpoint: gatewayEndpointFor(settings, opts.tenant, opts.env),
+    endpointAssigned: Boolean(owner.assignedEndpoint),
     state: loadVerdictFor(owner, fingerprint, legacyFingerprint),
     now: opts.now ?? new Date(),
     graceMs: opts.graceMs,
@@ -761,7 +768,7 @@ export async function runGatewayCheck(
   const { tenantId, companyId, assignedEndpoint } = owner;
   const legacyFingerprint = keyFingerprintOrNull(key);
   const fingerprint = saltedGateFingerprint(key, owner);
-  const endpoint = gatewayEndpointFor(settings, opts.tenant);
+  const endpoint = gatewayEndpointFor(settings, opts.tenant, opts.env);
   const previous = loadVerdictFor(owner, fingerprint, legacyFingerprint);
   let result: GatewayCheckResult;
   if (opts.prechecked) {
@@ -781,7 +788,7 @@ export async function runGatewayCheck(
     }
   }
 
-  const sameEndpoint = !previous?.endpoint || previous.endpoint === endpoint;
+  const sameEndpoint = verdictEndpointMatches(previous?.endpoint, endpoint, Boolean(assignedEndpoint));
   const carriedOkAt =
     fingerprintMatches(previous?.fingerprint ?? null, fingerprint, legacyFingerprint) && sameEndpoint
       ? (previous?.lastOkAt ?? null)
@@ -896,13 +903,14 @@ function needsGatewayRefresh(
   fingerprint: string | null,
   legacyFingerprint: string | null,
   endpoint: string,
+  endpointAssigned: boolean,
   now: Date,
   okTtlMs: number,
 ): boolean {
   if (
     !state ||
     !fingerprintMatches(state.fingerprint, fingerprint, legacyFingerprint) ||
-    (state.endpoint && state.endpoint !== endpoint)
+    !verdictEndpointMatches(state.endpoint, endpoint, endpointAssigned)
   ) {
     return true;
   }
@@ -926,7 +934,7 @@ export function maybeRefreshGateway(settings: StoredSecrets, opts: MaybeRefreshG
   if (envRuntime === "stub") {
     return false;
   }
-  const key = keyFor(settings, envRuntime, opts.env, assignedEndpointOf(opts.tenant));
+  const key = keyFor(settings, envRuntime, opts.env, assignedEndpointOf(opts.tenant, opts.env));
   if (!key) {
     return false;
   }
@@ -934,7 +942,7 @@ export function maybeRefreshGateway(settings: StoredSecrets, opts: MaybeRefreshG
   const owner = ownerOf(opts);
   const legacyFingerprint = keyFingerprintOrNull(key);
   const fingerprint = saltedGateFingerprint(key, owner);
-  const endpoint = gatewayEndpointFor(settings, opts.tenant);
+  const endpoint = gatewayEndpointFor(settings, opts.tenant, opts.env);
   const slot = refreshSlotKey(owner, fingerprint);
   const last = refreshedAt.get(slot);
   if (last !== undefined && nowMs - last < (opts.throttleMs ?? GATEWAY_REFRESH_THROTTLE_MS)) {
@@ -947,6 +955,7 @@ export function maybeRefreshGateway(settings: StoredSecrets, opts: MaybeRefreshG
       fingerprint,
       legacyFingerprint,
       endpoint,
+      Boolean(owner.assignedEndpoint),
       now,
       opts.okTtlMs ?? GATEWAY_OK_TTL_MS,
     )
