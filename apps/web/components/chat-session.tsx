@@ -46,6 +46,7 @@ import { apiFetch } from "@/lib/api-client";
 import { useHostedNeedsKey } from "@/lib/use-desk-needs-key";
 import { DEFAULT_MODEL_TIER, type ModelTierId } from "@agentforge/core/tiers";
 import {
+  agentChatTier,
   initialChatTier,
   pickChatTier,
   readLastChatTier,
@@ -105,7 +106,9 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
   const [agentModalities, setAgentModalities] = useState<string[]>(["text"]);
   /** The three choices as the host reports them, and the one a send carries. The host picks the model. */
   const [tiers, setTiers] = useState<readonly ChatTierInfo[]>([]);
-  const [tierId, setTierId] = useState<ModelTierId>(() => initialChatTier(initialThreadId));
+  // A specialist's saved tier (agent editor) starts its new conversations; the default agent has none.
+  const agentTier = shell && !shell.agent.isDefault ? agentChatTier(shell.agent.tier) : "";
+  const [tierId, setTierId] = useState<ModelTierId>(() => initialChatTier(initialThreadId, undefined, agentTier));
   const [defaultTier, setDefaultTier] = useState<ModelTierId>(DEFAULT_MODEL_TIER);
   const [messages, setMessages] = useState<Message[]>([]);
   const [streaming, setStreaming] = useState("");
@@ -128,6 +131,8 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
   const continueSendRef = useRef<((text: string, retry?: boolean, grants?: readonly MediaRequest[]) => void) | null>(
     null,
   );
+  // True once the person has moved the picker in this pane, so an automatic agent tier never counts as their choice.
+  const pickedTierRef = useRef(false);
   const toolsRef = useRef(tools);
   toolsRef.current = tools;
   /** Read inside the load effect, which must not run again because the shell object is a new one. */
@@ -225,18 +230,29 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
     return `${agentId ? `/agents/${agentId}` : "/chat"}?thread=${id}`;
   }
 
-  function rememberTier(tier: ModelTierId, forThreadId?: string | null) {
-    writeLastChatTier(tier);
+  /**
+   * Remember a tier. The global "last choice" only follows the person: an automatic specialist
+   * default (the agent's saved tier they did not pick) is kept with the thread, so returning to the
+   * generalist still starts on the tier they last chose in the picker.
+   */
+  function rememberTier(tier: ModelTierId, forThreadId?: string | null, { global = true }: { global?: boolean } = {}) {
+    if (global) {
+      writeLastChatTier(tier);
+    }
     const thread = forThreadId ?? threadIdRef.current;
     if (thread) {
       writeThreadChatTier(thread, tier);
     }
   }
 
+  /** The person moved the picker: that choice is theirs, and it becomes the global default. */
   function handleTierChange(next: ModelTierId) {
+    pickedTierRef.current = true;
     setTierId(next);
     rememberTier(next);
   }
+
+  const tierIsAgentDefault = Boolean(agentTier) && tierId === agentTier && !pickedTierRef.current;
 
   function resetLive() {
     setStreaming("");
@@ -267,7 +283,7 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
       throw new Error(created.error.message ?? t("chat.error.start"));
     }
     const id = created.thread.id as string;
-    rememberTier(tierId, id);
+    rememberTier(tierId, id, { global: !tierIsAgentDefault });
     notifyThreadsChanged();
     if (sessionEpochRef.current !== startedIn) {
       // The owner opened another session while this thread was being created. Leave the pane
@@ -290,6 +306,12 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
     // `?thread=<id>` -> `/chat` is the rail asking for a blank pane, not a re-render to ignore.
     const leftThread = lastInitialThreadRef.current !== undefined && initialThreadId === undefined;
     lastInitialThreadRef.current = initialThreadId;
+    if (leftThread) {
+      // New chat keeps this session mounted, so the initializer does not run again: reseed from the
+      // agent's saved tier rather than carrying the previous thread's tier into the new conversation.
+      setTierId(initialChatTier(undefined, undefined, agentTier));
+      pickedTierRef.current = false;
+    }
     let cancelled = false;
     void (async () => {
       try {
@@ -396,11 +418,12 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
         tiers,
         current,
         threadTier: threadKey ? readThreadChatTier(threadKey) : "",
+        agentTier,
         lastTier: readLastChatTier(),
         defaultTier,
       }),
     );
-  }, [tiers, defaultTier, initialThreadId, threadId]);
+  }, [tiers, defaultTier, initialThreadId, threadId, agentTier]);
 
   /** Reload a thread's messages — unless the pane has moved to another session while they loaded. */
   async function refreshMessages(id: string) {
@@ -684,7 +707,7 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
               setSendFailed(false);
               setRetryText(retryTextOf(payload));
               setRunning(true);
-              rememberTier(tierId);
+              rememberTier(tierId, undefined, { global: !tierIsAgentDefault });
               setThinking("");
               setTools([]);
               setFallback(null);

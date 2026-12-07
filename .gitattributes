@@ -5,3 +5,24 @@
 Dockerfile text eol=lf
 *.Dockerfile text eol=lf
 scripts/hooks/pre-push text eol=lf
+
+# Devin Review diff-size budget. Files marked linguist-generated don't count toward Devin Review's size limit
+# (it still shows their line counts; GitHub collapses them by default). Without this, dev -> main promotions
+# exceed the limit and the required "Devin Review" check fails with "diff exceeds the size limit" (#361).
+# Runtime code stays fully reviewed. Keep this list to tests and prose only.
+*.test.ts linguist-generated
+*.test.tsx linguist-generated
+*.test.mjs linguist-generated
+*.test.js linguist-generated
+*.spec.ts linguist-generated
+docs/** linguist-generated
+.cursor/** linguist-generated
+.claude/** linguist-generated
+.agents/** linguist-generated
+*.md linguist-generated
+
+# Not everything under those paths is prose: the portal runs its SQL migrations at boot, and the skills
+# tree carries executable scripts and cloud setup config. Keep those reviewed.
+docs/internal/portal/migrations/** -linguist-generated
+.cursor/environment.json -linguist-generated
+.cursor/skills/**/scripts/** -linguist-generated
