@@ -35,6 +35,15 @@ export function totpSetupKey(secret: Buffer): string {
   return out;
 }
 
+
+export function formatSetupKey(setupKey: string): string {
+  return setupKey.replace(/(.{4})(?=.)/g, "$1 ");
+}
+
+export function totpOtpAuthUri(issuer: string, accountName: string, setupKey: string): string {
+  return `otpauth://totp/${encodeURIComponent(issuer)}:${encodeURIComponent(accountName)}?secret=${setupKey}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
+}
+
 export function totpCode(secret: Buffer, counter: number): string {
   const frame = Buffer.alloc(8);
   frame.writeBigUInt64BE(BigInt(counter));

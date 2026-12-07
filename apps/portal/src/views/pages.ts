@@ -18,6 +18,8 @@
  * and must not be able to restate what the device claimed.
  */
 import type { FactorResult } from "../flows/totp";
+import { qrMatrixToSvg } from "../security/qr";
+import { formatSetupKey } from "../security/totp";
 import { html, raw, type SafeHtml } from "./escape";
 import type { PortalLocale, Translate } from "./i18n";
 import { page } from "./layout";
@@ -141,7 +143,7 @@ ${sso.map((link) => html`<a class="sso" href="${link.href}">${ssoIcon(link.provi
 // ---------------------------------------------------------------------------
 
 /** A second and third field need air between them, which the shared one-field layout never did. */
-const MULTI_FIELD_STYLE = "label:not(:first-of-type){margin-top:1rem}p.hint{font-size:.85rem;margin:.5rem 0 0}";
+const MULTI_FIELD_STYLE = "label:not(:first-of-type){margin-top:1rem}p.hint{font-size:.85rem;margin:.5rem 0 0}.mfa-setup{border:1px solid var(--line);border-radius:8px;padding:1rem;margin:1rem 0}.mfa-steps{margin:.5rem 0 1rem;padding-left:1.4rem}.mfa-steps li{margin:.35rem 0}.qr{display:inline-block;padding:.5rem;background:#fff;border-radius:6px}.qr svg{display:block}.manual-key{display:block;margin:.75rem 0 0;font-size:1.05rem;letter-spacing:.08em}.recovery-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.4rem .8rem;padding:0;list-style:none}.recovery-grid li{margin:0}";
 
 export interface PasswordSignInScreen extends ScreenBase {
   /** `POST .../password`. */
@@ -157,26 +159,42 @@ export interface PasswordSignInScreen extends ScreenBase {
   readonly sso?: readonly { readonly provider: string; readonly href: string }[];
 }
 
+function hiddenFactorAction(action?: "enroll" | "disable"): SafeHtml | "" {
+  return action ? html`<input type="hidden" name="factor_action" value="${action}">` : "";
+}
+
+function factorCodeField(t: ScreenBase["t"], required: boolean): SafeHtml {
+  return html`<label for="factor_code">${t("mfa.code")}</label>
+<input id="factor_code" name="factor_code" type="text" autocomplete="one-time-code" maxlength="40"${required ? raw(" required") : raw("")}>
+<p class="hint">${t("mfa.codeHint")}</p>`;
+}
+
 function factorFields(t: ScreenBase["t"], factor: FactorResult | undefined, action?: "enroll" | "disable") {
+  if (!factor && !action) {
+    return "";
+  }
   if (factor?.kind === "factor_setup") {
-    return html`<p>${t("mfa.setup")}</p><p><code>${factor.setupKey}</code></p>
+    return html`<section class="mfa-setup">
+<p>${t("mfa.setup")}</p>
+<ol class="mfa-steps">
+<li>${t("mfa.setupStep1")}</li>
+<li>${t("mfa.setupStep2")}</li>
+<li>${t("mfa.setupStep3")}</li>
+</ol>
+<div class="qr">${raw(qrMatrixToSvg(factor.qrModules, { label: t("mfa.qrLabel") }))}</div>
+<p><span>${t("mfa.manualKeyLabel")}</span><br><code class="manual-key">${formatSetupKey(factor.setupKey)}</code></p>
 <input type="hidden" name="factor_action" value="enroll">
-<label for="factor_code">${t("mfa.code")}</label>
-<input id="factor_code" name="factor_code" type="text" autocomplete="one-time-code" maxlength="40" required>`;
+${factorCodeField(t, true)}
+</section>`;
   }
   if (factor?.kind === "factor_enrolled") {
-    return html`<p>${t("mfa.recovery")}</p><ul>${factor.recoveryCodes.map((value) => html`<li><code>${value}</code></li>`)}</ul>`;
+    return html`<p class="warn">${t("mfa.recovery")}</p><ul class="recovery-grid">${factor.recoveryCodes.map((value) => html`<li><code>${value}</code></li>`)}</ul>
+${factorCodeField(t, true)}`;
   }
-  return html`<label for="factor_code">${t("mfa.code")}</label>
-<input id="factor_code" name="factor_code" type="text" autocomplete="one-time-code" maxlength="40"
- ${factor?.kind === "factor_required" ? raw("required") : raw("")}>
-<label for="factor_action">${t("mfa.action")}</label>
-<select name="factor_action" id="factor_action">
-<option value="">${t("mfa.signIn")}</option>
-<option value="enroll"${action === "enroll" ? raw(" selected") : raw("")}>${t("mfa.enroll")}</option>
-<option value="disable"${action === "disable" ? raw(" selected") : raw("")}>${t("mfa.disable")}</option>
-</select>`;
+  const required = factor?.kind === "factor_required" || factor?.kind === "factor_invalid";
+  return html`${hiddenFactorAction(action)}${factorCodeField(t, required)}`;
 }
+
 
 /**
  * The one screen: a username (or the e-mail address on record) and a password. There is no "send me a
