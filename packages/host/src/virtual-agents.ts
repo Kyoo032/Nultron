@@ -10,7 +10,6 @@ import {
   UNIFIED_AGENT_CONFIG_KEYS,
   VIRTUAL_AGENTS,
   buildUnifiedAgentClosing,
-  canAdminister,
   clampAgentTools,
   isAgentModelTier,
   isArchivedVersionConfig,
@@ -49,7 +48,7 @@ const repo = new DrizzleAgentRepository(db);
 const pending = new Map<string, Promise<AgentRecord>>();
 
 function rowVisibleTo(row: AgentRecord, tenant: TenantContext): boolean {
-  return row.visibility === "workspace" || row.createdByUserId === tenant.userId || canAdminister(tenant.role);
+  return row.visibility === "workspace" || row.createdByUserId === tenant.userId;
 }
 
 async function insertVirtualAgentRow(tenant: TenantContext, agent: VirtualAgent): Promise<AgentRecord> {
@@ -205,7 +204,12 @@ async function modeRowStatus(
       continue;
     }
     if (rowVisibleTo(row, tenant)) {
-      if (!live || row.slug === `va-${mode}`) {
+      const candidateRank =
+        (row.createdByUserId === tenant.userId ? 2 : 0) + (row.slug === `va-${mode}` ? 1 : 0);
+      const liveRank = live
+        ? (live.createdByUserId === tenant.userId ? 2 : 0) + (live.slug === `va-${mode}` ? 1 : 0)
+        : -1;
+      if (!live || candidateRank > liveRank) {
         live = row;
       }
     } else {

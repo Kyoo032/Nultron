@@ -258,5 +258,41 @@ describe("migrateDeskToUnifiedAgents", () => {
     const userC = { ...tenant, userId: "user-charlie", role: "member" as const };
     const catalog = await listVirtualAgents(userC);
     expect(catalog.agents.some((entry) => entry.agentId === "legacy-priv-fin-b")).toBe(false);
+
+    // An admin/owner with their own private legacy copy keeps their own agentId even when a colleague's private copy exists.
+    const adminUser = { ...tenant, userId: "user-admin-priv", role: "admin" as const };
+    await repo.insertAgent({
+      id: "legacy-priv-fin-admin",
+      organizationId: tenant.organizationId,
+      workspaceId: tenant.workspaceId,
+      name: "Finance",
+      slug: "va-finance",
+      description: "Admin private finance",
+      visibility: "private",
+      createdByUserId: adminUser.userId,
+      currentVersionId: "legacy-priv-fin-admin-v1",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await repo.insertVersion({
+      id: "legacy-priv-fin-admin-v1",
+      agentId: "legacy-priv-fin-admin",
+      organizationId: tenant.organizationId,
+      version: 1,
+      systemPrompt: "Admin private finance prompt",
+      model: "gpt-4o-mini",
+      inputModalities: ["text"],
+      productModes: ["chat"],
+      config: { template: "finance", role: "Admin finance", tier: "daily", edited: false },
+      createdAt: now,
+    });
+    const adminCatalog = await listVirtualAgents(adminUser);
+    expect(adminCatalog.agents.find((entry) => entry.id === "finance")?.agentId).toBe("legacy-priv-fin-admin");
+
+    // Duplicate legacy slugs resolve unambiguously by agent ID in delegation.
+    const { resolveDelegatable } = await import("./team-bots");
+    await repo.updateAgent(tenant.organizationId, "legacy-priv-fin-b", { visibility: "workspace", updatedAt: now });
+    expect((await resolveDelegatable(adminUser, "legacy-priv-fin-admin"))?.row.id).toBe("legacy-priv-fin-admin");
+    expect((await resolveDelegatable(adminUser, "legacy-priv-fin-b"))?.row.id).toBe("legacy-priv-fin-b");
   });
 });
