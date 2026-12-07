@@ -87,9 +87,7 @@ describe("public route table (F5a)", () => {
         allowedAgents: ["*"],
         createdBy: tenant.userId,
       });
-      const res = await dispatchPublicApi(
-        request("/api/public/v1/agents", "GET", { authorization: `Bearer ${key}` }),
-      );
+      const res = await dispatchPublicApi(request("/api/public/v1/agents", "GET", { authorization: `Bearer ${key}` }));
       expect(res.status).toBe(200);
       const events = listAuditEvents(sql, {
         tenantId: tenant.tenantId,
@@ -260,7 +258,15 @@ describe("public route table (F5a)", () => {
         if (String(input).endsWith("/api/pricing")) {
           return new Response(
             JSON.stringify({
-              data: [{ model_name: "text-embedding-3-small", quota_type: 1, model_ratio: 0, completion_ratio: 1, model_price: 0 }],
+              data: [
+                {
+                  model_name: "text-embedding-3-small",
+                  quota_type: 1,
+                  model_ratio: 0,
+                  completion_ratio: 1,
+                  model_price: 0,
+                },
+              ],
             }),
             { status: 200, headers: { "content-type": "application/json" } },
           );
@@ -312,9 +318,7 @@ describe("public route table (F5a)", () => {
       });
       expect(unpricedIngest.status).toBe(201);
       const unpricedRow = sql
-        .prepare(
-          "SELECT cost_usd_micros, unpriced_reason FROM tenant_usage WHERE tenant_id = ? AND mode = 'knowledge'",
-        )
+        .prepare("SELECT cost_usd_micros, unpriced_reason FROM tenant_usage WHERE tenant_id = ? AND mode = 'knowledge'")
         .get(tenant.tenantId) as { cost_usd_micros: number | null; unpriced_reason: string | null } | undefined;
       expect(unpricedRow).toEqual({ cost_usd_micros: null, unpriced_reason: "catalog_unavailable" });
 
@@ -338,6 +342,164 @@ describe("public route table (F5a)", () => {
       if (savedRuntime === undefined) delete process.env.AGENTFORGE_RUNTIME;
       else process.env.AGENTFORGE_RUNTIME = savedRuntime;
       resetSpendGuardState();
+    }
+  });
+
+  it("rejects org-wide knowledge, files, and usage routes for agent-restricted keys with 403 (DFIND-216)", async () => {
+    const tenant = await getTenant({});
+    const saved = process.env.AGENTFORGE_PUBLIC_API;
+    process.env.AGENTFORGE_PUBLIC_API = "on";
+    try {
+      const { key: restrictedKey } = createApiKey({
+        workspaceId: tenant.workspaceId,
+        tenantId: tenant.tenantId,
+        name: "restricted-agent-key",
+        allowedAgents: ["only-this-agent"],
+        createdBy: tenant.userId,
+      });
+      const auth = { authorization: `Bearer ${restrictedKey}` };
+      const orgWideCalls: Array<{ label: string; req: HostRequest }> = [
+        {
+          label: "POST /api/public/v1/knowledge/ingest",
+          req: { ...request("/api/public/v1/knowledge/ingest", "POST", auth), body: { name: "Doc", text: "Body" } },
+        },
+        {
+          label: "GET /api/public/v1/knowledge/search",
+          req: { ...request("/api/public/v1/knowledge/search", "GET", auth), query: { query: "secret" } },
+        },
+        {
+          label: "POST /api/public/v1/files",
+          req: {
+            ...request("/api/public/v1/files", "POST", auth),
+            body: { name: "a.png", type: "image/png", data: Buffer.from("png").toString("base64") },
+          },
+        },
+        {
+          label: "GET /api/public/v1/files/:id",
+          req: request("/api/public/v1/files/media-1", "GET", auth),
+        },
+        {
+          label: "GET /api/public/v1/usage",
+          req: request("/api/public/v1/usage", "GET", auth),
+        },
+      ];
+
+      for (const { label, req } of orgWideCalls) {
+        const res = await dispatchPublicApi(req);
+        expect(res.status, label).toBe(403);
+        if (res.type === "json") {
+          expect(res.body, label).toMatchObject({ error: { code: "forbidden" } });
+        }
+      }
+
+      // Every route registered as org-wide must refuse an agent-restricted key at dispatch.
+      for (const route of publicRouteRegistrations().filter((r) => r.scope === "org-wide")) {
+        const resolvedPath = route.path.replace(/:([A-Za-z]+)/g, "probe-id");
+        const res = await dispatchPublicApi(request(resolvedPath, route.method, auth));
+        expect(res.status, `${route.method} ${route.path}`).toBe(403);
+      }
+    } finally {
+      if (saved === undefined) delete process.env.AGENTFORGE_PUBLIC_API;
+      else process.env.AGENTFORGE_PUBLIC_API = saved;
+    }
+  });
+
+  it("enforces allowed_agents on GET /api/public/v1/threads and filters out disallowed agents (DFIND-216)", async () => {
+    const { agentService } = await import("../tenant");
+    const { createThread } = await import("../threads");
+    const tenant = await getTenant({});
+    const saved = process.env.AGENTFORGE_PUBLIC_API;
+    process.env.AGENTFORGE_PUBLIC_API = "on";
+    try {
+      const allowedAgent = await agentService.create(tenant, {
+        name: "Allowed Bot 216",
+        systemPrompt: "Be helpful.",
+        model: "gpt-5-mini",
+      });
+      const hiddenAgent = await agentService.create(tenant, {
+        name: "Hidden Bot 216",
+        systemPrompt: "Be helpful.",
+        model: "gpt-5-mini",
+      });
+      const { key: restrictedKey, apiKey } = createApiKey({
+        workspaceId: tenant.workspaceId,
+        tenantId: tenant.tenantId,
+        name: "threads-restricted-key",
+        allowedAgents: [allowedAgent.agent.id],
+        createdBy: tenant.userId,
+      });
+      const serviceTenant = { ...tenant, userId: `apikey-${apiKey.id}` };
+      const allowedThread = await createThread(serviceTenant, allowedAgent.agent.id, "Allowed thread");
+      const hiddenThread = await createThread(serviceTenant, hiddenAgent.agent.id, "Hidden thread");
+      const auth = { authorization: `Bearer ${restrictedKey}` };
+
+      const forbiddenFilter = await dispatchPublicApi({
+        ...request("/api/public/v1/threads", "GET", auth),
+        query: { agentId: hiddenAgent.agent.id },
+      });
+      expect(forbiddenFilter.status).toBe(403);
+
+      const listRes = await dispatchPublicApi(request("/api/public/v1/threads", "GET", auth));
+      expect(listRes.status).toBe(200);
+      if (listRes.type === "json") {
+        const threads = (listRes.body as { threads: Array<{ id: string; agentId: string }> }).threads;
+        expect(threads.some((t) => t.id === allowedThread.id)).toBe(true);
+        expect(threads.some((t) => t.id === hiddenThread.id)).toBe(false);
+      }
+    } finally {
+      if (saved === undefined) delete process.env.AGENTFORGE_PUBLIC_API;
+      else process.env.AGENTFORGE_PUBLIC_API = saved;
+    }
+  });
+
+  it("does not let 45 newer disallowed threads crowd out an older permitted thread (DFIND-216)", async () => {
+    const { agentService } = await import("../tenant");
+    const { createThread } = await import("../threads");
+    const tenant = await getTenant({});
+    const saved = process.env.AGENTFORGE_PUBLIC_API;
+    process.env.AGENTFORGE_PUBLIC_API = "on";
+    try {
+      const allowedAgent = await agentService.create(tenant, {
+        name: "Allowed Crowded Bot 216",
+        systemPrompt: "Be helpful.",
+        model: "gpt-5-mini",
+      });
+      const hiddenAgent = await agentService.create(tenant, {
+        name: "Hidden Crowded Bot 216",
+        systemPrompt: "Be helpful.",
+        model: "gpt-5-mini",
+      });
+      const { key: restrictedKey, apiKey } = createApiKey({
+        workspaceId: tenant.workspaceId,
+        tenantId: tenant.tenantId,
+        name: "threads-crowded-restricted-key",
+        allowedAgents: [allowedAgent.agent.id],
+        createdBy: tenant.userId,
+      });
+      const serviceTenant = { ...tenant, userId: `apikey-${apiKey.id}` };
+      const base = Date.now() - 100_000;
+      const allowedThread = await createThread(serviceTenant, allowedAgent.agent.id, "Older allowed thread");
+      sql.prepare("UPDATE threads SET created_at = ? WHERE id = ?").run(base, allowedThread.id);
+      const hiddenIds: string[] = [];
+      for (let index = 0; index < 45; index += 1) {
+        const hidden = await createThread(serviceTenant, hiddenAgent.agent.id, `Newer hidden thread ${index}`);
+        sql.prepare("UPDATE threads SET created_at = ? WHERE id = ?").run(base + index + 1, hidden.id);
+        hiddenIds.push(hidden.id);
+      }
+
+      const listRes = await dispatchPublicApi(
+        request("/api/public/v1/threads", "GET", { authorization: `Bearer ${restrictedKey}` }),
+      );
+      expect(listRes.status).toBe(200);
+      if (listRes.type === "json") {
+        const threads = (listRes.body as { threads: Array<{ id: string; agentId: string }> }).threads;
+        expect(threads.map((thread) => thread.id)).toEqual([allowedThread.id]);
+        expect(threads.every((thread) => thread.agentId === allowedAgent.agent.id)).toBe(true);
+        expect(hiddenIds.some((id) => threads.some((thread) => thread.id === id))).toBe(false);
+      }
+    } finally {
+      if (saved === undefined) delete process.env.AGENTFORGE_PUBLIC_API;
+      else process.env.AGENTFORGE_PUBLIC_API = saved;
     }
   });
 });
