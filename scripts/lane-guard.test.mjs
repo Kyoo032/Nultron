@@ -16,7 +16,10 @@ import {
   neverPromoteWarnings,
   parseArgs,
   parseLanesLines,
+  PROMOTION_REVIEW_BUDGET_LINES,
+  promotionBudgetNote,
   protectedWarnings,
+  reviewedLines,
 } from "./lane-guard.mjs";
 import { TESTER_BRANCH } from "./where-am-i.mjs";
 
@@ -474,6 +477,44 @@ test("integration: an unresolvable range skips instead of failing", () => {
     const result = runGuard(root, "origin/nope...HEAD", "--strict");
     assert.equal(result.code, 0, result.out);
     assert.match(result.out, /skipped/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("reviewedLines: counts adds and deletes, skipping linguist-generated and binary files", () => {
+  const numstat = ["10\t5\tsrc/a.ts", "100\t0\tsrc/a.test.ts", "-\t-\tlogo.png", "3\t1\tdir with\ttab.ts", ""].join("\0");
+  assert.deepEqual(reviewedLines(numstat, new Set(["src/a.test.ts"])), { lines: 19, files: 3 });
+});
+
+test("promotionBudgetNote: quiet at the budget, a NOTE past it", () => {
+  assert.equal(promotionBudgetNote({ lines: PROMOTION_REVIEW_BUDGET_LINES, files: 1 }), null);
+  assert.match(promotionBudgetNote({ lines: 30, files: 2 }, 20), /NOTE promotion: .*30 reviewed lines in 2 file\(s\), over the 20-line budget/);
+});
+
+test("integration: an oversized diff to main prints the promotion NOTE without failing --strict; generated files do not count", () => {
+  const root = makeRepo();
+  try {
+    assert.equal(runGuard(root, "--write-baseline").code, 0);
+    put(root, ".gitattributes", "*.test.ts linguist-generated\n");
+    commit(root, "chore: baseline");
+    git(root, "checkout", "--quiet", "-b", "dev");
+    const many = (n) => Array.from({ length: n }, (_, i) => `export const v${i} = ${i};`).join("\n") + "\n";
+    put(root, "src/big.test.ts", many(PROMOTION_REVIEW_BUDGET_LINES + 10));
+    put(root, "docs/internal/maps/src.md", "# Map: src\nbig\n");
+    commit(root, "test: big generated-only change\n\nLanes: all");
+    const quiet = runGuard(root, "main...HEAD", "--strict");
+    assert.equal(quiet.code, 0, quiet.out);
+    assert.doesNotMatch(quiet.out, /NOTE promotion/);
+
+    put(root, "src/big.ts", many(PROMOTION_REVIEW_BUDGET_LINES + 10));
+    commit(root, "feat: big reviewed change\n\nLanes: all");
+    const loud = runGuard(root, "main...HEAD", "--strict");
+    assert.equal(loud.code, 0, loud.out);
+    assert.match(loud.out, /NOTE promotion: this diff to main carries \d+ reviewed lines/);
+
+    const topic = runGuard(root, "dev~1...HEAD", "--strict");
+    assert.doesNotMatch(topic.out, /NOTE promotion/, "only diffs to main are promotions");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
