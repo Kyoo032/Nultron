@@ -755,12 +755,44 @@ export {
   withoutDisabledToolSentences,
 } from "./agents/default-chat";
 export {
-  defaultAgentPack,
-  defaultAgentTemplate,
-  DEFAULT_PACK_ID,
-  DEFAULT_TEMPLATE_KEY,
-} from "./agents/default-template";
-export type { AgentPack, AgentTemplate } from "./agents/default-template";
+  BUILTIN_AGENT_TEMPLATES,
+  clampAgentTools,
+  composeAgentTemplateCatalog,
+  computeTemplateVersionHash,
+  findAgentTemplate,
+} from "./agents/templates";
+export type { AgentModelTier, AgentTemplate, AgentTemplateGuidance } from "./agents/templates";
+export {
+  AGENT_TOOL_GROUPS,
+  MAX_INSTALL_DRAFTS,
+  UNIFIED_AGENT_CONFIG_KEYS,
+  UNIFIED_AGENT_NAME_MAX,
+  UNIFIED_AGENT_PROMPT_MAX,
+  UNIFIED_AGENT_ROLE_MAX,
+  buildUnifiedAgentClosing,
+  isAgentModelTier,
+  isArchivedVersionConfig,
+  normalizeAgentTier,
+  proposeAgentsDeterministic,
+  provenanceFromConfig,
+  sanitizeProposedAgentDraft,
+  templateIdFromConfig,
+  unifiedAgentSlug,
+} from "./agents/unified-agent";
+export type {
+  AgentProvenance,
+  AgentToolGroupId,
+  CreateUnifiedAgentInput,
+  InstallAgentSkip,
+  InstallAgentsInput,
+  InstallAgentsResponse,
+  PatchUnifiedAgentInput,
+  ProposedAgentDraft,
+  ProposeAgentsResponse,
+  UnifiedAgentView,
+  UnifiedAgentsListResponse,
+  UnifiedDelegationAgent,
+} from "./agents/unified-agent";
 export { GUIDE_OUTCOMES, guidePayload, isGuideOutcome, parseGuideRecord } from "./guide";
 export type { GuideOutcome, GuidePayload, GuideRecord } from "./guide";
 export {
@@ -810,7 +842,9 @@ export {
   GENERALIST_EXTRA_TOOLS,
   GENERALIST_WORKER_PROMPT,
   GENERALIST_WORKER_TOOLS,
+  FULL_CHAT_BUDGET,
   FULL_CHAT_TOOLS,
+  SPECIALTIES,
   VIRTUAL_AGENTS,
   VIRTUAL_AGENT_SLUG_PREFIX,
   isVirtualAgentSlug,
@@ -820,7 +854,7 @@ export {
   virtualAgentMayCall,
   virtualAgentsForDesk,
 } from "./agents/virtual-agents";
-export type { VirtualAgent, VirtualAgentConversation } from "./agents/virtual-agents";
+export type { ModeAgentId, Specialty, VirtualAgent, VirtualAgentConversation } from "./agents/virtual-agents";
 export {
   MAX_TEAM_BOTS,
   TEAM_BOT_CONFIG_KEY,

@@ -26,7 +26,7 @@ describe("isAllowedSpaPath (SEC-08 SPA catch-all allowlist)", () => {
     expect(isAllowedSpaPath("/dashboard/finance/extra")).toBe(false);
   });
 
-  it("allows /studio/* and /agents/:id redirect routes while blocking extensions and dotfiles inside them", () => {
+  it("allows parked /studio/* and unified /agents/:agentId routes while blocking extensions and dotfiles inside them", () => {
     expect(isAllowedSpaPath("/studio")).toBe(true);
     expect(isAllowedSpaPath("/studio/builder")).toBe(true);
     expect(isAllowedSpaPath("/studio/a/b/")).toBe(true);
@@ -89,6 +89,10 @@ describe("isAllowedSpaPath (SEC-08 SPA catch-all allowlist)", () => {
         for (const studio of VALID_DASHBOARD_STUDIOS) {
           expect(isAllowedSpaPath(`/dashboard/${studio}`), `/dashboard/${studio}`).toBe(true);
         }
+        continue;
+      }
+      if (route === "/agents/:agentId") {
+        expect(isAllowedSpaPath("/agents/agent-123"), "/agents/:agentId").toBe(true);
         continue;
       }
       if (route.endsWith("/*")) {
