@@ -27,7 +27,7 @@ delete process.env.AGENTFORGE_SETTINGS_PATH;
 delete process.env.DATABASE_URL;
 delete process.env.AGENTFORGE_SERVER;
 
-import type { MembershipRole, PortalRole } from "@agentforge/core";
+import { MEMBERSHIP_ROLES, type MembershipRole, type PortalRole } from "@agentforge/core";
 import { dispatch, routeRegistrations } from "./router";
 import { isSessionExemptPath } from "./auth";
 import {
@@ -35,6 +35,7 @@ import {
   API_KEY_FORBIDDEN_ROUTES,
   AUDIT_ROUTES,
   AUDITOR_READ_ROUTES,
+  BUILD_ROUTES,
   OWNER_ONLY_ROUTES,
   routeGate,
   roleDenied,
@@ -46,7 +47,7 @@ import type { HostRequest, HostResult } from "./types";
 
 const T0 = Date.now();
 
-const ROLES: readonly MembershipRole[] = ["owner", "admin", "member", "auditor"];
+const ROLES: readonly MembershipRole[] = MEMBERSHIP_ROLES;
 
 function identity(role: MembershipRole) {
   return { tenantId: `matrix-tenant-${role}`, orgId: `matrix-org-${role}`, userId: `matrix-user-${role}` };
@@ -62,7 +63,9 @@ describe("the role gate's coverage of the route table", () => {
   it("classifies every registered route", () => {
     for (const route of routeRegistrations()) {
       const gate = routeGate(route.method, route.path);
-      expect(gate, `${route.method} ${route.path}`).toMatch(/^(owner|audit|administer|agents|read|auditor-read)$/);
+      expect(gate, `${route.method} ${route.path}`).toMatch(
+        /^(owner|audit|administer|build|agents|read|auditor-read)$/,
+      );
     }
   });
 
@@ -72,6 +75,7 @@ describe("the role gate's coverage of the route table", () => {
       ["auditor-read", AUDITOR_READ_ROUTES],
       ["owner-only", OWNER_ONLY_ROUTES],
       ["administer", ADMINISTER_ROUTES],
+      ["build", BUILD_ROUTES],
       ["audit", AUDIT_ROUTES],
       ["api-key-forbidden", API_KEY_FORBIDDEN_ROUTES],
     ];
@@ -85,6 +89,7 @@ describe("the role gate's coverage of the route table", () => {
       ["owner-only", OWNER_ONLY_ROUTES],
       ["audit", AUDIT_ROUTES],
       ["administer", ADMINISTER_ROUTES],
+      ["build", BUILD_ROUTES],
       ["auditor-read", AUDITOR_READ_ROUTES],
     ];
     const seen = new Map<string, string>();
@@ -102,8 +107,17 @@ describe("the role gate's coverage of the route table", () => {
     expect(overlaps).toEqual([]);
   });
 
+  it("classifies the unified agent routes deliberately", () => {
+    expect(routeGate("GET", "/api/v1/agents")).toBe("read");
+    expect(routeGate("POST", "/api/v1/agents")).toBe("agents");
+    expect(routeGate("POST", "/api/v1/agents/propose")).toBe("agents");
+    expect(routeGate("POST", "/api/v1/agents/install")).toBe("agents");
+    expect(routeGate("PATCH", "/api/v1/agents/:agentId")).toBe("agents");
+    expect(routeGate("DELETE", "/api/v1/agents/:agentId")).toBe("agents");
+  });
+
   it("leaves no role an undefined answer", () => {
-    const gates: readonly RouteGate[] = ["owner", "audit", "administer", "agents", "read", "auditor-read"];
+    const gates: readonly RouteGate[] = ["owner", "audit", "administer", "build", "agents", "read", "auditor-read"];
     for (const role of ROLES) {
       for (const gate of gates) {
         expect(typeof roleDenied(role, gate), `${role} × ${gate}`).not.toBe("undefined");
@@ -117,11 +131,18 @@ describe("the role × action matrix", () => {
   const sessions = new Map<MembershipRole, string>();
 
   beforeAll(async () => {
-    const { db, ensurePortalOwner } = await import("@agentforge/db");
+    const { db, ensurePortalOwner, sql } = await import("@agentforge/db");
     store = createMemorySessionStore();
     for (const role of ROLES) {
       // The portal's word on the role: `ensurePortalOwner` takes the claim the token body carried.
-      await ensurePortalOwner(db, { ...identity(role), role: role as PortalRole });
+      // `builder` is the host's own role (not a portal claim), so seed as `member` and promote the row.
+      const portalRole: PortalRole = role === "builder" ? "member" : role;
+      const seeded = await ensurePortalOwner(db, { ...identity(role), role: portalRole });
+      if (role === "builder") {
+        sql
+          .prepare("UPDATE organization_members SET role = 'builder' WHERE organization_id = ? AND user_id = ?")
+          .run(seeded.organizationId, identity(role).userId);
+      }
       const session = createSession({ ...identity(role), now: T0 });
       await store.create(session);
       sessions.set(role, session.id);
@@ -230,27 +251,41 @@ describe("the role × action matrix", () => {
     return roleDenied(role, gate) !== null;
   }
 
-  it.each(ROLES)("role %s gets the gate's answer on every registered route", async (role) => {
-    const routes = routeRegistrations().filter(
-      (route) => !isSessionExemptPath(route.method, route.path),
-    );
-    for (const route of routes) {
-      const gate = routeGate(route.method, route.path);
-      const result = await dispatch(requestFor(route, role), { serverMode: true, sessionStore: store });
-      const label = `${role} ${route.method} ${route.path} (${gate})`;
-      if (denied(role, gate)) {
-        expect(isRoleDenial(result, role, gate), label).toBe(true);
-      } else {
-        expect(isRoleDenial(result, role, gate), label).toBe(false);
+  it.each(ROLES)(
+    "role %s gets the gate's answer on every registered route",
+    async (role) => {
+      const routes = routeRegistrations().filter((route) => !isSessionExemptPath(route.method, route.path));
+      for (const route of routes) {
+        const gate = routeGate(route.method, route.path);
+        const result = await dispatch(requestFor(route, role), { serverMode: true, sessionStore: store });
+        const label = `${role} ${route.method} ${route.path} (${gate})`;
+        if (denied(role, gate)) {
+          expect(isRoleDenial(result, role, gate), label).toBe(true);
+        } else {
+          expect(isRoleDenial(result, role, gate), label).toBe(false);
+        }
       }
-    }
-  }, 120_000);
+    },
+    120_000,
+  );
 
   it("pins the member denials the spec names, independently of the policy tables", async () => {
     const administerMessage = "Only an owner or an admin can change this.";
     const cases: SpecPinnedCase[] = [
-      { role: "member", method: "DELETE", path: "/api/v1/workspaces/:workspaceId", denied: true, message: administerMessage },
-      { role: "member", method: "POST", path: "/api/v1/mcp/connectors/:connectorId", denied: true, message: administerMessage },
+      {
+        role: "member",
+        method: "DELETE",
+        path: "/api/v1/workspaces/:workspaceId",
+        denied: true,
+        message: administerMessage,
+      },
+      {
+        role: "member",
+        method: "POST",
+        path: "/api/v1/mcp/connectors/:connectorId",
+        denied: true,
+        message: administerMessage,
+      },
       { role: "member", method: "PUT", path: "/api/v1/knowledge/models", denied: true, message: administerMessage },
       {
         role: "member",
@@ -334,8 +369,18 @@ describe("the role × action matrix", () => {
       // SEC-02: POST /api/v1/settings/gateway/rollback is owner/admin only.
       { role: "owner", method: "POST", path: "/api/v1/settings/gateway/rollback", denied: false },
       { role: "admin", method: "POST", path: "/api/v1/settings/gateway/rollback", denied: false },
+      { role: "builder", method: "POST", path: "/api/v1/settings/gateway/rollback", denied: true },
       { role: "member", method: "POST", path: "/api/v1/settings/gateway/rollback", denied: true },
       { role: "auditor", method: "POST", path: "/api/v1/settings/gateway/rollback", denied: true },
+      // DFIND-201: builder can reach agent build routes (canBuild), while member/auditor stay denied
+      // and builder stays denied on owner/admin/audit surfaces.
+      { role: "builder", method: "POST", path: "/api/v1/workspaces/:workspaceId/agents", denied: false },
+      { role: "builder", method: "POST", path: "/api/v1/agents/:agentId/soul", denied: false },
+      { role: "member", method: "POST", path: "/api/v1/agents/:agentId/soul", denied: true },
+      { role: "auditor", method: "POST", path: "/api/v1/agents/:agentId/soul", denied: true },
+      { role: "builder", method: "DELETE", path: "/api/v1/workspaces/:workspaceId", denied: true },
+      { role: "builder", method: "PUT", path: "/api/v1/settings/policy", denied: true },
+      { role: "builder", method: "GET", path: "/api/v1/audit/events", denied: true },
     ];
     for (const entry of cases) {
       const result = await dispatch(
@@ -343,15 +388,18 @@ describe("the role × action matrix", () => {
         { serverMode: true, sessionStore: store },
       );
       const gate = routeGate(entry.method, entry.path);
-      expect(
-        isRoleDenial(result, entry.role, gate),
-        `${entry.role} ${entry.method} ${entry.path}`,
-      ).toBe(entry.denied);
+      expect(isRoleDenial(result, entry.role, gate), `${entry.role} ${entry.method} ${entry.path}`).toBe(entry.denied);
       // An "allowed" cell is proven by the handler answering, not by any absence of the gate's 403:
-      // a 404 would mean the route never resolved, which proves nothing about the gate.
-      // Exception: rollback legitimately answers 404 `no_previous_key` when no prior key is stored.
-      if (!entry.denied && entry.path !== "/api/v1/settings/gateway/rollback") {
+      // a router-level 404 would mean the route never resolved, which proves nothing about the gate.
+      // Parameterized routes (`:workspaceId`, `:agentId`) legitimately reach their handler and answer
+      // `not_found` for `"matrix-missing-id"`; rollback legitimately answers `no_previous_key`.
+      if (!entry.denied && entry.path !== "/api/v1/settings/gateway/rollback" && !entry.path.includes(":")) {
         expect(result.status, `${entry.role} ${entry.method} ${entry.path} resolved`).not.toBe(404);
+      }
+      if (!entry.denied && entry.path.includes(":")) {
+        expect(errorEnvelope(result)?.code, `${entry.role} ${entry.method} ${entry.path} reached handler`).not.toBe(
+          "route_not_found",
+        );
       }
       if (!entry.denied && entry.path === "/api/v1/settings/gateway/rollback") {
         expect(errorEnvelope(result)?.code).toBe("no_previous_key");

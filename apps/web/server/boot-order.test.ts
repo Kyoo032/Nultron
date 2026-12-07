@@ -181,7 +181,7 @@ function refused(result: Boot): void {
 }
 
 describe("a refused hosted boot writes nothing", () => {
-  it(
+  it.concurrent(
     "names the missing wrap key and never creates the data dir or SQLite",
     async () => {
       const { AGENTFORGE_SECRETS_KEY: _omitted, ...withoutKey } = hostedEnv();
@@ -196,7 +196,7 @@ describe("a refused hosted boot writes nothing", () => {
     BOOT_BUDGET_MS + 10_000,
   );
 
-  it(
+  it.concurrent(
     "refuses a production build with no server flag before it creates the data dir",
     async () => {
       const result = await boot("production-no-flag", { NODE_ENV: "production" });
@@ -208,7 +208,7 @@ describe("a refused hosted boot writes nothing", () => {
     BOOT_BUDGET_MS + 10_000,
   );
 
-  it(
+  it.concurrent(
     "refuses a hosted process whose AGENTFORGE_SECRETS_KEY is a passphrase before it creates the data dir (SR-203)",
     async () => {
       const result = await boot("server-weak-key", { ...hostedEnv(), AGENTFORGE_SECRETS_KEY: "hunter2" });
@@ -222,7 +222,7 @@ describe("a refused hosted boot writes nothing", () => {
     BOOT_BUDGET_MS + 10_000,
   );
 
-  it(
+  it.concurrent(
     "leaves a queued Start over wipe and every file in the data dir alone",
     async () => {
       const { AGENTFORGE_SECRETS_KEY: _omitted, ...withoutKey } = hostedEnv();

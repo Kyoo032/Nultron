@@ -176,7 +176,7 @@ describe("live delegated-session reloading", () => {
     const webRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
     const pane = readFileSync(join(webRoot, "components/agent-chat-pane.tsx"), "utf8").replace(/\r\n/g, "\n");
     expect(pane).toMatch(
-      /useThreadSubagents\(agentMode === "chat" \? threadId : undefined, \{\s*open: teamPanelOpen,?\s*\}\)/,
+      /useThreadSubagents\(agent\?\.isDefault \? threadId : undefined, \{\s*open: teamPanelOpen,?\s*\}\)/,
     );
   });
 });
@@ -247,7 +247,7 @@ describe("AgentRailView chat sessions with subagent badges", () => {
         <AgentRailView
           agents={[]}
           loaded
-          activeId="chat"
+          activeSlug="quick-chat"
           activeThreadId="thread_main"
           sessions={[
             {
