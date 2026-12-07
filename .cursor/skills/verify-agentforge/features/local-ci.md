@@ -21,8 +21,8 @@ On the Dell, connect through Tailscale SSH as `kyo`. Use the dedicated checkout 
 1. Confirm `node --version` reports Node 22 or newer and `pnpm --version` reports `9.15.9`.
 2. Run `pnpm install --frozen-lockfile`.
 3. Run `pnpm sandbox:build`, then `pnpm sandbox:verify`. Expect a verified manifest.
-4. Run `pnpm ci:local`. Read `summary.md` and the failed step logs under `.ci-local/<timestamp>/`.
-5. Before promoting `dev` to `main`, run `pnpm ci:local --formal` without `--only` or `--skip`. It needs Java 11 or later.
+4. Run `pnpm ci:local` (full parallel suite) or `pnpm ci:local --affected origin/dev` (symbol-aware, route-aware targeted checks via `scripts/affected-tests.mjs` plus incremental `tsc` and changed-file Biome lint; fails closed to full suites on global/root/workflow/config edits or file deletions/renames). Read `summary.md` and any failed step logs under `.ci-local/<timestamp>/`.
+5. Before promoting `dev` to `main`, run `pnpm ci:local --formal` without `--only`, `--skip`, or `--affected`. It always runs the full cold suite (no `--affected`, no incremental `tsc` cache) and requires Java 11 or later.
 
 ## Formal skill maintenance only
 

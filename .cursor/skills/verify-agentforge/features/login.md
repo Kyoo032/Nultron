@@ -68,6 +68,23 @@ For hosted Activity after a Portal role change (SR-284), see the [security recip
 
 **Automated proof already in the repo.** `apps/web/lib/auth-boot.test.tsx` (the boot order), `session.test.tsx`, `auth-callback.test.tsx`, `sign-in-screen.test.tsx`, `auth-reason.test.ts`, `auth-locales.test.ts`, `session-signal.test.ts`, `account-session-row.test.tsx`; host `src/auth/` including `login-state.test.ts` and `portal-config.test.ts`; portal `src/routes/browser.test.ts` and `src/routes/api.test.ts`. All green on 2026-09-21; the per-file test counts this paragraph used to carry are dropped because a static count did not match several of the files on 2026-10-01. **None of them is a substitute for step 4.**
 
+
+## In-app two-factor authentication (SR-287)
+
+Hosted signed-in users manage 2FA from Settings, not from a separate Portal account page. The card is `settings-mfa-card` directly under `auth-account`; it must be absent on webdev/local desks. Status is `settings-mfa-status` (`Off`, `Enabled`, or `Required by policy`) and enabled accounts show the remaining recovery-code count.
+
+Setup proof, concise drive:
+
+1. Open Settings → General as a hosted signed-in user. Expand `settings-mfa-guide` and confirm the four steps name authenticator choices, QR/manual-key connection, recovery codes, and what changes at sign-in.
+2. Press `settings-mfa-start`. In password mode enter the current password first; in code mode setup starts immediately.
+3. Confirm `settings-mfa-qr` is an inline `<svg>` with a white quiet-zone rect and dark path, with no image URL and no third-party request. The manual key at `settings-mfa-key` is grouped and copyable.
+4. Enter the current six-digit app code in `settings-mfa-code` and press `settings-mfa-confirm`.
+5. On `settings-mfa-recovery`, save all 8 one-time codes with Copy all or Download `.txt`, then press Done. They must disappear from the page state.
+6. Sign out/in: only now should sign-in ask for the factor. Sensitive Settings actions offer Authenticator code only when `/api/v1/settings/mfa` says it is enabled; with 2FA off the step-up method control shows only Password or Email code.
+7. Disable from `settings-mfa-disable-open` using the current password (password mode) and either a current app code or one recovery code. When policy status is Required, the disable action is absent and the policy note is shown.
+
+Troubleshooting: `mfa_setup_expired` means start setup again; `mfa_refused` means the password or code was not accepted (check device time); `mfa_rate_limited` means wait; `mfa_required` means organization policy prevents disable; `portal_unavailable`/`mfa_busy` mean retry after the sign-in service recovers. The host routes are `/api/v1/settings/mfa`, `/setup`, `/confirm`, `/disable`, and `/cancel`; none ever exposes a Portal access or refresh token.
+
 ## Gotchas
 
 - **The preview form is a different door from this page.** The live preview is not server mode and does not use the portal. Its external `preview-server.ts` must mount `PreviewGate.requireProduction(process.env)`; stock-server or webdev tests do not prove that mount. Before touching Caddy Basic Auth, follow the [preview cutover checks](../../../../webapp-deploy/README.md#preview-desks-mount-the-form-before-changing-caddy): check anonymous requests at each upstream, then drive sign-in and sign-out in a fresh browser on the approved TLS canary and verify desk isolation. A native Basic Auth dialog on a route still using it does not exercise the form. The portal recipe on this page is unchanged.

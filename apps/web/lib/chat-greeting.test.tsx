@@ -48,7 +48,7 @@ describe("the default agent's empty chat (owner, 2026-10-21: no character at the
   });
 
   it("is what chat-session draws for the generalist in the shell, with the ideas under the composer only while empty", () => {
-    expect(session).toContain("const greeting = empty && !error && shell?.agent.generalist === true;");
+    expect(session).toContain("const greeting = empty && !error && shell?.agent.isDefault === true;");
     expect(session).toMatch(/\) : shell \? \(\s*<ChatGreeting \/>/);
     expect(session).toContain("{agentIdReady && greeting ? <ChatIdeaChips onSuggest={setComposerDraft} /> : null}");
     const ledge = session.indexOf('className="chat-composer-ledge"');

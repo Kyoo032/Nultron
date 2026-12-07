@@ -95,7 +95,14 @@ function openMap(sealedMap: string, subkey: Buffer, aadBytes: Buffer | null): Re
     throw new Error("Invalid sealed PII map format");
   }
   const [, ivPart, ctPart, tagPart] = parts;
-  if (!ivPart || !ctPart || !tagPart || !BASE64URL_RE.test(ivPart) || !BASE64URL_RE.test(ctPart) || !BASE64URL_RE.test(tagPart)) {
+  if (
+    !ivPart ||
+    !ctPart ||
+    !tagPart ||
+    !BASE64URL_RE.test(ivPart) ||
+    !BASE64URL_RE.test(ctPart) ||
+    !BASE64URL_RE.test(tagPart)
+  ) {
     throw new Error("Malformed sealed PII map encoding");
   }
   const iv = Buffer.from(ivPart, "base64url");
@@ -104,7 +111,7 @@ function openMap(sealedMap: string, subkey: Buffer, aadBytes: Buffer | null): Re
   if (iv.length !== IV_BYTES || tag.length !== TAG_BYTES) {
     throw new Error("Invalid sealed PII map envelope lengths");
   }
-  const decipher = createDecipheriv("aes-256-gcm", subkey, iv);
+  const decipher = createDecipheriv("aes-256-gcm", subkey, iv, { authTagLength: TAG_BYTES });
   decipher.setAuthTag(tag);
   if (aadBytes) {
     decipher.setAAD(aadBytes);

@@ -23,6 +23,7 @@ import { useSession } from "@/lib/session";
 import { useWorkspaceScope } from "@/lib/workspace-scope";
 import { AccountPlanPanel } from "./account-plan-panel";
 import { AccountSessionRow } from "./account-session-row";
+import { SettingsTwoFactorCard } from "./settings-two-factor-card";
 import { useActionStepUp } from "./action-step-up";
 import { SettingsGuideCard } from "./settings-guide-card";
 import { availabilityFrom, SettingsModelsCard, type ModelAvailabilityWire } from "./settings-models-card";
@@ -874,6 +875,7 @@ export function SettingsPage() {
       {/* Account, Plan & collapsible Advanced (Models, Storage) + Reset */}
       <div className="space-y-4">
         <AccountSessionRow />
+        <SettingsTwoFactorCard />
         <AccountPlanPanel />
         <details
           className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-5 py-3.5"

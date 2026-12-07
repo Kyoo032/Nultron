@@ -42,6 +42,11 @@ export const OWNER_ONLY_ROUTES: ReadonlySet<string> = new Set(["PUT /api/v1/sett
 export const API_KEY_FORBIDDEN_ROUTES: ReadonlySet<string> = new Set([
   ...OWNER_ONLY_ROUTES,
   "POST /api/v1/settings/gateway/rollback",
+  "GET /api/v1/settings/mfa",
+  "POST /api/v1/settings/mfa/setup",
+  "POST /api/v1/settings/mfa/confirm",
+  "POST /api/v1/settings/mfa/disable",
+  "POST /api/v1/settings/mfa/cancel",
 ]);
 
 /** True when a userId represents a service API key rather than a human session. */
@@ -59,6 +64,11 @@ export const AUDITOR_READ_ROUTES: ReadonlySet<string> = new Set([
   "GET /api/v1/auth/session",
   "POST /api/v1/auth/logout",
   "POST /api/v1/auth/refresh",
+  "GET /api/v1/settings/mfa",
+  "POST /api/v1/settings/mfa/setup",
+  "POST /api/v1/settings/mfa/confirm",
+  "POST /api/v1/settings/mfa/disable",
+  "POST /api/v1/settings/mfa/cancel",
   "GET /api/v1/usage",
   "GET /api/v1/storage/usage",
   "GET /api/v1/workspaces",
@@ -185,6 +195,10 @@ export function routeGate(method: string, routePath: string): RouteGate {
   if (AUDITOR_READ_ROUTES.has(key)) {
     return "auditor-read";
   }
+  // Unified desk agents intentionally use these defaults: creating, patching, deleting,
+  // proposing and installing are `agents` mutations (the service then applies builder and
+  // creator-or-admin ownership), while the list/read routes are ordinary `read`s. They are not
+  // administer routes because a builder owns the agents it creates.
   // A mutation nobody classified is an agent action — safe against the auditor by default.
   if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
     return "agents";

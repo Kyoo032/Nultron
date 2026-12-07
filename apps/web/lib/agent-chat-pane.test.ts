@@ -21,12 +21,12 @@ describe("the agent pane", () => {
   });
 
   it("names the default agent for the brand's character and every other agent for its mode", () => {
-    expect(pane).toContain("virtualAgentName(agent, assistantNameOf(brand))");
+    expect(pane).toContain("unifiedAgentDisplayName(agent, assistantNameOf(brand))");
   });
 
   it("hands over the Dashboard way in for every non-generalist specialist agent", () => {
-    expect(pane).toMatch(/const openStudio =\s*!agent\.generalist\s*\?/);
-    expect(pane).toContain("studioHref(agentKey)");
+    expect(pane).toContain('const openStudio = agent.mode && agent.mode !== "chat"');
+    expect(pane).toContain("productModeHref(agent.mode ?? \"chat\")");
     // The same way in goes to the empty conversation and to the panel, which stays after the first message.
     expect(pane).toContain("onOpenStudio: openStudio");
     // Lazy, not `[^>]*`: the panel's `onClose` is an arrow function, and its `>` is not the tag's end.

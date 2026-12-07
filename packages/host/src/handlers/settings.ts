@@ -447,11 +447,12 @@ async function requireActionProof(
   }
   assertNotApiKey(request, tenant);
   const { password, totp, emailCode } = (request.body ?? {}) as Record<string, unknown>;
+  const compactTotp = typeof totp === "string" ? totp.replace(/\s+/g, "") : null;
   const supplied = [password, totp, emailCode].filter((value) => value !== undefined).length;
   const proof = typeof password === "string" && password.length > 0 && password.length <= 800
     ? { password }
-    : typeof totp === "string" && /^\d{6}$/.test(totp)
-      ? { totp }
+    : compactTotp !== null && /^\d{6}$/.test(compactTotp)
+      ? { totp: compactTotp }
       : typeof emailCode === "string" && /^\d{6}$/.test(emailCode) ? { emailCode } : null;
   if (supplied !== 1 || !proof || !(await verify(request, action, proof))) {
     throw new ApiError(REAUTH_REQUIRED_CODE, "Enter a fresh verification credential to confirm this action.", 403);
