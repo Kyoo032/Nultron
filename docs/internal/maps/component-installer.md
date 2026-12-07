@@ -2,6 +2,8 @@
 
 Product: both · Instance: main :3000
 
+Last verified: 2026-12-07 on `perf/fast-ci-and-parse-worker`: `packages/host/src/components/types.ts:8` and `packages/host/src/components/paths.ts:21` import `ApiError` and `isServerMode` from narrow `@agentforge/core/{errors,server-mode}` subpaths instead of the full `@agentforge/core` barrel so `parse-worker.ts` boots ~4x faster without changing installer or manifest behavior.
+
 Last verified: 2026-10-13 at 73db3c30 (branch `fix/safe-web-search`, before merge) for the `urlSource` note on the download stage only; nothing else was re-read.
 
 Last verified: 2026-09-26 for the onboarding mount (`onboarding-setup-check` on the key step, `apps/web/components/onboarding-screen.tsx:230-245`). The installer itself was last verified 2026-09-21 at 2d44f0f + the Phase 7 branch `claude/web-phase7-component-installer-7f5d5l`.

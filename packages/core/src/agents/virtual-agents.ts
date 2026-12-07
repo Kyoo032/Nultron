@@ -128,7 +128,7 @@ export const FULL_CHAT_TOOLS: readonly string[] = Object.freeze([...CHAT_SPEC.to
  * delegated run has a budget of its own (`DELEGATE_BUDGET`), so the turn's cost is bounded by the
  * number of delegations it may start.
  */
-const FULL_CHAT_BUDGET: RunBudget = Object.freeze({
+export const FULL_CHAT_BUDGET: RunBudget = Object.freeze({
   ...CHAT_SPEC.budget,
   perTool: Object.freeze({
     ...CHAT_SPEC.budget.perTool,
@@ -150,17 +150,17 @@ const CHAT_BODY = DEFAULT_CHAT_PROMPT.startsWith(CHAT_IDENTITY_SENTENCE)
   ? DEFAULT_CHAT_PROMPT.slice(CHAT_IDENTITY_SENTENCE.length)
   : DEFAULT_CHAT_PROMPT;
 
-type Specialty = {
+export type Specialty = {
   /** What the agent is for and how it goes about it, said to the model in two or three sentences. */
   readonly brief: string;
   /** The worker that runs this agent's own harness in chat. Absent while it still runs from its studio. */
   readonly worker?: string;
 };
 
-type ModeAgentId = Exclude<ProductMode, "chat">;
+export type ModeAgentId = Exclude<ProductMode, "chat">;
 
 /** One specialty per mode agent. The `Record` type makes a missing mode a compile error. */
-const SPECIALTIES: Readonly<Record<ModeAgentId, Specialty>> = {
+export const SPECIALTIES: Readonly<Record<ModeAgentId, Specialty>> = {
   documents: {
     brief:
       "Your specialty is writing documents: briefs, reports, letters, proposals. Write the document in full, in clean Markdown with headings, and save it with write_file when the owner wants to keep it. Stay inside the sources the owner gave you and say what you assumed.",

@@ -61,6 +61,8 @@ const LEFT_OUT: Readonly<Record<string, string>> = {
 /** Body a route needs before it reaches the slot, where an empty object would be refused first. */
 const BODY_FOR: Readonly<Record<string, unknown>> = {
   "POST /api/v1/edit/projects/:projectId/jobs": { kind: "asr" },
+  "POST /api/v1/agents/propose": { brief: "Review vendor contracts" },
+  "POST /api/v1/team/propose": { brief: "Review vendor contracts" },
 };
 
 type HandlerInfo = { readonly name: string; readonly file: string; readonly body: string };

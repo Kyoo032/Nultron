@@ -55,10 +55,31 @@ jobs:
           node scripts/hosted-deploy-gate.mjs preview "$PREVIEW_SHA"
       - name: Install dependencies
         run: |
-          npm install --global pnpm@9.15.9
-          pnpm install --frozen-lockfile
-      - name: Build the sandbox runtime
-        run: pnpm sandbox:build
+          if ! command -v pnpm >/dev/null 2>&1 || [[ "$(pnpm --version)" != "9.15.9" ]]; then
+            npm install --global pnpm@9.15.9
+          fi
+          pnpm install --frozen-lockfile --prefer-offline
+      - name: Build the sandbox runtime (when required)
+        env:
+          BASE: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ "$BASE" == main ]]; then
+            mode="rebuild"
+          else
+            mode="$(node scripts/ci-local.mjs --needs-sandbox "$BASE_SHA")" || mode="rebuild"
+          fi
+          if [[ "$mode" == "rebuild" ]]; then
+            pnpm sandbox:build
+          elif [[ "$mode" == "verify" ]]; then
+            if [[ -f vendor/sandbox-runtime/MANIFEST.json ]] && node scripts/build-sandbox-runtime.mjs --verify --if-present; then
+              echo "Sandbox runtime already verified on runner."
+            else
+              pnpm sandbox:build
+            fi
+          else
+            echo "Skipping sandbox build (sandbox unaffected on topic PR)."
+          fi
       - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
         if: github.base_ref == 'main'
         with:
@@ -68,16 +89,19 @@ jobs:
         if: github.base_ref == 'main'
         run: |
           jar="$RUNNER_TEMP/tla2tools-1.7.4.jar"
-          curl --fail --silent --show-error --location --output "$jar" https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+          if [[ ! -f "$jar" ]]; then
+            curl --fail --silent --show-error --location --output "$jar" https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+          fi
           echo "TLA2TOOLS_JAR=$jar" >> "$GITHUB_ENV"
       - name: Run required checks
         env:
           BASE: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           if [[ "$BASE" == main ]]; then
             pnpm ci:local --formal
           else
-            pnpm ci:local
+            CI_LOCAL_TSC_CACHE_DIR="${HOME}/.cache/nultron-tsc" pnpm ci:local --affected "$BASE_SHA"
           fi
       - name: Publish check summary
         if: always()

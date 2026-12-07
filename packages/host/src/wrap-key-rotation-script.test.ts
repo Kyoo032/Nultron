@@ -12,7 +12,7 @@
  * out the other side. It is the slowest test in the package, and worth it once.
  */
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -74,18 +74,38 @@ function storedValue(): string {
   }
 }
 
-function run(args: string[]): { status: number; out: string } {
+function run(
+  args: string[],
+  options: { server?: boolean; cwd?: string; dataDir?: string | null; tmpDir?: string } = {},
+): { status: number; out: string } {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    AGENTFORGE_SECRETS_KEY: OLD_KEY,
+  };
+  if (options.tmpDir) {
+    env.TMPDIR = options.tmpDir;
+    env.TEMP = options.tmpDir;
+    env.TMP = options.tmpDir;
+  }
+  if (options.dataDir === null) {
+    delete env.AGENTFORGE_DATA_DIR;
+  } else {
+    env.AGENTFORGE_DATA_DIR = options.dataDir ?? dataDir;
+  }
+  delete env.DATABASE_URL;
+  delete env.AGENTFORGE_SETTINGS_PATH;
+  delete env.MEDIA_ROOT;
+  if (options.server ?? true) {
+    env.AGENTFORGE_SERVER = "1";
+  } else {
+    delete env.AGENTFORGE_SERVER;
+  }
   try {
     const out = execFileSync(process.execPath, [TSX_CLI, SCRIPT, ...args], {
-      cwd: REPO,
+      cwd: options.cwd ?? REPO,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
-      env: {
-        ...process.env,
-        AGENTFORGE_DATA_DIR: dataDir,
-        AGENTFORGE_SERVER: "1",
-        AGENTFORGE_SECRETS_KEY: OLD_KEY,
-      },
+      env,
     });
     return { status: 0, out };
   } catch (error) {
@@ -94,8 +114,16 @@ function run(args: string[]): { status: number; out: string } {
   }
 }
 
+function databaseFiles(): string[] {
+  return readdirSync(dataDir)
+    .filter((entry) => entry.startsWith("agentforge.sqlite"))
+    .sort();
+}
+
 beforeEach(() => {
-  rmSync(path.join(dataDir, "agentforge.sqlite"), { force: true });
+  for (const suffix of ["", "-shm", "-wal"]) {
+    rmSync(`${path.join(dataDir, "agentforge.sqlite")}${suffix}`, { force: true });
+  }
   seed();
 });
 
@@ -120,6 +148,166 @@ describe("scripts/rotate-wrap-key.ts against the hosted store", () => {
     expect(storedValue()).toBe(before);
   }, 60_000);
 
+  it("creates no database files when a desk dry run starts without one", () => {
+    for (const suffix of ["", "-shm", "-wal"]) {
+      rmSync(`${path.join(dataDir, "agentforge.sqlite")}${suffix}`, { force: true });
+    }
+
+    const result = run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], { server: false });
+
+    expect(result.status).toBe(0);
+    expect(result.out).toContain("file store: would re-seal 0 tenant(s).");
+    expect(databaseFiles()).toEqual([]);
+  }, 60_000);
+
+  it("leaves an existing SQLite file byte-for-byte unchanged on a desk dry run", () => {
+    const beforeEntries = databaseFiles();
+    const beforeBytes = new Map(beforeEntries.map((entry) => [entry, readFileSync(path.join(dataDir, entry))]));
+
+    const result = run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], { server: false });
+
+    expect(result.status).toBe(0);
+    expect(result.out).toContain("file store: would re-seal 0 tenant(s).");
+    expect(databaseFiles()).toEqual(beforeEntries);
+    for (const [entry, bytes] of beforeBytes) {
+      expect(readFileSync(path.join(dataDir, entry))).toEqual(bytes);
+    }
+  }, 60_000);
+
+  it("loads AGENTFORGE_DATA_DIR from .env during desk rotation without initializing SQLite on dry run", () => {
+    const dotenvWorkDir = mkdtempSync(path.join(tmpdir(), "agentforge-rotate-dotenv-cwd-"));
+    const dotenvDataDir = mkdtempSync(path.join(tmpdir(), "agentforge-rotate-dotenv-data-"));
+    const envOverrideDataDir = mkdtempSync(path.join(tmpdir(), "agentforge-rotate-env-override-"));
+    try {
+      const settingsPath = path.join(dotenvDataDir, "settings.enc");
+      const before = sealed(OLD_KEY);
+      writeFileSync(settingsPath, before, { mode: 0o600 });
+      writeFileSync(path.join(dotenvWorkDir, ".env"), `AGENTFORGE_DATA_DIR=${dotenvDataDir}\n`, "utf8");
+
+      const dryRun = run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], {
+        server: false,
+        cwd: dotenvWorkDir,
+        dataDir: null,
+      });
+      expect(dryRun.status).toBe(0);
+      expect(dryRun.out).toContain("file store: would re-seal 1 tenant(s).");
+      expect(readFileSync(settingsPath, "utf8")).toBe(before);
+      expect(readdirSync(dotenvDataDir).filter((e) => e.startsWith("agentforge.sqlite"))).toEqual([]);
+
+      // Explicit process env must still take precedence over .env.
+      const envPrecedence = run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], {
+        server: false,
+        cwd: dotenvWorkDir,
+        dataDir: envOverrideDataDir,
+      });
+      expect(envPrecedence.status).toBe(0);
+      expect(envPrecedence.out).toContain("file store: would re-seal 0 tenant(s).");
+
+      const rotated = run(["--from", OLD_KEY, "--to", NEW_KEY], {
+        server: false,
+        cwd: dotenvWorkDir,
+        dataDir: null,
+      });
+      expect(rotated.status).toBe(0);
+      expect(rotated.out).toContain("file store: re-sealed 1 tenant(s).");
+      const after = JSON.parse(readFileSync(settingsPath, "utf8"));
+      expect(decryptJson<unknown>(after, wrappingKeyFromSecret(NEW_KEY))).toEqual(PAYLOAD);
+      expect(() => decryptJson<unknown>(after, wrappingKeyFromSecret(OLD_KEY))).toThrow();
+    } finally {
+      rmSync(dotenvWorkDir, { recursive: true, force: true });
+      rmSync(dotenvDataDir, { recursive: true, force: true });
+      rmSync(envOverrideDataDir, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it("refuses a missing database on hosted --dry-run when AGENTFORGE_SERVER=1 comes from .env", () => {
+    const dotenvWorkDir = mkdtempSync(path.join(tmpdir(), "agentforge-rotate-dotenv-server-cwd-"));
+    const missingDataDir = mkdtempSync(path.join(tmpdir(), "agentforge-rotate-dotenv-server-missing-"));
+    try {
+      writeFileSync(
+        path.join(dotenvWorkDir, ".env"),
+        `AGENTFORGE_SERVER=1\nAGENTFORGE_DATA_DIR=${missingDataDir}\n`,
+        "utf8",
+      );
+
+      const refused = run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], {
+        server: false,
+        cwd: dotenvWorkDir,
+        dataDir: null,
+      });
+      expect(refused.status).toBe(1);
+      expect(refused.out).toMatch(/Refused:.*does not exist/i);
+      expect(readdirSync(missingDataDir)).toEqual([]);
+
+      // Pointing .env at the seeded hosted DB succeeds read-only and leaves the SQLite file untouched.
+      writeFileSync(path.join(dotenvWorkDir, ".env"), `AGENTFORGE_SERVER=1\nAGENTFORGE_DATA_DIR=${dataDir}\n`, "utf8");
+      const beforeEntries = databaseFiles();
+      const beforeBytes = new Map(beforeEntries.map((entry) => [entry, readFileSync(path.join(dataDir, entry))]));
+
+      const dryRun = run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], {
+        server: false,
+        cwd: dotenvWorkDir,
+        dataDir: null,
+      });
+      expect(dryRun.status).toBe(0);
+      expect(dryRun.out).toContain("db store: would re-seal 1 tenant(s).");
+      expect(databaseFiles()).toEqual(beforeEntries);
+      for (const [entry, bytes] of beforeBytes) {
+        expect(readFileSync(path.join(dataDir, entry))).toEqual(bytes);
+      }
+    } finally {
+      rmSync(dotenvWorkDir, { recursive: true, force: true });
+      rmSync(missingDataDir, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it("leaves a cleanly stopped WAL-mode database without sidecars untouched on hosted and desk dry runs", () => {
+    const walDir = mkdtempSync(path.join(tmpdir(), "agentforge-rotate-wal-"));
+    try {
+      const walDbPath = path.join(walDir, "agentforge.sqlite");
+      const sqlite = new Database(walDbPath);
+      try {
+        sqlite.pragma("journal_mode = WAL");
+        ensureSchema(sqlite);
+        sqlite
+          .prepare("INSERT OR IGNORE INTO tenants (id, slug, name, status, created_at) VALUES (?, ?, ?, ?, ?)")
+          .run(TENANT, TENANT, TENANT, "active", Date.now());
+        sqlite
+          .prepare(
+            `INSERT INTO tenant_state (tenant_id, key, value, updated_at) VALUES (?, 'settings', ?, ?)
+             ON CONFLICT(tenant_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+          )
+          .run(TENANT, sealed(OLD_KEY), Date.now());
+      } finally {
+        sqlite.close();
+      }
+
+      // Clean close of the last WAL writer removes -wal and -shm while keeping WAL mode in the header.
+      expect(readdirSync(walDir).sort()).toEqual(["agentforge.sqlite"]);
+      const beforeBytes = readFileSync(walDbPath);
+
+      const hostedDryRun = run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], {
+        server: true,
+        dataDir: walDir,
+      });
+      expect(hostedDryRun.status).toBe(0);
+      expect(hostedDryRun.out).toContain("db store: would re-seal 1 tenant(s).");
+      expect(readdirSync(walDir).sort()).toEqual(["agentforge.sqlite"]);
+      expect(readFileSync(walDbPath)).toEqual(beforeBytes);
+
+      const deskDryRun = run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], {
+        server: false,
+        dataDir: walDir,
+      });
+      expect(deskDryRun.status).toBe(0);
+      expect(deskDryRun.out).toContain("file store: would re-seal 0 tenant(s).");
+      expect(readdirSync(walDir).sort()).toEqual(["agentforge.sqlite"]);
+      expect(readFileSync(walDbPath)).toEqual(beforeBytes);
+    } finally {
+      rmSync(walDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
+  }, 120_000);
+
   it("re-seals the tenant's row under the new key", () => {
     const result = run(["--from", OLD_KEY, "--to", NEW_KEY]);
 
@@ -133,6 +321,16 @@ describe("scripts/rotate-wrap-key.ts against the hosted store", () => {
 
   it("refuses a wrong current key and leaves the row exactly as it was", () => {
     const before = storedValue();
+    const isolatedTmp = mkdtempSync(path.join(tmpdir(), "agentforge-rotate-refused-tmp-"));
+    try {
+      const dryRunRefused = run(["--from", NEW_KEY, "--to", OLD_KEY, "--dry-run"], { tmpDir: isolatedTmp });
+      expect(dryRunRefused.status).toBe(1);
+      expect(dryRunRefused.out).toContain("Refused");
+      expect(readdirSync(isolatedTmp).filter((e) => e.startsWith("nultron-dry-run-db-"))).toEqual([]);
+      expect(storedValue()).toBe(before);
+    } finally {
+      rmSync(isolatedTmp, { recursive: true, force: true });
+    }
 
     const result = run(["--from", NEW_KEY, "--to", OLD_KEY]);
 

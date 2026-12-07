@@ -80,6 +80,7 @@ function fakeStore(overrides: Partial<EmailStore> = {}): EmailStore & { seen: Se
 
 const delivery = (over: Record<string, unknown> = {}) => ({
   provider_message_id: "pm-1",
+  from: "someone@x.com",
   to: "agent@mail.example.com",
   headers: { from: "Someone <someone@x.com>", "message-id": "<m1@x.com>" },
   subject: "Hi",
@@ -266,6 +267,105 @@ describe("handleEmailWebhook", () => {
         mailer,
         sendReply: async (args) => args.mailer.send(args),
       });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(refused).toHaveLength(2);
+  });
+
+  it("refuses mail with no relay envelope sender even when headers.from matches the allowlist (DFIND-213)", async () => {
+    const store = fakeStore();
+    const db = {
+      prepare: () => ({
+        get: () => ({ id: "w1", organizationId: "o1", tenantId: "t1", userId: "u1", role: "owner" }),
+        all: () => [],
+        run: () => ({ changes: 0 }),
+      }),
+    } as unknown as EmailSql;
+    let runs = 0;
+    const refused: string[] = [];
+    const refuseStore = fakeStore({
+      findChannelByAddress: () => ({
+        id: "c-unauth",
+        workspaceId: "w1",
+        agentId: "a1",
+        address: "agent@mail.example.com",
+        unknownSenderPolicy: "refuse" as const,
+        status: "active" as const,
+        createdAt: 1,
+      }),
+      listAllowlist: () => [],
+    });
+    const payload = {
+      provider_message_id: "pm-forged-1",
+      to: "agent@mail.example.com",
+      headers: { from: "Someone <someone@x.com>", "message-id": "<forged@x.com>" },
+      subject: "Spoofed",
+      text: "Run as allowlisted member",
+    };
+    const res = await handleEmailWebhook(request(payload), {
+      store,
+      db,
+      env: ENV,
+      mailer: { send: async () => undefined },
+      sendReply: async () => undefined,
+      openThread: async () => ({ id: "thread-forged" }),
+      runReply: async () => {
+        runs += 1;
+        return { kind: "answered" as const, text: "should not run" };
+      },
+    });
+    expect((res as { status: number }).status).toBe(200);
+
+    // Even under unknownSenderPolicy: "refuse", missing envelope sender must never bounce to headers.from.
+    await handleEmailWebhook(request({ ...payload, provider_message_id: "pm-forged-2" }), {
+      store: refuseStore,
+      db,
+      env: ENV,
+      mailer: { send: async (m: { to: string }) => void refused.push(m.to) },
+      sendReply: async (args) => args.mailer.send(args),
+      openThread: async () => ({ id: "thread-forged-2" }),
+      runReply: async () => {
+        runs += 1;
+        return { kind: "answered" as const, text: "should not run" };
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(runs).toBe(0);
+    expect(refused).toEqual([]);
+  });
+
+  it("caps unknown-sender refusal backscatter per channel across distinct senders (DFIND-213)", async () => {
+    const refused: string[] = [];
+    const refuseStore = fakeStore({
+      findChannelByAddress: () => ({
+        id: "c-backscatter",
+        workspaceId: "w1",
+        agentId: "a1",
+        address: "agent@mail.example.com",
+        unknownSenderPolicy: "refuse" as const,
+        status: "active" as const,
+        createdAt: 1,
+      }),
+      listAllowlist: () => [],
+    });
+    const capEnv = { ...ENV, [EMAIL_MAX_PER_SENDER_HOUR_ENV]: "2" } as NodeJS.ProcessEnv;
+    const mailer = { send: async (m: { to: string }) => void refused.push(m.to) };
+    for (let i = 1; i <= 6; i += 1) {
+      await handleEmailWebhook(
+        request(
+          delivery({
+            provider_message_id: `backscatter-${i}`,
+            from: `victim${i}@thirdparty.example`,
+            headers: { from: `victim${i}@thirdparty.example`, "message-id": `<bs-${i}@thirdparty.example>` },
+          }),
+        ),
+        {
+          store: refuseStore,
+          env: capEnv,
+          mailer,
+          sendReply: async (args) => args.mailer.send(args),
+        },
+      );
     }
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(refused).toHaveLength(2);

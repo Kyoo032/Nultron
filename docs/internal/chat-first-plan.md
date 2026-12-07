@@ -1,5 +1,7 @@
 # Chat-first plan (2026-10-06)
 
+> **Superseded in part (2026-12-07):** The split between fixed code-registry virtual agents (`/workspaces`) and team bots (`/team`) is superseded by [`unified-agents-plan.md`](unified-agents-plan.md). Built-in specialists are now read-only templates that seed editable user-owned agents managed on `/agents`, `/workspaces` and `/team` redirect to `/agents`, and `delegate` targets any live non-default agent on the desk. Historical sections below are kept unchanged as design history.
+
 Status: **draft for Rizky's review. Track M's M0 and M1 are built and committed on `tester/chat-first` (the tier resolver and the Daily, Fastest and Reasoning picker). Since 2026-10-09 the parts listed in the update below are built in the uncommitted tester working tree. Everything else here is not built.**
 
 ### Update 2026-10-09: virtual agents pulled ahead

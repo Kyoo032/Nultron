@@ -3,7 +3,7 @@
 import type { ReactNode, SyntheticEvent } from "react";
 import { Link } from "@/lib/nav";
 import { t } from "@/lib/i18n";
-import type { VirtualAgentInfo } from "@/lib/virtual-agents";
+import type { VirtualAgentConversation } from "@agentforge/core";
 
 export const RAIL_PANEL_ID = "agent-rail-panel";
 
@@ -20,7 +20,7 @@ export type RailLinkProps = {
   className?: string;
   /** A quieter second line under the label, for rows like team bots that need a role subtitle. */
   detail?: string;
-  conversation?: VirtualAgentInfo["conversation"];
+  conversation?: VirtualAgentConversation;
   onTip: (label: string) => (event: SyntheticEvent<HTMLElement>) => void;
   onTipEnd: () => void;
 };

@@ -19,7 +19,7 @@
  * What is NOT rotated, and does not need to be: the gate verdict (`gateway_gate`) is plain JSON
  * carrying a key fingerprint, never a key, so no wrap key opens or closes it.
  */
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import {
@@ -31,10 +31,18 @@ import {
   objectStorageKind,
   wrappingKeyFromSecret,
 } from "@agentforge/core";
-import { decodeVaultKey, hasKeyLikeVariety, MIN_VAULT_KEY_BYTES, sqliteFilePath } from "@agentforge/db/vault-key";
+import {
+  decodeVaultKey,
+  hasKeyLikeVariety,
+  localDataDir,
+  MIN_VAULT_KEY_BYTES,
+  sqliteFilePath,
+} from "@agentforge/db/vault-key";
 import { openRefresh, sealRefresh } from "./auth/session-secrets";
+import { sealDataSourceColumnWithWrapKey, tryOpenDataSourceColumnWithWrapKey } from "./data-sources/crypto";
 import { mediaRoot } from "./media-root";
 import { resolveInsideTenantRoot, TENANTS_DIR } from "./tenant-paths";
+import { openReadOnlySqliteSnapshot } from "./tenant-state-db-readonly";
 import {
   registeredTenantStateSql,
   tenantStateBackend,
@@ -136,6 +144,46 @@ const fileDeskFileObjects: DeskFileObjects = {
   },
 };
 
+/** Synchronous lister/reader/writer for sealed delegation session files under `<dataDir>/delegations/`. */
+export interface DelegationFiles {
+  list(): string[];
+  read(filePath: string): string | null;
+  write(filePath: string, content: string): void;
+}
+
+function walkJsonFiles(dir: string, out: string[]): void {
+  if (!existsSync(dir)) {
+    return;
+  }
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      walkJsonFiles(full, out);
+    } else if (entry.isFile() && entry.name.endsWith(".json")) {
+      out.push(full);
+    }
+  }
+}
+
+const localDelegationFiles: DelegationFiles = {
+  list() {
+    const files: string[] = [];
+    walkJsonFiles(path.join(localDataDir(), "delegations"), files);
+    return files.sort();
+  },
+  read(filePath) {
+    if (!existsSync(filePath)) {
+      return null;
+    }
+    return readFileSync(filePath, "utf8");
+  },
+  write(filePath, content) {
+    const temp = `${filePath}.tmp`;
+    writeFileSync(temp, content, { encoding: "utf8", mode: 0o600 });
+    renameSync(temp, filePath);
+  },
+};
+
 /** A session named in a refusal: the first characters of its digest, never the digest, never a token. */
 function sessionLabel(id: string): string {
   return `${id.slice(0, 8)}…`;
@@ -160,6 +208,8 @@ export type RotateWrapKeyInput = {
   sql?: TenantStateSql | null;
   /** Injected by the tests; defaults to the local `mediaRoot()` object tree. */
   deskFiles?: DeskFileObjects;
+  /** Injected by the tests; defaults to `<localDataDir()>/delegations` JSON files. */
+  delegationFiles?: DelegationFiles;
 };
 
 export type EncryptedStoreRotationCounts = {
@@ -173,6 +223,10 @@ export type EncryptedStoreRotationCounts = {
   deskFiles: number;
   knowledgeSources: number;
   knowledgeGraphNodes: number;
+  knowledgeVectors: number;
+  fileProposals: number;
+  delegations: number;
+  dataSources: number;
   apiJobs: number;
 };
 
@@ -235,6 +289,17 @@ type ResealedDeskFile = {
   objectKey: string;
   value: string;
 };
+type ResealedDelegationFile = {
+  filePath: string;
+  value: string;
+};
+type DataSourceColumnUpdate = {
+  id: string;
+  tenantId: string;
+  organizationId: string | null;
+  column: "config_sealed" | "secret_sealed" | "table_allowlist_sealed";
+  value: string;
+};
 
 function tableExists(sql: TenantStateSql, name: string): boolean {
   const row = sql.prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) as
@@ -292,19 +357,23 @@ function verifyEnvelopeString(raw: unknown, newKey: Buffer, label: string, tenan
 function resolveSqlHandle(
   input: RotateWrapKeyInput,
   backend: TenantStateBackend,
-): { sql: TenantStateSql | null; ownedDb: Database.Database | null } {
+): { sql: TenantStateSql | null; closeOwnedDb: (() => void) | null } {
   if (input.sql !== undefined) {
-    return { sql: input.sql, ownedDb: null };
+    return { sql: input.sql, closeOwnedDb: null };
   }
   if (backend.kind === "db") {
-    return { sql: registeredTenantStateSql(), ownedDb: null };
+    return { sql: registeredTenantStateSql(), closeOwnedDb: null };
   }
   const dbPath = sqliteFilePath();
   if (!existsSync(dbPath)) {
-    return { sql: null, ownedDb: null };
+    return { sql: null, closeOwnedDb: null };
   }
-  const db = new Database(dbPath, { fileMustExist: true, readonly: Boolean(input.dryRun) });
-  return { sql: db as unknown as TenantStateSql, ownedDb: db };
+  if (input.dryRun) {
+    const snapshot = openReadOnlySqliteSnapshot(dbPath);
+    return { sql: snapshot.db as unknown as TenantStateSql, closeOwnedDb: snapshot.close };
+  }
+  const db = new Database(dbPath, { fileMustExist: true, readonly: false });
+  return { sql: db as unknown as TenantStateSql, closeOwnedDb: () => db.close() };
 }
 
 type SingleColumnTableSpec = {
@@ -321,6 +390,8 @@ const SINGLE_COLUMN_TABLES: readonly SingleColumnTableSpec[] = [
   { table: "threads", column: "title", countKey: "threads" },
   { table: "knowledge_sources", column: "name", countKey: "knowledgeSources", where: "origin_kind = 'thread'" },
   { table: "knowledge_graph_nodes", column: "label", countKey: "knowledgeGraphNodes" },
+  { table: "knowledge_vectors", column: "body", countKey: "knowledgeVectors" },
+  { table: "file_proposals", column: "after_body", countKey: "fileProposals" },
   { table: "customer_messages", column: "text", countKey: "customerMessages" },
   { table: "api_jobs", column: "result_sealed", countKey: "apiJobs" },
 ];
@@ -358,8 +429,9 @@ export function rotateWrapKey(input: RotateWrapKeyInput): RotateWrapKeyResult {
   const oldKey = wrappingKeyFromSecret(input.from.trim());
   const newKey = wrappingKeyFromSecret(input.to.trim());
   const deskFiles = input.deskFiles ?? fileDeskFileObjects;
+  const delegationFiles = input.delegationFiles ?? localDelegationFiles;
 
-  const { sql, ownedDb } = resolveSqlHandle(input, backend);
+  const { sql, closeOwnedDb } = resolveSqlHandle(input, backend);
 
   try {
     const tenants = backend.tenantsWith(SETTINGS_KEY);
@@ -451,7 +523,9 @@ export function rotateWrapKey(input: RotateWrapKeyInput): RotateWrapKeyResult {
     }
 
     const columnUpdates: ResealedColumnUpdate[] = [];
+    const dataSourceUpdates: DataSourceColumnUpdate[] = [];
     const resealedDeskFiles: ResealedDeskFile[] = [];
+    const resealedDelegationFiles: ResealedDelegationFile[] = [];
     const encryptedStores: EncryptedStoreRotationCounts = {
       messages: 0,
       toolInvocations: 0,
@@ -463,6 +537,10 @@ export function rotateWrapKey(input: RotateWrapKeyInput): RotateWrapKeyResult {
       deskFiles: 0,
       knowledgeSources: 0,
       knowledgeGraphNodes: 0,
+      knowledgeVectors: 0,
+      fileProposals: 0,
+      delegations: 0,
+      dataSources: 0,
       apiJobs: 0,
     };
 
@@ -541,6 +619,64 @@ export function rotateWrapKey(input: RotateWrapKeyInput): RotateWrapKeyResult {
           }
         }
       }
+
+      if (tableExists(sql, "data_sources")) {
+        const dsRows = sql
+          .prepare(
+            "SELECT id, tenant_id, organization_id, config_sealed, secret_sealed, table_allowlist_sealed FROM data_sources ORDER BY id",
+          )
+          .all() as Array<{
+          id: string;
+          tenant_id: string;
+          organization_id: string | null;
+          config_sealed: string | null;
+          secret_sealed: string | null;
+          table_allowlist_sealed: string | null;
+        }>;
+        const dsColumns = ["config_sealed", "secret_sealed", "table_allowlist_sealed"] as const;
+        for (const row of dsRows) {
+          const ctx = { id: row.id, tenantId: row.tenant_id, organizationId: row.organization_id };
+          let rowTouched = false;
+          for (const col of dsColumns) {
+            const raw = row[col];
+            if (typeof raw !== "string" || raw.length === 0) {
+              continue;
+            }
+            const opened = tryOpenDataSourceColumnWithWrapKey(raw, oldKey, ctx, col);
+            if (!opened.ok) {
+              throw new WrapKeyRotationError(
+                `data_sources(${row.id}).${col} does not open with the current wrap key, so NOTHING has been rotated. ` +
+                  "Check that --from is the key these secrets were sealed with.",
+                row.tenant_id,
+              );
+            }
+            const next = sealDataSourceColumnWithWrapKey(opened.value, newKey, ctx, col);
+            dataSourceUpdates.push({
+              id: row.id,
+              tenantId: row.tenant_id,
+              organizationId: row.organization_id,
+              column: col,
+              value: next,
+            });
+            rowTouched = true;
+          }
+          if (rowTouched) {
+            encryptedStores.dataSources += 1;
+          }
+        }
+      }
+    }
+
+    for (const filePath of delegationFiles.list()) {
+      const raw = delegationFiles.read(filePath);
+      if (raw === null || raw.trim().length === 0) {
+        continue;
+      }
+      const next = resealEnvelopeString(raw, oldKey, newKey, `delegations(${filePath})`);
+      if (next !== null) {
+        resealedDelegationFiles.push({ filePath, value: next });
+        encryptedStores.delegations += 1;
+      }
     }
 
     const rotated = resealed.map((entry) => entry.tenantId);
@@ -573,13 +709,16 @@ export function rotateWrapKey(input: RotateWrapKeyInput): RotateWrapKeyResult {
     const writtenSessions = resealedSessions.filter((entry) =>
       sessionTokens.replace(entry.id, entry.expected, entry.next),
     );
-    if (sql && columnUpdates.length > 0) {
+    if (sql && (columnUpdates.length > 0 || dataSourceUpdates.length > 0)) {
       sql.prepare("BEGIN IMMEDIATE").run();
       try {
         for (const update of columnUpdates) {
           sql
             .prepare(`UPDATE ${update.table} SET ${update.column} = ? WHERE ${update.idColumn} = ?`)
             .run(update.value, update.idValue);
+        }
+        for (const update of dataSourceUpdates) {
+          sql.prepare(`UPDATE data_sources SET ${update.column} = ? WHERE id = ?`).run(update.value, update.id);
         }
         sql.prepare("COMMIT").run();
       } catch (error) {
@@ -593,6 +732,9 @@ export function rotateWrapKey(input: RotateWrapKeyInput): RotateWrapKeyResult {
     }
     for (const file of resealedDeskFiles) {
       deskFiles.write(file.objectKey, file.value);
+    }
+    for (const file of resealedDelegationFiles) {
+      delegationFiles.write(file.filePath, file.value);
     }
 
     // Read-back verification across ALL stores.
@@ -648,10 +790,33 @@ export function rotateWrapKey(input: RotateWrapKeyInput): RotateWrapKeyResult {
           .get(update.idValue) as { val: unknown } | undefined;
         verifyEnvelopeString(row?.val, newKey, `${update.table}(${update.idValue}).${update.column}`);
       }
+      for (const update of dataSourceUpdates) {
+        const row = sql.prepare(`SELECT ${update.column} AS val FROM data_sources WHERE id = ?`).get(update.id) as
+          | { val: unknown }
+          | undefined;
+        const ok =
+          typeof row?.val === "string" &&
+          tryOpenDataSourceColumnWithWrapKey(
+            row.val,
+            newKey,
+            { id: update.id, tenantId: update.tenantId, organizationId: update.organizationId },
+            update.column,
+          ).ok;
+        if (!ok) {
+          throw new WrapKeyRotationError(
+            `data_sources(${update.id}).${update.column} was written but does not open with the new wrap key.`,
+            update.tenantId,
+          );
+        }
+      }
     }
     for (const file of resealedDeskFiles) {
       const stored = deskFiles.read(file.objectKey);
       verifyEnvelopeString(stored, newKey, `desk_files(${file.objectKey})`);
+    }
+    for (const file of resealedDelegationFiles) {
+      const stored = delegationFiles.read(file.filePath);
+      verifyEnvelopeString(stored, newKey, `delegations(${file.filePath})`);
     }
 
     log.info("wrap_key_rotated", {
@@ -672,7 +837,7 @@ export function rotateWrapKey(input: RotateWrapKeyInput): RotateWrapKeyResult {
       backend: backend.kind,
     };
   } finally {
-    ownedDb?.close();
+    closeOwnedDb?.();
   }
 }
 

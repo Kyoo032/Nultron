@@ -14,6 +14,7 @@ import {
 } from "@agentforge/core/market";
 import { buildMarketWatchPacket, type PacketClients, type PacketSections } from "./market";
 import { requireTickers } from "./market-generate";
+import { parseServerOutput } from "./output-schema";
 
 export type MarketBoardDeps = {
   db?: () => Database.Database | Promise<Database.Database>;
@@ -63,5 +64,10 @@ export async function buildMarketBoard(
     { now: deps.now, clients: deps.clients, signal, include: BOARD_SECTIONS },
   );
   requireTickers(packet, failures);
-  return marketBoardSchema.parse({ tickers: packet.tickers, clock: packet.clock, failures });
+  return parseServerOutput(
+    marketBoardSchema,
+    { tickers: packet.tickers, clock: packet.clock, failures },
+    "market_output_invalid",
+    "The market board payload could not be validated",
+  );
 }
