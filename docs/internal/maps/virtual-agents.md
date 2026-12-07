@@ -165,15 +165,14 @@ Driven 2026-10-09 on a brand that names no separate character: the ping carried 
 
 These two steps are owed before a branded flavor shows its own character. Shared code and copy hold no brand literal.
 
-### 6. Hiring and letting go
+### 6. Adding, editing, and deleting desk agents
 
-1. The rail's `workspaces-link` goes to `/workspaces`. In the chat-first shell that route renders `VirtualAgentsPage` (`apps/web/src/App.tsx:424`). `WorkspacesPage` stays in the tree and is not routed there.
-2. The page reads the catalog and `GET /api/v1/workspaces` for the current desk (`apps/web/components/virtual-agents-page.tsx:262-265`). It lists "On your desk" and "Ready to hire" as `agent-card` rows. Each shows a pill, `agent-kind`, that reads "Own harness in chat" for a `harness` agent and "Own harness in studio" for a `studio` agent (`:83-85`; `agents.page.converses`, `agents.page.studio`). A card on the desk has an Open link (`agent-open`, `:91-98`) to the agent's chat, whose visible word is `agents.page.open` ("Open", Indonesian "Buka") and whose accessible name says whose chat opens.
-3. Hire or Let go computes the new mode list with `nextDeskModes` (`:37`): catalog order, `chat` always kept. It sends `PATCH /api/v1/workspaces/:id` with the desk's name and `productModes` (`:302-306`), reads the catalog again, calls `notifyVirtualAgentsChanged` and `router.refresh()` (`:328-329`).
-4. So the desk's `productModes` is still where the choice lives. This page does not create, switch, rename or delete desks.
-5. Nothing on this path deletes an agent row or its threads. Hiring the agent again reuses the row (`insertVirtualAgentRow`, `packages/host/src/virtual-agents.ts:35-41`). While an agent is let go, its `/chat?agent=` address sends the person back to `/chat` (`agent-chat-pane.tsx:39-43`).
-6. The default agent shows "Always on your desk" instead of Let go (`virtual-agents-page.tsx:111-112`).
-7. Driven 2026-10-09: the page was titled "Virtual agents" with cards for the five desk agents and the word "Workspaces" nowhere on it. Hire Legal added `agent-legal` to the rail and `legal` to the desk's `productModes`; Let go put both back to the first five, with no error line. Hire Documents, the disabled state during a save, the failure copy and re-hiring Research were not driven.
+1. The rail's `workspaces-link` goes to `/agents` (and `/workspaces` in the chat-first shell plus `/team` redirect to `/agents`, `apps/web/src/App.tsx`). `WorkspacesPage` stays in the tree for the legacy `modes` layout.
+2. `AgentsPage` (`apps/web/components/agents-page.tsx`) reads `GET /api/v1/agents` via `useUnifiedAgents` (`apps/web/lib/unified-agents.ts`) and renders **Your agents**, **Add from templates**, and **Build from a brief**. Each row in **Your agents** has an Open chat link (`agent-open`), optional Edit (`agent-edit`) and Open studio (`agent-open-dashboard`), and Delete (`agent-delete`) with inline confirmation for non-default agents.
+3. Adding from a template sends `POST /api/v1/agents` with `{ templateId }`; creating a blank custom agent sends `{ name, role, prompt, tier }`; editing sends `PATCH /api/v1/agents/:agentId`; deleting sends `DELETE /api/v1/agents/:agentId`, then notifies `notifyUnifiedAgentsChanged()`.
+4. `workspaces.productModes` remains responsible for optional deep-work studio screens (`/dashboard`, `/research`, `/finance`, and the rest) and keeps the fresh-desk invariant (`["chat"]`).
+5. Deleting an agent tombstones all versions (`config.archived = true`) without deleting the agent row or its historical threads. While tombstoned, legacy `/api/v1/agents/:id*` and `POST /api/v1/threads` return `404` while `GET /api/v1/threads/:id` stays readable, and `/chat?agent=` redirects unknown handles back to `/chat` (`apps/web/components/agent-chat-pane.tsx`).
+6. The default chat agent (`quick-chat`) shows `agents.page.always` (`agent-always`) instead of Delete and cannot be edited or deleted.
 
 ### 7. Asking another agent (`delegate`)
 
