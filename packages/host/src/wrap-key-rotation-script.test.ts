@@ -256,6 +256,53 @@ describe("scripts/rotate-wrap-key.ts against the hosted store", () => {
     }
   }, 120_000);
 
+  it("leaves a cleanly stopped WAL-mode database without sidecars untouched on hosted and desk dry runs", () => {
+    const walDir = mkdtempSync(path.join(tmpdir(), "agentforge-rotate-wal-"));
+    try {
+      const walDbPath = path.join(walDir, "agentforge.sqlite");
+      const sqlite = new Database(walDbPath);
+      try {
+        sqlite.pragma("journal_mode = WAL");
+        ensureSchema(sqlite);
+        sqlite
+          .prepare("INSERT OR IGNORE INTO tenants (id, slug, name, status, created_at) VALUES (?, ?, ?, ?, ?)")
+          .run(TENANT, TENANT, TENANT, "active", Date.now());
+        sqlite
+          .prepare(
+            `INSERT INTO tenant_state (tenant_id, key, value, updated_at) VALUES (?, 'settings', ?, ?)
+             ON CONFLICT(tenant_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+          )
+          .run(TENANT, sealed(OLD_KEY), Date.now());
+      } finally {
+        sqlite.close();
+      }
+
+      // Clean close of the last WAL writer removes -wal and -shm while keeping WAL mode in the header.
+      expect(readdirSync(walDir).sort()).toEqual(["agentforge.sqlite"]);
+      const beforeBytes = readFileSync(walDbPath);
+
+      const hostedDryRun = run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], {
+        server: true,
+        dataDir: walDir,
+      });
+      expect(hostedDryRun.status).toBe(0);
+      expect(hostedDryRun.out).toContain("db store: would re-seal 1 tenant(s).");
+      expect(readdirSync(walDir).sort()).toEqual(["agentforge.sqlite"]);
+      expect(readFileSync(walDbPath)).toEqual(beforeBytes);
+
+      const deskDryRun = run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], {
+        server: false,
+        dataDir: walDir,
+      });
+      expect(deskDryRun.status).toBe(0);
+      expect(deskDryRun.out).toContain("file store: would re-seal 0 tenant(s).");
+      expect(readdirSync(walDir).sort()).toEqual(["agentforge.sqlite"]);
+      expect(readFileSync(walDbPath)).toEqual(beforeBytes);
+    } finally {
+      rmSync(walDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
+  }, 120_000);
+
   it("re-seals the tenant's row under the new key", () => {
     const result = run(["--from", OLD_KEY, "--to", NEW_KEY]);
 

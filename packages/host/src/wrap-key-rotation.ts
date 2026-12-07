@@ -42,6 +42,7 @@ import { openRefresh, sealRefresh } from "./auth/session-secrets";
 import { sealDataSourceColumnWithWrapKey, tryOpenDataSourceColumnWithWrapKey } from "./data-sources/crypto";
 import { mediaRoot } from "./media-root";
 import { resolveInsideTenantRoot, TENANTS_DIR } from "./tenant-paths";
+import { openReadOnlySqliteSnapshot } from "./tenant-state-db-readonly";
 import {
   registeredTenantStateSql,
   tenantStateBackend,
@@ -356,19 +357,23 @@ function verifyEnvelopeString(raw: unknown, newKey: Buffer, label: string, tenan
 function resolveSqlHandle(
   input: RotateWrapKeyInput,
   backend: TenantStateBackend,
-): { sql: TenantStateSql | null; ownedDb: Database.Database | null } {
+): { sql: TenantStateSql | null; closeOwnedDb: (() => void) | null } {
   if (input.sql !== undefined) {
-    return { sql: input.sql, ownedDb: null };
+    return { sql: input.sql, closeOwnedDb: null };
   }
   if (backend.kind === "db") {
-    return { sql: registeredTenantStateSql(), ownedDb: null };
+    return { sql: registeredTenantStateSql(), closeOwnedDb: null };
   }
   const dbPath = sqliteFilePath();
   if (!existsSync(dbPath)) {
-    return { sql: null, ownedDb: null };
+    return { sql: null, closeOwnedDb: null };
   }
-  const db = new Database(dbPath, { fileMustExist: true, readonly: Boolean(input.dryRun) });
-  return { sql: db as unknown as TenantStateSql, ownedDb: db };
+  if (input.dryRun) {
+    const snapshot = openReadOnlySqliteSnapshot(dbPath);
+    return { sql: snapshot.db as unknown as TenantStateSql, closeOwnedDb: snapshot.close };
+  }
+  const db = new Database(dbPath, { fileMustExist: true, readonly: false });
+  return { sql: db as unknown as TenantStateSql, closeOwnedDb: () => db.close() };
 }
 
 type SingleColumnTableSpec = {
@@ -426,7 +431,7 @@ export function rotateWrapKey(input: RotateWrapKeyInput): RotateWrapKeyResult {
   const deskFiles = input.deskFiles ?? fileDeskFileObjects;
   const delegationFiles = input.delegationFiles ?? localDelegationFiles;
 
-  const { sql, ownedDb } = resolveSqlHandle(input, backend);
+  const { sql, closeOwnedDb } = resolveSqlHandle(input, backend);
 
   try {
     const tenants = backend.tenantsWith(SETTINGS_KEY);
@@ -832,7 +837,7 @@ export function rotateWrapKey(input: RotateWrapKeyInput): RotateWrapKeyResult {
       backend: backend.kind,
     };
   } finally {
-    ownedDb?.close();
+    closeOwnedDb?.();
   }
 }
 
