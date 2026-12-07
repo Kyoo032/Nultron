@@ -197,8 +197,9 @@ async function confirm(runtime: PortalRuntime, request: PortalRequest): Promise<
     return refused();
   }
   const body = readJson(request);
-  const code = body.ok ? body.fields.code : null;
-  if (!body.ok || typeof code !== "string" || !/^\d{6}$/.test(code)) {
+  const rawCode = body.ok ? body.fields.code : null;
+  const code = typeof rawCode === "string" ? rawCode.replace(/\s+/g, "") : null;
+  if (!body.ok || code === null || !/^\d{6}$/.test(code)) {
     return invalid();
   }
   const source = sourceBucket(context.ip);

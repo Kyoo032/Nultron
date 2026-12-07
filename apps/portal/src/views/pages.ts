@@ -155,6 +155,8 @@ export interface PasswordSignInScreen extends ScreenBase {
   readonly error?: string;
   readonly factor?: FactorResult;
   readonly factorAction?: "enroll" | "disable";
+  /** Short-lived sealed token carrying a verified password step into the second-factor prompt. */
+  readonly mfaChallenge?: string;
   /** The "Sign in with …" links (F8b): provider id + start URL, one per configured provider. */
   readonly sso?: readonly { readonly provider: string; readonly href: string }[];
 }
@@ -163,9 +165,9 @@ function hiddenFactorAction(action?: "enroll" | "disable"): SafeHtml | "" {
   return action ? html`<input type="hidden" name="factor_action" value="${action}">` : "";
 }
 
-function factorCodeField(t: ScreenBase["t"], required: boolean): SafeHtml {
+function factorCodeField(t: ScreenBase["t"], required: boolean, autofocus = false): SafeHtml {
   return html`<label for="factor_code">${t("mfa.code")}</label>
-<input id="factor_code" name="factor_code" type="text" autocomplete="one-time-code" maxlength="40"${required ? raw(" required") : raw("")}>
+<input id="factor_code" name="factor_code" type="text" autocomplete="one-time-code" maxlength="40"${required ? raw(" required") : raw("")}${autofocus ? raw(" autofocus") : raw("")}>
 <p class="hint">${t("mfa.codeHint")}</p>`;
 }
 
@@ -203,6 +205,29 @@ ${factorCodeField(t, true)}`;
  */
 export function passwordSignInPage(screen: PasswordSignInScreen): string {
   const { t } = screen;
+  if (screen.mfaChallenge) {
+    const carried = { ...screen.hidden, csrf_token: screen.csrfToken };
+    return page({
+      locale: screen.locale,
+      product: t("product"),
+      title: t("mfa.stepTitle"),
+      footer: t("footer.note"),
+      extraStyle: MULTI_FIELD_STYLE,
+      body: html`<h1>${t("mfa.stepTitle")}</h1>
+<p class="lead">${t("mfa.requiredPrompt", { identifier: screen.identifier ?? "" })}</p>
+${errorLine(screen.error)}
+<form method="post" action="${screen.action}">
+${hiddenFields({ ...carried, identifier: screen.identifier ?? "", mfa_challenge: screen.mfaChallenge })}
+${factorCodeField(t, true, true)}
+<button type="submit">${t("password.submit")}</button>
+</form>
+<form method="post" action="${screen.action}">
+${hiddenFields({ ...carried, restart: "1" })}
+<button class="secondary" type="submit">${t("mfa.backToSignIn")}</button>
+</form>`,
+    });
+  }
+  const focusPassword = Boolean(screen.factor && screen.identifier);
   return page({
     locale: screen.locale,
     product: t("product"),
@@ -216,9 +241,9 @@ ${errorLine(screen.error)}
 ${hiddenFields({ ...screen.hidden, csrf_token: screen.csrfToken })}
 <label for="identifier">${t("password.identifierLabel")}</label>
 <input id="identifier" name="identifier" type="text" autocomplete="username" autocapitalize="none"
- spellcheck="false" required autofocus maxlength="254" value="${screen.identifier ?? ""}">
+ spellcheck="false" required${focusPassword ? raw("") : raw(" autofocus")} maxlength="254" value="${screen.identifier ?? ""}">
 <label for="password">${t("password.passwordLabel")}</label>
-<input id="password" name="password" type="password" autocomplete="current-password" required
+<input id="password" name="password" type="password" autocomplete="current-password" required${focusPassword ? raw(" autofocus") : raw("")}
  maxlength="200">
 ${factorFields(t, screen.factor, screen.factorAction)}
 <button type="submit">${t("password.submit")}</button>

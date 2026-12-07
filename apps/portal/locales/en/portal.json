@@ -34,7 +34,11 @@
     "setupStep2": "Scan this QR code, or enter the manual setup key below.",
     "setupStep3": "Enter the six-digit code shown by the app to finish setup.",
     "manualKeyLabel": "Manual setup key",
-    "qrLabel": "Authenticator setup QR code"
+    "qrLabel": "Authenticator setup QR code",
+    "stepTitle": "Two-factor authentication",
+    "requiredPrompt": "Enter the six-digit code from your authenticator app for {identifier}, or one unused recovery code.",
+    "codeRequired": "Enter the six-digit code from your authenticator app, or a recovery code.",
+    "backToSignIn": "Use a different account"
   },
   "change": {
     "title": "Choose a new password",

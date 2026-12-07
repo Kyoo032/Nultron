@@ -2,9 +2,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { identifyAccount, verifyPasswordStep } from "../flows/password-sign-in";
 import { beginMfaSetup } from "../flows/totp";
 import { encodeQrMatrix } from "../security/qr";
-import { formatSetupKey, openTotp, totpCode } from "../security/totp";
+import { formatSetupKey, newRecoveryCodes, newTotpSecret, openTotp, recoveryCodeDigest, sealTotp, totpCode } from "../security/totp";
 import { fixedClock } from "../testing/pg";
 import {
+  authorizeUrl,
+  CLIENT_ID,
   exchangeCode,
   makePerson,
   REDIRECT,
@@ -15,6 +17,7 @@ import {
 } from "../testing/password-kit";
 import {
   createAgent,
+  hiddenValue,
   startTestPortal,
   type Agent,
   type PortalHarness,
@@ -311,5 +314,209 @@ describe("authenticated in-app MFA management over HTTP", () => {
     } finally {
       await ephemeralPilot.portal.close();
     }
+  });
+
+  it("keeps already-enrolled owners working smoothly with 2-step login under mfaRequired=off while unenrolled users bypass 2FA", async () => {
+    const owner = await makePerson(pilot, { role: "owner", chosen: "fixture-nultron-owner-password-42" });
+    const tester = await makePerson(pilot, { role: "member", chosen: "fixture-unenrolled-tester-password-42" });
+    const tenantId = pilot.fixture.tenant.id;
+    const preExistingSeed = newTotpSecret();
+    const preExistingRecovery = newRecoveryCodes();
+    await pilot.portal.store.store.tx(tenantId, (ops) =>
+      ops.totp.put(owner.userId, {
+        sealed: sealTotp(preExistingSeed, pilot.portal.runtime.keys.current, tenantId, owner.userId),
+        pendingUntil: null,
+        lastCounter: -1,
+        recoveryDigests: preExistingRecovery.flatMap((value) => recoveryCodeDigest(value) ?? []),
+        failures: 0,
+        lockedUntil: null,
+      }),
+    );
+
+    const testerAgent = createAgent(pilot.portal.origin, { headers: { "x-forwarded-for": "192.0.2.101" } });
+    const testerPage = await testerAgent.get(authorizeUrl("unenrolled-ok"));
+    expect(testerPage.text).not.toContain('name="factor_code"');
+    expect(testerPage.text).not.toContain('name="mfa_challenge"');
+    const testerSignedIn = await testerAgent.postForm("/authorize/password", {
+      csrf_token: must(hiddenValue(testerPage.text, "csrf_token")),
+      response_type: "code",
+      client_id: CLIENT_ID,
+      redirect_uri: REDIRECT,
+      state: "unenrolled-ok",
+      identifier: tester.username,
+      password: tester.current,
+    });
+    expect(testerSignedIn.status).toBe(302);
+
+    const ownerAgent = createAgent(pilot.portal.origin, { headers: { "x-forwarded-for": "192.0.2.102" } });
+    const step1Page = await ownerAgent.get(authorizeUrl("enrolled-owner"));
+    expect(step1Page.text).not.toContain('name="factor_code"');
+
+    const step2Page = await ownerAgent.postForm("/authorize/password", {
+      csrf_token: must(hiddenValue(step1Page.text, "csrf_token")),
+      response_type: "code",
+      client_id: CLIENT_ID,
+      redirect_uri: REDIRECT,
+      state: "enrolled-owner",
+      identifier: owner.username,
+      password: owner.current,
+    });
+    expect(step2Page.status).toBe(200);
+    expect(step2Page.text).toContain('name="factor_code"');
+    expect(step2Page.text).not.toContain('id="password"');
+    expect(step2Page.text).toContain(owner.username);
+    const challenge = must(hiddenValue(step2Page.text, "mfa_challenge"));
+
+    // Cross-state replay of the challenge is refused back to Step 1.
+    const crossState = await ownerAgent.postForm("/authorize/password", {
+      csrf_token: must(hiddenValue(step2Page.text, "csrf_token")),
+      response_type: "code",
+      client_id: CLIENT_ID,
+      redirect_uri: REDIRECT,
+      state: "different-state",
+      mfa_challenge: challenge,
+      factor_code: currentCode(preExistingSeed),
+    });
+    expect(crossState.status).toBe(400);
+    expect(crossState.text).toContain('id="password"');
+    expect(crossState.text).not.toContain('name="mfa_challenge"');
+
+    // Empty code stays on Step 2 without asking for the password again.
+    const emptyCode = await ownerAgent.postForm("/authorize/password", {
+      csrf_token: must(hiddenValue(step2Page.text, "csrf_token")),
+      response_type: "code",
+      client_id: CLIENT_ID,
+      redirect_uri: REDIRECT,
+      state: "enrolled-owner",
+      mfa_challenge: challenge,
+      factor_code: "",
+    });
+    expect(emptyCode.status).toBe(400);
+    expect(emptyCode.text).not.toContain('id="password"');
+    expect(hiddenValue(emptyCode.text, "mfa_challenge")).toBe(challenge);
+
+    // Wrong 6-digit code stays on Step 2 without asking for the password again.
+    const wrongAttempt = await ownerAgent.postForm("/authorize/password", {
+      csrf_token: must(hiddenValue(emptyCode.text, "csrf_token")),
+      response_type: "code",
+      client_id: CLIENT_ID,
+      redirect_uri: REDIRECT,
+      state: "enrolled-owner",
+      mfa_challenge: challenge,
+      factor_code: wrongCode(preExistingSeed),
+    });
+    expect(wrongAttempt.status).toBe(400);
+    expect(wrongAttempt.text).not.toContain('id="password"');
+    expect(hiddenValue(wrongAttempt.text, "mfa_challenge")).toBe(challenge);
+
+    // Spaced valid 6-digit code completes sign-in with NO password re-entry.
+    const valid = currentCode(preExistingSeed);
+    const spaced = `${valid.slice(0, 3)} ${valid.slice(3)}`;
+    const signedIn = await ownerAgent.postForm("/authorize/password", {
+      csrf_token: must(hiddenValue(wrongAttempt.text, "csrf_token")),
+      response_type: "code",
+      client_id: CLIENT_ID,
+      redirect_uri: REDIRECT,
+      state: "enrolled-owner",
+      mfa_challenge: challenge,
+      factor_code: spaced,
+    });
+    expect(signedIn.status).toBe(302);
+    const exchanged = await exchangeCode(pilot.portal, pilot.fixture.clientSecret, redirected(signedIn));
+    expect(exchanged.status).toBe(200);
+    const access: Access = { agent: ownerAgent, token: exchanged.json<{ access_token: string }>().access_token };
+
+    // Inside Nultron: Settings reads active 2FA and step-up accepts the existing authenticator.
+    const status = await api(access).status();
+    expect(status.status).toBe(200);
+    expect(status.json()).toEqual({
+      enabled: true,
+      required: false,
+      canEnroll: false,
+      pending: false,
+      signInMode: "password",
+      recoveryCodesRemaining: 8,
+    });
+    clock.advance(30_000);
+    const stepUp = await ownerAgent.postJson(
+      "/auth/step-up",
+      { action: "data_reset", totp: currentCode(preExistingSeed) },
+      { headers: { authorization: `Bearer ${access.token}` } },
+    );
+    expect(stepUp.status).toBe(200);
+
+    // Restart returns to Step 1 cleanly; expired challenge and post-reset challenge are refused.
+    const restarted = await ownerAgent.postForm("/authorize/password", {
+      csrf_token: must(hiddenValue(wrongAttempt.text, "csrf_token")),
+      response_type: "code",
+      client_id: CLIENT_ID,
+      redirect_uri: REDIRECT,
+      state: "enrolled-owner",
+      restart: "1",
+    });
+    expect(restarted.status).toBe(200);
+    expect(restarted.text).toContain('id="password"');
+    expect(restarted.text).not.toContain('name="mfa_challenge"');
+
+    // Mint a fresh challenge, then expire it (> 5 min).
+    const step2Again = await ownerAgent.postForm("/authorize/password", {
+      csrf_token: must(hiddenValue(restarted.text, "csrf_token")),
+      response_type: "code",
+      client_id: CLIENT_ID,
+      redirect_uri: REDIRECT,
+      state: "enrolled-owner",
+      identifier: owner.username,
+      password: owner.current,
+    });
+    const freshChallenge = must(hiddenValue(step2Again.text, "mfa_challenge"));
+    clock.advance(5 * 60_000 + 1);
+    const expiredStep2 = await ownerAgent.postForm("/authorize/password", {
+      csrf_token: must(hiddenValue(step2Again.text, "csrf_token")),
+      response_type: "code",
+      client_id: CLIENT_ID,
+      redirect_uri: REDIRECT,
+      state: "enrolled-owner",
+      mfa_challenge: freshChallenge,
+      factor_code: currentCode(preExistingSeed),
+    });
+    expect(expiredStep2.status).toBe(400);
+    expect(expiredStep2.text).toContain('id="password"');
+
+    // Concurrent password change invalidates a live Step 2 challenge even before expiry.
+    const step2BeforeReset = await ownerAgent.postForm("/authorize/password", {
+      csrf_token: must(hiddenValue(expiredStep2.text, "csrf_token")),
+      response_type: "code",
+      client_id: CLIENT_ID,
+      redirect_uri: REDIRECT,
+      state: "enrolled-owner",
+      identifier: owner.username,
+      password: owner.current,
+    });
+    const liveChallenge = must(hiddenValue(step2BeforeReset.text, "mfa_challenge"));
+    const newSecret = await pilot.hasher.hash("fixture-nultron-rotated-password-42");
+    await pilot.portal.store.store.tx(tenantId, (ops) =>
+      ops.credentials.setPassword({ userId: owner.userId, secret: newSecret, mustChange: false, now: clock.now() }),
+    );
+    clock.advance(30_000);
+    const afterReset = await ownerAgent.postForm("/authorize/password", {
+      csrf_token: must(hiddenValue(step2BeforeReset.text, "csrf_token")),
+      response_type: "code",
+      client_id: CLIENT_ID,
+      redirect_uri: REDIRECT,
+      state: "enrolled-owner",
+      mfa_challenge: liveChallenge,
+      factor_code: currentCode(preExistingSeed),
+    });
+    expect(afterReset.status).toBe(400);
+    expect(afterReset.text).toContain('id="password"');
+
+    // Owner can disable optional 2FA inside Settings with current password + authenticator code.
+    clock.advance(30_000);
+    const disabled = await api(access).disable({
+      password: "fixture-nultron-rotated-password-42",
+      code: currentCode(preExistingSeed),
+    });
+    expect(disabled.status).toBe(200);
+    expect(disabled.json()).toEqual({ enabled: false });
   });
 });

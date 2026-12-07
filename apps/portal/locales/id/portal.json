@@ -34,7 +34,11 @@
     "setupStep2": "Pindai kode QR ini, atau masukkan kunci penyiapan manual di bawah.",
     "setupStep3": "Masukkan kode enam digit yang ditampilkan aplikasi untuk menyelesaikan penyiapan.",
     "manualKeyLabel": "Kunci penyiapan manual",
-    "qrLabel": "Kode QR penyiapan autentikator"
+    "qrLabel": "Kode QR penyiapan autentikator",
+    "stepTitle": "Autentikasi dua faktor",
+    "requiredPrompt": "Masukkan kode enam digit dari aplikasi autentikator untuk {identifier}, atau satu kode pemulihan yang belum dipakai.",
+    "codeRequired": "Masukkan kode enam digit dari aplikasi autentikator Anda, atau kode pemulihan.",
+    "backToSignIn": "Gunakan akun lain"
   },
   "change": {
     "title": "Pilih kata sandi baru",
