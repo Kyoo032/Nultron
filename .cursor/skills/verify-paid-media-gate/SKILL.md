@@ -124,9 +124,9 @@ Previous full runs:
 | `packages/host/src/workers/video-generate-tool.ts` | `chatVideoGenerateTool` wrapper (`keepRunAlive` around `videoGenerateTool`, gated under `"video_generate"`) |
 | `packages/core/src/tools/platform/register.ts` | registers `imageGenerateTool` and `videoGenerateTool` |
 
-**Sync commit: `cfe89504`** (`dev`, 2026-12-05). The covered files and proof scripts are unchanged from `1b5d98d7`; `pnpm verify:paid-gate` passed with `gate: 59` and `reach: 18`. To see whether covered files moved since: `pnpm formal:sync-check` (or `git log --oneline cfe89504..HEAD -- <files above>`). After you confirm the tests still describe the code, write the new commit here.
+**Sync commit: `79bcfb48`** (`t3/unified-agents-orchestrator-rollout`, 2026-12-07). Unified Agents updated `delegation.ts` prompt copy, `virtual-agents.ts` template/run-policy helpers, `runs.ts` `prepareChatRun` tier resolution, `run-delegation.ts` (`clampAgentTools` before `delegateToolKeys`), and `team-propose.ts` unified brief drafting (`bindings: []`), leaving all `.execute({ bindings, mediaPermission })` call sites, `mediaPermission` gates, and paid media tool-stripping invariants intact; `pnpm verify:paid-gate` passed with `gate: 59` and `reach: 18`. To see whether covered files moved since: `pnpm formal:sync-check` (or `git log --oneline 79bcfb48..HEAD -- <files above>`). After you confirm the tests still describe the code, write the new commit here.
 
-Since the previous sync (`677e4fbc`):
+Since the previous sync (`cfe89504` / `677e4fbc`):
 - `1b5d98d7` moved `startModalityRun` spend/RPM admission ahead of `knowledgeInjection` in `packages/host/src/runs.ts` and passed `protectSpendDuringKnowledge: true` in `packages/host/src/voice/ask.ts` and `packages/host/src/channels/email/run.ts`, leaving all `.execute({ bindings, mediaPermission })` call sites, `mediaPermission` gates, and paid media tool-stripping invariants unchanged (`pnpm verify:paid-gate`: `gate: 59`, `reach: 18`).
 
 Since the previous sync (`bce117d7`):

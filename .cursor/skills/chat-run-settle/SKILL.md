@@ -58,22 +58,22 @@ Line numbers are as of the sync commit below.
 
 | Model | Code |
 | --- | --- |
-| `Settle` (watchdog or closed connection) | `onStall` at `packages/host/src/runs.ts:496` and `onClientAbort` at `:523`, both calling `settleRun` at `:457` (F7a `failActiveRun` at `:470` guards against a closed queue, an active save claim, or prior settlement). The abort that landed before the listener existed is `:537`, the `Settle` from `"start"`. Neither settles while `finishing` is set: `onStall` takes its finishing branch (`:500-509`), which returns without `settleRun`, and `onClientAbort` returns (`:525`). That is the `~(CancelYieldsToClaim /\ finishing)` conjunct. |
-| `StandDown` | The finishing branch of `onStall` (`:500-509`): the watchdog fires while the claim is held. It closes the queue (`:507`) and returns (`:508`). It never calls `settleRun`, `finishRun` or `modelAbort.abort()`, so the row, the meter and `settled` are left to the run's own path. While the answer is not saved (`if (!persisted)`, `:501`) it sends `run.failed` with `chatTurnCopy(locale).saveTimeout`, unless the model already sent one (`failedMessage`), and then `run.completed`. The `outcome = "fail"` branch of `seen'` is that `failedMessage` check. |
-| `hangAt` | One database `await` the run never resumes from, chosen once per run, and only when `DbYields` is true. `Work` stays disabled at that `pc`. The waits are those of `DbWaits`: the two writes before the model call, `finishRun` after `insertRun`, the assistant `insertMessage` (`:615`) from each of its three callers, `finishRun(..., "completed")` (`:962`), the `getThread` in the knowledge tail (`:988`) and the catch path's `finishRun` (`:1016`). |
+| `Settle` (watchdog or closed connection) | `onStall` at `packages/host/src/runs.ts:508` and `onClientAbort` at `:535`, both calling `settleRun` at `:469` (F7a `failActiveRun` at `:482` guards against a closed queue, an active save claim, or prior settlement). The abort that landed before the listener existed is `:549`, the `Settle` from `"start"`. Neither settles while `finishing` is set: `onStall` takes its finishing branch (`:512-521`), which returns without `settleRun`, and `onClientAbort` returns (`:537`). That is the `~(CancelYieldsToClaim /\ finishing)` conjunct. |
+| `StandDown` | The finishing branch of `onStall` (`:512-521`): the watchdog fires while the claim is held. It closes the queue (`:519`) and returns (`:520`). It never calls `settleRun`, `finishRun` or `modelAbort.abort()`, so the row, the meter and `settled` are left to the run's own path. While the answer is not saved (`if (!persisted)`, `:513`) it sends `run.failed` with `chatTurnCopy(locale).saveTimeout`, unless the model already sent one (`failedMessage`), and then `run.completed`. The `outcome = "fail"` branch of `seen'` is that `failedMessage` check. |
+| `hangAt` | One database `await` the run never resumes from, chosen once per run, and only when `DbYields` is true. `Work` stays disabled at that `pc`. The waits are those of `DbWaits`: the two writes before the model call, `finishRun` after `insertRun`, the assistant `insertMessage` (`:627`) from each of its three callers, `finishRun(..., "completed")` (`:974`), the `getThread` in the knowledge tail (`:1000`) and the catch path's `finishRun` (`:1028`). |
 | `settled`, `queueClosed` | The flags set by `settleRun` and `closeQueue` in `runs.ts` |
-| `persisted` | Set right after the assistant `insertMessage` returns (`:616`). It lives beside `finishing` (`:451-452`) so `onStall` can read it. |
-| `finishing`, `Claim` | `finishing = true`, the first statement of `persistAssistant` (`:574`). Each call of `persistAssistant` follows an `if (settled)` check with no `await` between them, so the claim is taken in the same step as that check: the not-settled branch of `ModelAnswers`, `AfterAttempt` and `Catch`. |
-| `CancelFinish` | The fire-and-forget `finishRun(..., "failed")` inside `settleRun` (`:464`). It is its own step only when `DbYields` is true. |
-| `StoreUser`, `InsertRun` | `insertMessage(..., "user", ...)` at `:633` and `insertRun` at `:641`, then the `if (settled)` at `:643` |
-| `FinishAfterInsert` | `finishRun(..., "failed")` at `:645` |
-| `"model"` with `ModelAnswers`, `ModelFails`, `ModelAborted` | `runtime.execute` inside `attempt()`, awaited at `:938` (and `:954` on fallback), and its `run.completed` and `run.failed` events. `ModelAborted` is `modelAbort.abort()` making the call reject. The runtime emits `run.completed` as its last act (`packages/core/src/runtime/ai-sdk-runtime.ts:665`), so a claim taken in that handler leaves no network wait unguarded, and no model call is left for `StandDown` to abort. |
-| `ModelAnswers` when settled | The `if (settled)` in the `run.completed` handler at `:852`, which meters and drops the answer |
-| `PersistEv` | `await persistAssistant()` and `send(event)` in the same handler (`:858-859`) |
-| `AfterAttempt` | The `if (settled)` between the last `await attempt()` (`:954`) and `finishRun(..., "completed")` (`:962`) |
-| `PersistFinal`, `FinishCompleted`, `AfterFinish` | `persistAssistant()` (`:961`), `finishRun(..., "completed")` at `:962` with `recordChatRunUsage` (`:966`), then the knowledge tail before the `finally` at `:1042` |
-| `Catch`, `CatchFinish` | The `catch` at `:1007` with its `if (settled)` (`:1008`), then `persistAssistant()` at `:1013` and `finishRun` with `status` (`:1016`) |
-| `MeterOk` | `meterSettledRun` at `:566` and its `settledRunMetered` flag |
+| `persisted` | Set right after the assistant `insertMessage` returns (`:628`). It lives beside `finishing` (`:463-464`) so `onStall` can read it. |
+| `finishing`, `Claim` | `finishing = true`, the first statement of `persistAssistant` (`:586`). Each call of `persistAssistant` follows an `if (settled)` check with no `await` between them, so the claim is taken in the same step as that check: the not-settled branch of `ModelAnswers`, `AfterAttempt` and `Catch`. |
+| `CancelFinish` | The fire-and-forget `finishRun(..., "failed")` inside `settleRun` (`:476`). It is its own step only when `DbYields` is true. |
+| `StoreUser`, `InsertRun` | `insertMessage(..., "user", ...)` at `:645` and `insertRun` at `:653`, then the `if (settled)` at `:655` |
+| `FinishAfterInsert` | `finishRun(..., "failed")` at `:657` |
+| `"model"` with `ModelAnswers`, `ModelFails`, `ModelAborted` | `runtime.execute` inside `attempt()`, awaited at `:950` (and `:966` on fallback), and its `run.completed` and `run.failed` events. `ModelAborted` is `modelAbort.abort()` making the call reject. The runtime emits `run.completed` as its last act (`packages/core/src/runtime/ai-sdk-runtime.ts:665`), so a claim taken in that handler leaves no network wait unguarded, and no model call is left for `StandDown` to abort. |
+| `ModelAnswers` when settled | The `if (settled)` in the `run.completed` handler at `:864`, which meters and drops the answer |
+| `PersistEv` | `await persistAssistant()` and `send(event)` in the same handler (`:870-871`) |
+| `AfterAttempt` | The `if (settled)` between the last `await attempt()` (`:966`) and `finishRun(..., "completed")` (`:974`) |
+| `PersistFinal`, `FinishCompleted`, `AfterFinish` | `persistAssistant()` (`:973`), `finishRun(..., "completed")` at `:974` with `recordChatRunUsage` (`:978`), then the knowledge tail before the `finally` at `:1054` |
+| `Catch`, `CatchFinish` | The `catch` at `:1019` with its `if (settled)` (`:1020`), then `persistAssistant()` at `:1025` and `finishRun` with `status` (`:1028`) |
+| `MeterOk` | `meterSettledRun` at `:578` and its `settledRunMetered` flag |
 | `Applies`, `FinishTo` | `finishRun` at `packages/host/src/threads.ts:380`, which updates only a `streaming` row (`:395`) |
 | `metered` | `recordChatRunUsage` at `packages/host/src/usage-record.ts:300`, which writes only when `finished` |
 
@@ -90,15 +90,15 @@ The switches the script reads, and where:
 | `SettleFinishes` | `settleRun` calls `finishRun(options.tenant, runId, "failed"` |
 | `FinishOnlyFromStreaming` | `finishRun` filters on `eq(runs.status, "streaming")` |
 | `MeterOnce` | `meterSettledRun` checks and sets `settledRunMetered` |
-| `MeterOnFinish` | `recordChatRunUsage(options.tenant, run.id, finished, runUsage)` follows `finishRun(..., "completed")` (`:966`) |
-| `MeterOnSettledCompletion` | The settled branch of the `run.completed` handler calls `meterSettledRun();` (`:855`) |
-| `MeterAfterAttempt` | The `if (settled)` after the model call calls `meterSettledRun();` (`:958`) |
-| `ClaimOnPersist` | `finishing = true;` is the first statement of `persistAssistant`, and no `await` sits between each `if (settled) {` and its `persistAssistant()` call: the `run.completed` handler (`:852`→`:858`), after the model call (`:956`→`:961`) and the catch path (`:1008`→`:1013`). The script prints which part made it false. |
+| `MeterOnFinish` | `recordChatRunUsage(options.tenant, run.id, finished, runUsage)` follows `finishRun(..., "completed")` (`:978`) |
+| `MeterOnSettledCompletion` | The settled branch of the `run.completed` handler calls `meterSettledRun();` (`:867`) |
+| `MeterAfterAttempt` | The `if (settled)` after the model call calls `meterSettledRun();` (`:970`) |
+| `ClaimOnPersist` | `finishing = true;` is the first statement of `persistAssistant`, and no `await` sits between each `if (settled) {` and its `persistAssistant()` call: the `run.completed` handler (`:864`→`:870`), after the model call (`:968`→`:973`) and the catch path (`:1020`→`:1025`). The script prints which part made it false. |
 | `CancelYieldsToClaim` | `onClientAbort` starts with `if (queueClosed \|\| finishing) {` and a `return;`, and `onStall` either does the same or has an `if (finishing) {` branch before `settleRun(message)` that ends in `return;` and calls neither `settleRun` nor `finishRun`. One handler alone is not enough, so the switch is false unless both do. |
-| `StreamBound` | The finishing branch of `onStall` calls `closeQueue();` (`:507`) |
-| `QuietOnceSaved` | Every `send(` in the finishing branch of `onStall` sits inside its `if (!persisted) {` (`:501`) |
+| `StreamBound` | The finishing branch of `onStall` calls `closeQueue();` (`:519`) |
+| `QuietOnceSaved` | Every `send(` in the finishing branch of `onStall` sits inside its `if (!persisted) {` (`:513`) |
 
-`:855` and `:958` back each other up. Removing either one alone still passes, and removing both breaks `BilledIsMetered`.
+`:867` and `:970` back each other up. Removing either one alone still passes, and removing both breaks `BilledIsMetered`.
 
 Each property fails when the code it guards is broken:
 
@@ -154,9 +154,9 @@ A write that rejects after the claim is not modeled. The catch path calls `persi
 
 Coverage: `packages/host/src/runs.ts` (`startModalityRun`), `packages/host/src/threads.ts` (`finishRun`), `packages/host/src/usage-record.ts` (`recordChatRunUsage`), `packages/db/src/client.ts` (driver import), and `packages/core/src/runtime/ai-sdk-runtime.ts` (stream completion and usage drain).
 
-Sync commit: `cfe89504` (`dev`, 2026-12-05). No covered source or proof code changed since `1b5d98d7`; the vault-key refresh changes the wrapping-key cache, not the SQLite driver's yield behavior. The code citations above were refreshed. Default (44 distinct states) and `--hazard` (`PASS: nothing breaks`) passed under OpenJDK 17 and pinned TLC 1.7.4 (`sha256: 936a2620...050e88`).
+Sync commit: `79bcfb48` (`t3/unified-agents-orchestrator-rollout`, 2026-12-07). Unified Agents updated `prepareChatRun` in `packages/host/src/runs.ts` (resolving `agentPolicy.preferredTier` and reasoning effort defaults) without touching `startModalityRun`, the sixteen settlement switches, `finishRun`, or `recordChatRunUsage`; line references above shifted +12 lines and were refreshed. Default (44 distinct states) and `--hazard` (`PASS: nothing breaks`) passed under `eclipse-temurin:17-jre` (OpenJDK 17) and pinned TLC 1.7.4 (`sha256: 936a2620...050e88`).
 
-At the previous sync, `1b5d98d7` moved synchronous modality validation and `admitInternalGenerativeCall` ahead of `knowledgeInjection` (wrapping Knowledge retrieval in a zero-outer-credit guard scope so lazy vector rebuilds cannot starve the reply) without changing the sixteen settlement switches.
+At the previous sync (`cfe89504`, `dev`, 2026-12-05), no covered source or proof code changed since `1b5d98d7`; `1b5d98d7` moved synchronous modality validation and `admitInternalGenerativeCall` ahead of `knowledgeInjection` (wrapping Knowledge retrieval in a zero-outer-credit guard scope so lazy vector rebuilds cannot starve the reply) without changing the sixteen settlement switches.
 
 To check whether the verification needs another look:
 
