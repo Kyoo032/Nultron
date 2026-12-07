@@ -36,6 +36,7 @@ import {
 } from "@agentforge/core";
 import { db, DrizzleAgentRepository } from "@agentforge/db";
 import { getAgentTemplate, listAgentTemplates } from "./agent-templates";
+import { emailStore } from "./channels/email/db";
 import { agentService } from "./tenant";
 import { defaultSelectableModel, listSelectableModels } from "./selectable-models";
 import { chooseTierRun } from "./tier-resolve";
@@ -395,18 +396,23 @@ export async function patchUnifiedAgent(
     if (!template) {
       throw new ApiError("invalid_request", "This agent has no template to reset to", 400);
     }
-    await agentService.createRevision(tenant, row.id, {
-      systemPrompt: template.prompt,
-      model: modelForTier(tenant, template.recommendedModel),
-      toolKeys: clampAgentTools(undefined, template),
-      config: {
-        [UNIFIED_AGENT_CONFIG_KEYS.template]: template.id,
-        [UNIFIED_AGENT_CONFIG_KEYS.templateHash]: template.versionHash,
-        [UNIFIED_AGENT_CONFIG_KEYS.role]: template.role,
-        [UNIFIED_AGENT_CONFIG_KEYS.tier]: template.recommendedModel,
-        [UNIFIED_AGENT_CONFIG_KEYS.edited]: false,
+    await agentService.createRevision(
+      tenant,
+      row.id,
+      {
+        systemPrompt: template.prompt,
+        model: modelForTier(tenant, template.recommendedModel),
+        toolKeys: clampAgentTools(undefined, template),
+        config: {
+          [UNIFIED_AGENT_CONFIG_KEYS.template]: template.id,
+          [UNIFIED_AGENT_CONFIG_KEYS.templateHash]: template.versionHash,
+          [UNIFIED_AGENT_CONFIG_KEYS.role]: template.role,
+          [UNIFIED_AGENT_CONFIG_KEYS.tier]: template.recommendedModel,
+          [UNIFIED_AGENT_CONFIG_KEYS.edited]: false,
+        },
       },
-    });
+      listSelectableModels(tenant),
+    );
     await repo.updateAgent(tenant.organizationId, row.id, {
       name: template.label,
       description: template.role,
@@ -434,16 +440,23 @@ export async function patchUnifiedAgent(
       input.tier ?? version.config?.[UNIFIED_AGENT_CONFIG_KEYS.tier],
       template?.recommendedModel ?? "daily",
     );
-    await agentService.createRevision(tenant, row.id, {
-      ...(input.prompt !== undefined ? { systemPrompt: textOf(input.prompt, UNIFIED_AGENT_PROMPT_MAX) } : {}),
-      ...(input.tier !== undefined ? { model: modelForTier(tenant, tier) } : {}),
-      ...(input.toolKeys !== undefined ? { toolKeys: clampAgentTools(input.toolKeys, template ?? undefined) } : {}),
-      config: {
-        [UNIFIED_AGENT_CONFIG_KEYS.role]: role,
-        [UNIFIED_AGENT_CONFIG_KEYS.tier]: tier,
-        [UNIFIED_AGENT_CONFIG_KEYS.edited]: true,
+    // Validate against the desk's selectable catalog, as create does: a tier can resolve to a
+    // gateway-discovered model the built-in catalog does not list.
+    await agentService.createRevision(
+      tenant,
+      row.id,
+      {
+        ...(input.prompt !== undefined ? { systemPrompt: textOf(input.prompt, UNIFIED_AGENT_PROMPT_MAX) } : {}),
+        ...(input.tier !== undefined ? { model: modelForTier(tenant, tier) } : {}),
+        ...(input.toolKeys !== undefined ? { toolKeys: clampAgentTools(input.toolKeys, template ?? undefined) } : {}),
+        config: {
+          [UNIFIED_AGENT_CONFIG_KEYS.role]: role,
+          [UNIFIED_AGENT_CONFIG_KEYS.tier]: tier,
+          [UNIFIED_AGENT_CONFIG_KEYS.edited]: true,
+        },
       },
-    });
+      listSelectableModels(tenant),
+    );
   }
 
   const name = input.name !== undefined ? textOf(input.name, UNIFIED_AGENT_NAME_MAX) : undefined;
@@ -467,6 +480,17 @@ export async function deleteUnifiedAgent(tenant: TenantContext, agentId: string)
     throw new ApiError("not_found", "Agent not found", 404);
   }
   assertMutable(snapshot, tenant);
+  // An archived agent cannot run, so a mailbox still pointing at it would acknowledge mail and never reply.
+  const mailboxes = emailStore()
+    .listChannels(tenant.workspaceId)
+    .filter((channel) => channel.agentId === snapshot.row.id);
+  if (mailboxes.length > 0) {
+    throw new ApiError(
+      "agent_has_channels",
+      "This agent still answers an email channel. Remove that channel on the Channels page first.",
+      409,
+    );
+  }
   for (const version of snapshot.versions) {
     const hasTeamBot = Object.hasOwn(version.config ?? {}, UNIFIED_AGENT_CONFIG_KEYS.teamBot);
     await repo.updateVersion(tenant.organizationId, version.id, {

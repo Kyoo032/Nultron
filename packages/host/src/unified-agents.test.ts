@@ -450,3 +450,24 @@ describe("unified agents", () => {
     await service.deleteUnifiedAgent(tenant, videoOnly.id);
   });
 });
+
+describe("unified agent delete with an email channel", () => {
+  it("refuses while a mailbox still points at the agent, then deletes once the channel is removed", async () => {
+    const service = await import("./unified-agents");
+    const { emailStore } = await import("./channels/email/db");
+    const created = await service.createUnifiedAgent(tenant, { templateId: "research" });
+    const channel = emailStore().createChannel({
+      workspaceId: tenant.workspaceId,
+      agentId: created.id,
+      address: `delete-guard-${created.id}@example.test`,
+      unknownSenderPolicy: "ignore",
+    });
+
+    await expectApiError(() => service.deleteUnifiedAgent(tenant, created.id), "agent_has_channels", 409);
+    expect((await service.getUnifiedAgent(tenant, created.id)).agent.id).toBe(created.id);
+
+    expect(emailStore().removeChannel(tenant.workspaceId, channel.id)).toBe(true);
+    await service.deleteUnifiedAgent(tenant, created.id);
+    await expectApiError(() => service.getUnifiedAgent(tenant, created.id), "not_found", 404);
+  });
+});
