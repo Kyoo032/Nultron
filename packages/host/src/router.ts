@@ -36,287 +36,353 @@ import { withRequestSession } from "./tenant-scope";
 import { clearedWorkspaceCookie } from "./workspace";
 import { API_KEY_FORBIDDEN_ROUTES, isApiKeyActor, roleDenied, routeGate } from "./role-policy";
 import { getTenant } from "./tenant";
-import {
-  handleGetAgent,
-  handleGetAgentCapabilities,
-  handleGetAgentThreads,
-  handleGetWorkspaceAgents,
-  handlePostAgentGenerateDefaults,
-  handlePostAgentProductModes,
-  handlePostAgentPublish,
-  handlePostAgentShare,
-  handlePostAgentSoul,
-  handlePostAgentTools,
-  handlePostWorkspaceAgents,
-} from "./handlers/agents";
-import {
-  handleCreateUnifiedAgent,
-  handleDeleteUnifiedAgent,
-  handleInstallUnifiedAgents,
-  handleListUnifiedAgents,
-  handlePatchUnifiedAgent,
-  handleProposeUnifiedAgents,
-} from "./handlers/unified-agents";
-import {
-  handleDeleteArtifact,
-  handleGetArtifact,
-  handleGetArtifactFile,
-  handleGetArtifacts,
-} from "./handlers/artifacts";
+import "./data-sources/install";
 import { DESK_FILE_ROUTES } from "./desk-files/routes";
-import {
-  handleGetApiKeys,
-  handlePostApiKeyRevoke,
-  handlePostApiKeyRotate,
-  handlePostApiKeys,
-} from "./handlers/api-keys";
-import { dispatchPublicApi, isPublicApiPath } from "./public-api/routes";
 import { FOLDER_ROUTES } from "./folder-root";
-import {
-  handleDeleteConversation,
-  handleDeleteWhatsApp,
-  handleGetConversation,
-  handleGetConversations,
-  handleGetCustomersSummary,
-  handleGetWhatsApp,
-  handlePostConversationRead,
-  handlePostConversationReply,
-  handlePostConversationState,
-  handlePostWhatsApp,
-} from "./handlers/customers";
-import { handleWhatsAppWebhookGet, handleWhatsAppWebhookPost } from "./inbox/webhook";
+import { isPublicApiPath } from "./public-api/auth";
 import { WHATSAPP_WEBHOOK_PATH } from "./inbox/webhook-path";
 import { EMAIL_WEBHOOK_PATH } from "./channels/email/path";
-import { handleEmailWebhook } from "./channels/email/inbound";
-import { emailStore } from "./channels/email/db";
-import {
-  handleAddEmailAllowlist,
-  handleCreateEmailChannel,
-  handleDeleteEmailChannel,
-  handleListEmailAllowlist,
-  handleListEmailChannels,
-  handleRemoveEmailAllowlist,
-} from "./channels/email/routes";
-import {
-  handleDeleteChannel,
-  handleDeleteTelegramBot,
-  handleGetChannel,
-  handleGetChannelMessages,
-  handleGetChannels,
-  handleGetTelegramBot,
-  handlePostChannelSend,
-  handlePostChannels,
-  handlePostTelegramBot,
-  handlePostTelegramPoll,
-} from "./handlers/channels";
-import {
-  handleGetBillingPlan,
-  handleGetBillingPlans,
-  handlePostBillingTopUp,
-  handlePostBillingWebhook,
-} from "./handlers/billing";
-import { handleGetChat } from "./handlers/chat";
-import { handleGetVirtualAgents } from "./handlers/virtual-agents";
-import { handleGetTeam, handlePostTeamHire, handlePostTeamPropose, handlePostTeamRelease } from "./handlers/team";
-import { handlePostChatDocument } from "./chat-documents/handler";
-import { handlePostChatDocumentSave } from "./chat-documents/save-handler";
-import { handleGetHealth } from "./handlers/health";
-import { handleGetComponents, handlePostComponentInstallStream } from "./handlers/components";
-import { handleDeleteDataset, handleGetDataset, handleGetDatasets, handlePostDatasets } from "./handlers/datasets";
-import {
-  handleGetEditDoctor,
-  handleGetEditEvents,
-  handleGetEditExportFile,
-  handleGetEditJob,
-  handleGetEditMetrics,
-  handleGetEditProject,
-  handleGetEditProjects,
-  handlePostEditAgent,
-  handlePostEditExport,
-  handlePostEditGenerate,
-  handlePostEditImport,
-  handlePostEditJobCancel,
-  handlePostEditJobs,
-  handlePostEditKeep,
-  handlePostEditOps,
-  handlePostEditParity,
-  handlePostEditProjects,
-  handlePostEditUndo,
-  handlePostEditUnplacedDiscard,
-  handlePostEditUnplacedPlace,
-} from "./handlers/edit";
-import { handlePostEnhancePrompt } from "./handlers/enhance-prompt";
-import {
-  handlePostFinance,
-  handlePostFinanceDocx,
-  handlePostFinanceParse,
-  handlePostFinanceRegen,
-  handlePostFinanceStream,
-} from "./handlers/finance";
-import { handlePostFinanceAuto } from "./handlers/finance-auto";
-import { handlePostFinanceExport } from "./handlers/finance-export";
-import { handlePostFinanceImport } from "./handlers/finance-import";
-import {
-  handlePostMarket,
-  handlePostMarketBoard,
-  handlePostMarketDocx,
-  handlePostMarketRegen,
-  handlePostMarketStream,
-} from "./handlers/market";
-import {
-  handleGetImages,
-  handleGetMusic,
-  handleGetVideos,
-  handlePostData,
-  handlePostDataStream,
-  handlePostDocuments,
-  handlePostDocumentsDocx,
-  handlePostDocumentsRegen,
-  handlePostImages,
-  handlePostPresentations,
-  handlePostPresentationsPptx,
-  handlePostPresentationsStream,
-  handlePostPresentationsRegen,
-  handlePostResearch,
-  handlePostResearchStream,
-  handlePostMusic,
-  handlePostMusicLyrics,
-  handlePostVideos,
-} from "./handlers/jobs";
-import { handlePostDocumentsCheck } from "./handlers/documents-check";
-import { handleGetPresentationDecks, handlePostPresentationDeck } from "./handlers/presentation-decks";
-import {
-  handleGetOpenSlideDecks,
-  handlePostOpenSlide,
-  handlePostOpenSlideDeck,
-  handlePostOpenSlideStream,
-  handlePostOpenSlidePptx,
-} from "./handlers/open-slide";
-import {
-  handlePostEducationBook,
-  handlePostEducationExam,
-  handlePostEducationLesson,
-  handlePostEducationPresenter,
-} from "./handlers/education";
-import {
-  handleDeleteKnowledgeMemory,
-  handleDeleteKnowledgeSource,
-  handleGetKnowledge,
-  handleGetKnowledgeContext,
-  handleGetKnowledgeGraph,
-  handlePostKnowledgeMap,
-  handlePostKnowledgeMemory,
-  handlePostKnowledgeReindex,
-  handlePostKnowledgeSource,
-  handlePostKnowledgeSourceReindex,
-  handlePostKnowledgeSourceUrl,
-  handlePostKnowledgeVerify,
-  handlePutKnowledgeModels,
-  handlePutKnowledgeSoul,
-  handlePutKnowledgeBackend,
-  handlePostKnowledgeBackendReindex,
-} from "./handlers/knowledge";
-import {
-  handleDeleteLegalMatter,
-  handleDeleteLegalMatterFile,
-  handleGetLegalMatter,
-  handleGetLegalMatters,
-  handleGetLegalPlaybooks,
-  handleGetLegalRun,
-  handlePatchLegalMatter,
-  handlePostLegalMatterFile,
-  handlePostLegalMatters,
-  handlePostLegalRunStream,
-} from "./handlers/legal";
-import {
-  handleGetLegalAsks,
-  handleGetLegalExtract,
-  handlePostLegalAskStream,
-  handlePostLegalExtractComments,
-  handlePostLegalExtractStream,
-  handlePutLegalExtractEdits,
-} from "./handlers/legal-extract";
-import { handleDeleteMedia, handleGetMediaFile, handlePostMedia } from "./handlers/media";
-import {
-  handlePostMeetingTranscriptFile,
-  handlePostMeetingTranslateStream,
-  handlePutMeetingMinutesEdit,
-} from "./handlers/meeting-extra";
-import {
-  handleDeleteMeeting,
-  handleGetMeeting,
-  handleGetMeetings,
-  handlePostMeetingMinutes,
-  handlePostMeetingRecording,
-  handlePostMeetingRunStream,
-  handlePostMeetingTranscribe,
-  handlePostMeetingTranscript,
-  handlePostMeetings,
-} from "./handlers/meetings";
-import {
-  handleGetContext,
-  handleGetOrganizations,
-  handleGetTemplates,
-  handleGetTools,
-  handlePing,
-} from "./handlers/misc";
-import { handleGetModels, handlePostModels } from "./handlers/models";
-import {
-  handleGetSettingsMfa,
-  handlePostSettingsMfaCancel,
-  handlePostSettingsMfaConfirm,
-  handlePostSettingsMfaDisable,
-  handlePostSettingsMfaSetup,
-} from "./handlers/mfa";
-import { handleRun } from "./handlers/runs";
-import { handlePostGuide } from "./handlers/guide";
-import { handlePostKeyLater } from "./handlers/key-later";
-import { handleGetAuditEvents, handleGetAuditExport, handleGetPortalAuthActivity, handlePostAuditVerify } from "./handlers/audit";
-import {
-  handleApplyLocale,
-  handleCancelReset,
-  handleGatewayCheck,
-  handleGatewayRollback,
-  handleGetSettings,
-  handlePostSettings,
-  handlePutSettingsPolicy,
-  handleResetApp,
-  handleSendActionStepUpCode,
-} from "./handlers/settings";
-import {
-  handleDeleteThread,
-  handleGetThread,
-  handleGetThreads,
-  handleGetThreadSubagents,
-  handlePostThreads,
-} from "./handlers/threads";
-import { handlePostVoiceSession, handlePostVoiceSessionEnd } from "./handlers/voice";
-import {
-  handleDeleteMcpConnector,
-  handleGetMcpConnectors,
-  handlePostMcpConnector,
-  handlePostMcpConnectorTest,
-} from "./handlers/mcp";
-import "./data-sources/install";
-import {
-  handleDeleteDataSourceCredentials,
-  handleGetDataSources,
-  handlePostDataSourceDisable,
-  handlePostDataSourceSync,
-  handlePostDataSourceTest,
-  handlePostDataSources,
-} from "./handlers/data-sources";
-import { handleGetUsage } from "./handlers/usage";
-import { handleGetStorageUsage } from "./handlers/storage";
-import { handleGetVideoExampleFile, handleGetVideoExamples } from "./handlers/video-examples";
-import {
-  handleDeleteWorkspace,
-  handleGetWorkspaces,
-  handlePatchWorkspace,
-  handlePostWorkspaces,
-  handleSelectWorkspace,
-} from "./handlers/workspaces";
 import type { HostHandler, HostRequest, HostResult, HostSession } from "./types";
+
+/**
+ * Lazy handler loader: keeps the route table declarative and static for route-conflict, role-matrix,
+ * tenancy, and wiring checks while deferring heavy feature-module graphs until a route is hit.
+ */
+function lazy<M extends Record<string, unknown>, K extends keyof M>(load: () => Promise<M>, key: K): HostHandler {
+  let cached: HostHandler | undefined;
+  return async (request) => {
+    if (!cached) {
+      const mod = await load();
+      cached = mod[key] as HostHandler;
+    }
+    return cached(request);
+  };
+}
+
+const loadAgents = () => import("./handlers/agents");
+const handleGetAgent = lazy(loadAgents, "handleGetAgent");
+const handleGetAgentCapabilities = lazy(loadAgents, "handleGetAgentCapabilities");
+const handleGetAgentThreads = lazy(loadAgents, "handleGetAgentThreads");
+const handleGetWorkspaceAgents = lazy(loadAgents, "handleGetWorkspaceAgents");
+const handlePostAgentGenerateDefaults = lazy(loadAgents, "handlePostAgentGenerateDefaults");
+const handlePostAgentProductModes = lazy(loadAgents, "handlePostAgentProductModes");
+const handlePostAgentPublish = lazy(loadAgents, "handlePostAgentPublish");
+const handlePostAgentShare = lazy(loadAgents, "handlePostAgentShare");
+const handlePostAgentSoul = lazy(loadAgents, "handlePostAgentSoul");
+const handlePostAgentTools = lazy(loadAgents, "handlePostAgentTools");
+const handlePostWorkspaceAgents = lazy(loadAgents, "handlePostWorkspaceAgents");
+
+const loadUnifiedAgents = () => import("./handlers/unified-agents");
+const handleCreateUnifiedAgent = lazy(loadUnifiedAgents, "handleCreateUnifiedAgent");
+const handleDeleteUnifiedAgent = lazy(loadUnifiedAgents, "handleDeleteUnifiedAgent");
+const handleInstallUnifiedAgents = lazy(loadUnifiedAgents, "handleInstallUnifiedAgents");
+const handleListUnifiedAgents = lazy(loadUnifiedAgents, "handleListUnifiedAgents");
+const handlePatchUnifiedAgent = lazy(loadUnifiedAgents, "handlePatchUnifiedAgent");
+const handleProposeUnifiedAgents = lazy(loadUnifiedAgents, "handleProposeUnifiedAgents");
+
+const loadArtifacts = () => import("./handlers/artifacts");
+const handleDeleteArtifact = lazy(loadArtifacts, "handleDeleteArtifact");
+const handleGetArtifact = lazy(loadArtifacts, "handleGetArtifact");
+const handleGetArtifactFile = lazy(loadArtifacts, "handleGetArtifactFile");
+const handleGetArtifacts = lazy(loadArtifacts, "handleGetArtifacts");
+
+const loadApiKeys = () => import("./handlers/api-keys");
+const handleGetApiKeys = lazy(loadApiKeys, "handleGetApiKeys");
+const handlePostApiKeyRevoke = lazy(loadApiKeys, "handlePostApiKeyRevoke");
+const handlePostApiKeyRotate = lazy(loadApiKeys, "handlePostApiKeyRotate");
+const handlePostApiKeys = lazy(loadApiKeys, "handlePostApiKeys");
+
+const loadCustomers = () => import("./handlers/customers");
+const handleDeleteConversation = lazy(loadCustomers, "handleDeleteConversation");
+const handleDeleteWhatsApp = lazy(loadCustomers, "handleDeleteWhatsApp");
+const handleGetConversation = lazy(loadCustomers, "handleGetConversation");
+const handleGetConversations = lazy(loadCustomers, "handleGetConversations");
+const handleGetCustomersSummary = lazy(loadCustomers, "handleGetCustomersSummary");
+const handleGetWhatsApp = lazy(loadCustomers, "handleGetWhatsApp");
+const handlePostConversationRead = lazy(loadCustomers, "handlePostConversationRead");
+const handlePostConversationReply = lazy(loadCustomers, "handlePostConversationReply");
+const handlePostConversationState = lazy(loadCustomers, "handlePostConversationState");
+const handlePostWhatsApp = lazy(loadCustomers, "handlePostWhatsApp");
+
+const loadWhatsAppWebhook = () => import("./inbox/webhook");
+const handleWhatsAppWebhookGet = lazy(loadWhatsAppWebhook, "handleWhatsAppWebhookGet");
+const handleWhatsAppWebhookPost = lazy(loadWhatsAppWebhook, "handleWhatsAppWebhookPost");
+
+const handleEmailWebhook: HostHandler = async (request) => {
+  const [{ handleEmailWebhook: run }, { emailStore }] = await Promise.all([
+    import("./channels/email/inbound"),
+    import("./channels/email/db"),
+  ]);
+  return run(request, { store: emailStore() });
+};
+
+const loadEmailRoutes = () => import("./channels/email/routes");
+const handleAddEmailAllowlist = lazy(loadEmailRoutes, "handleAddEmailAllowlist");
+const handleCreateEmailChannel = lazy(loadEmailRoutes, "handleCreateEmailChannel");
+const handleDeleteEmailChannel = lazy(loadEmailRoutes, "handleDeleteEmailChannel");
+const handleListEmailAllowlist = lazy(loadEmailRoutes, "handleListEmailAllowlist");
+const handleListEmailChannels = lazy(loadEmailRoutes, "handleListEmailChannels");
+const handleRemoveEmailAllowlist = lazy(loadEmailRoutes, "handleRemoveEmailAllowlist");
+
+const loadChannels = () => import("./handlers/channels");
+const handleDeleteChannel = lazy(loadChannels, "handleDeleteChannel");
+const handleDeleteTelegramBot = lazy(loadChannels, "handleDeleteTelegramBot");
+const handleGetChannel = lazy(loadChannels, "handleGetChannel");
+const handleGetChannelMessages = lazy(loadChannels, "handleGetChannelMessages");
+const handleGetChannels = lazy(loadChannels, "handleGetChannels");
+const handleGetTelegramBot = lazy(loadChannels, "handleGetTelegramBot");
+const handlePostChannelSend = lazy(loadChannels, "handlePostChannelSend");
+const handlePostChannels = lazy(loadChannels, "handlePostChannels");
+const handlePostTelegramBot = lazy(loadChannels, "handlePostTelegramBot");
+const handlePostTelegramPoll = lazy(loadChannels, "handlePostTelegramPoll");
+
+const loadBilling = () => import("./handlers/billing");
+const handleGetBillingPlan = lazy(loadBilling, "handleGetBillingPlan");
+const handleGetBillingPlans = lazy(loadBilling, "handleGetBillingPlans");
+const handlePostBillingTopUp = lazy(loadBilling, "handlePostBillingTopUp");
+const handlePostBillingWebhook = lazy(loadBilling, "handlePostBillingWebhook");
+
+const handleGetChat = lazy(() => import("./handlers/chat"), "handleGetChat");
+const handleGetVirtualAgents = lazy(() => import("./handlers/virtual-agents"), "handleGetVirtualAgents");
+
+const loadTeam = () => import("./handlers/team");
+const handleGetTeam = lazy(loadTeam, "handleGetTeam");
+const handlePostTeamHire = lazy(loadTeam, "handlePostTeamHire");
+const handlePostTeamPropose = lazy(loadTeam, "handlePostTeamPropose");
+const handlePostTeamRelease = lazy(loadTeam, "handlePostTeamRelease");
+
+const handlePostChatDocument = lazy(() => import("./chat-documents/handler"), "handlePostChatDocument");
+const handlePostChatDocumentSave = lazy(() => import("./chat-documents/save-handler"), "handlePostChatDocumentSave");
+const handleGetHealth = lazy(() => import("./handlers/health"), "handleGetHealth");
+
+const loadComponents = () => import("./handlers/components");
+const handleGetComponents = lazy(loadComponents, "handleGetComponents");
+const handlePostComponentInstallStream = lazy(loadComponents, "handlePostComponentInstallStream");
+
+const loadDatasets = () => import("./handlers/datasets");
+const handleDeleteDataset = lazy(loadDatasets, "handleDeleteDataset");
+const handleGetDataset = lazy(loadDatasets, "handleGetDataset");
+const handleGetDatasets = lazy(loadDatasets, "handleGetDatasets");
+const handlePostDatasets = lazy(loadDatasets, "handlePostDatasets");
+
+const loadEdit = () => import("./handlers/edit");
+const handleGetEditDoctor = lazy(loadEdit, "handleGetEditDoctor");
+const handleGetEditEvents = lazy(loadEdit, "handleGetEditEvents");
+const handleGetEditExportFile = lazy(loadEdit, "handleGetEditExportFile");
+const handleGetEditJob = lazy(loadEdit, "handleGetEditJob");
+const handleGetEditMetrics = lazy(loadEdit, "handleGetEditMetrics");
+const handleGetEditProject = lazy(loadEdit, "handleGetEditProject");
+const handleGetEditProjects = lazy(loadEdit, "handleGetEditProjects");
+const handlePostEditAgent = lazy(loadEdit, "handlePostEditAgent");
+const handlePostEditExport = lazy(loadEdit, "handlePostEditExport");
+const handlePostEditGenerate = lazy(loadEdit, "handlePostEditGenerate");
+const handlePostEditImport = lazy(loadEdit, "handlePostEditImport");
+const handlePostEditJobCancel = lazy(loadEdit, "handlePostEditJobCancel");
+const handlePostEditJobs = lazy(loadEdit, "handlePostEditJobs");
+const handlePostEditKeep = lazy(loadEdit, "handlePostEditKeep");
+const handlePostEditOps = lazy(loadEdit, "handlePostEditOps");
+const handlePostEditParity = lazy(loadEdit, "handlePostEditParity");
+const handlePostEditProjects = lazy(loadEdit, "handlePostEditProjects");
+const handlePostEditUndo = lazy(loadEdit, "handlePostEditUndo");
+const handlePostEditUnplacedDiscard = lazy(loadEdit, "handlePostEditUnplacedDiscard");
+const handlePostEditUnplacedPlace = lazy(loadEdit, "handlePostEditUnplacedPlace");
+
+const handlePostEnhancePrompt = lazy(() => import("./handlers/enhance-prompt"), "handlePostEnhancePrompt");
+
+const loadFinance = () => import("./handlers/finance");
+const handlePostFinance = lazy(loadFinance, "handlePostFinance");
+const handlePostFinanceDocx = lazy(loadFinance, "handlePostFinanceDocx");
+const handlePostFinanceParse = lazy(loadFinance, "handlePostFinanceParse");
+const handlePostFinanceRegen = lazy(loadFinance, "handlePostFinanceRegen");
+const handlePostFinanceStream = lazy(loadFinance, "handlePostFinanceStream");
+const handlePostFinanceAuto = lazy(() => import("./handlers/finance-auto"), "handlePostFinanceAuto");
+const handlePostFinanceExport = lazy(() => import("./handlers/finance-export"), "handlePostFinanceExport");
+const handlePostFinanceImport = lazy(() => import("./handlers/finance-import"), "handlePostFinanceImport");
+
+const loadMarket = () => import("./handlers/market");
+const handlePostMarket = lazy(loadMarket, "handlePostMarket");
+const handlePostMarketBoard = lazy(loadMarket, "handlePostMarketBoard");
+const handlePostMarketDocx = lazy(loadMarket, "handlePostMarketDocx");
+const handlePostMarketRegen = lazy(loadMarket, "handlePostMarketRegen");
+const handlePostMarketStream = lazy(loadMarket, "handlePostMarketStream");
+
+const loadJobs = () => import("./handlers/jobs");
+const handleGetImages = lazy(loadJobs, "handleGetImages");
+const handleGetMusic = lazy(loadJobs, "handleGetMusic");
+const handleGetVideos = lazy(loadJobs, "handleGetVideos");
+const handlePostData = lazy(loadJobs, "handlePostData");
+const handlePostDataStream = lazy(loadJobs, "handlePostDataStream");
+const handlePostDocuments = lazy(loadJobs, "handlePostDocuments");
+const handlePostDocumentsDocx = lazy(loadJobs, "handlePostDocumentsDocx");
+const handlePostDocumentsRegen = lazy(loadJobs, "handlePostDocumentsRegen");
+const handlePostImages = lazy(loadJobs, "handlePostImages");
+const handlePostPresentations = lazy(loadJobs, "handlePostPresentations");
+const handlePostPresentationsPptx = lazy(loadJobs, "handlePostPresentationsPptx");
+const handlePostPresentationsStream = lazy(loadJobs, "handlePostPresentationsStream");
+const handlePostPresentationsRegen = lazy(loadJobs, "handlePostPresentationsRegen");
+const handlePostResearch = lazy(loadJobs, "handlePostResearch");
+const handlePostResearchStream = lazy(loadJobs, "handlePostResearchStream");
+const handlePostMusic = lazy(loadJobs, "handlePostMusic");
+const handlePostMusicLyrics = lazy(loadJobs, "handlePostMusicLyrics");
+const handlePostVideos = lazy(loadJobs, "handlePostVideos");
+
+const handlePostDocumentsCheck = lazy(() => import("./handlers/documents-check"), "handlePostDocumentsCheck");
+
+const loadPresentationDecks = () => import("./handlers/presentation-decks");
+const handleGetPresentationDecks = lazy(loadPresentationDecks, "handleGetPresentationDecks");
+const handlePostPresentationDeck = lazy(loadPresentationDecks, "handlePostPresentationDeck");
+
+const loadOpenSlide = () => import("./handlers/open-slide");
+const handleGetOpenSlideDecks = lazy(loadOpenSlide, "handleGetOpenSlideDecks");
+const handlePostOpenSlide = lazy(loadOpenSlide, "handlePostOpenSlide");
+const handlePostOpenSlideDeck = lazy(loadOpenSlide, "handlePostOpenSlideDeck");
+const handlePostOpenSlideStream = lazy(loadOpenSlide, "handlePostOpenSlideStream");
+const handlePostOpenSlidePptx = lazy(loadOpenSlide, "handlePostOpenSlidePptx");
+
+const loadEducation = () => import("./handlers/education");
+const handlePostEducationBook = lazy(loadEducation, "handlePostEducationBook");
+const handlePostEducationExam = lazy(loadEducation, "handlePostEducationExam");
+const handlePostEducationLesson = lazy(loadEducation, "handlePostEducationLesson");
+const handlePostEducationPresenter = lazy(loadEducation, "handlePostEducationPresenter");
+
+const loadKnowledge = () => import("./handlers/knowledge");
+const handleDeleteKnowledgeMemory = lazy(loadKnowledge, "handleDeleteKnowledgeMemory");
+const handleDeleteKnowledgeSource = lazy(loadKnowledge, "handleDeleteKnowledgeSource");
+const handleGetKnowledge = lazy(loadKnowledge, "handleGetKnowledge");
+const handleGetKnowledgeContext = lazy(loadKnowledge, "handleGetKnowledgeContext");
+const handleGetKnowledgeGraph = lazy(loadKnowledge, "handleGetKnowledgeGraph");
+const handlePostKnowledgeMap = lazy(loadKnowledge, "handlePostKnowledgeMap");
+const handlePostKnowledgeMemory = lazy(loadKnowledge, "handlePostKnowledgeMemory");
+const handlePostKnowledgeReindex = lazy(loadKnowledge, "handlePostKnowledgeReindex");
+const handlePostKnowledgeSource = lazy(loadKnowledge, "handlePostKnowledgeSource");
+const handlePostKnowledgeSourceReindex = lazy(loadKnowledge, "handlePostKnowledgeSourceReindex");
+const handlePostKnowledgeSourceUrl = lazy(loadKnowledge, "handlePostKnowledgeSourceUrl");
+const handlePostKnowledgeVerify = lazy(loadKnowledge, "handlePostKnowledgeVerify");
+const handlePutKnowledgeModels = lazy(loadKnowledge, "handlePutKnowledgeModels");
+const handlePutKnowledgeSoul = lazy(loadKnowledge, "handlePutKnowledgeSoul");
+const handlePutKnowledgeBackend = lazy(loadKnowledge, "handlePutKnowledgeBackend");
+const handlePostKnowledgeBackendReindex = lazy(loadKnowledge, "handlePostKnowledgeBackendReindex");
+
+const loadLegal = () => import("./handlers/legal");
+const handleDeleteLegalMatter = lazy(loadLegal, "handleDeleteLegalMatter");
+const handleDeleteLegalMatterFile = lazy(loadLegal, "handleDeleteLegalMatterFile");
+const handleGetLegalMatter = lazy(loadLegal, "handleGetLegalMatter");
+const handleGetLegalMatters = lazy(loadLegal, "handleGetLegalMatters");
+const handleGetLegalPlaybooks = lazy(loadLegal, "handleGetLegalPlaybooks");
+const handleGetLegalRun = lazy(loadLegal, "handleGetLegalRun");
+const handlePatchLegalMatter = lazy(loadLegal, "handlePatchLegalMatter");
+const handlePostLegalMatterFile = lazy(loadLegal, "handlePostLegalMatterFile");
+const handlePostLegalMatters = lazy(loadLegal, "handlePostLegalMatters");
+const handlePostLegalRunStream = lazy(loadLegal, "handlePostLegalRunStream");
+
+const loadLegalExtract = () => import("./handlers/legal-extract");
+const handleGetLegalAsks = lazy(loadLegalExtract, "handleGetLegalAsks");
+const handleGetLegalExtract = lazy(loadLegalExtract, "handleGetLegalExtract");
+const handlePostLegalAskStream = lazy(loadLegalExtract, "handlePostLegalAskStream");
+const handlePostLegalExtractComments = lazy(loadLegalExtract, "handlePostLegalExtractComments");
+const handlePostLegalExtractStream = lazy(loadLegalExtract, "handlePostLegalExtractStream");
+const handlePutLegalExtractEdits = lazy(loadLegalExtract, "handlePutLegalExtractEdits");
+
+const loadMedia = () => import("./handlers/media");
+const handleDeleteMedia = lazy(loadMedia, "handleDeleteMedia");
+const handleGetMediaFile = lazy(loadMedia, "handleGetMediaFile");
+const handlePostMedia = lazy(loadMedia, "handlePostMedia");
+
+const loadMeetingExtra = () => import("./handlers/meeting-extra");
+const handlePostMeetingTranscriptFile = lazy(loadMeetingExtra, "handlePostMeetingTranscriptFile");
+const handlePostMeetingTranslateStream = lazy(loadMeetingExtra, "handlePostMeetingTranslateStream");
+const handlePutMeetingMinutesEdit = lazy(loadMeetingExtra, "handlePutMeetingMinutesEdit");
+
+const loadMeetings = () => import("./handlers/meetings");
+const handleDeleteMeeting = lazy(loadMeetings, "handleDeleteMeeting");
+const handleGetMeeting = lazy(loadMeetings, "handleGetMeeting");
+const handleGetMeetings = lazy(loadMeetings, "handleGetMeetings");
+const handlePostMeetingMinutes = lazy(loadMeetings, "handlePostMeetingMinutes");
+const handlePostMeetingRecording = lazy(loadMeetings, "handlePostMeetingRecording");
+const handlePostMeetingRunStream = lazy(loadMeetings, "handlePostMeetingRunStream");
+const handlePostMeetingTranscribe = lazy(loadMeetings, "handlePostMeetingTranscribe");
+const handlePostMeetingTranscript = lazy(loadMeetings, "handlePostMeetingTranscript");
+const handlePostMeetings = lazy(loadMeetings, "handlePostMeetings");
+
+const loadMisc = () => import("./handlers/misc");
+const handleGetContext = lazy(loadMisc, "handleGetContext");
+const handleGetOrganizations = lazy(loadMisc, "handleGetOrganizations");
+const handleGetTemplates = lazy(loadMisc, "handleGetTemplates");
+const handleGetTools = lazy(loadMisc, "handleGetTools");
+const handlePing = async (): Promise<HostResult> => (await loadMisc()).handlePing();
+
+const loadModels = () => import("./handlers/models");
+const handleGetModels = lazy(loadModels, "handleGetModels");
+const handlePostModels = lazy(loadModels, "handlePostModels");
+
+const loadMfa = () => import("./handlers/mfa");
+const handleGetSettingsMfa = lazy(loadMfa, "handleGetSettingsMfa");
+const handlePostSettingsMfaCancel = lazy(loadMfa, "handlePostSettingsMfaCancel");
+const handlePostSettingsMfaConfirm = lazy(loadMfa, "handlePostSettingsMfaConfirm");
+const handlePostSettingsMfaDisable = lazy(loadMfa, "handlePostSettingsMfaDisable");
+const handlePostSettingsMfaSetup = lazy(loadMfa, "handlePostSettingsMfaSetup");
+
+const handleRun = async (request: HostRequest, modality: "text" | "image" | "video"): Promise<HostResult> =>
+  (await import("./handlers/runs")).handleRun(request, modality);
+
+const handlePostGuide = lazy(() => import("./handlers/guide"), "handlePostGuide");
+const handlePostKeyLater = lazy(() => import("./handlers/key-later"), "handlePostKeyLater");
+
+const loadAudit = () => import("./handlers/audit");
+const handleGetAuditEvents = lazy(loadAudit, "handleGetAuditEvents");
+const handleGetAuditExport = lazy(loadAudit, "handleGetAuditExport");
+const handleGetPortalAuthActivity = lazy(loadAudit, "handleGetPortalAuthActivity");
+const handlePostAuditVerify = lazy(loadAudit, "handlePostAuditVerify");
+
+const loadSettings = () => import("./handlers/settings");
+const handleApplyLocale = lazy(loadSettings, "handleApplyLocale");
+const handleCancelReset = lazy(loadSettings, "handleCancelReset");
+const handleGatewayCheck = lazy(loadSettings, "handleGatewayCheck");
+const handleGatewayRollback = lazy(loadSettings, "handleGatewayRollback");
+const handleGetSettings = lazy(loadSettings, "handleGetSettings");
+const handlePostSettings = lazy(loadSettings, "handlePostSettings");
+const handlePutSettingsPolicy = lazy(loadSettings, "handlePutSettingsPolicy");
+const handleResetApp = lazy(loadSettings, "handleResetApp");
+const handleSendActionStepUpCode = lazy(loadSettings, "handleSendActionStepUpCode");
+
+const loadThreads = () => import("./handlers/threads");
+const handleDeleteThread = lazy(loadThreads, "handleDeleteThread");
+const handleGetThread = lazy(loadThreads, "handleGetThread");
+const handleGetThreads = lazy(loadThreads, "handleGetThreads");
+const handleGetThreadSubagents = lazy(loadThreads, "handleGetThreadSubagents");
+const handlePostThreads = lazy(loadThreads, "handlePostThreads");
+
+const loadVoice = () => import("./handlers/voice");
+const handlePostVoiceSession = lazy(loadVoice, "handlePostVoiceSession");
+const handlePostVoiceSessionEnd = lazy(loadVoice, "handlePostVoiceSessionEnd");
+
+const loadMcp = () => import("./handlers/mcp");
+const handleDeleteMcpConnector = lazy(loadMcp, "handleDeleteMcpConnector");
+const handleGetMcpConnectors = lazy(loadMcp, "handleGetMcpConnectors");
+const handlePostMcpConnector = lazy(loadMcp, "handlePostMcpConnector");
+const handlePostMcpConnectorTest = lazy(loadMcp, "handlePostMcpConnectorTest");
+
+const loadDataSources = () => import("./handlers/data-sources");
+const handleDeleteDataSourceCredentials = lazy(loadDataSources, "handleDeleteDataSourceCredentials");
+const handleGetDataSources = lazy(loadDataSources, "handleGetDataSources");
+const handlePostDataSourceDisable = lazy(loadDataSources, "handlePostDataSourceDisable");
+const handlePostDataSourceSync = lazy(loadDataSources, "handlePostDataSourceSync");
+const handlePostDataSourceTest = lazy(loadDataSources, "handlePostDataSourceTest");
+const handlePostDataSources = lazy(loadDataSources, "handlePostDataSources");
+
+const handleGetUsage = lazy(() => import("./handlers/usage"), "handleGetUsage");
+const handleGetStorageUsage = lazy(() => import("./handlers/storage"), "handleGetStorageUsage");
+
+const loadVideoExamples = () => import("./handlers/video-examples");
+const handleGetVideoExampleFile = lazy(loadVideoExamples, "handleGetVideoExampleFile");
+const handleGetVideoExamples = lazy(loadVideoExamples, "handleGetVideoExamples");
+
+const loadWorkspaces = () => import("./handlers/workspaces");
+const handleDeleteWorkspace = lazy(loadWorkspaces, "handleDeleteWorkspace");
+const handleGetWorkspaces = lazy(loadWorkspaces, "handleGetWorkspaces");
+const handlePatchWorkspace = lazy(loadWorkspaces, "handlePatchWorkspace");
+const handlePostWorkspaces = lazy(loadWorkspaces, "handlePostWorkspaces");
+const handleSelectWorkspace = lazy(loadWorkspaces, "handleSelectWorkspace");
 
 type Route = {
   method: string;
@@ -561,7 +627,7 @@ const routes: Route[] = [
   // instead of the session gate — the same contract as WhatsApp's above. Session routes manage the
   // channel and its allowlist; the literal `email/*` paths sit above `:channelId` so `email` is
   // never read as a channel id.
-  compile("POST", EMAIL_WEBHOOK_PATH, (req) => handleEmailWebhook(req, { store: emailStore() })),
+  compile("POST", EMAIL_WEBHOOK_PATH, handleEmailWebhook),
   compile("GET", "/api/v1/channels/email", handleListEmailChannels),
   compile("POST", "/api/v1/channels/email", handleCreateEmailChannel),
   compile("DELETE", "/api/v1/channels/email/:channelId", handleDeleteEmailChannel),
@@ -725,9 +791,7 @@ async function gate(
         userId: session.userId,
         createdAt: session.createdAt,
         verifiedAt,
-        ...(session.gatewayEndpoint
-          ? { gatewayEndpoint: session.gatewayEndpoint, gatewayEndpointKey }
-          : {}),
+        ...(session.gatewayEndpoint ? { gatewayEndpoint: session.gatewayEndpoint, gatewayEndpointKey } : {}),
       } as HostSession,
     };
   } catch (error) {
@@ -747,6 +811,7 @@ export async function dispatch(request: HostRequest, options: DispatchOptions = 
   // their own table BEFORE the session gate — a key never meets `requireSessionFor`, and
   // the gate never sees a service identity. Every other path keeps the gate's behaviour.
   if (isPublicApiPath(path)) {
+    const { dispatchPublicApi } = await import("./public-api/routes");
     return dispatchPublicApi(request);
   }
   let session: HostSession | undefined;

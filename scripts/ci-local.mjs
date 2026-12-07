@@ -40,6 +40,7 @@
  */
 
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   createWriteStream,
   existsSync,
@@ -53,6 +54,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { computeAffectedTestPlans, isTestFile } from "./affected-tests.mjs";
 import { runMain as runFormalSync } from "./formal-sync-check.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -152,13 +154,25 @@ export function isGlobalTrigger(filePath) {
     f === "turbo.json" ||
     /^tsconfig(?:\.[^/]+)?\.json$/.test(f) ||
     f.startsWith(".github/workflows/") ||
-    f === "scripts/ci-local.mjs"
+    f === "scripts/ci-local.mjs" ||
+    f === "scripts/affected-tests.mjs"
   );
+}
+
+/** Persistent per-checkout incremental TypeScript cache path (disabled on `--formal` promotions). */
+export function tscBuildInfoPath(dir, rootDir = repoRoot, env = process.env) {
+  if (env.CI_LOCAL_NO_TSC_CACHE === "1") return null;
+  const cacheRoot = env.CI_LOCAL_TSC_CACHE_DIR?.trim() || path.join(os.tmpdir(), "nultron-tsc-cache");
+  const repoHash = createHash("sha256").update(path.resolve(rootDir)).digest("hex").slice(0, 12);
+  const slug = normalizePath(dir).replace(/[/:\\]/g, "_");
+  return path.join(cacheRoot, `${repoHash}-${slug}.tsbuildinfo`);
 }
 
 /**
  * Transitive closure of workspaces affected by `changedFiles`.
  * Reads workspace `package.json` dependency edges dynamically so new internal deps are never missed.
+ * Test-only changes inside a workspace keep that workspace selected without propagating into
+ * downstream packages that never import upstream test files.
  */
 export function affectedWorkspaces(changedFiles, workspaceList) {
   const nameToDir = new Map();
@@ -183,13 +197,15 @@ export function affectedWorkspaces(changedFiles, workspaceList) {
   }
   const affected = new Set();
   const queue = [];
+  const queued = new Set();
   for (const raw of changedFiles) {
     const file = normalizePath(raw);
     for (const { dir } of workspaceList) {
       const d = normalizePath(dir);
       if (file === d || file.startsWith(`${d}/`)) {
-        if (!affected.has(d)) {
-          affected.add(d);
+        affected.add(d);
+        if (!isTestFile(file) && !queued.has(d)) {
+          queued.add(d);
           queue.push(d);
         }
       }
@@ -198,8 +214,9 @@ export function affectedWorkspaces(changedFiles, workspaceList) {
   while (queue.length > 0) {
     const current = queue.shift();
     for (const dependent of reverseDeps.get(current) ?? []) {
-      if (!affected.has(dependent)) {
-        affected.add(dependent);
+      affected.add(dependent);
+      if (!queued.has(dependent)) {
+        queued.add(dependent);
         queue.push(dependent);
       }
     }
@@ -207,44 +224,63 @@ export function affectedWorkspaces(changedFiles, workspaceList) {
   return affected;
 }
 
-export function computeAffectedSelection(changedFiles, workspaceList) {
+export function computeAffectedSelection(changedFiles, workspaceList, deletedOrRenamed = []) {
   if (!Array.isArray(changedFiles)) {
-    return { full: true, reason: "could not determine changed files from git", files: [], workspaces: new Set() };
+    return {
+      full: true,
+      reason: "could not determine changed files from git",
+      files: [],
+      deletedOrRenamed: [],
+      workspaces: new Set(),
+    };
   }
   const files = changedFiles.map(normalizePath).filter(Boolean);
-  const globalHit = files.find(isGlobalTrigger);
+  const deleted = (Array.isArray(deletedOrRenamed) ? deletedOrRenamed : []).map(normalizePath).filter(Boolean);
+  const globalHit = [...files, ...deleted].find(isGlobalTrigger);
   if (globalHit) {
-    return { full: true, reason: `global config changed (${globalHit})`, files, workspaces: new Set() };
+    return {
+      full: true,
+      reason: `global config changed (${globalHit})`,
+      files,
+      deletedOrRenamed: deleted,
+      workspaces: new Set(),
+    };
   }
   return {
     full: false,
     reason: null,
     files,
-    workspaces: affectedWorkspaces(files, workspaceList),
+    deletedOrRenamed: deleted,
+    workspaces: affectedWorkspaces([...files, ...deleted], workspaceList),
   };
 }
 
-const ALWAYS_RUN_STEPS = new Set([
-  "where-am-i",
-  "lint",
-  "lane-guard",
-  "lane-guard:map",
-  "formal:sync-check",
-]);
+const ALWAYS_RUN_STEPS = new Set(["where-am-i", "lint", "lane-guard", "lane-guard:map", "formal:sync-check"]);
 
 function anyFile(files, predicate) {
   return files.some(predicate);
 }
 
-export function filterAffectedSteps(steps, selection, args) {
+export function filterAffectedSteps(steps, selection, args, testPlans = null) {
   if (selection.full || args.formal) return steps;
   const { files, workspaces } = selection;
-  const hasWeb = workspaces.has("apps/web");
-  const hasDepsChange = anyFile(files, (f) => f === "pnpm-lock.yaml" || /(?:^|\/)package\.json$/.test(f) || f === "scripts/audit-deployed.mjs");
+  const deleted = selection.deletedOrRenamed ?? [];
+  const allTouched = [...files, ...deleted];
+  const hasWebBrowserChange = anyFile(
+    allTouched,
+    (f) =>
+      f === "scripts/plan-bundle-guard.mjs" ||
+      (f.startsWith("apps/web/") && !isTestFile(f)) ||
+      (f.startsWith("packages/core/") && !isTestFile(f)),
+  );
+  const hasDepsChange = anyFile(
+    allTouched,
+    (f) => f === "pnpm-lock.yaml" || /(?:^|\/)package\.json$/.test(f) || f === "scripts/audit-deployed.mjs",
+  );
   const hasScriptsOrDeploy =
     hasDepsChange ||
     anyFile(
-      files,
+      allTouched,
       (f) =>
         f.startsWith("scripts/") ||
         f.startsWith("webapp-deploy/") ||
@@ -252,33 +288,124 @@ export function filterAffectedSteps(steps, selection, args) {
         f.startsWith("docs/public/"),
     );
   const hasSandboxChange = anyFile(
-    files,
+    allTouched,
     (f) =>
       f.startsWith("packages/host/src/code-runner/") ||
-      f.startsWith("packages/core/") ||
+      (f.startsWith("packages/core/") && !isTestFile(f)) ||
       f === "scripts/build-sandbox-runtime.mjs" ||
       f.startsWith("vendor/sandbox-runtime/"),
   );
-  const hasMapsChange = anyFile(files, (f) => f.startsWith("docs/internal/maps/") || f === "scripts/map-rot.mjs");
-  const hasEditStarters = anyFile(files, (f) => f === "scripts/edit-starters.mjs" || f.startsWith("apps/web/") || f.startsWith("packages/core/"));
-  const hasVideoExamples = anyFile(files, (f) => f === "scripts/video-examples.mjs" || f.startsWith("apps/web/") || f.startsWith("packages/core/"));
+  const hasMapsChange = anyFile(allTouched, (f) => f.startsWith("docs/internal/maps/") || f === "scripts/map-rot.mjs");
+  const hasEditStarters = anyFile(
+    allTouched,
+    (f) => f === "scripts/edit-starters.mjs" || f.startsWith("apps/web/") || f.startsWith("packages/core/"),
+  );
+  const hasVideoExamples = anyFile(
+    allTouched,
+    (f) => f === "scripts/video-examples.mjs" || f.startsWith("apps/web/") || f.startsWith("packages/core/"),
+  );
 
   return steps.filter((step) => {
     if (args.only.length > 0 && matches(step, args.only)) return true;
     if (optInFor(step)) return true;
     if (ALWAYS_RUN_STEPS.has(step.name)) return true;
-    if (step.name.startsWith("tsc:") || step.name.startsWith("test:")) {
+    if (step.name.startsWith("tsc:")) {
       const dir = step.name.slice(step.name.indexOf(":") + 1);
       return workspaces.has(dir);
     }
+    if (step.name.startsWith("test:")) {
+      const dir = step.name.slice(step.name.indexOf(":") + 1);
+      if (testPlans instanceof Map) {
+        const plan = testPlans.get(dir);
+        if (plan) return plan.mode !== "skip";
+      }
+      return workspaces.has(dir);
+    }
     if (step.name === "node-test:scripts") return hasScriptsOrDeploy;
-    if (step.name === "bundle:plan-guard") return hasWeb || anyFile(files, (f) => f === "scripts/plan-bundle-guard.mjs");
+    if (step.name === "bundle:plan-guard") return hasWebBrowserChange;
     if (step.name === "audit:deployed" || step.name === "audit:workspace") return hasDepsChange;
     if (step.name === "sandbox:manifest" || step.name === "sandbox:integration") return hasSandboxChange;
     if (step.name === "maps:check") return hasMapsChange;
     if (step.name === "edit:starters:check") return hasEditStarters;
     if (step.name === "videos:examples:check") return hasVideoExamples;
     return true;
+  });
+}
+
+const BIOME_EXT = /\.(?:[cm]?[jt]sx?|jsonc?|css)$/;
+
+/**
+ * Narrow individual step commands for `--affected` (never called on `--formal` or global triggers):
+ * - `lint` checks only changed Biome-handled files (`--no-errors-on-unmatched`) instead of all 2,000+ files.
+ * - `test:<dir>` passes the exact targeted test file list computed by `scripts/affected-tests.mjs`.
+ * - `node-test:scripts` runs only changed `scripts/*.test.mjs` files when no runtime script/deploy file changed.
+ */
+export function applyAffectedCommands(steps, selection, testPlans, rootDir = repoRoot) {
+  if (selection.full) return steps;
+  const existingLintFiles = selection.files.filter((f) => BIOME_EXT.test(f) && existsSync(path.join(rootDir, f)));
+  const allTouched = [...selection.files, ...(selection.deletedOrRenamed ?? [])];
+  const scriptTestsOnly =
+    allTouched.some((f) => /^scripts\/[^/]+\.test\.mjs$/.test(f)) &&
+    !allTouched.some(
+      (f) =>
+        (f.startsWith("scripts/") && !/^scripts\/[^/]+\.test\.mjs$/.test(f)) ||
+        f.startsWith("webapp-deploy/") ||
+        f === "lanes.json" ||
+        f.startsWith("docs/public/") ||
+        /(?:^|\/)package\.json$/.test(f) ||
+        f === "pnpm-lock.yaml",
+    );
+  const changedScriptTests = selection.files.filter(
+    (f) => /^scripts\/[^/]+\.test\.mjs$/.test(f) && existsSync(path.join(rootDir, f)),
+  );
+
+  return steps.map((step) => {
+    if (step.name === "lint" && step.commands.length === 1) {
+      const cmd = step.commands[0];
+      const biomeEntry = cmd.args[0];
+      if (existingLintFiles.length > 0) {
+        return {
+          ...step,
+          note: `targeted lint (${existingLintFiles.length} changed file(s))`,
+          commands: [{ ...cmd, args: [biomeEntry, "check", "--no-errors-on-unmatched", ...existingLintFiles] }],
+        };
+      }
+      // Docs / non-Biome PR: verify Biome boots cleanly without scanning untouched source files.
+      return {
+        ...step,
+        note: "targeted lint (0 Biome-checked files changed)",
+        commands: [{ ...cmd, args: [biomeEntry, "check", "--no-errors-on-unmatched", "README.md"] }],
+      };
+    }
+
+    if (
+      step.name === "node-test:scripts" &&
+      scriptTestsOnly &&
+      changedScriptTests.length > 0 &&
+      step.commands.length === 1
+    ) {
+      const cmd = step.commands[0];
+      return {
+        ...step,
+        note: `targeted script tests (${changedScriptTests.length} file(s))`,
+        commands: [{ ...cmd, args: ["--test", ...changedScriptTests] }],
+      };
+    }
+
+    if (step.name.startsWith("test:") && testPlans instanceof Map && step.commands.length === 1) {
+      const dir = step.name.slice(step.name.indexOf(":") + 1);
+      const plan = testPlans.get(dir);
+      if (plan?.mode === "files" && plan.files.length > 0) {
+        const cmd = step.commands[0];
+        return {
+          ...step,
+          note: plan.reason,
+          commands: [{ ...cmd, args: [...cmd.args, ...plan.files] }],
+        };
+      }
+    }
+
+    return step;
   });
 }
 
@@ -557,11 +684,22 @@ function buildSteps(ctx) {
   for (const { dir } of ctx.workspaces) {
     if (!existsSync(path.join(repoRoot, dir, "tsconfig.json"))) continue;
     const tsc = toolEntry(dir, "typescript/bin/tsc");
+    const buildInfo = ctx.args.formal ? null : tscBuildInfoPath(dir, repoRoot);
+    const tscArgs = buildInfo
+      ? [tsc, "--noEmit", "--incremental", "--tsBuildInfoFile", buildInfo, "-p", "tsconfig.json"]
+      : [tsc, "--noEmit", "-p", "tsconfig.json"];
     add(
       "tsc",
       `tsc:${dir}`,
       true,
-      tsc ? [node([tsc, "--noEmit", "-p", "tsconfig.json"], { cwd: path.join(repoRoot, dir) })] : [],
+      tsc
+        ? [
+            node(tscArgs, {
+              cwd: path.join(repoRoot, dir),
+              ensureDirs: buildInfo ? [path.dirname(buildInfo)] : undefined,
+            }),
+          ]
+        : [],
       tsc ? undefined : "typescript not installed",
     );
   }
@@ -713,6 +851,9 @@ function writePnpmShim(ctx) {
 function runCommand(command, log, ctx) {
   return new Promise((resolve) => {
     const env = { ...process.env, ...(command.env ?? {}) };
+    for (const dir of command.ensureDirs ?? []) {
+      mkdirSync(dir, { recursive: true });
+    }
     let dataDir = null;
     if (command.freshDataDir) {
       dataDir = mkdtempSync(path.join(os.tmpdir(), "agentforge-ci-"));
@@ -787,6 +928,26 @@ async function runStep(step, ctx) {
   };
 }
 
+function collectNameStatus(output, files, deletedOrRenamed) {
+  for (const rawLine of (output ?? "").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const parts = line.split("\t");
+    const status = parts[0] ?? "";
+    if (status.startsWith("D")) {
+      if (parts[1]) deletedOrRenamed.add(parts[1]);
+    } else if (status.startsWith("R") || status.startsWith("C")) {
+      if (parts[1]) deletedOrRenamed.add(parts[1]);
+      if (parts[2]) {
+        deletedOrRenamed.add(parts[2]);
+        files.add(parts[2]);
+      }
+    } else if (parts[1]) {
+      files.add(parts[1]);
+    }
+  }
+}
+
 function readChangedFilesFromGit(baseRef) {
   const mergeBase = spawnSync("git", ["merge-base", baseRef, "HEAD"], {
     cwd: repoRoot,
@@ -796,18 +957,18 @@ function readChangedFilesFromGit(baseRef) {
   if (mergeBase.error || mergeBase.status !== 0) return null;
   const baseSha = mergeBase.stdout.trim();
   if (!baseSha) return null;
-  const committed = spawnSync("git", ["diff", "--name-only", `${baseSha}..HEAD`], {
+  const committed = spawnSync("git", ["diff", "--name-status", `${baseSha}..HEAD`], {
     cwd: repoRoot,
     encoding: "utf8",
     windowsHide: true,
   });
   if (committed.error || committed.status !== 0) return null;
-  const working = spawnSync("git", ["diff", "--name-only"], {
+  const working = spawnSync("git", ["diff", "--name-status"], {
     cwd: repoRoot,
     encoding: "utf8",
     windowsHide: true,
   });
-  const staged = spawnSync("git", ["diff", "--cached", "--name-only"], {
+  const staged = spawnSync("git", ["diff", "--cached", "--name-status"], {
     cwd: repoRoot,
     encoding: "utf8",
     windowsHide: true,
@@ -817,14 +978,16 @@ function readChangedFilesFromGit(baseRef) {
     encoding: "utf8",
     windowsHide: true,
   });
-  const combined = new Set();
-  for (const out of [committed.stdout, working.stdout, staged.stdout, untracked.stdout]) {
-    for (const line of (out ?? "").split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (trimmed) combined.add(trimmed);
-    }
+  const files = new Set();
+  const deletedOrRenamed = new Set();
+  for (const out of [committed.stdout, working.stdout, staged.stdout]) {
+    collectNameStatus(out, files, deletedOrRenamed);
   }
-  return [...combined].sort();
+  for (const line of (untracked.stdout ?? "").split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed) files.add(trimmed);
+  }
+  return { files: [...files].sort(), deletedOrRenamed: [...deletedOrRenamed].sort() };
 }
 
 async function main() {
@@ -857,12 +1020,28 @@ async function main() {
   let affectedNote = null;
   if (args.affected && !args.formal) {
     const changed = readChangedFilesFromGit(args.affected);
-    const selection = computeAffectedSelection(changed, ctx.workspaces);
+    const selection = computeAffectedSelection(
+      changed ? changed.files : null,
+      ctx.workspaces,
+      changed ? changed.deletedOrRenamed : [],
+    );
     const beforeCount = selected.length;
-    selected = filterAffectedSteps(selected, selection, args);
+    const testPlans = selection.full
+      ? null
+      : computeAffectedTestPlans(repoRoot, ctx.workspaces, selection.files, selection.deletedOrRenamed);
+    selected = filterAffectedSteps(selected, selection, args, testPlans);
+    if (!selection.full) {
+      selected = applyAffectedCommands(selected, selection, testPlans, repoRoot);
+    }
+    const targetedSummary = testPlans
+      ? [...testPlans.entries()]
+          .filter(([, plan]) => plan.mode !== "skip")
+          .map(([ws, plan]) => `${ws}:${plan.mode === "files" ? plan.files.length : "full"}`)
+          .join(", ")
+      : "";
     affectedNote = selection.full
       ? `Mode: full (${selection.reason}; base=${args.affected})`
-      : `Mode: affected (base=${args.affected}, ${selection.files.length} changed file(s), workspaces=[${[...selection.workspaces].sort().join(", ") || "none"}], ran ${selected.length}/${beforeCount} step(s))`;
+      : `Mode: affected (base=${args.affected}, ${selection.files.length} changed file(s), workspaces=[${[...selection.workspaces].sort().join(", ") || "none"}], tests=[${targetedSummary || "none"}], ran ${selected.length}/${beforeCount} step(s))`;
   }
   if (selected.length === 0) {
     console.error(`No step matches. Groups: ${[...new Set(all.map((s) => s.group))].join(", ")}`);

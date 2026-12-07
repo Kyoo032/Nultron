@@ -105,7 +105,7 @@ jobs:
           if [[ "$BASE" == main ]]; then
             pnpm ci:local --formal
           else
-            pnpm ci:local --affected "$BASE_SHA"
+            CI_LOCAL_TSC_CACHE_DIR="${HOME}/.cache/nultron-tsc" pnpm ci:local --affected "$BASE_SHA"
           fi
       - name: Publish check summary
         if: always()

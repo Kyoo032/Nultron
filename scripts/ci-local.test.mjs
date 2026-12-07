@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   affectedWorkspaces,
+  applyAffectedCommands,
   checkVitestLog,
   computeAffectedSelection,
   exitCodeFor,
@@ -20,6 +21,7 @@ import {
   runWithConcurrency,
   selectSteps,
   stripAnsi,
+  tscBuildInfoPath,
   workspaceGlobs,
 } from "./ci-local.mjs";
 import { runMain as runFormalSync } from "./formal-sync-check.mjs";
@@ -309,12 +311,18 @@ const MOCK_WORKSPACES = [
   { dir: "apps/portal", pkg: { name: "@agentforge/portal", dependencies: {} } },
   {
     dir: "apps/web",
-    pkg: { name: "@agentforge/web", dependencies: { "@agentforge/core": "workspace:*", "@agentforge/host": "workspace:*" } },
+    pkg: {
+      name: "@agentforge/web",
+      dependencies: { "@agentforge/core": "workspace:*", "@agentforge/host": "workspace:*" },
+    },
   },
   { dir: "packages/core", pkg: { name: "@agentforge/core", dependencies: {} } },
   {
     dir: "packages/db",
-    pkg: { name: "@agentforge/db", dependencies: { "@agentforge/core": "workspace:*", "@agentforge/university": "workspace:*" } },
+    pkg: {
+      name: "@agentforge/db",
+      dependencies: { "@agentforge/core": "workspace:*", "@agentforge/university": "workspace:*" },
+    },
   },
   {
     dir: "packages/host",
@@ -328,7 +336,10 @@ const MOCK_WORKSPACES = [
     },
   },
   { dir: "packages/legal", pkg: { name: "@agentforge/legal", dependencies: { "@agentforge/core": "workspace:*" } } },
-  { dir: "packages/university", pkg: { name: "@agentforge/university", dependencies: { "@agentforge/core": "workspace:*" } } },
+  {
+    dir: "packages/university",
+    pkg: { name: "@agentforge/university", dependencies: { "@agentforge/core": "workspace:*" } },
+  },
 ];
 
 const MOCK_ALL_STEPS = [
@@ -361,7 +372,7 @@ test("parseArgs parses --affected and --concurrency in both spellings and valida
   assert.throws(() => parseArgs(["--concurrency=abc"]), /--concurrency needs an integer/);
 });
 
-test("affectedWorkspaces computes exact transitive closure without leaking across isolated portal", () => {
+test("affectedWorkspaces computes exact transitive closure and keeps test-only edits local", () => {
   assert.deepEqual([...affectedWorkspaces(["apps/portal/src/routes/mfa.ts"], MOCK_WORKSPACES)].sort(), ["apps/portal"]);
   assert.deepEqual([...affectedWorkspaces(["apps/web/components/a.tsx"], MOCK_WORKSPACES)].sort(), ["apps/web"]);
   assert.deepEqual([...affectedWorkspaces(["packages/host/src/router.ts"], MOCK_WORKSPACES)].sort(), [
@@ -376,6 +387,13 @@ test("affectedWorkspaces computes exact transitive closure without leaking acros
     "packages/legal",
     "packages/university",
   ]);
+  // Test-only edits do not fan out into downstream workspaces that never import upstream test files.
+  assert.deepEqual([...affectedWorkspaces(["packages/db/src/drizzle-journal.test.ts"], MOCK_WORKSPACES)].sort(), [
+    "packages/db",
+  ]);
+  assert.deepEqual([...affectedWorkspaces(["packages/core/src/finance/x.property.test.ts"], MOCK_WORKSPACES)].sort(), [
+    "packages/core",
+  ]);
   assert.deepEqual([...affectedWorkspaces(["docs/internal/security-register.md"], MOCK_WORKSPACES)], []);
 });
 
@@ -389,17 +407,26 @@ test("computeAffectedSelection fails closed to full suite on global triggers or 
     "tsconfig.base.json",
     ".github/workflows/pr-validation.yml",
     "scripts/ci-local.mjs",
+    "scripts/affected-tests.mjs",
   ]) {
     assert.equal(isGlobalTrigger(file), true, file);
     assert.equal(computeAffectedSelection([file], MOCK_WORKSPACES).full, true, file);
+    assert.equal(computeAffectedSelection([], MOCK_WORKSPACES, [file]).full, true, `deleted:${file}`);
   }
   assert.equal(computeAffectedSelection(["apps/portal/src/config.ts"], MOCK_WORKSPACES).full, false);
 });
 
-test("filterAffectedSteps targets only affected checks for docs, portal, host, and code-runner PRs while --formal stays full", () => {
+test("filterAffectedSteps targets only affected checks for docs, portal, host, web, and code-runner PRs while --formal stays full", () => {
   const docsSelection = computeAffectedSelection(["docs/internal/maps/portal-service.md"], MOCK_WORKSPACES);
   const docsSteps = names(filterAffectedSteps(MOCK_ALL_STEPS, docsSelection, parseArgs(["--affected"])));
-  assert.deepEqual(docsSteps, ["where-am-i", "lint", "maps:check", "formal:sync-check", "lane-guard", "lane-guard:map"]);
+  assert.deepEqual(docsSteps, [
+    "where-am-i",
+    "lint",
+    "maps:check",
+    "formal:sync-check",
+    "lane-guard",
+    "lane-guard:map",
+  ]);
 
   const portalSelection = computeAffectedSelection(["apps/portal/src/routes/mfa.ts"], MOCK_WORKSPACES);
   const portalSteps = names(filterAffectedSteps(MOCK_ALL_STEPS, portalSelection, parseArgs(["--affected"])));
@@ -415,18 +442,72 @@ test("filterAffectedSteps targets only affected checks for docs, portal, host, a
   assert.ok(hostOnlySteps.includes("test:packages/host"));
   assert.ok(hostOnlySteps.includes("tsc:apps/web"));
   assert.ok(hostOnlySteps.includes("test:apps/web"));
-  assert.ok(hostOnlySteps.includes("bundle:plan-guard"));
+  // Host code is strictly forbidden from entering the browser Vite bundle (`renderer-imports.test.ts`).
+  assert.ok(!hostOnlySteps.includes("bundle:plan-guard"));
   assert.ok(!hostOnlySteps.includes("sandbox:integration"));
   assert.ok(!hostOnlySteps.includes("test:apps/portal"));
+
+  const webSelection = computeAffectedSelection(["apps/web/components/pricing.tsx"], MOCK_WORKSPACES);
+  const webSteps = names(filterAffectedSteps(MOCK_ALL_STEPS, webSelection, parseArgs(["--affected"])));
+  assert.ok(webSteps.includes("bundle:plan-guard"));
 
   const sandboxSelection = computeAffectedSelection(["packages/host/src/code-runner/run-code.ts"], MOCK_WORKSPACES);
   const sandboxSteps = names(filterAffectedSteps(MOCK_ALL_STEPS, sandboxSelection, parseArgs(["--affected"])));
   assert.ok(sandboxSteps.includes("sandbox:integration"));
   assert.ok(sandboxSteps.includes("sandbox:manifest"));
 
+  // Per-workspace testPlans can skip unaffected downstream test suites and add cross-workspace sweep steps.
+  const plans = new Map([
+    ["packages/host", { mode: "files", files: ["src/data-sources/s3.test.ts"], reason: "1/500" }],
+    ["packages/core", { mode: "files", files: ["src/provider-env-sweep.test.ts"], reason: "1/300" }],
+    ["apps/web", { mode: "skip", files: [], reason: "no tests depend on changed symbols" }],
+  ]);
+  const plannedSteps = names(filterAffectedSteps(MOCK_ALL_STEPS, hostOnlySelection, parseArgs(["--affected"]), plans));
+  assert.ok(plannedSteps.includes("tsc:apps/web"), "tsc still verifies cross-workspace types");
+  assert.ok(!plannedSteps.includes("test:apps/web"), "unaffected web test suite skipped when testPlans says skip");
+  assert.ok(plannedSteps.includes("test:packages/core"), "cross-workspace sweep step included");
+
   // Formal promotion runs NEVER filter steps even if --affected was somehow passed.
-  const formalSteps = names(filterAffectedSteps(MOCK_ALL_STEPS, docsSelection, parseArgs(["--affected", "--formal"])));
+  const formalSteps = names(
+    filterAffectedSteps(MOCK_ALL_STEPS, docsSelection, parseArgs(["--affected", "--formal"]), plans),
+  );
   assert.deepEqual(formalSteps, names(MOCK_ALL_STEPS));
+});
+
+test("tscBuildInfoPath keys caches by checkout root and respects CI_LOCAL_NO_TSC_CACHE", () => {
+  const a = tscBuildInfoPath("apps/web", "/tmp/worktree-a", { CI_LOCAL_TSC_CACHE_DIR: "/tmp/tsc-cache" });
+  const b = tscBuildInfoPath("apps/web", "/tmp/worktree-b", { CI_LOCAL_TSC_CACHE_DIR: "/tmp/tsc-cache" });
+  assert.ok(a?.startsWith("/tmp/tsc-cache/"));
+  assert.ok(a?.endsWith("-apps_web.tsbuildinfo"));
+  assert.notEqual(a, b);
+  assert.equal(tscBuildInfoPath("apps/web", "/tmp/worktree-a", { CI_LOCAL_NO_TSC_CACHE: "1" }), null);
+});
+
+test("applyAffectedCommands narrows lint, script tests, and targeted vitest steps while leaving full steps untouched", () => {
+  const repoDir = fileURLToPath(new URL("..", import.meta.url));
+  const selection = computeAffectedSelection(["scripts/ci-local.test.mjs"], MOCK_WORKSPACES);
+  const steps = [
+    { group: "lint", name: "lint", required: true, commands: [{ cmd: "node", args: ["biome", "check", "."] }] },
+    {
+      group: "node-test",
+      name: "node-test:scripts",
+      required: true,
+      commands: [{ cmd: "node", args: ["--test", "scripts/a.test.mjs", "scripts/ci-local.test.mjs"] }],
+    },
+    { group: "test", name: "test:packages/host", required: true, commands: [{ cmd: "node", args: ["vitest", "run"] }] },
+  ];
+  const plans = new Map([
+    ["packages/host", { mode: "files", files: ["src/data-sources/s3.test.ts"], reason: "1/526" }],
+  ]);
+  const narrowed = applyAffectedCommands(steps, selection, plans, repoDir);
+  assert.deepEqual(narrowed[0].commands[0].args, [
+    "biome",
+    "check",
+    "--no-errors-on-unmatched",
+    "scripts/ci-local.test.mjs",
+  ]);
+  assert.deepEqual(narrowed[1].commands[0].args, ["--test", "scripts/ci-local.test.mjs"]);
+  assert.deepEqual(narrowed[2].commands[0].args, ["vitest", "run", "src/data-sources/s3.test.ts"]);
 });
 
 test("partitionStepsByPhase separates preflight, static, and heaviest-first test phases and runWithConcurrency bounds workers", async () => {
