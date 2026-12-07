@@ -1,5 +1,15 @@
 # Unreleased changes (web / OPC desk)
 
+### Unified agents rollout (Phases 1 to 6, target `nultron-enterprise`)
+
+Lanes: enterprise, tester
+
+- Replaced the split between fixed code-registry virtual agents (`/workspaces`) and team bots (`/team`) with one editable, user-owned agent model managed at `/agents` and `/agents/:agentId` (plan in `docs/internal/unified-agents-plan.md`). `/workspaces` (in `chat-first` layout) and `/team` redirect to `/agents`; `/studio/*` stays parked and redirects to `/chat`.
+- **Core and packs (Phase 1):** Added `packages/core/src/agents/templates.ts` (`BUILTIN_AGENT_TEMPLATES`, `composeAgentTemplateCatalog`, `computeTemplateVersionHash`, `clampAgentTools`) and `packages/core/src/agents/unified-agent.ts` (`UNIFIED_AGENT_CONFIG_KEYS`, `UnifiedAgentView`, `AGENT_TOOL_GROUPS`, identity closing, deterministic brief proposals), migrated `packages/legal`, `packages/marketing`, and `packages/university` to `AgentTemplate[]`, retired `default-template.ts` and `AgentPack`, and blocked republishing archived agents in `AgentService`.
+- **Host API, migration, and delegation (Phases 2, 3, and 5):** Added `agent-templates.ts`, idempotent `migrateDeskToUnifiedAgents`, unified `GET/POST /api/v1/agents`, `PATCH/DELETE /api/v1/agents/:agentId`, guarded `POST /api/v1/agents/propose` (`requireGatewayAllowedFor`, `withRunSlot`, `admitInternalGenerativeCall`), and `POST /api/v1/agents/install`, while keeping `/api/v1/virtual-agents` and `/api/v1/team*` compatibility aliases. Updated `runPolicyFor` to run template copies and custom agents from their stored published prompt under the host `FULL_CHAT_TOOLS` ceiling (retaining required worker tools) and `FULL_CHAT_BUDGET`, and unified `delegate` resolution and roster formatting across all live non-default desk agents.
+- **Web UI, locales, and docs (Phases 4 and 6):** Added `apps/web/lib/unified-agents.ts`, `AgentsPage` (Your agents, Add from templates, Build from a brief), and `AgentEditor` (with non-destructive template update review), unified `AgentRail` and `AgentChatPane` (removing `rail-team-bots` and `TeamBotChatPane`), retired `locales/{en,id}/team.json` (32 namespaces total), refreshed maps, verification recipes, and `lanes.json`, and synced `.claude/rules/pstack-models.md`.
+- **Verification:** Phase 6 verified `lanes.json` JSON validity and glob matching, `pnpm maps:check` (zero hard failures in owned docs), and `pnpm lane-guard` (exit 0, confirming `.claude/rules/pstack-models.md` passes `never-promote`); full cross-package `pnpm ci:local` and paid-gate verification run upon Wave integration.
+
 ### Guard meeting minutes translation stream and cover all generative handlers (SR-285)
 
 Lanes: enterprise, tester

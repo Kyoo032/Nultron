@@ -1,52 +1,22 @@
 # pstack model configuration. One line per role. Delete a line to fall back to the skill default.
-# Same file in three places, keep them identical: ~/.claude/rules/ (every Claude Code project), ~/.grok/rules/ (Grok sessions), and a project's .claude/rules/ (cloud threads of that repo).
-# The main chat (parent) is Claude Opus 5.5. Each role value is `<model> <effort>`; a list spawns one subagent per entry.
+# Canonical source: ~/.t3/pstack/pstack-models.md (synced via ~/.t3/pstack/sync-pstack.sh).
+# Synced to: ~/.gemini/config/rules/pstack-models.md (with Antigravity frontmatter), ~/.t3/userdata/providers/antigravity/*/config/rules/, ~/.claude/rules/pstack-models.md, ~/.codex/AGENTS.md, ~/.cursor/rules/pstack-models.mdc, ~/.grok/rules/pstack-models.md, and repo .claude/rules/pstack-models.md.
+# `inherit-parent` or `auto` as a value: the role runs on the parent chat model (omit model override). Alias entries in a panel list still count toward its fan-out.
+# Constraints (owner, 2026-12-03): never use fast mode (`fastMode: false` / `speed: "standard"`), and never use `claude-fable-*` (Pro subscription has no Fable access).
 # How to spawn each model inside T3 Code (call `orchestrator_capabilities` once per thread before the first `delegate_task`):
-# - `sonnet`, `opus` (Claude): native `Agent` tool with `model: "<name>"` and `effort: "<effort>"`. Efforts: low, medium, high, xhigh, max. A background worker goes through `delegate_task` with `{ providerInstanceId: "claudeAgent", model: "claude-sonnet-5-5", options: { effort: "<effort>" } }`.
-# - `fable` (Claude Fable 5.2): `delegate_task` with target `{ providerInstanceId: "claudeAgent", model: "claude-fable-5-2", options: { effort: "xhigh" } }`, never the native `Agent` tool, because a native subagent cannot start its own children.
-# - `grok-4.7`: `delegate_task` with target `{ providerInstanceId: "grok", model: "grok-4.7", options: { reasoningEffort: "<effort>" } }`. Efforts: low, medium, high, xhigh.
-# - `opencode-go/deepseek-v4.1-flash`: `delegate_task` with target `{ providerInstanceId: "opencode", model: "opencode-go/deepseek-v4.1-flash", options: { variant: "max" } }`. Always max (owner's choice), on every budget.
-# - `gemini-4-argon`, `gemini-3.8-flash`: `delegate_task` with target `{ providerInstanceId: "antigravity", model: "<slug>", options: { thinking_level: "<effort>" } }`. Efforts: low, medium, high.
-# In a non-Claude host (Grok), spawn every model with `delegate_task`; the Claude models use providerInstanceId `claudeAgent` with model `claude-opus-5-5` or `claude-sonnet-5-5` and options `{ effort }`.
-# When pstack raises or lowers a role's effort, clamp to the nearest effort that model lists and keep the model. DeepSeek never moves off max.
-# Families: claude = opus, sonnet, fable; grok; deepseek; gemini.
-# Owner override (2026-11-10): `opus` is the first arena cross-judge even though the parent is Opus. Skip the different-family check for that entry.
-#
-# Who does what (owner, 2026-11-10, revised the same day because Grok is slow):
-# - Opus 5.5 is the main chat the owner talks to. It plans, briefs, reviews and verifies.
-# - Sonnet 5.5 is the worker for hard or long-running work: features, bug fixes, refactors, perf work, and the hardest code.
-# - DeepSeek V4.1 Flash is the fast, cheap, general worker: explorers, investigations, swarms, hillclimb loops, and any task with few dependencies.
-# - Gemini 4 Argon is the reliable worker with the better writing: prose, docs, copy, synthesis.
-# - Grok 4.7 is slow and expensive. It takes no worker tasks. It keeps one seat on the arena cross-judge pool and the interrogate panel, which run in parallel and only read.
-# - Gemini 3.8 Flash is not a pstack role. Send it screenshots, mockups and visual requirements to analyse, at `high`.
-# - Fable 5.2 only judges and advises. It never writes code or edits files.
-# How to pick a worker: hard, long-running, or many parts depend on it → `sonnet xhigh`. Small, few dependencies, or exploration → `opencode-go/deepseek-v4.1-flash max`. Docs and copy → `gemini-4-argon high`.
-#
-# Fable is for important work only: a security-sensitive change, or a feature or bug fix that many other parts of the code depend on. Everything else runs without Fable.
-# Fable lead flow for that work:
-# 1. The parent runs `how explorer` subagents first to map the code involved.
-# 2. The parent spawns Fable (target above). Its task carries the intent and the explorer reports, and says it must delegate the work, not do it.
-# 3. Fable judges the approach and the risks, splits the work, and delegates every piece with `delegate_task`: `sonnet xhigh` for the hardest, long-running or highest-dependency code, `opencode-go/deepseek-v4.1-flash max` for small pieces with few dependencies, `gemini-4-argon high` for docs and copy. When a report leaves a gap, it runs another explorer (`opencode-go/deepseek-v4.1-flash max`) before it decides. It does not give code to Grok.
-# 4. Fable reviews each result against its plan, sends needed fixes to a fresh worker, and reports its verdict to the parent.
-# If Fable cannot start children, it returns the plan with a model per piece. The parent delegates exactly that plan, then hands the results back to Fable to judge.
-# On that same important work, add `fable xhigh` to the interrogate reviewers. As a reviewer Fable reads and runs read-only checks only.
-#
-# `inherit-parent` or `auto` as a value: the role runs on the parent chat model (omit `model`). Alias entries in a panel list still count toward its fan-out.
-# budget: large (xhigh). DeepSeek stays at max. Gemini's highest effort is high.
-feature, refactoring: sonnet xhigh
-bug-fix: sonnet xhigh
-perf-issue: sonnet xhigh
-hillclimb: opencode-go/deepseek-v4.1-flash max
-judgment and prose: gemini-4-argon high
-hardest tasks: sonnet xhigh
-how explorer: opencode-go/deepseek-v4.1-flash max
-how explainer: gemini-4-argon high
-why investigators: opencode-go/deepseek-v4.1-flash max
-why synthesizer: gemini-4-argon high
-reflect tooling: sonnet xhigh
-reflect judgment, divergent, synthesizer: gemini-4-argon high
-arena runners: sonnet xhigh, gemini-4-argon high, opencode-go/deepseek-v4.1-flash max
-arena cross-judge pool: opus xhigh, gemini-4-argon high, grok-4.7 xhigh
-swarm workers: opencode-go/deepseek-v4.1-flash max
-architect runners: sonnet xhigh, gemini-4-argon high, opencode-go/deepseek-v4.1-flash max
-interrogate reviewers: gemini-4-argon high, grok-4.7 xhigh, opencode-go/deepseek-v4.1-flash max
+# - `swe-2-1-medium` (Devin SWE-2.1): `delegate_task` with `{ providerInstanceId: "acpRegistry_devin", model: "swe-2-1-medium", options: { thought_level: "<effort>", speed: "standard" } }`. Efforts: low, medium, high, xhigh.
+# - `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`: in Claude Code, native `Agent` with `model: "opus"|"sonnet"|"haiku"` and `effort: "<effort>"` (no fast mode); in T3 Code / non-Claude hosts (or background / worktree delegates), `delegate_task` with `{ providerInstanceId: "claudeAgent", model: "<slug>", options: { effort: "<effort>", fastMode: false } }`. Efforts: low, medium, high, xhigh.
+# - `gemini-4-neon`, `gemini-4-hydrogen`, `gemini-4-carbon`: `delegate_task` with `{ providerInstanceId: "antigravity", model: "<slug>", options: { thought_level: "<effort>" } }` (or native `invoke_subagent` when running on the parent Antigravity model with no override). Efforts: low, medium, high, xhigh (`gemini-4-carbon` caps at high).
+# - `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol`: `delegate_task` with `{ providerInstanceId: "codex_98f2b5d4-dd86-4b94-b768-e7c56c6df49b", model: "<slug>", options: { reasoningEffort: "<effort>" } }`. Efforts: low, medium, high, xhigh.
+# Vendors (for cross-judge checks): claude (opus, sonnet, haiku), gemini, devin (swe-2-1-medium), openai (gpt-*).
+# defaults: 3
+# budget: medium (high)
+feature, refactoring: swe-2-1-medium high
+bug-fix: swe-2-1-medium high
+perf-issue: claude-opus-5-5 high
+hillclimb: swe-2-1-medium high
+judgment and prose: gemini-4-neon high
+arena runners: claude-opus-5-5 medium, gemini-4-neon high, swe-2-1-medium medium
+arena cross-judge pool: claude-opus-5-5 medium, gemini-4-neon high, gpt-6.2-sol medium
+swarm workers: swe-2-1-medium medium
+interrogate reviewers: claude-opus-5-5 medium, gemini-4-neon high, gpt-6.2-sol medium
