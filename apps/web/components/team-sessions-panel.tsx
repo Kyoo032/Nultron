@@ -3,10 +3,8 @@
 import { useState } from "react";
 import { t } from "@/lib/i18n";
 import { Link } from "@/lib/nav";
-import { isTeamBotParam, teamBotHref } from "@/lib/team";
-import { virtualAgentHref } from "@/lib/virtual-agents";
+import { unifiedAgentHref } from "@/lib/unified-agents";
 import type { DelegatedSessionInfo, DelegatedSessionStatus } from "@/lib/team-sessions";
-import type { ProductMode } from "@agentforge/core/product-modes";
 
 function statusBadgeClass(status: DelegatedSessionStatus): string {
   switch (status) {
@@ -20,10 +18,7 @@ function statusBadgeClass(status: DelegatedSessionStatus): string {
 }
 
 function sessionHref(session: DelegatedSessionInfo): string {
-  if (session.agentKind === "bot" || isTeamBotParam(session.agentKey)) {
-    return teamBotHref(session.agentKey, session.childThreadId);
-  }
-  return virtualAgentHref(session.agentKey as ProductMode, session.childThreadId);
+  return unifiedAgentHref(session.agentKey, session.childThreadId);
 }
 
 export function TeamSessionsToggle({

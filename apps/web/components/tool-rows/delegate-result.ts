@@ -8,8 +8,6 @@
  * whole answer is the conversation it was kept in, which the card links to, so a thread reopened tomorrow
  * draws the same card from the saved call alone.
  */
-import { PRODUCT_MODE_IDS, type ProductMode } from "@agentforge/core/product-modes";
-import { isTeamBotParam, type TeamBotSlug } from "@/lib/team";
 import { asRecord, readList, readString } from "./results";
 
 export const DELEGATE_TOOL_KEY = "delegate";
@@ -21,7 +19,7 @@ const HEADLINE_MAX = 120;
 export const DELEGATE_FAILURES = ["cancelled", "timeout", "no_answer", "failed"] as const;
 export type DelegateFailure = (typeof DELEGATE_FAILURES)[number];
 
-export type DelegateAgent = ProductMode | TeamBotSlug;
+export type DelegateAgent = string;
 
 export type DelegateCardModel = {
   readonly agent: DelegateAgent;
@@ -41,23 +39,18 @@ export type DelegateCardModel = {
   readonly failure: DelegateFailure | null;
 };
 
-const MODES: ReadonlySet<string> = new Set<string>(PRODUCT_MODE_IDS);
-
 function headlineOf(task: string | undefined): string {
   const first = (task ?? "").split(/\r?\n/).find((line) => line.trim().length > 0)?.trim() ?? "";
   return first.length > HEADLINE_MAX ? `${first.slice(0, HEADLINE_MAX - 1).trimEnd()}…` : first;
 }
 
-/** The agent a call asked: the answer's own `agent`, else the call's argument. Null for anything not a mode or bot. */
+/** The agent a call asked: the answer's own `agent`, else the call's argument. Null only when no agent handle is present. */
 export function delegatedAgentOf(input: unknown, output: unknown): DelegateAgent | null {
   const named = readString(asRecord(output), "agent") ?? readString(asRecord(input), "agent");
   if (!named) {
     return null;
   }
-  if (MODES.has(named)) {
-    return named as ProductMode;
-  }
-  return isTeamBotParam(named) ? named : null;
+  return named;
 }
 
 /**

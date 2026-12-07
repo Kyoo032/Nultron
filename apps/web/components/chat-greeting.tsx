@@ -26,8 +26,8 @@ export function ChatGreeting() {
       <div className="chat-greeting-status">
         <ChatKeyStatus />
       </div>
-      <Link href="/team" className="btn btn-primary chat-greeting-cta" data-testid="chat-build-team">
-        {t("team.greeting.cta")}
+      <Link href="/agents" className="btn btn-primary chat-greeting-cta" data-testid="chat-build-team">
+        {t("agents.greeting.cta")}
       </Link>
     </section>
   );

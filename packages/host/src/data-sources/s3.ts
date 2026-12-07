@@ -108,15 +108,12 @@ export function signS3Request(input: {
 
 async function s3Fetch(
   row: DataSourceRow,
-  input: { method: "GET" | "HEAD"; path: string; query?: Record<string, string> },
+  input: { method: "GET" | "HEAD"; key?: string; query?: Record<string, string> },
 ): Promise<{ status: number; body: Buffer }> {
   const config = s3Config(row);
   const secret = s3Secret(row);
   const { url: base, rule } = s3Destination(config, row.tenant_id);
-  const url = new URL(`${base.origin}${input.path}`);
-  for (const [k, v] of Object.entries(input.query ?? {})) {
-    url.searchParams.set(k, v);
-  }
+  const url = buildS3RequestUrl(base, config, input.key ?? "", input.query);
   const headers = signS3Request({
     method: input.method,
     url,
@@ -137,8 +134,59 @@ async function s3Fetch(
   return { status: result.status, body: result.body };
 }
 
-function bucketPath(config: S3Config, key = ""): string {
-  return `/${encodePath(config.bucket)}${key ? `/${key.split("/").map(encodePath).join("/")}` : ""}`;
+/**
+ * Build a bucket-confined path-style S3 request path, rejecting literal dot segments (`"."`, `".."`),
+ * NUL bytes, invalid bucket names, and keys outside `config.prefix` (DFIND-224). Object keys are raw
+ * S3 names (not pre-URL-encoded): a leading `/` is preserved (`/reports/q1.txt` -> `/<bucket>//reports/q1.txt`),
+ * and literal `%` characters (such as a key containing `%2E%2E`) are percent-encoded to `%25` by
+ * `encodePath` so URL normalization leaves them intact.
+ */
+export function bucketPath(config: S3Config, key = ""): string {
+  const bucket = config.bucket;
+  if (
+    !bucket ||
+    bucket === "." ||
+    bucket === ".." ||
+    bucket.includes("/") ||
+    bucket.includes("\\") ||
+    bucket.includes("\u0000")
+  ) {
+    throw new ApiError("invalid_s3_path", "S3 bucket name is invalid", 400);
+  }
+  const encodedBucket = encodePath(bucket);
+  if (!key) {
+    return `/${encodedBucket}/`;
+  }
+  if (key.includes("\u0000")) {
+    throw new ApiError("invalid_s3_path", "S3 object key is invalid", 400);
+  }
+  if (config.prefix && !key.startsWith(config.prefix)) {
+    throw new ApiError("invalid_s3_path", "S3 object key escapes configured prefix", 400);
+  }
+  const segments = key.split("/");
+  for (const segment of segments) {
+    if (segment === "." || segment === "..") {
+      throw new ApiError("invalid_s3_path", "S3 object key cannot contain dot path segments", 400);
+    }
+  }
+  return `/${encodedBucket}/${segments.map(encodePath).join("/")}`;
+}
+
+/**
+ * Construct and verify the final S3 request URL so WHATWG `URL` dot-segment normalization can
+ * never escape the configured bucket or endpoint origin before SigV4 signing (DFIND-224).
+ */
+export function buildS3RequestUrl(base: URL, config: S3Config, key = "", query?: Record<string, string>): URL {
+  const path = bucketPath(config, key);
+  const expectedPrefix = `/${encodePath(config.bucket)}/`;
+  const url = new URL(`${base.origin}${path}`);
+  if (url.origin !== base.origin || !url.pathname.startsWith(expectedPrefix) || url.pathname !== path) {
+    throw new ApiError("invalid_s3_path", "S3 request path escaped configured bucket", 400);
+  }
+  for (const [k, v] of Object.entries(query ?? {})) {
+    url.searchParams.set(k, v);
+  }
+  return url;
 }
 
 export type S3Object = { key: string; size: number };
@@ -217,7 +265,7 @@ export async function listS3Objects(row: DataSourceRow, maxKeys = 1000): Promise
     if (token) {
       query["continuation-token"] = token;
     }
-    const { status, body } = await s3Fetch(row, { method: "GET", path: bucketPath(config) + "/", query });
+    const { status, body } = await s3Fetch(row, { method: "GET", query });
     if (status !== 200) {
       throw new ApiError("source_test_failed", `S3 list failed with status ${status}`, 502);
     }
@@ -232,8 +280,7 @@ export async function listS3Objects(row: DataSourceRow, maxKeys = 1000): Promise
 }
 
 export async function getS3Object(row: DataSourceRow, key: string): Promise<Buffer> {
-  const config = s3Config(row);
-  const { status, body } = await s3Fetch(row, { method: "GET", path: bucketPath(config, key) });
+  const { status, body } = await s3Fetch(row, { method: "GET", key });
   if (status !== 200) {
     throw new ApiError("source_sync_failed", `S3 get failed with status ${status}`, 502);
   }
@@ -245,10 +292,8 @@ export async function getS3Object(row: DataSourceRow, key: string): Promise<Buff
  * ListObjectsV2 call with `max-keys=0` — no object bytes cross the wire.
  */
 export async function headS3Bucket(row: DataSourceRow): Promise<void> {
-  const config = s3Config(row);
   const { status } = await s3Fetch(row, {
     method: "GET",
-    path: bucketPath(config) + "/",
     query: { "list-type": "2", "max-keys": "0" },
   });
   if (status === 401 || status === 403) {

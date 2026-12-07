@@ -75,6 +75,9 @@ describe("what the models are told", () => {
     }
     expect(DELEGATION_SENTENCE).toContain("cannot see this chat");
     expect(DELEGATION_SENTENCE).toContain("cannot delegate further");
+    expect(DELEGATION_SENTENCE).not.toContain("desk bots");
+    expect(DELEGATION_SENTENCE).not.toContain("switch bots");
+    expect(DELEGATION_SENTENCE).not.toContain("ask for research, documents");
   });
 
   it("gives a delegated run the asked agent's prompt and then the rules of a delegated run", () => {
