@@ -1,16 +1,25 @@
 import {
+  ApiError,
   createRuntime,
-  isDelegableAgent,
-  proposeTeamDeterministic,
+  FULL_CHAT_TOOLS,
+  isProductMode,
+  proposeAgentsDeterministic,
+  sanitizeProposedAgentDraft,
   sanitizeTeamBotProposal,
-  teamProposalModes,
+  UNIFIED_AGENT_NAME_MAX,
+  UNIFIED_AGENT_PROMPT_MAX,
+  UNIFIED_AGENT_ROLE_MAX,
+  type AgentTemplate,
   type AgentVersionRecord,
-  type TenantContext,
+  type ProposedAgentDraft,
+  type ProposeAgentsResponse,
   type TeamBotProposal,
   type TeamProposal,
+  type TenantContext,
 } from "@agentforge/core";
 import { DEFAULT_MODEL_TIER } from "@agentforge/core/tiers";
-import { requireGatewayAllowed } from "./gateway-gate";
+import { listAgentTemplates } from "./agent-templates";
+import { requireGatewayAllowedFor } from "./gateway-gate";
 import { loadSettings } from "./settings-store";
 import { listSelectableModels, toolMediaModels } from "./selectable-models";
 import { chooseTierRun } from "./tier-resolve";
@@ -19,47 +28,35 @@ import { admitInternalGenerativeCall } from "./spend-guard";
 import { recordChatRunUsage } from "./usage-record";
 
 /**
- * `POST /api/v1/team/propose`: one model call that reads the owner's brief and answers which
- * specialist modes to hire plus up to three drafted bots, as strict JSON. Every failure — no
- * reachable model, a timeout, prose instead of JSON, fields out of bounds — falls back to
- * `proposeTeamDeterministic`, so the route always answers a usable proposal.
+ * Model-drafted unified agents, with a deterministic offline floor. The route edge owns the run
+ * slot and outer SEC-05 guard; this module still admits the internal generative call so the
+ * compatibility `/team/propose` path and direct callers cannot bypass RPM or spend quota.
  */
 
-/** How long the one-shot proposal call may take before the deterministic answer is used. */
 const PROPOSE_TIMEOUT_MS = 45_000;
+const PROPOSE_MAX_DRAFTS = 5;
+const BRIEF_MAX = 2_000;
+const SUMMARY_MAX = 500;
 
-/** The most bots a proposal may carry; `MAX_TEAM_BOTS` bounds what a desk holds at once. */
-const PROPOSE_MAX_BOTS = 3;
+function templateLine(template: AgentTemplate): string {
+  const tools = template.suggestedToolKeys.length === FULL_CHAT_TOOLS.length ? "full chat tool set" : template.suggestedToolKeys.join(", ");
+  return `${template.id} — ${template.label}: ${template.role}. Use for: ${template.guidance.whatItIsFor} Pick when: ${template.guidance.whenToPick} Tools: ${tools}${template.worker ? `; required worker ${template.worker}` : ""}`;
+}
 
-const MODE_CATALOG = [
-  "research — Research: research questions, reports, briefings, sourced dossiers",
-  "documents — Documents: briefs, reports, letters, proposals, writing",
-  "finance — Finance: budgets, ratios, cash flow, figures the owner attached",
-  "data — Data: tables, spreadsheets, analysis in code",
-  "market — Market: prices, competitors, industry news",
-  "legal — Legal: contracts, clauses, compliance reading",
-  "meeting — Meeting: transcripts and notes into minutes and actions",
-  "images — Images: pictures, illustrations, logos",
-  "videos — Videos: short clips",
-  "music — Music: songs, lyrics, music briefs",
-  "edit — Edit: video editing plans, cuts, captions",
-  "presentations — Presentation: slide decks and pitches",
-  "education — Education: lessons, quizzes, study material",
-].join("\n");
+export function unifiedAgentsProposePrompt(catalog: readonly AgentTemplate[]): string {
+  return [
+    "You staff a one-person company's desk with agents. Read the owner's brief and propose the smallest useful set of agents.",
+    "",
+    "Templates you may reuse (templateId — label: role):",
+    catalog.map(templateLine).join("\n"),
+    "",
+    "Answer with JSON only, no prose and no code fence:",
+    '{"summary":"one sentence","drafts":[{"id":"draft-1","name":"Analyst","role":"one line","rationale":"one line","prompt":"system prompt","templateId":"research","suggestedToolKeys":["web_search"],"tier":"daily"}]}',
+    "",
+    `Rules: drafts is 1 to ${PROPOSE_MAX_DRAFTS} entries. rationale is one line. name is at most ${UNIFIED_AGENT_NAME_MAX} characters, role at most ${UNIFIED_AGENT_ROLE_MAX}, prompt at most ${UNIFIED_AGENT_PROMPT_MAX}. tier is fastest, daily or reasoning. templateId is optional and must be one of the listed ids when present. suggestedToolKeys may only use these host tools: ${FULL_CHAT_TOOLS.join(", ")}. Keep a template's required worker tool when you use that template. Prefer a template when it already owns the specialty; draft custom agents only for work no template covers.`,
+  ].join("\n");
+}
 
-export const TEAM_PROPOSE_PROMPT = [
-  "You staff a one-person company's desk. From the owner's brief, choose which specialist modes to hire and draft custom bots for the work the specialists do not cover.",
-  "",
-  "Modes you may choose (id — what it does):",
-  MODE_CATALOG,
-  "",
-  "Answer with JSON only, no prose and no code fence:",
-  '{"modes":["research"],"bots":[{"name":"Analyst","role":"one line","prompt":"the bot\'s system prompt"}]}',
-  "",
-  "Rules: modes is 1 to 5 ids from the list above, most useful first. bots is 0 to 3 entries; each bot needs a name of at most 60 characters, a role of at most 120, and a prompt of at most 4000 that says who the bot is and how it works for this company. Bots should not repeat what a mode already does.",
-].join("\n");
-
-/** The first `{...}` block of the reply, parsed; null when there is none or it is not an object. */
 function extractJson(text: string): unknown {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
@@ -73,29 +70,64 @@ function extractJson(text: string): unknown {
   }
 }
 
-/** A parsed proposal with every field re-validated at the boundary; null when nothing usable came back. */
-function parseProposal(text: string, brief: string): TeamProposal | null {
+function parseProposal(text: string, catalog: readonly AgentTemplate[]): ProposeAgentsResponse | null {
   const value = extractJson(text);
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return null;
   }
   const record = value as Record<string, unknown>;
-  const modes = teamProposalModes(Array.isArray(record.modes) ? record.modes : []).filter(isDelegableAgent);
-  const bots = (Array.isArray(record.bots) ? record.bots : [])
-    .map((bot) => sanitizeTeamBotProposal(bot))
-    .filter((bot): bot is TeamBotProposal => bot !== null)
-    .slice(0, PROPOSE_MAX_BOTS);
-  if (modes.length === 0 && bots.length === 0) {
+  const legacyDrafts: unknown[] = [];
+  if (!Array.isArray(record.drafts)) {
+    // The retired team proposal schema (`modes` + `bots`) is still a valid model answer for the
+    // compatibility wrapper: turn each entry into the equivalent unified draft before sanitizing.
+    for (const mode of Array.isArray(record.modes) ? record.modes : []) {
+      const template = typeof mode === "string" ? catalog.find((entry) => entry.id === mode) : undefined;
+      if (template) {
+        legacyDrafts.push({
+          id: `mode-${template.id}`,
+          name: template.label,
+          role: template.role,
+          rationale: template.guidance.whenToPick,
+          prompt: template.prompt,
+          templateId: template.id,
+          suggestedToolKeys: template.suggestedToolKeys,
+          tier: template.recommendedModel,
+        });
+      }
+    }
+    for (const bot of Array.isArray(record.bots) ? record.bots : []) {
+      const parsed = sanitizeTeamBotProposal(bot);
+      if (parsed) {
+        legacyDrafts.push({
+          id: `bot-${parsed.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "custom"}`,
+          name: parsed.name,
+          role: parsed.role,
+          rationale: `Custom agent for ${parsed.role}.`,
+          prompt: parsed.prompt,
+          suggestedToolKeys: FULL_CHAT_TOOLS,
+          tier: "daily",
+        });
+      }
+    }
+  }
+  const drafts = (Array.isArray(record.drafts) ? record.drafts : legacyDrafts)
+    .map((draft) => sanitizeProposedAgentDraft(draft, catalog))
+    .filter((draft): draft is ProposedAgentDraft => draft !== null)
+    .slice(0, PROPOSE_MAX_DRAFTS);
+  if (drafts.length === 0) {
     return null;
   }
-  return { brief, modes, bots };
+  const summary =
+    typeof record.summary === "string" && record.summary.trim()
+      ? record.summary.trim().slice(0, SUMMARY_MAX)
+      : `Drafted ${drafts.length} agent${drafts.length === 1 ? "" : "s"} from the brief.`;
+  return { drafts, summary, source: "model" };
 }
 
-/** The synthetic version the one-shot call runs under: the propose prompt and the resolved model. */
 function proposalVersion(tenant: TenantContext, model: string, prompt: string): AgentVersionRecord {
   return {
-    id: `team-propose-${crypto.randomUUID()}`,
-    agentId: "team-propose",
+    id: `agents-propose-${crypto.randomUUID()}`,
+    agentId: "agents-propose",
     organizationId: tenant.organizationId,
     version: 1,
     systemPrompt: prompt,
@@ -107,55 +139,79 @@ function proposalVersion(tenant: TenantContext, model: string, prompt: string): 
   };
 }
 
+function checkedBrief(brief: string): string {
+  const text = brief.trim();
+  if (!text || text.length > BRIEF_MAX) {
+    throw new ApiError("invalid_request", "A brief of 1 to 2000 characters is required", 400);
+  }
+  return text;
+}
+
 /**
- * The model-drafted proposal, or the deterministic one. The gateway gate and plan entitlement run
- * first and propagate refusals (`403 gateway_blocked`, plan blocks) rather than swallowing them into
- * the deterministic fallback; `chooseTierRun` throwing or a model failure / unparseable reply still
- * falls back.
+ * Proposes unified agent drafts from a brief. Gateway/plan/RPM/spend refusals propagate; a model
+ * timeout, model failure or malformed answer falls back to the deterministic catalog matcher.
  */
-export async function proposeTeam(tenant: TenantContext, brief: string): Promise<TeamProposal> {
+export async function proposeUnifiedAgents(tenant: TenantContext, brief: string): Promise<ProposeAgentsResponse> {
+  const text = checkedBrief(brief);
   const settings = loadSettings(tenant);
-  requireGatewayAllowed(settings, { tenant });
-  // SEC-05: propagate generative RPM / spend-quota refusals (429) rather than swallowing into fallback.
+  requireGatewayAllowedFor(tenant);
   const releaseSpend = admitInternalGenerativeCall(tenant, { bucket: "text" });
-  const fallback = () => proposeTeamDeterministic(brief);
+  const catalog = listAgentTemplates();
+  const fallback = () => proposeAgentsDeterministic(text, catalog);
   try {
-    const catalog = listSelectableModels(tenant);
-    const tier = chooseTierRun({ tier: DEFAULT_MODEL_TIER }, "text", catalog);
+    const models = listSelectableModels(tenant);
+    const tier = chooseTierRun({ tier: DEFAULT_MODEL_TIER }, "text", models, tenant);
     if (!tier) {
       return fallback();
     }
     const runId = `team-propose-${crypto.randomUUID()}`;
-    let text = "";
+    let answer = "";
     let usageRecorded = false;
     await createRuntime(settings, toolMediaModels(tenant)).execute({
       tenant,
       runId,
       modality: "text",
-      version: proposalVersion(tenant, tier.model, TEAM_PROPOSE_PROMPT),
+      version: proposalVersion(tenant, tier.model, unifiedAgentsProposePrompt(catalog)),
       bindings: [],
-      history: [{ role: "user", parts: [{ type: "text", text: brief }] }],
+      history: [{ role: "user", parts: [{ type: "text", text }] }],
       thinking: false,
       locale: localeForRun(),
       signal: AbortSignal.timeout(PROPOSE_TIMEOUT_MS),
       budget: { maxSteps: 1, maxToolCalls: 0 },
       onEvent: (event) => {
         if (event.type === "assistant.delta") {
-          text += event.text;
+          answer += event.text;
         } else if (event.type === "run.completed" && !usageRecorded) {
           usageRecorded = true;
           try {
             recordChatRunUsage(tenant, runId, true, (event.usage as Record<string, unknown> | undefined) ?? null);
           } catch {
-            // The ledger never fails a proposal; `recordUsage` logs its own failure.
+            // The usage ledger never turns a completed proposal into a failure.
           }
         }
       },
     });
-    return parseProposal(text, brief) ?? fallback();
+    return parseProposal(answer, catalog) ?? fallback();
   } catch {
     return fallback();
   } finally {
     releaseSpend();
   }
+}
+
+/**
+ * Compatibility wrapper for the retired team screen: template-backed built-in drafts project to
+ * modes, while custom drafts project to bot proposals. The unified API is the source of truth.
+ */
+export async function proposeTeam(tenant: TenantContext, brief: string): Promise<TeamProposal> {
+  const response = await proposeUnifiedAgents(tenant, brief);
+  const modes = response.drafts.flatMap((draft) => {
+    const template = draft.templateId ? listAgentTemplates().find((entry) => entry.id === draft.templateId) : undefined;
+    return template?.mode && isProductMode(template.mode) && template.mode !== "chat" ? [template.mode] : [];
+  });
+  const bots: TeamBotProposal[] = response.drafts
+    .filter((draft) => !draft.templateId)
+    .slice(0, 3)
+    .map((draft) => ({ name: draft.name, role: draft.role, prompt: draft.prompt }));
+  return { brief: brief.trim(), modes: [...new Set(modes)].slice(0, 5), bots };
 }

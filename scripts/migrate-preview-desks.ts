@@ -112,7 +112,7 @@ async function main(): Promise<void> {
   const envName = argValue(args, "--wrap-key-env");
   const secret = envName ? process.env[envName] : undefined;
   const [{ wrappingKeyFromSecret }, engine] = await Promise.all([
-    import("@agentforge/core"),
+    import("@agentforge/core/crypto/envelope"),
     import("../packages/host/src/preview-migration/index"),
   ]);
   const wrapKey = secret ? wrappingKeyFromSecret(secret) : undefined;

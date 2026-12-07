@@ -283,6 +283,34 @@
       "note": "Virtual agents registry, catalog, worker channel and renderer helpers, tester code only."
     },
     {
+      "glob": "packages/core/src/agents/{templates,unified-agent}*.ts",
+      "map": "docs/internal/maps/virtual-agents.md",
+      "lanes": ["enterprise", "tester"],
+      "protected": false,
+      "note": "Unified agent template catalog, domain types, tool-ceiling clamping, and deterministic brief proposals."
+    },
+    {
+      "glob": "packages/host/src/{agent-templates,unified-agents*}.ts",
+      "map": "docs/internal/maps/virtual-agents.md",
+      "lanes": ["enterprise", "tester"],
+      "protected": false,
+      "note": "Host unified agent template catalog composition, CRUD/propose/install service, and idempotent migration."
+    },
+    {
+      "glob": "apps/web/components/{agents-page,agent-editor}.{tsx,css}",
+      "map": "docs/internal/maps/virtual-agents.md",
+      "lanes": ["enterprise", "tester"],
+      "protected": false,
+      "note": "Unified /agents management page and agent editor."
+    },
+    {
+      "glob": "apps/web/lib/unified-agents*.ts",
+      "map": "docs/internal/maps/virtual-agents.md",
+      "lanes": ["enterprise", "tester"],
+      "protected": false,
+      "note": "Unified agents web client, cache, hooks, and handle resolution."
+    },
+    {
       "glob": "apps/web/components/settings-*.tsx",
       "map": "docs/internal/maps/settings-and-gateway-gate.md",
       "lanes": ["enterprise", "tester"],

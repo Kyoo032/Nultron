@@ -74,6 +74,25 @@ describe("the password sign-in page", () => {
     expect(markup).toContain("label:not(:first-of-type){margin-top:1rem}");
     expect(markup).toContain("footer{margin:20px 0 0;font-size:12px;line-height:1.5;color:var(--text-3);text-align:center}label:not(");
   });
+
+  it("renders a focused second-factor challenge without asking for the password again", () => {
+    const en = screen("en", { identifier: "nultron", mfaChallenge: "k1:challenge-token" });
+    expect(en).toContain("Two-factor authentication");
+    expect(en).toContain("nultron");
+    expect(en).not.toContain('id="password"');
+    expect(en).toContain('name="mfa_challenge" value="k1:challenge-token"');
+    expect(en).toMatch(/<input id="factor_code"[^>]*required autofocus>/);
+    expect(en).toContain('name="restart" value="1"');
+
+    const id = screen("id", { identifier: "nultron", mfaChallenge: "k1:challenge-token" });
+    expect(id).toContain("Autentikasi dua faktor");
+    expect(id).toContain("Gunakan akun lain");
+    expect(id).not.toMatch(/\{\w+\}/);
+
+    for (const payload of INJECTIONS) {
+      expectNoInjectedMarkup(screen("en", { identifier: payload, mfaChallenge: "k1:challenge-token" }), payload);
+    }
+  });
 });
 
 describe("the change-password page", () => {

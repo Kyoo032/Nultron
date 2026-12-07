@@ -35,7 +35,7 @@ Product: both · Instance: main :3000
 Preconditions:
 
 - Doctor exits 0.
-- `agent-documents` is visible on Default. If count is 0, you are on a desk that hid Documents, switch to Default or hire the Documents agent (`agent-hire`, `apps/web/components/virtual-agents-page.tsx:103`).
+- `agent-documents` is visible on Default. If count is 0, you are on a desk that has not added Documents yet; switch to Default or add the Documents template from `/agents` (`agent-template-add`, `apps/web/components/agents-page.tsx`).
 - Stub proof stops at starters + regen 503. Live generate only if the operator asked and doctor reports `ai`.
 - The 503 steps below (Source material, Desk files, Generate on stub, Regen without a key) hold only on a stub or keyless desk. On a keyed desk (the operator's `:3000`, `runtime: "ai"`) `documents-generate` and `documents-regen-submit` are PAID live calls, so do not press them there without the operator's say-so. The starter, download, check and desk-file picker steps make no model call on either kind of desk.
 

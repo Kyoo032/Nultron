@@ -1,5 +1,7 @@
 # Map — Database and migrations
 
+Last verified: 2026-12-07 on `perf/fast-ci-and-parse-worker`: `packages/db/src/vault-key.ts:4-5` imports `wrappingKeyFromSecret` and `isServerMode` from narrow `@agentforge/core/{crypto/envelope,server-mode}` subpaths instead of the full `@agentforge/core` barrel so isolated parse children avoid compiling unrelated core modules; vault-key behavior is unchanged.
+
 Last verified for SR-281 (topic branch): `packages/db/src/vault-key.ts:163-174,209-213` reads, validates, and derives the file-backed key on every call; only environment-backed keys are memoized. `vault-key.property.test.ts` covers same-size rewrites with constant stat results.
 
 Last verified for SR-279/SR-280 (topic branch): migration `0033_usage_spend_scope.sql` adds private gateway-key attribution; `0034_audit_request_metadata.sql` adds nullable request metadata to retained audit rows without updating them. `ensure-schema.ts` heals both shapes for baseline-stamped installs, and existing hashes remain valid when metadata is null.

@@ -12,6 +12,7 @@
  * tools serve the same cached rows.
  */
 import type Database from "better-sqlite3";
+import { parseServerOutput } from "../output-schema";
 import {
   GLOBAL_NEWS_MAX,
   NEWS_PER_TICKER_MAX,
@@ -298,26 +299,34 @@ function quoteFromTradingView(yahooSymbol: string, row: TradingViewIndicators): 
     row.changePercent !== null && row.changePercent !== -100
       ? Number((row.close / (1 + row.changePercent / 100)).toFixed(6))
       : null;
-  return quoteSchema.parse({
-    symbol: yahooSymbol,
-    name: "",
-    price: row.close,
-    changePercent: row.changePercent,
-    previousClose,
-    preMarketPrice: null,
-    preMarketChangePercent: null,
-    postMarketPrice: null,
-    postMarketChangePercent: null,
-    volume: row.volume,
-    marketCap: null,
-    marketState: "UNKNOWN",
-    currency: venue.currency,
-    exchange: venue.exchange,
-    ref: row.ref,
-  });
+  return parseServerOutput(
+    quoteSchema,
+    {
+      symbol: yahooSymbol,
+      name: "",
+      price: row.close,
+      changePercent: row.changePercent,
+      previousClose,
+      preMarketPrice: null,
+      preMarketChangePercent: null,
+      postMarketPrice: null,
+      postMarketChangePercent: null,
+      volume: row.volume,
+      marketCap: null,
+      marketState: "UNKNOWN",
+      currency: venue.currency,
+      exchange: venue.exchange,
+      ref: row.ref,
+    },
+    "market_output_invalid",
+    "The market quote payload could not be validated",
+  );
 }
 
-async function fetchCoinGeckoQuoteFallbacks(entries: readonly Entry[], ctx: PacketContext): Promise<Map<string, Quote>> {
+async function fetchCoinGeckoQuoteFallbacks(
+  entries: readonly Entry[],
+  ctx: PacketContext,
+): Promise<Map<string, Quote>> {
   const byId = new Map<string, Entry>();
   for (const entry of entries) {
     const id = coingeckoId(entry.yahoo);
@@ -351,7 +360,8 @@ async function fetchCoinGeckoQuoteFallbacks(entries: readonly Entry[], ctx: Pack
       const row = raw as Record<string, unknown>;
       const id = typeof row.id === "string" ? row.id : "";
       const entry = byId.get(id);
-      const price = typeof row.current_price === "number" && Number.isFinite(row.current_price) ? row.current_price : null;
+      const price =
+        typeof row.current_price === "number" && Number.isFinite(row.current_price) ? row.current_price : null;
       if (!entry || price === null) {
         continue;
       }
@@ -362,31 +372,37 @@ async function fetchCoinGeckoQuoteFallbacks(entries: readonly Entry[], ctx: Pack
       const previousClose =
         changePct !== null && changePct !== -100 ? Number((price / (1 + changePct / 100)).toFixed(6)) : null;
       const marketCap = typeof row.market_cap === "number" && Number.isFinite(row.market_cap) ? row.market_cap : null;
-      const volume = typeof row.total_volume === "number" && Number.isFinite(row.total_volume) ? row.total_volume : null;
+      const volume =
+        typeof row.total_volume === "number" && Number.isFinite(row.total_volume) ? row.total_volume : null;
       const name = typeof row.name === "string" ? row.name.trim() : "";
       out.set(
         entry.yahoo,
-        quoteSchema.parse({
-          symbol: entry.yahoo,
-          name,
-          price,
-          changePercent: changePct,
-          previousClose,
-          preMarketPrice: null,
-          preMarketChangePercent: null,
-          postMarketPrice: null,
-          postMarketChangePercent: null,
-          volume,
-          marketCap,
-          marketState: "REGULAR",
-          currency: "USD",
-          exchange: "CCC",
-          ref: {
-            source: "web",
-            sourceUrl: `https://www.coingecko.com/en/coins/${encodeURIComponent(id)}`,
-            observedAt,
+        parseServerOutput(
+          quoteSchema,
+          {
+            symbol: entry.yahoo,
+            name,
+            price,
+            changePercent: changePct,
+            previousClose,
+            preMarketPrice: null,
+            preMarketChangePercent: null,
+            postMarketPrice: null,
+            postMarketChangePercent: null,
+            volume,
+            marketCap,
+            marketState: "REGULAR",
+            currency: "USD",
+            exchange: "CCC",
+            ref: {
+              source: "web",
+              sourceUrl: `https://www.coingecko.com/en/coins/${encodeURIComponent(id)}`,
+              observedAt,
+            },
           },
-        }),
+          "market_output_invalid",
+          "The market quote payload could not be validated",
+        ),
       );
     }
     return out;
@@ -397,7 +413,10 @@ async function fetchCoinGeckoQuoteFallbacks(entries: readonly Entry[], ctx: Pack
   }
 }
 
-async function fetchTradingViewQuoteFallbacks(entries: readonly Entry[], ctx: PacketContext): Promise<Map<string, Quote>> {
+async function fetchTradingViewQuoteFallbacks(
+  entries: readonly Entry[],
+  ctx: PacketContext,
+): Promise<Map<string, Quote>> {
   const candidatesByEntry = new Map<Entry, string[]>();
   const tvSymbols: string[] = [];
   for (const entry of entries) {
@@ -558,7 +577,12 @@ export async function loadHistory(
 export type LoadedTechnical = { technical: Technical | null; failures: string[] };
 
 function emptyTechnical(symbol: string, ref: WatchRef): Technical {
-  return technicalSchema.parse({ symbol, ref });
+  return parseServerOutput(
+    technicalSchema,
+    { symbol, ref },
+    "market_output_invalid",
+    "The market technical payload could not be validated",
+  );
 }
 
 /** TradingView values win where present; the computed ones fill the rest. Pure. */
@@ -571,22 +595,27 @@ export function mergeTechnical(
     return null;
   }
   const base = computed ?? emptyTechnical(symbol, (tv as TradingViewIndicators).ref);
-  return technicalSchema.parse({
-    ...base,
-    tradingview: tv
-      ? { summary: tv.summary, movingAverages: tv.movingAverages, oscillators: tv.oscillators, label: tv.label }
-      : null,
-    rsi14: tv?.rsi ?? base.rsi14,
-    sma50: tv?.sma50 ?? base.sma50,
-    sma200: tv?.sma200 ?? base.sma200,
-    ema200: tv?.ema200 ?? base.ema200,
-    macd: tv?.macd ?? base.macd,
-    macdSignal: tv?.macdSignal ?? base.macdSignal,
-    high52w: tv?.high52w ?? base.high52w,
-    low52w: tv?.low52w ?? base.low52w,
-    change1dPercent: base.change1dPercent ?? tv?.changePercent ?? null,
-    ref: tv ? tv.ref : base.ref,
-  });
+  return parseServerOutput(
+    technicalSchema,
+    {
+      ...base,
+      tradingview: tv
+        ? { summary: tv.summary, movingAverages: tv.movingAverages, oscillators: tv.oscillators, label: tv.label }
+        : null,
+      rsi14: tv?.rsi ?? base.rsi14,
+      sma50: tv?.sma50 ?? base.sma50,
+      sma200: tv?.sma200 ?? base.sma200,
+      ema200: tv?.ema200 ?? base.ema200,
+      macd: tv?.macd ?? base.macd,
+      macdSignal: tv?.macdSignal ?? base.macdSignal,
+      high52w: tv?.high52w ?? base.high52w,
+      low52w: tv?.low52w ?? base.low52w,
+      change1dPercent: base.change1dPercent ?? tv?.changePercent ?? null,
+      ref: tv ? tv.ref : base.ref,
+    },
+    "market_output_invalid",
+    "The market technical payload could not be validated",
+  );
 }
 
 function computedTechnical(symbol: ResolvedSymbol, history: PriceHistory | null, ctx: PacketContext): Technical | null {
@@ -892,14 +921,26 @@ export async function loadSentiment(symbol: string, ctx: PacketContext): Promise
     return { failures };
   }
   return {
-    sentiment: tickerSentimentSchema.parse({
-      ...(crowd
-        ? { stocktwits: { total: crowd.total, bullish: crowd.bullish, bearish: crowd.bearish, sampled: crowd.sampled } }
-        : {}),
-      ...(threads ? { reddit: { posts: threads.posts, subreddits: threads.subreddits } } : {}),
-      samples,
-      observedAt: crowd?.observedAt ?? reddit.row?.observedAt ?? ctx.nowIso,
-    }),
+    sentiment: parseServerOutput(
+      tickerSentimentSchema,
+      {
+        ...(crowd
+          ? {
+              stocktwits: {
+                total: crowd.total,
+                bullish: crowd.bullish,
+                bearish: crowd.bearish,
+                sampled: crowd.sampled,
+              },
+            }
+          : {}),
+        ...(threads ? { reddit: { posts: threads.posts, subreddits: threads.subreddits } } : {}),
+        samples,
+        observedAt: crowd?.observedAt ?? reddit.row?.observedAt ?? ctx.nowIso,
+      },
+      "market_output_invalid",
+      "The market sentiment payload could not be validated",
+    ),
     failures,
   };
 }
@@ -972,7 +1013,11 @@ export async function loadGlobalNews(ctx: PacketContext): Promise<LoadedGlobalNe
     extra.push(...fetched.failures);
     return {
       payload: fetched.news,
-      ref: { source: "yahoo" as const, sourceUrl: "https://finance.yahoo.com/news/", observedAt: fetched.news.observedAt },
+      ref: {
+        source: "yahoo" as const,
+        sourceUrl: "https://finance.yahoo.com/news/",
+        observedAt: fetched.news.observedAt,
+      },
     };
   });
   const failure = result.failure && result.row ? `${result.failure} (serving cached headlines)` : result.failure;
@@ -1234,15 +1279,25 @@ export async function buildMarketWatchPacket(
   const sections = await loadSections(loaded.symbols, ctx, progress);
   const tickers = assembleTickerPackets(loaded, sections, ctx);
 
-  const base = marketWatchPacketSchema.parse({
-    tickers,
-    macro: sections.macro.macro,
-    clock: marketClock(ctx.now()),
-    ...(sections.crypto.global ? { cryptoGlobal: { ...sections.crypto.global, source: "web" as const } } : {}),
-    ...(sections.globalNews.items.length > 0 ? { globalNews: sections.globalNews.items } : {}),
-    positionContext: request.positionContext,
-  });
-  const packet = marketWatchPacketSchema.parse({ ...base, ...computedSections(base, ctx) });
+  const base = parseServerOutput(
+    marketWatchPacketSchema,
+    {
+      tickers,
+      macro: sections.macro.macro,
+      clock: marketClock(ctx.now()),
+      ...(sections.crypto.global ? { cryptoGlobal: { ...sections.crypto.global, source: "web" as const } } : {}),
+      ...(sections.globalNews.items.length > 0 ? { globalNews: sections.globalNews.items } : {}),
+      positionContext: request.positionContext,
+    },
+    "market_output_invalid",
+    "The market packet could not be validated",
+  );
+  const packet = parseServerOutput(
+    marketWatchPacketSchema,
+    { ...base, ...computedSections(base, ctx) },
+    "market_output_invalid",
+    "The market packet could not be validated",
+  );
   return {
     packet,
     failures: [
