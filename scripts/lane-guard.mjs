@@ -31,6 +31,12 @@
  *   map        code under a lanes.json glob changed, but none of that glob's map pages did.
  *              Tests, markdown and fixtures never trigger it. An entry with "map": null is exempt.
  *
+ * One NOTE (never changes the exit code, even under --strict):
+ *   promotion  on a diff to main, the lines Devin Review will count (adds + deletes outside files the
+ *              tip's .gitattributes marks linguist-generated) passed PROMOTION_REVIEW_BUDGET_LINES. Devin
+ *              Review skips a diff past its size limit and fails the required check (PR #361, 2026-12-07),
+ *              so the note says to promote dev to main before merging more into it.
+ *
  * It skips (prints a line, exits 0, even under --strict) when lanes.json is absent or when the range
  * cannot be resolved or is empty (a clone with no remote, or `main` itself). A lanes.json that cannot be read exits 1: an unreadable
  * manifest must not pass as a clean one.
@@ -169,6 +175,39 @@ export function neverPromoteApplies({ base, branch }) {
   return (base === "main" || base === "origin/main") && branch !== TESTER_BRANCH;
 }
 
+/**
+ * Lines a dev -> main promotion can carry and still get a Devin Review. The 2026-12-07 probe (#362)
+ * passed at about 24k counted lines and #361 was skipped at about 35k; the budget sits well under both
+ * so there is time to promote before the limit.
+ */
+export const PROMOTION_REVIEW_BUDGET_LINES = 15_000;
+
+/**
+ * Sums `git diff --numstat -z --no-renames` output, skipping files in `generated` (linguist-generated,
+ * which Devin Review does not count) and binary files (`-`). Returns { lines, files }.
+ */
+export function reviewedLines(numstatZ, generated) {
+  let lines = 0;
+  let files = 0;
+  for (const record of numstatZ.split("\0").filter(Boolean)) {
+    const [added, deleted, ...rest] = record.split("\t");
+    const file = rest.join("\t");
+    if (!file || generated.has(file)) continue;
+    files += 1;
+    lines += (Number.parseInt(added, 10) || 0) + (Number.parseInt(deleted, 10) || 0);
+  }
+  return { lines, files };
+}
+
+/** The NOTE line for a promotion diff over budget, or null when it fits. */
+export function promotionBudgetNote(counted, budget = PROMOTION_REVIEW_BUDGET_LINES) {
+  if (counted.lines <= budget) return null;
+  return (
+    `NOTE promotion: this diff to main carries ${counted.lines} reviewed lines in ${counted.files} file(s), over the ` +
+    `${budget}-line budget. Devin Review skips oversized diffs, so promote dev to main before merging more into dev.`
+  );
+}
+
 /** `{ Nultron: 2 }` for the literals present at least once. Case-sensitive, substring. */
 export function countLiterals(text, literals) {
   const counts = {};
@@ -232,6 +271,28 @@ const resolves = (root, ref) =>
 const currentBranch = (root) => (git(root, ["branch", "--show-current"], { allowFail: true }) ?? "").trim() || null;
 
 const splitNul = (text) => (text ?? "").split("\0").filter(Boolean);
+
+/** The changed files the tip's .gitattributes marks linguist-generated (`git check-attr --source`, git 2.40+). */
+function generatedAt(root, tip, files) {
+  if (files.length === 0) return new Set();
+  let out;
+  try {
+    out = execFileSync("git", ["-C", root, "check-attr", "-z", "--stdin", "--source", tip, "linguist-generated"], {
+      encoding: "utf8",
+      input: files.join("\0") + "\0",
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+  } catch {
+    return new Set();
+  }
+  const parts = out.split("\0");
+  const generated = new Set();
+  for (let i = 0; i + 2 < parts.length; i += 3) {
+    if (parts[i + 2] === "set") generated.add(parts[i]);
+  }
+  return generated;
+}
 
 /** `A...B`, `A..B` or a lone ref (meaning `ref...HEAD`) → { base, tip }. */
 export function splitRange(range) {
@@ -376,6 +437,11 @@ export function run(args, defaultRoot) {
     }
   } else {
     lines.push(`lane-guard: no ${BASELINE_FILE}, brand check skipped.`);
+  }
+  if (base === "main" || base === "origin/main") {
+    const numstat = git(root, ["diff", "--numstat", "-z", "--no-renames", `${base}...${tip}`], { allowFail: true }) ?? "";
+    const note = promotionBudgetNote(reviewedLines(numstat, generatedAt(root, tip, changed)));
+    if (note) lines.push(note);
   }
   if (found.blocking + found.advisory === 0) lines.push("lane-guard: no warnings.");
   return { lines, ...found };
