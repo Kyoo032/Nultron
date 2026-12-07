@@ -39,7 +39,7 @@ import {
   sqliteFilePath,
 } from "@agentforge/db/vault-key";
 import { openRefresh, sealRefresh } from "./auth/session-secrets";
-import { sealDataSourceColumnWithWrapKey, tryOpenDataSourceColumnWithWrapKey } from "./data-sources/store";
+import { sealDataSourceColumnWithWrapKey, tryOpenDataSourceColumnWithWrapKey } from "./data-sources/crypto";
 import { mediaRoot } from "./media-root";
 import { resolveInsideTenantRoot, TENANTS_DIR } from "./tenant-paths";
 import {

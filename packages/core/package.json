@@ -8,6 +8,7 @@
     "./locale": "./src/locale.ts",
     "./voice": "./src/voice/protocol.ts",
     "./errors": "./src/errors.ts",
+    "./crypto/envelope": "./src/crypto/envelope.ts",
     "./local-owner": "./src/local-owner.ts",
     "./guide": "./src/guide.ts",
     "./gateway": "./src/gateway.ts",

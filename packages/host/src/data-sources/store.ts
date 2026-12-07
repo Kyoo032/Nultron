@@ -7,19 +7,30 @@
  * a reader sees, and `table_allowlist` seals too — which tables an operator opened is itself
  * information a member's read does not need.
  */
-import { hkdfSync } from "node:crypto";
 import { randomUUID } from "node:crypto";
 import { sql } from "@agentforge/db";
 import { getLocalVaultKey } from "@agentforge/db/vault-key";
-import { ApiError, decryptJson, isEnvelope, sealPayload, type TenantContext } from "@agentforge/core";
+import { ApiError, type TenantContext } from "@agentforge/core";
 import { z } from "zod";
+import {
+  DataSourceColumnCryptoError,
+  dataSourceSealingKeyFor,
+  openDataSourceColumnWithKey,
+  resealDataSourceColumnWithWrapKey,
+  sealDataSourceColumnWithKey,
+  sealDataSourceColumnWithWrapKey,
+  tryOpenDataSourceColumnWithWrapKey,
+  type DataSourceSealContext,
+  type SealedDataSourceColumn,
+} from "./crypto";
 
-const SEALING_INFO = "data-source-v1";
-const DS_AAD_V2_KID = "ds-aad-v2";
-
-export function dataSourceSealingKeyFor(wrapKey: Buffer): Buffer {
-  return Buffer.from(hkdfSync("sha256", wrapKey, Buffer.alloc(0), SEALING_INFO, 32));
-}
+export {
+  dataSourceSealingKeyFor,
+  resealDataSourceColumnWithWrapKey,
+  sealDataSourceColumnWithWrapKey,
+  tryOpenDataSourceColumnWithWrapKey,
+};
+export type { SealedDataSourceColumn };
 
 export function dataSourceSealingKey(): Buffer {
   return dataSourceSealingKeyFor(getLocalVaultKey());
@@ -148,124 +159,28 @@ export function listDataSources(scope: DataSourceScope): DataSourceRow[] {
   return rows.map(decode);
 }
 
-export type SealedDataSourceColumn = "config_sealed" | "secret_sealed" | "table_allowlist_sealed";
-
-function sealedColumnAadV1(id: string, tenantId: string, column: SealedDataSourceColumn): string {
-  return `data-source:${id}:${tenantId}:${column}`;
-}
-
-function sealedColumnAadV2(
-  id: string,
-  tenantId: string,
-  organizationId: string | null | undefined,
-  column: SealedDataSourceColumn,
-): string {
-  return `data-source-v2:${id}:${tenantId}:${organizationId ?? ""}:${column}`;
-}
-
 function corruptSealedColumn(column: SealedDataSourceColumn): ApiError {
   return new ApiError("data_source_corrupt", `Stored data-source ${column} is not an authentic sealed envelope`, 500);
 }
 
-/**
- * Open one sealed column strictly: plaintext JSON is never accepted.
- * - Envelopes tagged `kid: "ds-aad-v2"` bind id + tenant + organization + column via GCM AAD and
- *   NEVER fall back to an unbound decrypt, so moving ciphertext across rows, organizations, or
- *   columns always fails.
- * - Legacy rows predating `ds-aad-v2` (including v1 tenant-bound or pre-AAD rows) still open with
- *   AES-GCM authentication for zero-downtime compatibility.
- */
 function openSealedColumn<T>(
   stored: string,
   key: Buffer,
-  context: { id: string; tenantId: string; organizationId: string | null | undefined },
+  context: DataSourceSealContext,
   column: SealedDataSourceColumn,
 ): T {
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(stored);
-  } catch {
-    throw corruptSealedColumn(column);
-  }
-  if (!isEnvelope(parsed)) {
-    throw corruptSealedColumn(column);
-  }
-  const aadV2 = sealedColumnAadV2(context.id, context.tenantId, context.organizationId, column);
-  if (parsed.kid === DS_AAD_V2_KID) {
-    try {
-      return decryptJson<T>(parsed, key, { aad: aadV2 });
-    } catch {
+    return openDataSourceColumnWithKey<T>(stored, key, context, column);
+  } catch (error) {
+    if (error instanceof DataSourceColumnCryptoError) {
       throw corruptSealedColumn(column);
     }
-  }
-  try {
-    return decryptJson<T>(parsed, key, { aad: aadV2 });
-  } catch {
-    try {
-      return decryptJson<T>(parsed, key, { aad: sealedColumnAadV1(context.id, context.tenantId, column) });
-    } catch {
-      try {
-        return decryptJson<T>(parsed, key);
-      } catch {
-        throw corruptSealedColumn(column);
-      }
-    }
+    throw error;
   }
 }
 
-function sealColumn(
-  value: unknown,
-  key: Buffer,
-  context: { id: string; tenantId: string; organizationId: string | null | undefined },
-  column: SealedDataSourceColumn,
-): string {
-  return JSON.stringify(
-    sealPayload(value, key, {
-      aad: sealedColumnAadV2(context.id, context.tenantId, context.organizationId, column),
-      kid: DS_AAD_V2_KID,
-    }),
-  );
-}
-
-/** Migration / rotation helper: seal one `data_sources` column under a caller-provided wrap key. */
-export function sealDataSourceColumnWithWrapKey(
-  value: unknown,
-  wrapKey: Buffer,
-  context: { id: string; tenantId: string; organizationId: string | null | undefined },
-  column: SealedDataSourceColumn,
-): string {
-  return sealColumn(value, dataSourceSealingKeyFor(wrapKey), context, column);
-}
-
-/** Migration helper: try opening one sealed `data_sources` column under a caller-provided wrap key. */
-export function tryOpenDataSourceColumnWithWrapKey(
-  stored: string,
-  wrapKey: Buffer,
-  context: { id: string; tenantId: string; organizationId: string | null | undefined },
-  column: SealedDataSourceColumn,
-): { ok: true; value: unknown } | { ok: false } {
-  try {
-    const key = dataSourceSealingKeyFor(wrapKey);
-    return { ok: true, value: openSealedColumn<unknown>(stored, key, context, column) };
-  } catch {
-    return { ok: false };
-  }
-}
-
-/** Migration helper: re-seal `data_sources` columns from source context into destination context. */
-export function resealDataSourceColumnWithWrapKey(
-  stored: string,
-  wrapKey: Buffer,
-  from: { id: string; tenantId: string; organizationId: string | null | undefined },
-  to: { id: string; tenantId: string; organizationId: string | null | undefined },
-  column: SealedDataSourceColumn,
-): string {
-  const key = dataSourceSealingKeyFor(wrapKey);
-  const opened = tryOpenDataSourceColumnWithWrapKey(stored, wrapKey, from, column);
-  if (!opened.ok) {
-    return stored;
-  }
-  return sealColumn(opened.value, key, to, column);
+function sealColumn(value: unknown, key: Buffer, context: DataSourceSealContext, column: SealedDataSourceColumn): string {
+  return sealDataSourceColumnWithKey(value, key, context, column);
 }
 
 /** Sealed halves of a row; never log or return what `open*` gives back outside the connector. */
