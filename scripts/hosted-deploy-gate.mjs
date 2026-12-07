@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 const DEPLOY_WORKFLOW = ".github/workflows/hosted-deploy.yml";
@@ -5,6 +6,45 @@ const SHA = /^[a-f0-9]{40}$/;
 
 function requireSha(sha) {
   if (!SHA.test(sha ?? "")) throw new Error("Expected a full commit SHA");
+}
+
+export function localGit(cwd = process.cwd()) {
+  const run = (args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  return {
+    isAncestor(ancestor, descendant) {
+      requireSha(ancestor);
+      requireSha(descendant);
+      try {
+        run(["merge-base", "--is-ancestor", ancestor, descendant]);
+        return true;
+      } catch (error) {
+        if (error?.status === 1) return false;
+        throw error;
+      }
+    },
+    readCommit(sha) {
+      requireSha(sha);
+      const [treeLine = "", parentsLine = ""] = run(["show", "-s", "--format=%T%n%P", sha]).split(/\r?\n/);
+      const tree = treeLine.trim();
+      const parents = parentsLine.trim().split(/\s+/).filter(Boolean);
+      requireSha(tree);
+      return { tree, parents };
+    },
+  };
+}
+
+export function verifiedPromotionBase(git, baseSha, previewSha) {
+  requireSha(baseSha);
+  requireSha(previewSha);
+  if (git.isAncestor(baseSha, previewSha)) return "ancestor";
+  const base = git.readCommit(baseSha);
+  if (base.parents.length === 2) {
+    const secondParent = base.parents[1];
+    if (git.isAncestor(secondParent, previewSha) && base.tree === git.readCommit(secondParent).tree) {
+      return "promotion-merge";
+    }
+  }
+  throw new Error("Sync main into dev and verify the resulting preview before promotion.");
 }
 
 export async function verifiedPreview(api, sha) {
@@ -48,7 +88,12 @@ export async function verifiedPromotion(api, repository, sha) {
 }
 
 async function main() {
-  const [mode, sha] = process.argv.slice(2);
+  const [mode, sha, secondSha] = process.argv.slice(2);
+  if (mode === "ancestry") {
+    const reason = verifiedPromotionBase(localGit(), sha, secondSha);
+    console.log(`Verified promotion base ${sha} is contained in ${secondSha} (${reason})`);
+    return;
+  }
   const { GITHUB_REPOSITORY: repository, GH_TOKEN: token } = process.env;
   if (!repository || !token) throw new Error("Missing GitHub repository or workflow token");
   const api = async (endpoint) => {
@@ -59,7 +104,7 @@ async function main() {
     if (!response.ok) throw new Error(`GitHub API returned ${response.status} for ${endpoint.split("?")[0]}`);
     return response.json();
   };
-  if (mode !== "preview" && mode !== "promotion") throw new Error("Expected preview or promotion mode");
+  if (mode !== "preview" && mode !== "promotion") throw new Error("Expected ancestry, preview, or promotion mode");
   const runId = await (mode === "preview" ? verifiedPreview(api, sha) : verifiedPromotion(api, repository, sha));
   console.log(`Verified successful preview rollout in GitHub Actions run ${runId}`);
 }

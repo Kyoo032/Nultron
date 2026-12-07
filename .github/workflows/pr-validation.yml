@@ -51,10 +51,7 @@ jobs:
           PREVIEW_SHA: ${{ github.event.pull_request.head.sha }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! git merge-base --is-ancestor "$BASE_SHA" "$PREVIEW_SHA"; then
-            echo 'Sync main into dev and verify the resulting preview before promotion.' >&2
-            exit 1
-          fi
+          node scripts/hosted-deploy-gate.mjs ancestry "$BASE_SHA" "$PREVIEW_SHA"
           node scripts/hosted-deploy-gate.mjs preview "$PREVIEW_SHA"
       - name: Install dependencies
         run: |

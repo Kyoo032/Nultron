@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
-import { verifiedPreview, verifiedPromotion } from "./hosted-deploy-gate.mjs";
+import { localGit, verifiedPreview, verifiedPromotion, verifiedPromotionBase } from "./hosted-deploy-gate.mjs";
 
 const previewSha = "a".repeat(40);
 const mainSha = "b".repeat(40);
@@ -56,4 +60,68 @@ test("production requires a same-repository promotion merge whose tree matches t
   await assert.rejects(verifiedPromotion(api({ secondParent: mainSha }), repo, mainSha), /second parent/);
   await assert.rejects(verifiedPromotion(api({ tree: "changed" }), repo, mainSha), /differs from the preview tree/);
   await assert.rejects(verifiedPromotion(api({ job: "failure" }), repo, mainSha), /rollout did not run/);
+});
+
+test("promotion base accepts pure dev-to-main promotion merges without sync PRs, but rejects real main drift", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hosted-deploy-gate-"));
+  const git = (args) =>
+    execFileSync("git", args, {
+      cwd: dir,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "Test",
+        GIT_AUTHOR_EMAIL: "test@example.com",
+        GIT_COMMITTER_NAME: "Test",
+        GIT_COMMITTER_EMAIL: "test@example.com",
+      },
+    }).trim();
+  const commit = (file, content, message) => {
+    writeFileSync(join(dir, file), content);
+    git(["add", file]);
+    git(["commit", "-m", message]);
+    return git(["rev-parse", "HEAD"]);
+  };
+
+  try {
+    git(["init", "-b", "main"]);
+    const baseMain = commit("app.txt", "v1\n", "init");
+
+    git(["checkout", "-b", "dev"]);
+    const dev1 = commit("app.txt", "v2\n", "dev feature 1");
+
+    const repoGit = localGit(dir);
+    assert.equal(verifiedPromotionBase(repoGit, baseMain, dev1), "ancestor");
+
+    git(["checkout", "main"]);
+    git(["merge", "--no-ff", "dev", "-m", "promote dev1"]);
+    const promo1 = git(["rev-parse", "HEAD"]);
+
+    git(["checkout", "dev"]);
+    const dev2 = commit("app.txt", "v3\n", "dev feature 2");
+    assert.equal(verifiedPromotionBase(repoGit, promo1, dev2), "promotion-merge");
+
+    // Consecutive promotion without an intermediate sync PR still passes.
+    git(["checkout", "main"]);
+    git(["merge", "--no-ff", "dev", "-m", "promote dev2"]);
+    const promo2 = git(["rev-parse", "HEAD"]);
+    git(["checkout", "dev"]);
+    const dev3 = commit("app.txt", "v4\n", "dev feature 3");
+    assert.equal(verifiedPromotionBase(repoGit, promo2, dev3), "promotion-merge");
+
+    // Any direct commit or edited merge tree on main still blocks promotion.
+    git(["checkout", "main"]);
+    const hotfix = commit("hotfix.txt", "urgent\n", "main hotfix");
+    assert.throws(() => verifiedPromotionBase(repoGit, hotfix, dev3), /Sync main into dev/);
+
+    git(["checkout", "-b", "dirty-merge", promo2]);
+    git(["merge", "--no-ff", "--no-commit", "dev"]);
+    writeFileSync(join(dir, "extra.txt"), "edited during merge\n");
+    git(["add", "extra.txt"]);
+    git(["commit", "-m", "dirty promotion merge"]);
+    const dirtyMerge = git(["rev-parse", "HEAD"]);
+    assert.throws(() => verifiedPromotionBase(repoGit, dirtyMerge, dev3), /Sync main into dev/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
