@@ -15,6 +15,7 @@ import {
   parseChildExecArgv,
   parseFileInChild,
   repoRoot,
+  spawnParseChild,
 } from "./child-parse";
 import { FileExtractError } from "./errors";
 import { extractFile } from "./index";
@@ -204,5 +205,16 @@ describe("extractFile in the child", () => {
     expect(result).toBeInstanceOf(ParseChildUnavailableError);
     const inProcess = await extractFile({ bytes: await pdfFixture(), filename: "report.pdf" }, { inProcess: true });
     expect(inProcess.text).toContain(PLANTED);
+  });
+
+  it("wraps raw spawn/loader errors (MODULE_NOT_FOUND, ENOENT) as ParseChildUnavailableError so extractFile degrades (DFIND-218)", async () => {
+    const moduleNotFound = Object.assign(new Error("Cannot find module 'tsx/esm'"), { code: "MODULE_NOT_FOUND" });
+    await expect(
+      parseFileInChild({ bytes: csvFixture(), filename: "figures.csv", timeoutMs: 30_000 }, () => {
+        throw moduleNotFound;
+      }),
+    ).rejects.toBeInstanceOf(ParseChildUnavailableError);
+
+    expect(() => spawnParseChild("/nonexistent/nultron-root-without-tsx")).toThrow(ParseChildUnavailableError);
   });
 });

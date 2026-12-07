@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { ApiError, type AppLocale, type TenantContext } from "@agentforge/core";
 import { localDataDir } from "@agentforge/db/vault-key";
+import { parseServerOutput } from "../output-schema";
 import {
   MEETING_LIST_LIMIT,
   assertRecordingCaps,
@@ -124,20 +125,26 @@ export function createMeetingStore(rootDir: string = meetingsRoot()): MeetingSto
       mkdirSync(dir, { recursive: true });
       return writeRecord(
         dir,
-        meetingRecordSchema.parse({
-          id,
-          workspaceId: tenant.workspaceId,
-          title: cleanTitle(input.title),
-          locale: input.locale,
-          status: "new",
-          createdAt: now,
-          updatedAt: now,
-          recording: null,
-          transcript: null,
-          transcriptArtifactId: "",
-          minutes: null,
-          translation: null,
-        }),
+        parseServerOutput(
+          meetingRecordSchema,
+          {
+            id,
+            workspaceId: tenant.workspaceId,
+            title: cleanTitle(input.title),
+            locale: input.locale,
+            status: "new",
+            createdAt: now,
+            updatedAt: now,
+            recording: null,
+            transcript: null,
+            transcriptArtifactId: "",
+            minutes: null,
+            translation: null,
+          },
+          "internal_error",
+          "The meeting record could not be validated",
+          500,
+        ),
       );
     },
 
@@ -223,7 +230,16 @@ export function createMeetingStore(rootDir: string = meetingsRoot()): MeetingSto
         status: patch.status ? highestStatus(record.status, patch.status) : record.status,
         updatedAt: Date.now(),
       };
-      return writeRecord(dir, meetingRecordSchema.parse(next));
+      return writeRecord(
+        dir,
+        parseServerOutput(
+          meetingRecordSchema,
+          next,
+          "internal_error",
+          "The meeting record could not be validated",
+          500,
+        ),
+      );
     },
 
     recordingPath(tenant, id) {
@@ -267,4 +283,3 @@ export function requireMeeting(tenant: TenantContext, id: string): MeetingRecord
   }
   return record;
 }
-
