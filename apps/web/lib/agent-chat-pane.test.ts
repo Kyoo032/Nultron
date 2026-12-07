@@ -37,3 +37,10 @@ describe("the agent pane", () => {
     expect(pane).toMatch(/key=\{agent\.id\}/);
   });
 });
+
+describe("an agent that is gone", () => {
+  it("keeps the thread in the URL so its retained conversation still opens", () => {
+    expect(pane).toContain("encodeURIComponent(threadId)");
+    expect(pane).toMatch(/if \(missing\) \{[\s\S]*?\/chat\?thread=[\s\S]*?unifiedAgentHref/);
+  });
+});
