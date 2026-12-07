@@ -47,6 +47,8 @@ export type EmailWebhookDeps = {
   env?: NodeJS.ProcessEnv;
   mailer?: Mailer | null;
   cap?: SenderCap;
+  /** Per-channel cap for unknown-sender refusal mail (prevents multi-sender backscatter). */
+  refusalCap?: SenderCap;
   /** Test seam: the app database; tests hand a scratch one. */
   db?: Pick<Database.Database, "prepare">;
   /** Test seam: when set, the reply is computed but not mailed. */
@@ -135,6 +137,7 @@ export type EmailWebhookTally = {
   duplicates: number;
   unknownAddress: number;
   autoSubmitted: number;
+  unauthenticated: number;
   bounced: number;
   unknownSender: number;
   capped: number;
@@ -179,6 +182,7 @@ const audit = (
 };
 
 let defaultSenderCap: { limit: number; cap: SenderCap } | null = null;
+let defaultRefusalCap: { limit: number; cap: SenderCap } | null = null;
 
 /** Process-scoped hourly sender cap, re-keyed when `AGENTFORGE_EMAIL_MAX_PER_SENDER_HOUR` changes. */
 function defaultSenderCapFor(env: NodeJS.ProcessEnv): SenderCap {
@@ -190,9 +194,20 @@ function defaultSenderCapFor(env: NodeJS.ProcessEnv): SenderCap {
   return defaultSenderCap.cap;
 }
 
-/** Test hook: clears the process-scoped default per-sender hourly cap between tests. */
+/** Process-scoped per-channel hourly refusal cap so unknown-sender floods cannot amplify backscatter. */
+function defaultRefusalCapFor(env: NodeJS.ProcessEnv): SenderCap {
+  const limit = maxPerSenderHour(env);
+  if (defaultRefusalCap && defaultRefusalCap.limit === limit) {
+    return defaultRefusalCap.cap;
+  }
+  defaultRefusalCap = { limit, cap: new SenderCap(limit) };
+  return defaultRefusalCap.cap;
+}
+
+/** Test hook: clears the process-scoped default per-sender and per-channel refusal hourly caps between tests. */
 export function resetDefaultEmailSenderCap(): void {
   defaultSenderCap = null;
+  defaultRefusalCap = null;
 }
 
 export function handleEmailWebhook(request: HostRequest, deps: EmailWebhookDeps): Promise<HostResult> {
@@ -226,11 +241,13 @@ async function handleEmailWebhookInner(request: HostRequest, deps: EmailWebhookD
   const store = deps.store;
   const db = deps.db ?? sql;
   const cap = deps.cap ?? defaultSenderCapFor(env);
+  const refusalCap = deps.refusalCap ?? defaultRefusalCapFor(env);
   const tally: EmailWebhookTally = {
     delivered: 0,
     duplicates: 0,
     unknownAddress: 0,
     autoSubmitted: 0,
+    unauthenticated: 0,
     bounced: 0,
     unknownSender: 0,
     capped: 0,
@@ -262,9 +279,16 @@ async function handleEmailWebhookInner(request: HostRequest, deps: EmailWebhookD
       continue;
     }
 
-    const sender = delivery.envelopeSender ?? senderAddressOf(delivery.headers.from);
-    const hash = sender ? senderHash(sender) : "";
-    if (!sender || isBounceSender(sender)) {
+    // Require the relay's authenticated envelope sender — never fall back to the forgeable
+    // `headers.from` header for allowlist identity or refusal routing (DFIND-213).
+    const sender = delivery.envelopeSender;
+    if (!sender) {
+      tally.unauthenticated += 1;
+      audit(db, channel, "denied", "unauthenticated_sender", "");
+      continue;
+    }
+    const hash = senderHash(sender);
+    if (isBounceSender(sender)) {
       tally.bounced += 1;
       audit(db, channel, "denied", "bounce", hash);
       continue;
@@ -279,6 +303,13 @@ async function handleEmailWebhookInner(request: HostRequest, deps: EmailWebhookD
       tally.unknownSender += 1;
       audit(db, channel, "denied", "unknown_sender", hash);
       if (channel.unknownSenderPolicy === "refuse") {
+        // Bound refusal replies per channel as well as per sender so rotating unknown senders
+        // cannot turn this mailbox into a backscatter amplifier (DFIND-213).
+        if (!refusalCap.admit(channel.id, "__channel_refusal__")) {
+          tally.capped += 1;
+          audit(db, channel, "denied", "refusal_capped", hash);
+          continue;
+        }
         tally.refused += 1;
         const mailer = deps.mailer === undefined ? createMailer(env) : deps.mailer;
         if (mailer) {
