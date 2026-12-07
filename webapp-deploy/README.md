@@ -11,17 +11,20 @@ Lighthouse box with this compose stack.** The way to run it is [Phase 0 pilot
 (compose)](#phase-0-pilot-compose); the rest of this file is the reference it leans on.
 
 This folder is **additive**. Nothing in `apps/`, `packages/`, the root `package.json`,
-`pnpm-workspace.yaml` or `turbo.json` is touched, so the Electron desktop app (retired
-2026-10-14; its code stays in the tree) and the mobile app keep building exactly as they did.
+`pnpm-workspace.yaml` or `turbo.json` is touched, so the retired Electron desktop app
+(retired 2026-10-14; its code was removed from the tree on 2026-11-24, DFIND-139) and the mobile app stay exactly as they are.
 
 The decision behind it is [`docs/internal/web-pivot-2026-09-18.md`](../docs/internal/web-pivot-2026-09-18.md).
 The step-by-step path from here to a safe public deployment is
 [`docs/internal/web-migration-plan.md`](../docs/internal/web-migration-plan.md).
 
-> **Not production-ready yet.** Read [Before-traffic acceptance](#before-traffic-acceptance)
-> and [What is not done](#what-is-not-done-yet) before pointing a domain at this. There is no auth, no tenancy, and mutating `/api` calls are
-> rejected behind a proxy today. Treat this as the deployment skeleton the migration
-> plan fills in.
+> **Live in production.** The main hosted Nultron app runs from this folder on
+> `43.165.195.135` (`/opt/nultron`) at `c4e2167f` since 2026-12-06 — see
+> [`DEPLOY-LOG.md`](DEPLOY-LOG.md). Live controls include Portal auth (password sign-in,
+> TOTP MFA + recovery codes, action step-up proof), multi-tenant product SQLite plus
+> RLS-hardened portal Postgres, Synchronizer CSRF, per-desk/key/org spend caps, and
+> automated preview + production rollouts on the Dell deploy runner. Remaining gaps are
+> in [What is not done yet](#what-is-not-done-yet).
 
 ## Layout
 
@@ -1198,29 +1201,42 @@ matter:
 
 ## What is not done yet
 
-Nothing in this folder makes the app safe to expose. These are the gaps, and they belong
-to [`docs/internal/web-migration-plan.md`](../docs/internal/web-migration-plan.md) and the
-open decisions in [`docs/internal/web-pivot-2026-09-18.md`](../docs/internal/web-pivot-2026-09-18.md).
+The main hosted app is live in production (`c4e2167f`, 2026-12-06; see
+[`DEPLOY-LOG.md`](DEPLOY-LOG.md)). Most of the original pre-traffic gaps have landed;
+what remains open is below, cross-referenced to
+[`docs/internal/web-migration-plan.md`](../docs/internal/web-migration-plan.md) and the
+decisions in [`docs/internal/web-pivot-2026-09-18.md`](../docs/internal/web-pivot-2026-09-18.md).
 
-1. **Writes behind the proxy: landed 2026-09-18.** With `AGENTFORGE_SERVER=1` the host checks
-   Origin and Host against `AGENTFORGE_TRUSTED_ORIGINS` and requires the CSRF token, so the
-   `Caddyfile` no longer rewrites `Host`. Set the public origin in `.env` or every write answers
-   `403 origin_forbidden`.
-2. **Sign-in: backend landed 2026-09-18, no screen yet.** In server mode every `/api` call
-   except `/api/v1/auth/*`, `GET /api/v1/ping` and `GET /api/v1/components` answers
-   `401 session_required` until a portal session exists (`packages/host/src/auth/`). The
-   browser sign-in screen and the portal's browser-login endpoint are still open (decision 2).
-3. **No tenancy.** Every row is the single owner's. `one server, many tenants` is the
-   target, not the state; the schema has no tenant column. Open decision 1, and until it
-   is answered a public deployment is a shared, single-tenant desk.
-4. **No CSRF protection.** See (1).
-5. **No seat / plan enforcement server-side.** The 20-seat paywall and the two-plan
-   pricing model are decided in principle; the host does not check a plan row yet.
-6. **Single SQLite file, single server.** Fine for the first deployment by the decision
-   record. No replication, so the backup tarball is the only copy.
-7. **No CI build.** `scripts/release-web.mjs` builds the app and portal images from a sha and pushes them,
-   private, to ghcr, and the released bundle pulls them; `deploy.sh` still builds on the server from a checkout.
-8. **No log shipping, no metrics, no alerting.** `docker compose logs` is all there is.
-9. **ffmpeg / ffprobe absent**, so Edit export degrades.
-10. **The image runs the TypeScript source through `tsx`, not a compiled bundle.** Dev
-    dependencies no longer ship (SR-113); the source tree does (SR-49).
+**Landed / resolved:**
+
+- **Writes behind the proxy: landed 2026-09-18, hardened since.** With `AGENTFORGE_SERVER=1`
+  the host checks Origin and Host against `AGENTFORGE_TRUSTED_ORIGINS` and requires the
+  session-bound Synchronizer CSRF token plus single-use action nonces on sensitive
+  mutations, so the `Caddyfile` no longer rewrites `Host`.
+- **Sign-in: landed.** Portal sign-in is live at `portal.nultron-ai.xyz`
+  (`PORTAL_SIGNIN_MODE=password`, one-time email codes in `code` mode, optional OIDC SSO),
+  with TOTP authenticator MFA + recovery codes (SEC-01/SR-276) and fresh action step-up
+  proof for key and account mutations (SEC-02/SR-277) in production since 2026-12-06.
+- **Tenancy: landed.** Every product row is tenant-scoped in the multi-tenant SQLite
+  database and the portal Postgres is hardened with row-level security (`portal_app_login`).
+- **Plan enforcement: landed.** Starter/Pro plans and percentage quota copy shipped with
+  PR #314/#317 (DFIND-229–231), in production since 2026-12-04.
+- **Automated CI/CD: landed 2026-12-03.** The Dell deploy runner runs `Hosted deploy`
+  preview rollouts from `dev` and production rollouts from protected `main`
+  (`NULTRON_PREVIEW_ENABLED=true`, `NULTRON_PRODUCTION_ENABLED=true`), verified through
+  `c4e2167f` on 2026-12-06; `scripts/release-web.mjs` still publishes the customer bundle.
+- **ffmpeg / ffprobe: landed.** Both are bundled in the image, so Edit export no longer
+  degrades for want of them.
+
+**Genuinely open:**
+
+- **Offsite backup bucket (D6).** Hourly encrypted backups run locally on the box
+  (`nultron-backup.timer`, `BACKUP_REQUIRE_OFFSITE=0`); the COS offsite bucket is not wired yet.
+- **Billing / payment webhook.** Not wired; Caddy answers `404` on the billing webhook path
+  until subscription/payment gating is activated on the portal.
+- **No external log shipping or alerting (L2/L3).** `docker compose logs` is all there is;
+  nothing ships logs to CLS or raises alarms yet.
+- **Single SQLite file, single server — by design.** No replication, so the backup tarball
+  is the only copy — which makes the offsite gap above the important one.
+- **The image runs the TypeScript source through `tsx`, not a compiled bundle.** Dev
+  dependencies no longer ship (SR-113); the source tree does (SR-49).

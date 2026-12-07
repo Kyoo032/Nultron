@@ -1,6 +1,6 @@
 # Product modes
 
-Nultron’s left nav is **mode-first**. Tabs come from a kernel catalog. **Which tabs appear** is the current workspace’s `productModes`. The first desk of a fresh install, local or hosted, stores only Chat, the default agent (owner decision, 2026-10-21, see [First-run desk](#first-run-desk-personal)), and an existing desk keeps whatever it has. Editing the current desk on Workspaces, or creating another desk (Legal, Marketing, Students, or custom checkboxes), can shrink or grow that rail. Packs are workspace presets. Custom agents do not drive the rail.
+Nultron’s left nav is **mode-first** (`SHELL_LAYOUT = "chat-first"` on `main`; the Nultron Personal desktop app was retired on 2026-10-14 and its code removed on 2026-11-24, DFIND-139). Tabs come from a kernel catalog. **Which tabs appear** is the current workspace’s `productModes`. The first desk of a fresh install, local or hosted, stores only Chat, the default agent (owner decision, 2026-10-21, see [First-run desk](#first-run-desk-personal)), and an existing desk keeps whatever it has. Editing the current desk on Workspaces, or creating another desk (Legal, Marketing, Students, or custom checkboxes), can shrink or grow that rail. Packs are workspace presets. Custom agents do not drive the rail.
 
 Gateway identity stays **Toko Token** (`api.tokotokenai.com/v1`). Do not merge Toko Token with any other gateway name in copy or catalogs. Kernel stays industry-neutral: no `student` / `course` / campus nouns outside `packages/university`.
 
@@ -19,6 +19,7 @@ Gateway identity stays **Toko Token** (`api.tokotokenai.com/v1`). Do not merge T
 | Images        | `images`       | `/images`          | Prompt → generate images → gallery |
 | Videos        | `videos`       | `/videos`          | Prompt → generate videos → gallery |
 | Music         | `music`        | `/music`           | Description or lyrics → generate music → gallery (two takes per job) |
+| Edit          | `edit`         | `/edit`            | Clips and images → timeline editor with assistant → approval before export |
 | Presentation  | `presentations`| `/presentations`   | Prompt → outline → stage editor (filmstrip, shapes) → PPTX |
 | Education     | `education`    | `/education`       | Lesson deck, exam from the desk's knowledge, local page reading, presenter plan |
 | Knowledge Base | —             | `/knowledge`       | Account-rail Soul / Memory / Sources / Map + models (not a product mode) |
@@ -139,6 +140,10 @@ Third generate studio, same pattern as Images and Videos: a brief, a picker, a g
 Unlike its siblings the wire is not a `/v1` route: the gateway's only music backend is an async Suno relay on the gateway origin (`POST /suno/submit/{music,lyrics}`, then `GET /suno/fetch/<id>`). Because Suno answers one submit with **two takes for one charge**, both are saved — each becomes its own media row, its own gallery tile and its own Knowledge card. Tracks are served by the existing `GET /api/v1/media/:id/file`.
 
 Text-to-speech is built but **off**: the gateway's only TTS id is realtime (WebSocket), which a job route cannot drive, so the studio states the reason instead of offering a control. It turns itself on with no code change the day a plain TTS id appears in the catalog. Transcription is not part of this mode.
+
+### Edit
+
+Timeline video editing, not a generate studio. Clips and images are arranged on a timeline with an assistant; an approval step runs before export, so nothing renders until the owner approves it. Export uses the image's bundled `ffmpeg` / `ffprobe`.
 
 ### Presentation
 

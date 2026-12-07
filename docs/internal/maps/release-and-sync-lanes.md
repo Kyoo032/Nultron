@@ -2,7 +2,7 @@
 
 Target: `nultron-enterprise`. Lanes: `enterprise`, `tester`.
 
-Last verified: 2026-12-02, working tree over `608a267c`. GitHub and the local preview worktree use `dev`. Branch trigger and promotion gates are implemented but not active. Hosted rollout requires isolated endpoints and environment credentials.
+Last verified: 2026-12-07, main at c4e2167f. GitHub and the local preview worktree use `dev`. Branch trigger and promotion gates are live: `main` branch protection is active (required `checks` and `Devin Review` status checks, conversation resolution, `enforce_admins: true`, no force-push or deletion), `PR validation` runs same-repo checks on the isolated Dell `nultron-ci` runner (kept apart from `nultron-deploy`, SR-267), and the GitHub environments `preview` (restricted to `dev`) and `production` (restricted to `main`) are configured with `NULTRON_PREVIEW_ENABLED=true` and `NULTRON_PRODUCTION_ENABLED=true`. Automated preview and production rollouts are live — verified in production through `c4e2167f` on 2026-12-06 (PR #310 on 2026-12-03 at `c7be54ef`, PR #316 on 2026-12-04 at `48d06dc7`, PR #330 on 2026-12-06 at `c4e2167f`; see the [deploy log](../../../webapp-deploy/DEPLOY-LOG.md)).
 
 ## Branch and environment map
 
@@ -20,7 +20,7 @@ The existing live Compose stack is under `/opt/nultron`. See the [deploy log](..
 2. Fetch origin and verify that `origin/dev` is an ancestor of `origin/main`. Fast-forward `dev` to that baseline before the first topic PR. If the branches have diverged, reconcile them by PR instead of resetting either branch.
 3. Configure the private preview host and run a smoke test without production credentials or data. Test app sign-in, portal health, and database preparation before using preview results to approve a promotion.
 4. Verify strict local CI in the deployment runner. Missing Java or pinned TLC must fail the formal gate. A skipped proof or an unreachable audit registry is not a pass.
-5. Rizky configures `main` protection to require a reviewed PR and the `checks` job from `PR validation`, and to disallow force pushes and deletion. Verify the rule before enabling production automation. The workflow runs topic checks for PRs to `dev`. Promotion requires a successful preview rollout for the exact PR head SHA, `main` already in that candidate’s history, and passing formal checks.
+5. `main` protection is active (2026-12-03): it requires a reviewed PR, the `checks` job and `Devin Review` from `PR validation`, conversation resolution, and `enforce_admins: true`, and disallows force pushes and deletion. Re-verify the rule before changing production automation. The workflow runs topic checks for PRs to `dev`. Promotion requires a successful preview rollout for the exact PR head SHA, `main` already in that candidate’s history, and passing formal checks.
 
 ## Connect the hosted environments
 
