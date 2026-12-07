@@ -29,7 +29,7 @@ import { loadRangeUsage } from "../account-usage";
 import { readTenantObjectRange } from "../tenant-storage";
 import { db, media } from "@agentforge/db";
 import { and, eq } from "drizzle-orm";
-import { allowsAgent, allowsAllAgents, type ApiKeyRow } from "./keys";
+import { allowsAgent, allowsAllAgents, parseAllowedAgents, type ApiKeyRow } from "./keys";
 import {
   authenticatePublic,
   isPublicApiPath,
@@ -223,7 +223,12 @@ const routes: PublicRoute[] = [
     if (requestedAgentId && !allowsAgent(identity.key, requestedAgentId)) {
       throw new ApiError("forbidden", "This key is not allowed to access that agent", 403);
     }
-    const threads = await listWorkspaceThreads(identity.tenant, { agentId: requestedAgentId });
+    const allowedAgentIds = allowsAllAgents(identity.key) ? null : parseAllowedAgents(identity.key.allowed_agents);
+    const threads = await listWorkspaceThreads(identity.tenant, {
+      scope: requestedAgentId ? "agent" : "all",
+      agentId: requestedAgentId,
+      allowedAgentIds,
+    });
     return jsonOk({ threads: threads.filter((thread) => allowsAgent(identity.key, thread.agentId)) });
   }),
   compile("POST", "/api/public/v1/threads", "agent-scoped", async (request, identity) => {

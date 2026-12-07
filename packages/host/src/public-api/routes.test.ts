@@ -451,4 +451,55 @@ describe("public route table (F5a)", () => {
       else process.env.AGENTFORGE_PUBLIC_API = saved;
     }
   });
+
+  it("does not let 45 newer disallowed threads crowd out an older permitted thread (DFIND-216)", async () => {
+    const { agentService } = await import("../tenant");
+    const { createThread } = await import("../threads");
+    const tenant = await getTenant({});
+    const saved = process.env.AGENTFORGE_PUBLIC_API;
+    process.env.AGENTFORGE_PUBLIC_API = "on";
+    try {
+      const allowedAgent = await agentService.create(tenant, {
+        name: "Allowed Crowded Bot 216",
+        systemPrompt: "Be helpful.",
+        model: "gpt-5-mini",
+      });
+      const hiddenAgent = await agentService.create(tenant, {
+        name: "Hidden Crowded Bot 216",
+        systemPrompt: "Be helpful.",
+        model: "gpt-5-mini",
+      });
+      const { key: restrictedKey, apiKey } = createApiKey({
+        workspaceId: tenant.workspaceId,
+        tenantId: tenant.tenantId,
+        name: "threads-crowded-restricted-key",
+        allowedAgents: [allowedAgent.agent.id],
+        createdBy: tenant.userId,
+      });
+      const serviceTenant = { ...tenant, userId: `apikey-${apiKey.id}` };
+      const base = Date.now() - 100_000;
+      const allowedThread = await createThread(serviceTenant, allowedAgent.agent.id, "Older allowed thread");
+      sql.prepare("UPDATE threads SET created_at = ? WHERE id = ?").run(base, allowedThread.id);
+      const hiddenIds: string[] = [];
+      for (let index = 0; index < 45; index += 1) {
+        const hidden = await createThread(serviceTenant, hiddenAgent.agent.id, `Newer hidden thread ${index}`);
+        sql.prepare("UPDATE threads SET created_at = ? WHERE id = ?").run(base + index + 1, hidden.id);
+        hiddenIds.push(hidden.id);
+      }
+
+      const listRes = await dispatchPublicApi(
+        request("/api/public/v1/threads", "GET", { authorization: `Bearer ${restrictedKey}` }),
+      );
+      expect(listRes.status).toBe(200);
+      if (listRes.type === "json") {
+        const threads = (listRes.body as { threads: Array<{ id: string; agentId: string }> }).threads;
+        expect(threads.map((thread) => thread.id)).toEqual([allowedThread.id]);
+        expect(threads.every((thread) => thread.agentId === allowedAgent.agent.id)).toBe(true);
+        expect(hiddenIds.some((id) => threads.some((thread) => thread.id === id))).toBe(false);
+      }
+    } finally {
+      if (saved === undefined) delete process.env.AGENTFORGE_PUBLIC_API;
+      else process.env.AGENTFORGE_PUBLIC_API = saved;
+    }
+  });
 });
