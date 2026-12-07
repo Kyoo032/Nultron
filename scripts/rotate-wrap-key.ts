@@ -30,6 +30,7 @@
  * per-tenant files). Rotating the wrong store is a no-op that reports 0 tenants, not a loss.
  */
 import { isServerMode } from "../packages/core/src/server-mode";
+import { loadAgentforgeDotenv } from "../packages/db/src/load-env";
 
 /**
  * Every import of the host below is dynamic, and they all have to stay that way.
@@ -104,6 +105,7 @@ async function loadRotation(): Promise<HostRotation> {
 }
 
 async function main(): Promise<void> {
+  loadAgentforgeDotenv();
   const args = parseArgs(process.argv.slice(2));
   const { rotateWrapKey, WrapKeyRotationError } = await loadRotation();
   try {

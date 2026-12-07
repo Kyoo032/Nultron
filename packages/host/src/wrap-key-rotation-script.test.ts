@@ -12,7 +12,7 @@
  * out the other side. It is the slowest test in the package, and worth it once.
  */
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -74,12 +74,19 @@ function storedValue(): string {
   }
 }
 
-function run(args: string[], options: { server?: boolean } = {}): { status: number; out: string } {
+function run(
+  args: string[],
+  options: { server?: boolean; cwd?: string; dataDir?: string | null } = {},
+): { status: number; out: string } {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
-    AGENTFORGE_DATA_DIR: dataDir,
     AGENTFORGE_SECRETS_KEY: OLD_KEY,
   };
+  if (options.dataDir === null) {
+    delete env.AGENTFORGE_DATA_DIR;
+  } else {
+    env.AGENTFORGE_DATA_DIR = options.dataDir ?? dataDir;
+  }
   delete env.DATABASE_URL;
   delete env.AGENTFORGE_SETTINGS_PATH;
   delete env.MEDIA_ROOT;
@@ -90,7 +97,7 @@ function run(args: string[], options: { server?: boolean } = {}): { status: numb
   }
   try {
     const out = execFileSync(process.execPath, [TSX_CLI, SCRIPT, ...args], {
-      cwd: REPO,
+      cwd: options.cwd ?? REPO,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
       env,
@@ -161,6 +168,52 @@ describe("scripts/rotate-wrap-key.ts against the hosted store", () => {
       expect(readFileSync(path.join(dataDir, entry))).toEqual(bytes);
     }
   }, 60_000);
+
+  it("loads AGENTFORGE_DATA_DIR from .env during desk rotation without initializing SQLite on dry run", () => {
+    const dotenvWorkDir = mkdtempSync(path.join(tmpdir(), "agentforge-rotate-dotenv-cwd-"));
+    const dotenvDataDir = mkdtempSync(path.join(tmpdir(), "agentforge-rotate-dotenv-data-"));
+    const envOverrideDataDir = mkdtempSync(path.join(tmpdir(), "agentforge-rotate-env-override-"));
+    try {
+      const settingsPath = path.join(dotenvDataDir, "settings.enc");
+      const before = sealed(OLD_KEY);
+      writeFileSync(settingsPath, before, { mode: 0o600 });
+      writeFileSync(path.join(dotenvWorkDir, ".env"), `AGENTFORGE_DATA_DIR=${dotenvDataDir}\n`, "utf8");
+
+      const dryRun = run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], {
+        server: false,
+        cwd: dotenvWorkDir,
+        dataDir: null,
+      });
+      expect(dryRun.status).toBe(0);
+      expect(dryRun.out).toContain("file store: would re-seal 1 tenant(s).");
+      expect(readFileSync(settingsPath, "utf8")).toBe(before);
+      expect(readdirSync(dotenvDataDir).filter((e) => e.startsWith("agentforge.sqlite"))).toEqual([]);
+
+      // Explicit process env must still take precedence over .env.
+      const envPrecedence = run(["--from", OLD_KEY, "--to", NEW_KEY, "--dry-run"], {
+        server: false,
+        cwd: dotenvWorkDir,
+        dataDir: envOverrideDataDir,
+      });
+      expect(envPrecedence.status).toBe(0);
+      expect(envPrecedence.out).toContain("file store: would re-seal 0 tenant(s).");
+
+      const rotated = run(["--from", OLD_KEY, "--to", NEW_KEY], {
+        server: false,
+        cwd: dotenvWorkDir,
+        dataDir: null,
+      });
+      expect(rotated.status).toBe(0);
+      expect(rotated.out).toContain("file store: re-sealed 1 tenant(s).");
+      const after = JSON.parse(readFileSync(settingsPath, "utf8"));
+      expect(decryptJson<unknown>(after, wrappingKeyFromSecret(NEW_KEY))).toEqual(PAYLOAD);
+      expect(() => decryptJson<unknown>(after, wrappingKeyFromSecret(OLD_KEY))).toThrow();
+    } finally {
+      rmSync(dotenvWorkDir, { recursive: true, force: true });
+      rmSync(dotenvDataDir, { recursive: true, force: true });
+      rmSync(envOverrideDataDir, { recursive: true, force: true });
+    }
+  }, 120_000);
 
   it("re-seals the tenant's row under the new key", () => {
     const result = run(["--from", OLD_KEY, "--to", NEW_KEY]);
