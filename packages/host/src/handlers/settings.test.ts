@@ -1103,6 +1103,27 @@ describe("SEC-02 rollback, PreviewGate re-auth, SEC-03/D8 policy, SEC-07/13 trim
     expect(verifyStepUp).toHaveBeenLastCalledWith(expect.anything(), "gateway_key_change", { emailCode: "318204" });
   });
 
+  it("refuses a first key that turns into a replacement while the gateway probe runs", async () => {
+    delete process.env.AGENTFORGE_RUNTIME;
+    const { handlePostSettings } = await import("./settings");
+    const deps = { isServerMode: () => true, verifyStepUp: async () => true };
+    const KEY_RACED = "sk-raced-key-ddddddddddddddddddd";
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      // Another request lands its key while this one is still probing.
+      if (!store.loadSettings().openaiApiKey) store.saveSettings({ openaiApiKey: KEY_RACED });
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch;
+    const result = await handlePostSettings(
+      request("POST", "/api/v1/settings", { body: { openaiApiKey: KEY_A } }),
+      deps,
+    );
+    expect(result.type === "json" && result.status).toBe(403);
+    expect(result.type === "json" && errorCode(result.body)).toBe("reauth_required");
+    expect(store.loadSettings().openaiApiKey).toBe(KEY_RACED);
+  });
+
   it("enforces PreviewGate 5-minute previewReauthAt when mounted and skips when absent (SEC-02)", async () => {
     delete process.env.AGENTFORGE_RUNTIME;
     stubFetch(200);
