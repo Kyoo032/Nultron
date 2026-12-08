@@ -871,11 +871,14 @@ div:has(> .agent-rail[data-menu]) {
   border-right: 0;
   border-bottom: 1px solid var(--line);
   background: color-mix(in srgb, var(--bg) 86%, transparent);
-  backdrop-filter: blur(10px);
+  /* No backdrop-filter here: it would make this element the containing block for the fixed
+     sheet below, trapping the phone navigation inside the top bar. The bar blurs itself. */
 }
 
 .agent-rail[data-menu] .agent-rail-bar {
   display: flex;
+  background: color-mix(in srgb, var(--bg) 86%, transparent);
+  backdrop-filter: blur(10px);
   align-items: center;
   gap: var(--s2);
   height: var(--bar-h);

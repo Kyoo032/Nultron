@@ -1189,6 +1189,7 @@ export function AgentRailView({
                       <MenuSeparator />
                       <MenuItem
                         tone="danger"
+                        tabIndex={0}
                         icon={<SignOutGlyph size={18} />}
                         disabled={account.signingOut}
                         data-testid="rail-signout"

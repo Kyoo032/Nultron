@@ -6,7 +6,7 @@ import { CONTEXT_NEAR_FULL, ChatContextChip, type ContextPart } from "@/componen
 import { type ChatHeaderLayout, ChatHeaderLayoutContext } from "@/components/chat-header-layout";
 import { ChatUsageChip } from "@/components/chat-usage-chip";
 import { Badge, type BadgeTone, Meter, Popover } from "@/components/ui";
-import { t } from "@/lib/i18n";
+import { t, translate } from "@/lib/i18n";
 import { Link } from "@/lib/nav";
 import type { DelegatedSessionInfo, DelegatedSessionStatus } from "@/lib/team-sessions";
 import { unifiedAgentHref } from "@/lib/unified-agents";
@@ -95,7 +95,10 @@ export function ChatDetailsContent({
     parts.length > 0
       ? parts
       : [{ label: t("chat.context.conversation"), detail: t("chat.context.conversationDetail"), tokens: used }];
-  const sourceLabels = new Set([t("chat.context.knowledge"), t("chat.context.sources"), t("chat.context.memories")]);
+  // The stored parts may be labelled in either locale (host payload vs. this renderer), so the
+  // source rows are matched against both catalogs' labels.
+  const sourceKeys = ["chat.context.knowledge", "chat.context.sources", "chat.context.memories"] as const;
+  const sourceLabels = new Set(sourceKeys.flatMap((key) => [t(key), translate("en", key), translate("id", key)]));
   const sources = parts.filter((part) => part.tokens > 0 && sourceLabels.has(part.label));
 
   const meterParts = rows.slice(0, 3).map((row) => ({

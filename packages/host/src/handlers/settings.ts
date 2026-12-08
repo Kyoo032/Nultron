@@ -599,6 +599,18 @@ export async function handlePostSettings(request: HostRequest, deps: ServerModeD
       presentationGenModel: readOptionalString(body.presentationGenModel),
     };
 
+    // The first-key waiver above was decided from `settingsBefore`, before the gateway probe
+    // (seconds of network time). If another request stored a key meanwhile, this request is a
+    // replacement after all and never proved itself: refuse instead of silently swapping it.
+    if (candidateOpenaiKey !== undefined && serverMode && !isReplacingExistingKey &&
+        Boolean(loadSettings(tenant).openaiApiKey?.trim())) {
+      throw new ApiError(
+        REAUTH_REQUIRED_CODE,
+        "Enter a fresh verification credential to confirm this action.",
+        403,
+      );
+    }
+
     const auditedFields = [
       ...(body.locale !== undefined ? ["locale"] : []),
       ...Object.keys(patch).filter((field) => (patch as Record<string, unknown>)[field] !== undefined),
