@@ -59,17 +59,14 @@ async function change(runtime: PortalRuntime, request: PortalRequest): Promise<P
 
   const context = requestContext(runtime, request);
   const source = sourceBucket(context.ip);
-  // Per person and source, and the source-wide budget the sign-in path already applies: one
-  // address signed into several accounts cannot spend their combined allowance to guess faster.
+  // Per person and source. Deliberately not the source-wide bucket: hosted changes arrive from the
+  // app server, so all members share one source, and one member's failures would lock out everyone.
   const budget = limit([
     runtime.limiters.passwordAttemptIdentifier,
     `pwchange|${token.claims.tid}|${token.claims.sub}|${source}`,
   ]);
-  const sourceBudget = limit([runtime.limiters.passwordAttemptIp, source]);
-  if (!budget.ok || !sourceBudget.ok) {
-    return answer(429, { error: "password_rate_limited" }, {
-      "retry-after": String(Math.max(budget.retryAfter, sourceBudget.retryAfter)),
-    });
+  if (!budget.ok) {
+    return answer(429, { error: "password_rate_limited" }, { "retry-after": String(budget.retryAfter) });
   }
 
   const result = await changeOwnPassword(runtime, token.claims, {

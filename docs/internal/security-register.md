@@ -8705,3 +8705,16 @@ What goes wrong if ignored: attacker-influenced archive paths in any xlsx stream
 
 Gate: `pnpm exec node scripts/audit-deployed.mjs --level high` passes; full `pnpm ci:local` must pass after the dependency reinstall.
 
+### SR-293 {#sr-293}
+
+**Password rotation could be outrun by an authorization code or device grant already in flight.** High. Status: fixed on `fix/prod-2fa-followups` (2026-12-08, `nultron-enterprise`); not deployed.
+
+Evidence: Devin Review on the dev→main promotion (#374) found that `changeOwnPassword` revokes sessions and then codes, so an exchange holding the code row lock could mint a session after the session list was read, and an approved device grant remained redeemable after a password change. Comparing timestamps cannot close either race, because the application clock and the database clock are not the same clock.
+
+Fix: branch `fix/prod-2fa-followups` adds `password_epoch` to `user_credentials`, `auth_codes` and `device_codes` (portal migration `0024`). Issuing a code or approving a grant copies the credential's epoch; a password change increments it in the same UPDATE that writes the hash; an exchange or device poll presenting an older epoch is refused with `invalid_grant` / `step_up_refused` and nothing is minted. The token exchange peeks the code without locking, takes the credential `FOR SHARE`, and only then consumes the code, so password change and sign-in share one lock order (credential, then code) and cannot deadlock. Tests: `apps/portal/src/store/postgres/credentials.test.ts` (epoch increments), `apps/portal/src/routes/password-change.test.ts` (a code minted before the change is retired), plus the step-up and token suites.
+
+What goes wrong if ignored: a holder of a pre-rotation login grant could obtain a session after the member rotated their password, defeating the "changing the password ends every other session" promise.
+
+Gate: `pnpm --filter @agentforge/portal test` green; full `pnpm ci:local` on the branch.
+
+

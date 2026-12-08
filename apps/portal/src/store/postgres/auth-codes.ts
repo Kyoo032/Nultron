@@ -51,6 +51,12 @@ export function authCodesOps(client: PoolClient, clock: Clock): PortalOps["authC
       return toAuthCode(rows[0]);
     },
 
+    async peek(rawCode) {
+      const { rows } = await client.query<Row>(`SELECT user_id FROM auth_codes WHERE code_hash = $1`, [sha256(rawCode)]);
+      const row = first(rows);
+      return row ? { userId: String(row.user_id) } : null;
+    },
+
     async consume(input): Promise<ConsumeAuthCodeResult> {
       const { rows } = await client.query<Row>(
         `SELECT * FROM auth_codes WHERE code_hash = $1 FOR UPDATE`,

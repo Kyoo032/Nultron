@@ -281,6 +281,12 @@ export interface PortalOps {
 
   readonly authCodes: {
     issue(input: IssueAuthCodeInput): Promise<AuthCode>;
+    /**
+     * The code's user without a row lock. The token exchange takes the credential lock (the same
+     * order a password change uses) and only then consumes the code, so the two transactions can
+     * never hold what the other waits for.
+     */
+    peek(rawCode: string): Promise<{ readonly userId: string } | null>;
     consume(input: ConsumeAuthCodeInput): Promise<ConsumeAuthCodeResult>;
     /** Retire every unconsumed authorization code minted for this user; used when the password rotates. */
     revokeForUser(userId: string): Promise<number>;
