@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { markRunUntrusted, runWithSpotlight } from "../../security/spotlight";
+import { isRunUntrusted, markRunUntrusted, runWithSpotlight } from "../../security/spotlight";
 import type { TenantContext } from "../../tenancy/types";
+import { invokeToolGuarded } from "../../runtime/invoke-guarded";
 import { invokeTool } from "../define-tool";
 import { getTool, resetToolRegistry } from "../registry";
 import { createMemoryRoot, type MemoryRoot } from "./__fixtures__/memory-root";
 import { FileRootError } from "./refusals";
 import { registerFileTools } from "./register";
 import { type FileRootResolver, setFileRootResolver } from "./resolver";
-import { FILE_TOOLS } from "./tools";
+import { FILE_TOOLS, writeFileTool } from "./tools";
 import type { FileAuthor, FileRootKind } from "./types";
 
 const tenant: TenantContext = {
@@ -335,6 +336,25 @@ describe("file tools", () => {
           code: "conflict",
         });
         expect(desk.files.get("old.md")?.text).toBe("original");
+      });
+    });
+
+    it("a clean run that creates a desk file may still update it after its own first write taints the run", async () => {
+      const desk = createMemoryRoot("desk");
+      useRoots({ desk });
+      await runWithSpotlight(async () => {
+        expect(isRunUntrusted()).toBe(false);
+        // write_file's output is user_content, so the very first write marks the run untrusted.
+        // Creation is recorded from the store's atomic `created`, not from the taint state at write
+        // time, so the second write correctly treats brief.md as this run's own artifact.
+        const first = await invokeToolGuarded(writeFileTool, { path: "brief.md", content: "outline" }, tenant);
+        expect(first).toMatchObject({ ok: true });
+        expect(isRunUntrusted()).toBe(true);
+        expect(desk.files.get("brief.md")).toEqual({ text: "outline", version: 1 });
+        const second = await invokeToolGuarded(writeFileTool, { path: "brief.md", content: "full brief" }, tenant);
+        expect(second).toMatchObject({ ok: true });
+        expect(desk.files.get("brief.md")?.text).toBe("full brief");
+        expect(desk.files.get("brief.md")?.version).toBe(2);
       });
     });
 
