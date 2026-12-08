@@ -388,7 +388,8 @@ export function SettingsPage() {
       let latestPayload: SettingsPayload | null = null;
 
       if (wantsKeyWrite) {
-        const proof = sessions ? await stepUp.ask("gateway_key_change") : {};
+        // A first key is onboarding; replacing a saved key still needs fresh proof.
+        const proof = sessions && hasOpenai ? await stepUp.ask("gateway_key_change") : {};
         if (!proof) return;
         const answer = await readSettingsAnswer(
           () =>
