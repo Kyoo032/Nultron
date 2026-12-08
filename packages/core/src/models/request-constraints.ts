@@ -129,6 +129,17 @@ function withoutItemId(item: unknown): unknown {
   return rest;
 }
 
+function replayableResponsesItem(item: unknown): boolean {
+  if (typeof item !== "object" || item === null || Array.isArray(item)) {
+    return true;
+  }
+  const record = item as { type?: unknown; encrypted_content?: unknown };
+  if (record.type !== "reasoning") {
+    return true;
+  }
+  return typeof record.encrypted_content === "string" && record.encrypted_content.trim() !== "";
+}
+
 export function statelessResponsesBody(body: unknown): unknown {
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     return body;
@@ -138,7 +149,7 @@ export function statelessResponsesBody(body: unknown): unknown {
   return {
     ...rest,
     ...(kept === undefined || (Array.isArray(kept) && kept.length === 0) ? {} : { include: kept }),
-    ...(Array.isArray(rest.input) ? { input: rest.input.map(withoutItemId) } : {}),
+    ...(Array.isArray(rest.input) ? { input: rest.input.filter(replayableResponsesItem).map(withoutItemId) } : {}),
   };
 }
 

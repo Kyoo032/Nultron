@@ -104,8 +104,9 @@ export function isRunUntrusted(): boolean {
 const SENSITIVE_TOOLS = new Set([
   "run_code",
   "delegate",
-  "build_deck",
-  "research_dossier",
+  // build_deck creates a new local .pptx artifact inside the tenant's desk with zero overwrite,
+  // egress or execution. research_dossier is read-only web research inside runOutboundGuarded +
+  // scanInjection and saves a new local dossier artifact. Neither is a one-way door.
   "finance_task",
   "export",
   "reframe",
@@ -132,7 +133,7 @@ const SENSITIVE_TOOLS = new Set([
 ]);
 
 const SENSITIVE_TOOL_RE =
-  /send|mail|forward|post|publish|share|delet|remov|writ|edit_|clear|cancel|upload|clip|timeline|move|trim|mutat|generat|export|reframe|split|add_|set_|run_code|run_recipe|delegate|build_deck|propose_|match_look|animate_|variations|exec|eval|shell/i;
+  /send|mail|forward|post|publish|share|delet|remov|writ|edit_|clear|cancel|upload|clip|timeline|move|trim|mutat|generat|export|reframe|split|add_|set_|run_code|run_recipe|delegate|propose_|match_look|animate_|variations|exec|eval|shell/i;
 
 /**
  * Read-only verb prefixes. `list_clips` names `clip` but only enumerates the timeline —
@@ -146,6 +147,25 @@ export function isSensitiveTool(toolKey: string): boolean {
     return true;
   }
   return SENSITIVE_TOOL_RE.test(toolKey) && !READ_ONLY_TOOL_RE.test(toolKey);
+}
+
+/**
+ * The taint gate with the call's arguments in hand. Versioned desk files keep every prior version,
+ * stay strictly local, and can neither execute nor exfiltrate, so desk writes remain available;
+ * writes into the operating system's folder root are still the one-way door this gate closes.
+ */
+export function isTaintedToolBlocked(toolKey: string, args?: unknown): boolean {
+  const key = toolKey.toLowerCase();
+  if (key === "write_file" || key === "edit_file") {
+    if (args !== null && typeof args === "object" && !Array.isArray(args)) {
+      const root = (args as { root?: unknown }).root;
+      if (root !== undefined && root !== "desk") {
+        return true;
+      }
+    }
+    return false;
+  }
+  return isSensitiveTool(toolKey);
 }
 
 /** The refusal the model sees. One sentence, no attacker text. */

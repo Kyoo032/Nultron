@@ -74,7 +74,7 @@ export function formActionSource(redirectUri: string): string | null {
  * passed. Deduplicated, and silently short of anything `formActionSource` refuses -- a page that
  * cannot name its client's origin falls back to `'self'`, which fails closed.
  */
-function contentSecurityPolicy(formActionOrigins: readonly string[] = []): string {
+function contentSecurityPolicy(formActionOrigins: readonly string[] = [], allowSelfScript = false): string {
   const sources = ["'self'"];
   for (const value of formActionOrigins) {
     const origin = formActionSource(value);
@@ -82,7 +82,11 @@ function contentSecurityPolicy(formActionOrigins: readonly string[] = []): strin
       sources.push(origin);
     }
   }
-  return [...BEFORE_FORM_ACTION, `form-action ${sources.join(" ")}`, ...AFTER_FORM_ACTION].join("; ");
+  const directives = [...BEFORE_FORM_ACTION];
+  if (allowSelfScript) {
+    directives[directives.indexOf("script-src 'none'")] = "script-src 'self'";
+  }
+  return [...directives, `form-action ${sources.join(" ")}`, ...AFTER_FORM_ACTION].join("; ");
 }
 
 export const HTML_SECURITY_HEADERS: Readonly<Record<string, string>> = Object.freeze({
@@ -110,6 +114,11 @@ export interface HtmlResponseOptions {
    * `formActionSource` drops anything that is not one.
    */
   readonly formActionOrigins?: readonly string[];
+  /**
+   * Password-mode pages only: allow the one same-origin `/assets/portal.js` helper. Never inline,
+   * never eval, never another origin; every page that omits this keeps `script-src 'none'`.
+   */
+  readonly allowSelfScript?: boolean;
 }
 
 export function htmlResponse(body: string, options: HtmlResponseOptions = {}): PortalResponse {
@@ -118,7 +127,7 @@ export function htmlResponse(body: string, options: HtmlResponseOptions = {}): P
     headers: withCookie(
       {
         ...HTML_SECURITY_HEADERS,
-        "content-security-policy": contentSecurityPolicy(options.formActionOrigins),
+        "content-security-policy": contentSecurityPolicy(options.formActionOrigins, options.allowSelfScript === true),
         ...options.headers,
       },
       options.cookie,

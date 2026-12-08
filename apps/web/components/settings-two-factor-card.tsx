@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api-client";
 import { t } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
+import { PasswordInput } from "./password-input";
 
 export type MfaStatus = {
   readonly enabled: boolean;
@@ -465,14 +466,15 @@ export function SettingsTwoFactorCard({
           </div>
           <label className="block text-sm text-[var(--text-2)]">
             {t("settings.mfa.passwordLabel")}
-            <input
-              className={inputClass}
-              type="password"
+            <PasswordInput
+              containerClassName="relative mt-1.5 block"
+              className={inputClass.replace("mt-1.5 ", "")}
               value={password}
               required
               autoComplete="current-password"
               onChange={(event) => setPassword(event.currentTarget.value)}
               data-testid="settings-mfa-password"
+              toggleTestId="settings-mfa-password-toggle"
             />
           </label>
           <div className="flex flex-wrap gap-2">
@@ -631,14 +633,15 @@ export function SettingsTwoFactorCard({
           {passwordMode ? (
             <label className="block text-sm text-[var(--text-2)]">
               {t("settings.mfa.passwordLabel")}
-              <input
-                className={inputClass}
-                type="password"
+              <PasswordInput
+                containerClassName="relative mt-1.5 block"
+                className={inputClass.replace("mt-1.5 ", "")}
                 value={disablePassword}
                 required
                 autoComplete="current-password"
                 onChange={(event) => setDisablePassword(event.currentTarget.value)}
                 data-testid="settings-mfa-disable-password"
+                toggleTestId="settings-mfa-disable-password-toggle"
               />
             </label>
           ) : null}

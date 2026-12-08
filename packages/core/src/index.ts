@@ -257,6 +257,7 @@ export {
   spotlightWrap,
   spotlightWrapJson,
   isSensitiveTool,
+  isTaintedToolBlocked,
   taintedRunRefusal,
 } from "./security/spotlight";
 export { runWithCanary, canaryToken, canaryLeak, canaryLeakJson, canaryBlockedOutput } from "./security/canary";

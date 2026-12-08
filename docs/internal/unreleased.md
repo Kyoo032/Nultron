@@ -1,5 +1,15 @@
 # Unreleased changes (web / OPC desk)
 
+### Portal password security, research reliability, and hosted meeting CPU controls (2026-12-08, target `nultron-enterprise`)
+
+Lanes: enterprise, tester
+
+- Portal password sign-in now gives distinct localized unknown-identifier, wrong-password, locked-account and inactive-account feedback while preserving constant-cost scrypt, count-before-verify lockout, grace-attempt ceilings, derivation permits and bounded audit writes. `PORTAL_TOTP_REQUIRED` defaults to `off` unless an operator explicitly requires factors; enrolled accounts still require TOTP. Members can change their own password from Settings → Security & Privacy through the host proxy and `POST /auth/password/change`; password forms gain accessible show/hide controls served only as same-origin `/assets/portal.js`.
+- Research agent taint gating now permits non-destructive local desk writes, decks, and outbound-guarded dossiers on tainted runs while keeping OS folder writes, deletion, code execution, delegation, external sends, exports and paid media blocked. Research source access is more reliable: dossier source URLs are shared with the egress/outbound guards, URL matching is normalized, PDF pages are extracted locally, IPv4 is preferred without dropping IPv6, replayed bare reasoning items are filtered, and synthesis prompts/passages are bounded.
+- Hosted Meeting media work caps ffmpeg threads and lowers child priority in server mode only; ASR retries one transient overload/availability failure per model before fallback.
+- The production dependency closure now pins `unzipper` to `0.12.4`, closing the high Zip Slip advisory that reached the hosted image through ExcelJS.
+
+
 ### Production readiness docs, deploy log catch-up, and security/reliability closure (2026-12-07)
 
 Lanes: enterprise, tester

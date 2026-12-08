@@ -155,6 +155,27 @@ describe("statelessResponsesBody", () => {
     });
   });
 
+  it("drops bare reasoning replay items, keeps encrypted reasoning without its id, and preserves calls", () => {
+    const body = {
+      input: [
+        { type: "reasoning", id: "rs_1", summary: [{ type: "summary_text", text: "thought" }] },
+        { type: "reasoning", id: "rs_2", encrypted_content: "   ", summary: [] },
+        { type: "reasoning", id: "rs_3", encrypted_content: "enc_abc", summary: [{ type: "summary_text", text: "kept" }] },
+        { type: "function_call", id: "fc_1", call_id: "call_1", name: "echo", arguments: "{}" },
+        { type: "function_call_output", id: "fo_1", call_id: "call_1", output: "{}" },
+        { role: "user", id: "msg_1", content: [{ type: "input_text", text: "Continue." }] },
+      ],
+    };
+    expect(statelessResponsesBody(body)).toEqual({
+      input: [
+        { type: "reasoning", encrypted_content: "enc_abc", summary: [{ type: "summary_text", text: "kept" }] },
+        { type: "function_call", call_id: "call_1", name: "echo", arguments: "{}" },
+        { type: "function_call_output", call_id: "call_1", output: "{}" },
+        { role: "user", content: [{ type: "input_text", text: "Continue." }] },
+      ],
+    });
+  });
+
   it("keeps any other include entry", () => {
     const body = { include: ["reasoning.encrypted_content", "web_search_call.action.sources"], input: [] };
     expect(statelessResponsesBody(body)).toEqual({ include: ["web_search_call.action.sources"], input: [] });

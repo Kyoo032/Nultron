@@ -97,9 +97,50 @@ export type TranscribeOptions = {
   fetchImpl?: typeof fetch;
   onChunk?: (index: number, total: number) => void;
   signal?: AbortSignal;
+  /** Delay before one same-model retry for an overload/availability failure. Defaults to 1.5 seconds. */
+  retryDelayMs?: number;
 };
 
 type ChunkAttempt = { text: string; model: string };
+
+const DEFAULT_ASR_RETRY_DELAY_MS = 1_500;
+const TRANSIENT_ASR_MESSAGE = /overload|cpu|busy|temporarily unavailable|rate.?limit|timed? ?out|econnreset|socket hang up|fetch failed/i;
+
+/** Gateway pressure, not a malformed request: worth one same-model retry before spending the fallback. */
+export function isTransientAsrFailure(error: unknown): boolean {
+  const status = error instanceof ApiError ? error.status : undefined;
+  const message = error instanceof Error ? error.message : String(error);
+  return (
+    status === 429 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    /\((?:429|50[234])\)/.test(message) ||
+    TRANSIENT_ASR_MESSAGE.test(message)
+  );
+}
+
+function sleepBeforeRetry(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      reject(new ApiError("aborted", "Transcription cancelled", 400));
+    };
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
 /** Tell the availability memory what one real transcription call came to. Never throws. */
 function reportTranscriptionOutcome(
@@ -142,34 +183,48 @@ async function transcribeOneChunk(
 ): Promise<ChunkAttempt> {
   const failures: Array<{ model: string; error: unknown }> = [];
   for (const model of models) {
-    try {
-      const text = await transcribeChunkWith({
-        file,
-        model,
-        base: context.base,
-        key: context.key,
-        ...(context.options.language ? { language: context.options.language } : {}),
-        ...(context.options.signal ? { signal: context.options.signal } : {}),
-        fetchImpl: context.options.fetchImpl ?? fetch,
-      });
-      if (text) {
-        reportTranscriptionOutcome(context.options.tenant, model, { ok: true });
-        return { text, model };
+    let retried = false;
+    for (;;) {
+      try {
+        const text = await transcribeChunkWith({
+          file,
+          model,
+          base: context.base,
+          key: context.key,
+          ...(context.options.language ? { language: context.options.language } : {}),
+          ...(context.options.signal ? { signal: context.options.signal } : {}),
+          fetchImpl: context.options.fetchImpl ?? fetch,
+        });
+        if (text) {
+          reportTranscriptionOutcome(context.options.tenant, model, { ok: true });
+          return { text, model };
+        }
+        // A 200 with no words is a refusal the gateway did not label as one. `gpt-audio` answers
+        // exactly like that, which is why it is not on the preference list at all.
+        failures.push({ model, error: new Error("answered with no text") });
+        log.warn("meeting_chunk_empty", { model });
+        break;
+      } catch (error) {
+        if (context.options.signal?.aborted) {
+          throw error;
+        }
+        if (!retried && isTransientAsrFailure(error)) {
+          retried = true;
+          log.warn("meeting_chunk_model_retry", {
+            model,
+            code: error instanceof ApiError ? error.code : "internal_error",
+          });
+          await sleepBeforeRetry(context.options.retryDelayMs ?? DEFAULT_ASR_RETRY_DELAY_MS, context.options.signal);
+          continue;
+        }
+        failures.push({ model, error });
+        reportTranscriptionOutcome(context.options.tenant, model, { ok: false, error });
+        log.warn("meeting_chunk_model_failed", {
+          model,
+          code: error instanceof ApiError ? error.code : "internal_error",
+        });
+        break;
       }
-      // A 200 with no words is a refusal the gateway did not label as one. `gpt-audio` answers
-      // exactly like that, which is why it is not on the preference list at all.
-      failures.push({ model, error: new Error("answered with no text") });
-      log.warn("meeting_chunk_empty", { model });
-    } catch (error) {
-      if (context.options.signal?.aborted) {
-        throw error;
-      }
-      failures.push({ model, error });
-      reportTranscriptionOutcome(context.options.tenant, model, { ok: false, error });
-      log.warn("meeting_chunk_model_failed", {
-        model,
-        code: error instanceof ApiError ? error.code : "internal_error",
-      });
     }
   }
   throw chainFailure(failures);

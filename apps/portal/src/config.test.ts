@@ -341,14 +341,14 @@ describe("PORTAL_SIGNIN_MODE", () => {
     expect(loadConfig({ ...env, PORTAL_SIGNING_KEY: Buffer.alloc(32, 1).toString("hex") }).mfaRequired).toBe("owners");
   });
 
-  it("requires owner TOTP in production password mode when the policy is unset or blank", () => {
-    expect(loadConfig({ ...PRODUCTION, PORTAL_SIGNIN_MODE: "password" }).mfaRequired).toBe("owners");
+  it("defaults to optional TOTP in production password mode when the policy is unset or blank", () => {
+    expect(loadConfig({ ...PRODUCTION, PORTAL_SIGNIN_MODE: "password" }).mfaRequired).toBe("off");
     expect(loadConfig({ ...PRODUCTION, PORTAL_SIGNIN_MODE: "password", PORTAL_TOTP_REQUIRED: "  " }).mfaRequired).toBe(
-      "owners",
+      "off",
     );
   });
 
-  it("keeps 2FA optional in production only when PORTAL_TOTP_REQUIRED=off is explicit", () => {
+  it("keeps 2FA optional when PORTAL_TOTP_REQUIRED=off is explicit", () => {
     expect(loadConfig({ ...PRODUCTION, PORTAL_SIGNIN_MODE: "password", PORTAL_TOTP_REQUIRED: "off" }).mfaRequired).toBe(
       "off",
     );

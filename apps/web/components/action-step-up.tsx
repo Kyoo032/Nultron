@@ -4,6 +4,7 @@ import { useId, useRef, useState } from "react";
 import { type ActionProof, apiFetch } from "@/lib/api-client";
 import { t } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
+import { PasswordInput } from "./password-input";
 
 type Action = "gateway_key_change" | "gateway_key_delete" | "data_reset";
 export type StepUpMethod = "password" | "totp" | "emailCode";
@@ -27,7 +28,7 @@ export function useActionStepUp() {
   const statusProbe = useRef(0);
   const session = useSession();
   const passwordMode = session.signInMode === "password";
-  const [method, setMethod] = useState<StepUpMethod>("password");
+  const [method, setMethod] = useState<StepUpMethod>(() => defaultStepUpMethod(passwordMode, false));
   const [totpEnabled, setTotpEnabled] = useState(false);
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState("");
@@ -141,10 +142,18 @@ export function useActionStepUp() {
           </label>
         ) : null}
         <label>{t("settings.actionProofValue")}
-          <input key={method} name="proof" type={method === "password" ? "password" : "text"} required maxLength={200}
-            inputMode={method === "password" ? undefined : "numeric"}
-            autoComplete={method === "password" ? "current-password" : "one-time-code"}
-            className="ms-2 rounded border px-2" onInput={(event) => event.currentTarget.setCustomValidity("")} />
+          {method === "password" ? (
+            <PasswordInput key={method} name="proof" required maxLength={200}
+              autoComplete="current-password"
+              containerClassName="relative ms-2 inline-block"
+              className="rounded border px-2" toggleTestId="action-proof-password-toggle"
+              onInput={(event) => event.currentTarget.setCustomValidity("")} />
+          ) : (
+            <input key={method} name="proof" type="text" required maxLength={200}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              className="ms-2 rounded border px-2" onInput={(event) => event.currentTarget.setCustomValidity("")} />
+          )}
         </label>
         {method === "emailCode" && <button type="button" disabled={sending} onClick={() => void sendCode()}>
           {t("settings.actionProofSendCode")}

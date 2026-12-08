@@ -1,5 +1,7 @@
 # Map — Portal browser session (hosted server)
 
+Last verified: 2026-12-08 on `fix/login-and-tester2`: Portal password sign-in and voluntary password change keep sessions in the established model — the caller's live session survives its own password change, other Portal sessions and host web sessions are revoked, refresh/access tokens never reach the renderer, and the host password-change proxy mirrors the MFA proxy's no-redirect, timeout, single-flight refresh, API-key refusal and token-stripping behavior.
+
 Last verified: 2026-12-07 on `feat/in-app-2fa-guide` (SR-287): `packages/host/src/auth/mfa.ts:97-170` verifies the hosted session against `hostSessionStore()`, refuses `apikey-*`, refreshes Portal tokens through the single-flight `hostPortalCheck().refresh(session, { store })`, and proxies `GET/POST /auth/mfa*` with only the server-side bearer, `redirect: "error"` and the 5 s Portal timeout. `packages/host/src/handlers/mfa.ts:60-97` exposes the five `/api/v1/settings/mfa*` routes off server mode as 404, validates password/code bodies before any Portal call, preserves Portal error codes/statuses, strips access/refresh token fields defensively, and answers `cache-control: no-store`. The routes are registered at `packages/host/src/router.ts:390-394`; every signed-in human role may use them (`packages/host/src/role-policy.ts:67-71`) while service API keys are forbidden (`packages/host/src/role-policy.ts:45-49`).
 
 Last verified for SR-284 (topic branch): `packages/host/src/auth/portal-check.ts` returns the Portal role on successful refresh as well as reconciling local membership. The hosted Activity handler uses the role from that response, not the potentially stale local write, to authorize request metadata.
@@ -541,21 +543,21 @@ deliberately absent because they belong to the device-code polling loop this dep
 `device_code_expired`, `device_code_denied`, `authorization_pending` and `slow_down`
 (`docs/internal/portal/device-code-login.md:420-423`).
 
-`mapPortalError` (`packages/host/src/auth/portal-client.ts:223`) reduces any refusal to one of
-them. `error: "invalid_client"` comes first and is `portal_unavailable` (`:234`): the portal narrows
+`mapPortalError` (`packages/host/src/auth/portal-client.ts:261`) reduces any refusal to one of
+them. `error: "invalid_client"` comes first and is `portal_unavailable` (`:272`): the portal narrows
 it to `reason: invalid_grant` for the host, which reads as terminal, but a wrong client secret says
 nothing about any session — it is this deployment failing to use the portal. After that a
 recognised `reason` wins; a 5xx, a dead socket, or a 4xx whose body carries neither `error` nor
-`reason` (`speaksPortalErrors`, `:209`: a proxy's 404 page, a WAF block, a misrouted base path) is
+`reason` (`speaksPortalErrors`, `:247`: a proxy's 404 page, a WAF block, a misrouted base path) is
 `portal_unavailable`; `invalid_request` in the RFC 6749 `error` slot survives as itself; everything
 else is `invalid_grant`. The last two `portal_unavailable` cases used to be `invalid_grant`, which
 the portal re-check treats as terminal, so one misrouted URL or one wrong secret would have ended
 every session it checked. `PortalError.rfcError` keeps the RFC `error` for the log line
-(`:119`). An **unknown** `reason` string is not passed through — `isAuthReason` gates it — so the
+(`:151`). An **unknown** `reason` string is not passed through — `isAuthReason` gates it — so the
 host never invents a code, and never forwards one it cannot render.
 
-English fallback copy lives in `REASON_COPY_EN` (`packages/host/src/auth/routes.ts:105-119`) and is
-used only when the portal sent no `message_en` — `authError` falls back through `reasonMessage` (`packages/host/src/auth/routes.ts:121-132`). The same
+English fallback copy lives in `REASON_COPY_EN` (`packages/host/src/auth/routes.ts:179-193`) and is
+used only when the portal sent no `message_en` — `authError` falls back through `reasonMessage` (`packages/host/src/auth/routes.ts:195-201`). The same
 thirteen keys exist in both renderer catalogs, `apps/web/locales/en/auth.json` and
 `apps/web/locales/id/auth.json`, registered as the `auth` namespace
 (`apps/web/lib/i18n.ts:69`, `apps/web/lib/i18n.ts:97`, `apps/web/lib/i18n.ts:121`) — and nothing reads

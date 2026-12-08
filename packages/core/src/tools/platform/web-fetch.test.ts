@@ -108,6 +108,26 @@ describe("webFetchTool", () => {
     });
   });
 
+  it("extracts a PDF only through the caller-provided local extractor", async () => {
+    stubFetch("PDFBYTES", { contentType: "application/pdf" });
+    const page = await fetchPageText("https://example.test/file.pdf", {
+      extractPdf: async (bytes, url) => {
+        expect(bytes.toString()).toBe("PDFBYTES");
+        expect(url).toBe("https://example.test/file.pdf");
+        return "PDF  source   text";
+      },
+    });
+    expect(page.text).toBe("PDF source text");
+    expect(page.contentType).toBe("application/pdf");
+  });
+
+  it("treats an empty PDF extraction as no readable text", async () => {
+    stubFetch("PDFBYTES", { contentType: "application/pdf" });
+    await expect(
+      fetchPageText("https://example.test/file.pdf", { extractPdf: async () => "   " }),
+    ).rejects.toMatchObject({ status: 422, message: "Page had no readable text" });
+  });
+
   it("caps text at maxChars and reads plain text bodies", async () => {
     stubFetch("word ".repeat(1000), { contentType: "text/plain" });
     const page = await fetchPageText("https://example.test/plain", { maxChars: 200 });

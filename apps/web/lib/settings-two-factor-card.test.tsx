@@ -88,6 +88,27 @@ describe("SettingsTwoFactorCard", () => {
     expect(markup).not.toContain('data-testid="settings-mfa-disable-open"');
   });
 
+  it("uses PasswordInput with the preserved test ids on the setup and disable password fields", () => {
+    applyLocale("en");
+    const setup = renderToStaticMarkup(
+      <SessionFixture value={SIGNED_IN}>
+        <SettingsTwoFactorCard initialStatus={status()} initialStage="password" />
+      </SessionFixture>,
+    );
+    expect(setup).toContain('data-testid="settings-mfa-password"');
+    expect(setup).toContain('data-testid="settings-mfa-password-toggle"');
+    expect(setup).toContain('type="password"');
+    expect(setup).toContain('aria-label="Show password"');
+
+    const disable = renderToStaticMarkup(
+      <SessionFixture value={SIGNED_IN}>
+        <SettingsTwoFactorCard initialStatus={status({ enabled: true, canEnroll: false })} initialStage="disable" />
+      </SessionFixture>,
+    );
+    expect(disable).toContain('data-testid="settings-mfa-disable-password"');
+    expect(disable).toContain('data-testid="settings-mfa-disable-password-toggle"');
+  });
+
   it("hides the card for unenrolled code-mode users and avoids flashing opt-in copy while loading or policy-required", () => {
     applyLocale("en");
     expect(render({ ...SIGNED_IN, signInMode: undefined }, status({ signInMode: "code", enabled: false, canEnroll: false }))).toBe("");

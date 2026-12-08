@@ -62,8 +62,10 @@ import {
 import type { PasswordAttempts } from "../security/password-attempts";
 import { PASSWORD_GRACE_ATTEMPTS, PASSWORD_LOCK_MS, PASSWORD_MAX_FAILED_ATTEMPTS } from "../store/postgres/credentials";
 import type { Account, Clock, Credential, PortalOps, PortalStore, User } from "../store/types";
-import { revokeWebSessions } from "./web-session";
-import type { FactorResult } from "./totp";
+import type { AccessClaims } from "../jwt/sign";
+import type { PortalRuntime } from "./context";
+import { liveMfaUser, liveMfaUserInTx, type FactorResult } from "./totp";
+import { revokeWebSessions, ssoStandsInForChange } from "./web-session";
 
 /** What the steps need. `PortalRuntime` has all of it, so a route passes the runtime itself. */
 export interface PasswordDeps {
@@ -127,6 +129,8 @@ export async function identifyAccount(
 // Step 2: verify
 // ---------------------------------------------------------------------------
 
+export type PasswordRefusalKind = "unknown_identifier" | "wrong_password" | "account_locked" | "account_inactive";
+
 export type VerifyOutcome =
   | {
       readonly kind: "verified";
@@ -136,7 +140,7 @@ export type VerifyOutcome =
       /** The stored hash as it stands now (after any re-hash): what the change step guards on. */
       readonly currentHash: Buffer;
     }
-  | { readonly kind: "refused" }
+  | { readonly kind: "refused"; readonly reason: PasswordRefusalKind }
   /**
    * `orgs.sso_required` (0017) and not an owner: the password is off for them whatever it is. Said
    * after the account was identified but before any password work: nothing was counted, and the
@@ -144,7 +148,7 @@ export type VerifyOutcome =
    */
   | { readonly kind: "sso_required" };
 
-const REFUSED: VerifyOutcome = Object.freeze({ kind: "refused" });
+
 
 /** A row for something the person did themselves: proved a password, changed it. They are the actor. */
 function personRow(ops: PortalOps, user: User, action: string, reasonCode: string | null, ip: string | null) {
@@ -215,7 +219,7 @@ async function refuseInactive(
     }
   });
   await deps.passwords.verifyDummy(password);
-  return REFUSED;
+  return { kind: "refused", reason: "account_inactive" };
 }
 
 /**
@@ -237,11 +241,17 @@ export async function verifyPasswordStep(
   // The ceiling is on the password as it will be compared: NFKC first, as `checkPasswordShape` and the
   // hash both do, so one that is valid typed in decomposed form is compared and not turned away for
   // the code points it has before it is composed.
-  if (!found || codePointLength(normalisePassword(password)) > PASSWORD_MAX_LENGTH) {
-    // Nobody to compare with, or a string no password can be (the policy's ceiling): the cost of a
-    // comparison, then the one refusal. An over-long string is not a guess at anything.
+  if (!found) {
+    // Nobody to compare with: the cost of a comparison, then the identifier refusal. Which account
+    // exists is deliberately said on this deployment's sign-in page; timing still does not say it.
     await deps.passwords.verifyDummy(password);
-    return REFUSED;
+    return { kind: "refused", reason: "unknown_identifier" };
+  }
+  if (codePointLength(normalisePassword(password)) > PASSWORD_MAX_LENGTH) {
+    // A string no password can be (the policy's ceiling): the cost of a comparison, then refused as
+    // a wrong password. An over-long string is not a guess at anything.
+    await deps.passwords.verifyDummy(password);
+    return { kind: "refused", reason: "wrong_password" };
   }
 
   const { tenantId, account } = found;
@@ -284,7 +294,7 @@ export async function verifyPasswordStep(
     // Locked, and no slot for this source (nothing was counted, so no row: a row per refusal would let
     // anyone who knows a username grow the audit table), or gone since step 1.
     await deps.passwords.verifyDummy(password);
-    return REFUSED;
+    return { kind: "refused", reason: "account_locked" };
   }
 
   if (!(await deps.passwords.verify(password, reserved.secret))) {
@@ -313,7 +323,7 @@ export async function verifyPasswordStep(
         }
       }
     });
-    return REFUSED;
+    return { kind: "refused", reason: "wrong_password" };
   }
 
   // Right. The count is cleared, and a hash made under older parameters is replaced with one made
@@ -352,7 +362,7 @@ export async function verifyPasswordStep(
     return true;
   });
   if (!recorded) {
-    return REFUSED;
+    return { kind: "refused", reason: "wrong_password" };
   }
   // The mark is for a source that has not got through: this one has.
   deps.attempts.forget(accountKey, source);
@@ -389,8 +399,8 @@ export type PasswordSignInState =
   | { readonly kind: "signed_in"; readonly tenantId: string; readonly user: User; readonly mfa?: true }
   /** Right, but it is an operator-issued password: ask for a new one before a session exists. */
   | { readonly kind: "change_required" }
-  /** Wrong, unknown, locked or disabled. The route cannot tell which, and neither can the person. */
-  | { readonly kind: "refused" }
+  /** Wrong, unknown, locked or disabled, with the specific refusal this deployment shows. */
+  | { readonly kind: "refused"; readonly reason: PasswordRefusalKind }
   /** `orgs.sso_required` and not an owner: the button on the sign-in page is the way in. */
   | { readonly kind: "sso_required" }
   /**
@@ -414,7 +424,7 @@ export async function signInWithPassword(
     const found = await identifyAccount(deps, input);
     const verified = await verifyPasswordStep(deps, found, input.password, input.ip, input.source, input.userAgent);
     if (verified.kind === "refused") {
-      return { kind: "refused" };
+      return { kind: "refused", reason: verified.reason };
     }
     if (verified.kind === "sso_required") {
       return { kind: "sso_required" };
@@ -522,6 +532,144 @@ export async function changePasswordAndSignIn(
       return true;
     });
     return applied ? { kind: "signed_in", tenantId, user, ...(factor === "proved" ? { mfa: true } : {}) } : { kind: "invalid" };
+  } finally {
+    permit.release();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// In-app voluntary change, behind a live portal session
+// ---------------------------------------------------------------------------
+
+export type OwnPasswordChangeResult =
+  | { readonly kind: "changed" }
+  /** The access token is cryptographically valid, but the session or person behind it is not live. */
+  | { readonly kind: "unauthorized" }
+  /** Password sign-in is off here, or this person signs in through mandatory SSO / has no credential. */
+  | { readonly kind: "password_mode_only" }
+  /** The replacement password is not acceptable (shape or account-specific policy). */
+  | { readonly kind: "refused"; readonly reason: PasswordRefusal }
+  /** The current password did not prove, or the account is locked. No password was changed. */
+  | { readonly kind: "wrong_current" }
+  /** Too many password operations are deriving already. */
+  | { readonly kind: "busy" };
+
+/**
+ * Change the signed-in person's own password (`POST /auth/password/change`), preserving the caller's
+ * portal session while ending every other one.
+ *
+ * The current password is proved through `verifyPasswordStep`, not by trusting the access token: the
+ * token proves a session existed when it was minted, while this operation is exactly the moment a
+ * stolen old password must stop being enough. The proof is counted against the same lockout as a
+ * sign-in, costs the same derivation whether the account exists or not, and the replacement is
+ * guarded by the hash that proof verified so a concurrent reset cannot be overwritten.
+ *
+ * The write, the second liveness check, the other-session revocations and the audit row are one
+ * transaction. A revocation that cannot commit means no password was changed either.
+ */
+export async function changeOwnPassword(
+  runtime: PortalRuntime,
+  claims: AccessClaims,
+  input: {
+    readonly currentPassword: string;
+    readonly newPassword: string;
+    readonly confirmPassword: string;
+    readonly ip: string | null;
+    readonly userAgent: string | null;
+    readonly source: string;
+  },
+): Promise<OwnPasswordChangeResult> {
+  if (runtime.config.signInMode !== "password") {
+    return (await liveMfaUser(runtime, claims)) ? { kind: "password_mode_only" } : { kind: "unauthorized" };
+  }
+
+  if (normalisePassword(input.newPassword) !== normalisePassword(input.confirmPassword)) {
+    return { kind: "refused", reason: "mismatch" };
+  }
+  const shape = checkPasswordShape(input.newPassword);
+  if (shape) {
+    return { kind: "refused", reason: shape };
+  }
+
+  const permit = runtime.passwords.admit();
+  if (permit === null) {
+    return { kind: "busy" };
+  }
+  try {
+    const user = await liveMfaUser(runtime, claims);
+    if (!user) {
+      return { kind: "unauthorized" };
+    }
+
+    const credentialState = await runtime.store.tx(user.tenantId, async (ops) => ({
+      credential: await ops.credentials.findByUserId(user.id),
+      ssoOnly: await ssoStandsInForChange(ops, user),
+    }));
+    if (!credentialState.credential || credentialState.ssoOnly) {
+      return { kind: "password_mode_only" };
+    }
+
+    const found = await identifyAccount(runtime, {
+      identifier: credentialState.credential.username,
+      requiredTenantId: user.tenantId,
+    });
+    if (!found || found.account.user.id !== user.id) {
+      return { kind: "unauthorized" };
+    }
+    const verified = await verifyPasswordStep(
+      runtime,
+      found,
+      input.currentPassword,
+      input.ip,
+      input.source,
+      input.userAgent,
+    );
+    if (verified.kind !== "verified" || verified.user.id !== user.id) {
+      return { kind: "wrong_current" };
+    }
+
+    const unacceptable = checkPasswordAgainstAccount(input.newPassword, {
+      username: verified.credential.username,
+      email: verified.user.email,
+      current: input.currentPassword,
+    });
+    if (unacceptable) {
+      return { kind: "refused", reason: unacceptable };
+    }
+
+    const fresh = await runtime.passwords.hash(input.newPassword);
+    return await runtime.store.tx(user.tenantId, async (ops) => {
+      const freshUser = await liveMfaUserInTx(runtime, ops, claims);
+      if (!freshUser || freshUser.id !== user.id) {
+        return { kind: "unauthorized" as const };
+      }
+      if (await ssoStandsInForChange(ops, freshUser)) {
+        return { kind: "password_mode_only" as const };
+      }
+      const written = await ops.credentials.setPassword({
+        userId: freshUser.id,
+        secret: fresh,
+        mustChange: false,
+        now: runtime.clock.now(),
+        expectHash: verified.currentHash,
+      });
+      if (!written) {
+        return { kind: "wrong_current" as const };
+      }
+      for (const other of await ops.sessions.listLiveForUser(freshUser.id)) {
+        if (other.id !== claims.sid) {
+          await ops.sessions.revoke(other.id, "session_revoked");
+        }
+      }
+      await revokeWebSessions(ops, {
+        tenantId: freshUser.tenantId,
+        orgId: freshUser.orgId,
+        userId: freshUser.id,
+        ip: input.ip,
+      });
+      await personRow(ops, freshUser, "password.changed", "voluntary", input.ip);
+      return { kind: "changed" as const };
+    });
   } finally {
     permit.release();
   }

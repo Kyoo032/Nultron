@@ -321,6 +321,8 @@ const handlePostSettingsMfaCancel = lazy(loadMfa, "handlePostSettingsMfaCancel")
 const handlePostSettingsMfaConfirm = lazy(loadMfa, "handlePostSettingsMfaConfirm");
 const handlePostSettingsMfaDisable = lazy(loadMfa, "handlePostSettingsMfaDisable");
 const handlePostSettingsMfaSetup = lazy(loadMfa, "handlePostSettingsMfaSetup");
+const loadPassword = () => import("./handlers/password");
+const handlePostSettingsPassword = lazy(loadPassword, "handlePostSettingsPassword");
 
 const handleRun = async (request: HostRequest, modality: "text" | "image" | "video"): Promise<HostResult> =>
   (await import("./handlers/runs")).handleRun(request, modality);
@@ -466,6 +468,7 @@ const routes: Route[] = [
   compile("POST", "/api/v1/settings/mfa/confirm", handlePostSettingsMfaConfirm),
   compile("POST", "/api/v1/settings/mfa/disable", handlePostSettingsMfaDisable),
   compile("POST", "/api/v1/settings/mfa/cancel", handlePostSettingsMfaCancel),
+  compile("POST", "/api/v1/settings/password", handlePostSettingsPassword),
   // SEC-03: dedicated owner-only security & spend policy endpoint (refuses apikey-*).
   compile("PUT", "/api/v1/settings/policy", handlePutSettingsPolicy),
   // F5a: desk API-key management. Owner/Admin only — see role-policy.ts ADMINISTER_ROUTES.

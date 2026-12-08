@@ -3439,9 +3439,12 @@ Controls, each with the test that holds it:
 - **Policy.** 12 to 200 characters, not the username or the address, no control characters, a new password differs
   from the old one. No password, hash or typed value is in any page, redirect, audit row or log line
   (`password-sign-in.test.ts`, "secrets", over everything the suite sent and received).
-- **No enumeration.** An unknown username, a wrong password, a lock and a disabled person get the same status,
-  sentence and markup, and each runs exactly one scrypt derivation (a dummy where there is nothing to compare);
-  the test counts derivations per path and compares median times.
+- **Sign-in feedback.** Originally one neutral sentence hid whether the identifier, password, lock or account
+  state caused the refusal. By owner decision (2026-12-08) password sign-in now gives distinct localized feedback
+  for unknown identifier, wrong password, locked account and inactive account, while preserving the constant-cost
+  scrypt work (including dummy verification), count-before-verify lockout, grace-attempt ceiling, source and
+  identifier rate limits, and bounded audit writes. The tests count derivations per path and compare refusal shape;
+  the residual enumeration exposure is accepted by the owner for usability in the closed deployment.
 - **Lockout.** Five counted attempts lock an account for 15 minutes, in the database (a restart does not reset it),
   and an attempt is counted **before** the password is compared, so a parallel burst from one address gets exactly
   five comparisons (12 over HTTP and 50 at the store). A correct password clears it. While an account is locked, a
@@ -5994,6 +5997,8 @@ address only.
 
 Gate: **blocks handing the server over to Hypernet.** It does not block the install or the tester round.
 
+Update 2026-12-08: members may voluntarily change their own password through authenticated `POST /auth/password/change` (`apps/portal/src/routes/password-change.ts`, `apps/portal/src/flows/password-sign-in.ts`): the current password is proved under the same lockout and derivation permit, the final write transaction re-checks liveness and SSO policy, other Portal and web sessions are revoked while the caller's session survives, and `password.changed` is audited without secret material. Password-mode pages load only the same-origin immutable `/assets/portal.js` under `script-src 'self'` for localized show/hide password controls; code mode keeps its pinned markup unchanged.
+
 ### SR-166 {#sr-166}
 
 **Tester code only: every virtual agent reads private material and can send a question to the web.**
@@ -6390,7 +6395,7 @@ Evidence:
 - The portal's token body now carries the person's username beside the display name (`memberOf`, `apps/portal/src/flows/token.ts:237`, username at `:246`).
 - As first written (before the fix below), the host kept the display name, else the username, as the person's name (`packages/host/src/auth/portal-client.ts:301`) and wrote it to `user.name` at sign-in (`packages/db/src/portal-owner.ts:217`).
 - As first written, `listCompanyPeople` (`packages/host/src/company-people.ts:8`) showed that name to every owner or admin of a Workspace through `GET /api/v1/projects/:id/invitable`, and to every member of the company through the board's people list.
-- The portal locks an account after five failed passwords for 15 minutes (`PASSWORD_MAX_FAILED_ATTEMPTS`, `PASSWORD_LOCK_MS`, `apps/portal/src/store/postgres/credentials.ts:40-41`), and gives the same answer for a wrong password and an unknown username, so a username was not guessable from outside.
+- The portal locks an account after five failed passwords for 15 minutes (`PASSWORD_MAX_FAILED_ATTEMPTS`, `PASSWORD_LOCK_MS`, `apps/portal/src/store/postgres/credentials.ts:40-41`), and at that time gave the same answer for a wrong password and an unknown username, so a username was not guessable from outside.
 
 What goes wrong if ignored: a colleague who reads a person's username in the picker can lock that person out for 15 minutes at a time. The reach is the same company only, and a password sign-in also takes the e-mail address on record, which colleagues often know already, so the step is small.
 
@@ -8101,6 +8106,8 @@ Review fix 2026-11-29 on `devin/1795703645-injection-layer2` (Devin Review findi
 
 Gate: none — this is the mitigation itself. Known residual: a tainted run refuses sensitive tools until F3 approval cards ship (spec-accepted); the judge is fail-open on gateway errors (detection loss is audited via `guardrail.decision` and logged, not fatal).
 
+Update 2026-12-08: `taint_gate` now distinguishes destructive or external effects from non-destructive local artifacts. On a tainted run, `write_file` and `edit_file` remain blocked for OS `"folder"` roots but are allowed when `root` is omitted or `"desk"` (versioned tenant-local files), while `build_deck` and `research_dossier` are allowed because they create new local artifacts and research egress remains inside `runOutboundGuarded` plus injection scanning. `delete_file`, `run_code`, `delegate`, external sends, paid media generation, export, and folder mutations remain blocked, and canary/injection scanning still runs on tool arguments (`packages/core/src/security/spotlight.ts:104-170`, `packages/core/src/runtime/invoke-guarded.ts:109`).
+
 ---
 
 ### SR-236 {#sr-236}
@@ -8642,6 +8649,8 @@ Gate: `pnpm --filter @agentforge/db test` and `pnpm ci:local`.
 
 Gate: `pnpm --filter @agentforge/portal test` (`mfa.test.ts`, `totp.test.ts`, `totp.property.test.ts`, `qr.property.test.ts`, `password-sign-in.test.ts`, `password-views.test.ts`, `code-mode-unchanged.test.ts`, `config.test.ts`); `pnpm --filter @agentforge/host exec vitest run src/handlers/mfa.test.ts src/role-matrix.test.ts src/handlers/settings.test.ts`; `pnpm --filter @agentforge/web exec vitest run lib/settings-two-factor-card.test.tsx lib/settings-locales.test.ts lib/account-session-row.test.tsx`; `pnpm lint`; `pnpm lane-guard --strict`; `pnpm ci:local`.
 
+Update 2026-12-08: `PORTAL_TOTP_REQUIRED` now defaults back to `"off"` when unset, including production password mode, so unenrolled users opt in from Settings → Security & Privacy; already-enrolled accounts still require their second factor. Explicit `owners` and `administrators` policies remain supported and validated, and a deployment that wants mandatory 2FA must say so explicitly.
+
 ### SR-288 {#sr-288}
 
 **Tenant reset wrote a false `settings.reset` `outcome: "ok"` audit row before erase succeeded (DFIND-233).** Medium. Status: fixed on `cursor/fix-reset-audit-after-erase-ffea` (PR #345, `nultron-enterprise`); not deployed.
@@ -8671,6 +8680,15 @@ Gate: `pnpm --filter @agentforge/portal test` (`mfa.test.ts`, `totp.test.ts`, `t
 - `packages/host/src/wrap-key-rotation.ts:147-185,388-389,618-680,716-740,789-825` and `packages/host/src/data-sources/crypto.ts`: added `file_proposals.after_body` and `knowledge_vectors.body` to `SINGLE_COLUMN_TABLES`, wired two-phase decrypt/re-seal + read-back verification for `data_sources` (`config_sealed`, `secret_sealed`, `table_allowlist_sealed` under `dataSourceSealingKeyFor(wrapKey)` with `ds-aad-v2` AAD) and `<dataDir>/delegations/**/*.json` (atomic `0o600` writes), and extracted the data-source envelope helpers into DB-free `data-sources/crypto.ts` (re-exported by `data-sources/store.ts`) so desk-mode `--dry-run` drills never open or create SQLite.
 - Gate: `packages/host/src/wrap-key-rotation.test.ts` (verifying every store opens under the new wrap key and fails under the retired key), `packages/host/src/wrap-key-rotation-script.test.ts` (including zero-write desk `--dry-run` database invariants), and `packages/host/src/data-sources/org-isolation.test.ts`.
 
+### SR-292 {#sr-292}
 
+**A high Zip Slip advisory in `unzipper` reached the hosted image through `exceljs`.** High. Status: fixed in the working tree on `fix/login-and-tester2` (`nultron-enterprise`); not deployed.
 
+Evidence: the 2026-12-08 full `ci:local` run (`.ci-local/2026-12-08T06-56-01-957Z/audit_deployed.log`) failed required `audit:deployed` because `unzipper@0.10.14` is vulnerable to a sibling-prefix path-validation bypass and is reachable in the production closure through `@agentforge/host > exceljs@4.4.0`. ExcelJS uses `unzipper.Parse` in `exceljs/lib/stream/xlsx/workbook-reader.js` when reading xlsx streams.
+
+Fix: the root `package.json` `pnpm.overrides` now pins `unzipper` to `0.12.4`, the first fixed release, and `pnpm-lock.yaml` resolves ExcelJS to that version. A direct deployed-closure audit after the pin reports only the two pre-existing moderate advisories (`esbuild` development-server access and `glob` brace/root handling) in the hosted image and ends `OK: nothing at high or above reaches the hosted image.`
+
+What goes wrong if ignored: attacker-influenced archive paths in any xlsx stream read through this dependency could escape the intended extraction handling; independently, the required hosted-image audit gate stays red.
+
+Gate: `pnpm exec node scripts/audit-deployed.mjs --level high` passes; full `pnpm ci:local` must pass after the dependency reinstall.
 
