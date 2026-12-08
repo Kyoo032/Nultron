@@ -41,16 +41,25 @@
   max-width: calc(100vw - 16px);
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: var(--radius-xl);
+  border-radius: var(--r-md, var(--radius-xl));
   background: var(--surface);
   color: var(--text);
+  box-shadow: var(--e3);
+}
+
+.tier-picker-header {
+  padding: 8px 12px 4px;
+  font-size: var(--t-xs);
+  font-weight: 700;
+  line-height: var(--lh-xs);
+  color: var(--text-3);
 }
 
 .tier-picker-list {
   min-height: 0;
   flex: 1 1 auto;
   margin: 0;
-  padding: 4px 0;
+  padding: 4px;
   list-style: none;
   overflow-y: auto;
 }
@@ -68,7 +77,8 @@
   gap: 8px;
   min-height: 2.75rem;
   padding: 8px 12px;
-  font-size: 0.875rem;
+  border-radius: var(--r-sm);
+  font-size: var(--t-sm);
   color: var(--text);
   cursor: pointer;
 }
@@ -85,6 +95,7 @@
 .tier-picker-check {
   flex: none;
   width: 1rem;
+  color: var(--accent-ink);
   text-align: center;
 }
 
@@ -97,12 +108,14 @@
 
 .tier-picker-label {
   overflow: hidden;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .tier-picker-hint {
-  font-size: 0.75rem;
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
   color: var(--text-3);
   overflow-wrap: anywhere;
 }
@@ -116,7 +129,7 @@
   padding: 2px 8px;
   border: 1px solid var(--line);
   border-radius: var(--r-pill);
-  font-size: 0.75rem;
+  font-size: var(--t-xs);
   color: var(--text-3);
 }
 

@@ -25,7 +25,10 @@
     "runs": "{count} proses dalam rentang ini.",
     "runsOne": "{count} proses dalam rentang ini.",
     "tokens": "{tokens} token · {count} proses",
-    "tokensOne": "{tokens} token · {count} proses"
+    "tokensOne": "{tokens} token · {count} proses",
+    "inputTokens": "Token masuk",
+    "outputTokens": "Token keluar",
+    "splitAria": "Pembagian token masuk dan keluar"
   },
   "chart": {
     "label": "Token dari waktu ke waktu",
@@ -44,7 +47,15 @@
     "empty": "Tidak ada proses {productName} dalam rentang ini.",
     "row": "{runs} proses · {input} masuk · {output} keluar",
     "rowOne": "{runs} proses · {input} masuk · {output} keluar",
-    "total": "{tokens} token"
+    "total": "{tokens} token",
+    "columns": {
+      "model": "Model",
+      "runs": "Proses",
+      "input": "Masuk",
+      "output": "Keluar",
+      "total": "Total",
+      "share": "Porsi"
+    }
   },
   "loading": "Memuat…",
   "footer": "Total meja kerja menghitung token masuk dan keluar {productName}. Kuota kunci ini juga mencakup aplikasi lain yang memakai kunci {gatewayName} yang sama, jadi bisa berbeda dari total meja kerja.",

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Button } from "@/components/ui";
 import { useRouter } from "@/lib/nav";
 import { downloadArtifactFile, saveBlob, sendTextToKnowledgeBase } from "@/lib/artifacts-client";
 import { t } from "@/lib/i18n";
@@ -74,54 +75,54 @@ export function ArtifactActions({ title, markdown, artifactId, kbType, disabled 
   const locked = disabled || busy !== null;
   return (
     <div className="flex flex-wrap items-center gap-2" data-testid={`${testIdPrefix}-actions`}>
-      <button
-        type="button"
-        className={PRIMARY}
+      <Button
+        variant="primary"
+        size="sm"
         onClick={() => void onDownload()}
         disabled={locked}
         data-testid={`${testIdPrefix}-download`}
       >
         {t(busy === "download" ? "common.artifactActions.saving" : "common.artifactActions.download")}
-      </button>
-      <button
-        type="button"
-        className={SECONDARY}
+      </Button>
+      <Button
+        variant="secondary"
+        size="sm"
         onClick={() => void onSendToKb()}
         disabled={locked}
         data-testid={`${testIdPrefix}-send-kb`}
       >
         {t(busy === "kb" ? "common.artifactActions.adding" : "common.artifactActions.sendToKb")}
-      </button>
-      <button
-        type="button"
-        className={SECONDARY}
+      </Button>
+      <Button
+        variant="secondary"
+        size="sm"
         onClick={() => onHandoff("documents")}
         disabled={locked}
         data-testid={`${testIdPrefix}-make-document`}
       >
         {t("common.artifactActions.makeDocument")}
-      </button>
-      <button
-        type="button"
-        className={SECONDARY}
+      </Button>
+      <Button
+        variant="secondary"
+        size="sm"
         onClick={() => onHandoff("presentations")}
         disabled={locked}
         data-testid={`${testIdPrefix}-make-presentation`}
       >
         {t("common.artifactActions.makePresentation")}
-      </button>
+      </Button>
       {note ? (
-        <span className="text-xs text-[var(--text-2)]" data-testid={`${testIdPrefix}-actions-note`} role="status">
+        <span
+          className="text-[length:var(--t-xs)] text-[var(--ink-2)]"
+          data-testid={`${testIdPrefix}-actions-note`}
+          role="status"
+        >
           {note}
         </span>
       ) : null}
     </div>
   );
 }
-
-const PRIMARY = "btn btn-primary rounded-pill px-4";
-const SECONDARY =
-  "wash inline-flex h-8 items-center rounded-lg border border-[var(--line)] bg-transparent px-3 text-sm font-medium text-[var(--text)] hover:bg-[var(--accent-soft)] disabled:opacity-45";
 
 function slug(title: string): string {
   return (

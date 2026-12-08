@@ -100,11 +100,11 @@
       "note": "Tester shared file. 2026-10-09: gains the shell prop (an agent's header, empty state and progress lines)."
     },
     {
-      "glob": "apps/web/components/app-rail.tsx",
+      "glob": "apps/web/components/agent-rail.tsx",
       "map": "docs/internal/maps/chat-sessions-and-rail.md",
       "lanes": ["enterprise", "tester"],
       "protected": true,
-      "note": "Tester shared file (the rail)."
+      "note": "Tester shared file (the v3 dual-state rail; legacy app-rail.tsx retired in v3 Phase 2)."
     },
     {
       "glob": "apps/web/components/model-picker.tsx",

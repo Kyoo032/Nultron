@@ -39,7 +39,7 @@ const ASSETS_DIR = join(PORTAL_ROOT, "assets");
  * build and throws here, at boot, rather than 500ing the first sign-in page somebody opens.
  */
 const LOGO_BYTES: Buffer = readFileSync(join(ASSETS_DIR, "logo.png"));
-const FONT_BYTES: Buffer = readFileSync(join(ASSETS_DIR, "dm-sans-400-latin.woff2"));
+const FONT_BYTES: Buffer = readFileSync(join(ASSETS_DIR, "plus-jakarta-sans-latin.woff2"));
 const PORTAL_SCRIPT_BYTES: Buffer = readFileSync(join(ASSETS_DIR, "portal.js"));
 
 const ONE_YEAR_SECONDS = 31_536_000;

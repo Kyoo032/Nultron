@@ -1,6 +1,41 @@
-/* DM Sans for UI, Source Serif 4 for display. Bundled latin + latin-ext (OFL). No runtime font
-   host: the app has to render with no internet. Both families are variable fonts, so one file per
-   subset covers every weight the UI asks for — the manifest lists the same file for 400/500/600/700. */
+/* Plus Jakarta Sans for UI (the brand face of nultron-ai.xyz, v3 design system) and JetBrains Mono for
+   machine text (timers, ids, file names, code). Source Serif 4 stays for `--font-display`, and DM Sans
+   stays for the screens that still name it directly until they migrate. Bundled latin + latin-ext (OFL,
+   licences beside the files). No runtime font host: the app has to render with no internet. Every family
+   is a variable font, so one file per subset covers every weight the UI asks for — the manifest lists
+   the same file for each weight. */
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url("./fonts/plus-jakarta-sans-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url("./fonts/plus-jakarta-sans-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("./fonts/jetbrains-mono-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("./fonts/jetbrains-mono-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
 @font-face {
   font-family: "DM Sans";
   font-style: normal;
@@ -59,24 +94,26 @@
    preference paints light before React runs. */
 :root {
   color-scheme: light;
-  --bg: #ffffff;
-  --surface: #ffffff;
-  --surface-2: #f3f5fa;
-  --line: #e4e7ef;
-  --text: #0b1020;
-  --text-2: #2c3244;
-  --text-3: #5a6072;
-  --muted: var(--text-3);
-  --accent: #0e58f0;
-  --accent-contrast: var(--on-mode);
-  --accent-soft: #e8f0ff;
-  --mark: #0e58f0;
-  --teal: #2f7957;
-  --danger: #b42318;
+  --bg: #f4f6fa;
+  --surface: #eaf0f7;
+  --surface-2: var(--wash);
+  --line: #d0dae8;
+  --text: var(--ink);
+  --text-2: var(--ink-2);
+  --text-3: var(--ink-3);
+  --muted: var(--ink-3);
+  --accent: #1559ff;
+  --accent-contrast: var(--on-accent);
+  --accent-soft: #e6eeff;
+  --mark: var(--accent-ink);
+  --teal: #0a7353;
+  --danger: #b8321a;
+  --warn: #8a5300;
   --ok: var(--teal);
   --success: var(--ok);
 
-  --font: "DM Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
   --font-heading: var(--font);
   /* Nultron's own voice: what the character says on screen (the Chat greeting) is set in the serif. */
   --font-display: "Source Serif 4", "Iowan Old Style", Georgia, serif;
@@ -97,10 +134,12 @@
 
   /* Playful desk (2026-09-26). Companion hues appear only in gradients and icon tiles; body
      text and controls read --accent. Each mode owns one saturated colour, set as `--mode` by
-     `[data-mode]` below, for its icon tile, rail icon and header. */
+     `[data-mode]` below, for its icon tile, rail icon and header. Since v3 (2026-12-08) the
+     companions are tints of the one brand hue, blue running to sky: violet, lavender and pink
+     are never used in the app (`lib/contrast-tokens.test.ts`, "no violet"). */
   --accent-2: #00b8d9;
-  --accent-3: #8b5cf6;
-  --accent-4: #ff5c8a;
+  --accent-3: #3b82f6;
+  --accent-4: #0ea5e9;
   --accent-edge: color-mix(in srgb, var(--accent) 72%, #000000);
   /* Pure black, for the shaded edge under a solid tile. Components read this instead of typing `#000`. */
   --black: #000000;
@@ -121,27 +160,30 @@
      light rail, documents 2.27, presentations 2.43, edit 2.60, finance 2.67, market 2.84, data
      2.96, and knowledge, usage and workspaces sat at the edge: 3.00, 3.00 and white ink 4.47).
      Every mode now clears 3.5:1 on its rail and card tile, 3:1 on the hover and inset grounds,
-     and its white solid-tile ink clears 4.5:1. `lib/contrast-tokens.test.ts` holds that. */
-  --mode-chat: #0e58f0;
-  --mode-documents: #0b7cb0;
-  --mode-research: #7c3aed;
-  --mode-finance: #12873d;
-  --mode-data: #077f9c;
-  --mode-market: #ca4c0a;
-  --mode-legal: #4f46e5;
-  --mode-meeting: #db2777;
-  --mode-images: #e11d48;
-  --mode-videos: #dc2626;
-  --mode-music: #c026d3;
-  --mode-edit: #b06105;
-  --mode-presentations: #9d6b03;
+     and its white solid-tile ink clears 4.5:1. `lib/contrast-tokens.test.ts` holds that.
+     v3 (2026-12-08) moved the six violet, indigo and pink modes to the brand's own families, in both
+     themes and at the same contrast: research ocean blue, legal slate, meeting olive, images coral,
+     music sky, workspaces steel. */
+  --mode-chat: #1559ff;
+  --mode-documents: #0a78ac;
+  --mode-research: #0f62a8;
+  --mode-finance: #11833b;
+  --mode-data: #067894;
+  --mode-market: #c0470a;
+  --mode-legal: #334155;
+  --mode-meeting: #4d7c0f;
+  --mode-images: #c43c25;
+  --mode-videos: #d42424;
+  --mode-music: #0369a1;
+  --mode-edit: #a85c05;
+  --mode-presentations: #966603;
   --mode-education: #0f766e;
   --mode-dashboard: #2563eb;
-  --mode-knowledge: #0c8378;
+  --mode-knowledge: #0b7f74;
   --mode-channels: #2563eb;
   --mode-customers: #15803d;
-  --mode-workspaces: #6063f1;
-  --mode-usage: #04855d;
+  --mode-workspaces: #3b5f8a;
+  --mode-usage: #047e58;
   --mode-settings: #64748b;
   /* The ink on a solid `--mode` fill (the active rail tile, `.icon-orb-solid`). `.dark` lifts the
      mode colours and flips this to dark ink: white is 2.2:1 on the lifted tones. */
@@ -153,8 +195,6 @@
   --space-4: 16px;
   --space-5: 24px;
   --space-6: 32px;
-
-  --sidebar: 232px;
 
   /* Content widths. Reading columns stay a measure you can read. Studios and
      side-panel stages grow with the viewport (see the media queries after
@@ -176,15 +216,15 @@
      dark chrome in both themes to match the workbench mockup, which meant switching to light
      left the entire left edge behind — the rail, its submenus and its footer. Light is a warm
      rail a shade deeper than the desk; dark is the reverse. */
-  --rail: #f7f8fa;
-  --rail-text: #0b1020;
-  --rail-text-2: #2c3244;
-  --rail-text-3: #5a6072;
-  --rail-line: #e5e8f0;
-  --rail-hover: #eaeef5;
-  --rail-active: #ffffff;
-  --rail-active-text: #0b1020;
-  --rail-accent: #0e58f0;
+  --rail: var(--surface);
+  --rail-text: var(--ink);
+  --rail-text-2: var(--ink-2);
+  --rail-text-3: var(--ink-3);
+  --rail-line: var(--line);
+  --rail-hover: var(--wash);
+  --rail-active: var(--card);
+  --rail-active-text: var(--ink);
+  --rail-accent: var(--accent-ink);
 
   /* The Nultron IP colours (2026-10-01), sampled from the art rather than guessed. A k-means pass over
      the opaque pixels of the logo master (the
@@ -283,6 +323,112 @@
   --scroll-thumb: color-mix(in srgb, var(--text) 22%, transparent);
   --scroll-thumb-hover: color-mix(in srgb, var(--text) 38%, transparent);
   --scroll-thumb-active: color-mix(in srgb, var(--text) 52%, transparent);
+
+  /* ===== v3 design system ("Brand line", docs/internal/ui-haul/v3/design-system.md) =====
+     One type scale, one spacing scale, one radius family, one set of control heights, one motion
+     set. Phase 7 flipped every palette token above to the live v3 warm-paper / deep-blue palette;
+     legacy aliases (`--text*`, `--surface-2`, `--rail-*`, `--space-*`, `--fs-*`) point here so
+     every surface reads one system (`lib/design-tokens.test.ts`, `lib/contrast-tokens.test.ts`). */
+
+  /* Type: size and line height. 13px is the floor. */
+  --t-xs: 13px;
+  --lh-xs: 20px;
+  --t-sm: 14px;
+  --lh-sm: 22px;
+  --t-md: 16px;
+  --lh-md: 26px;
+  --t-lg: 18px;
+  --lh-lg: 28px;
+  --t-xl: 20px;
+  --lh-xl: 30px;
+  --t-2xl: 24px;
+  --lh-2xl: 32px;
+  --t-3xl: 30px;
+  --lh-3xl: 38px;
+  --t-4xl: 38px;
+  --lh-4xl: 46px;
+  --track-tight: -0.022em;
+  --track-snug: -0.012em;
+
+  /* Spacing: 4px steps. */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 20px;
+  --s6: 24px;
+  --s7: 28px;
+  --s8: 32px;
+  --s10: 40px;
+  --s12: 48px;
+  --s16: 64px;
+
+  /* Radius family. xs inner chips and kbd, sm controls, md cards and popovers, lg sheets and modals. */
+  --r-xs: 6px;
+  --r-sm: 10px;
+  --r-md: 14px;
+  --r-lg: 20px;
+
+  /* Control heights; a phone raises them (the `max-width: 768px` block below). */
+  --ctl: 40px;
+  --ctl-sm: 32px;
+  --ctl-lg: 48px;
+
+  /* Shell metrics: expanded and collapsed rail, topbar, page and reading widths. */
+  --rail-x: 272px;
+  --rail-c: 72px;
+  --rail-w: var(--rail-x);
+  --bar-h: 60px;
+  --page-max: 1200px;
+  --read-max: 780px;
+  --gutter: 32px;
+
+  /* Motion. 1 hover colour, 2 press and small moves, 3 panels and messages, 4 choreography. */
+  --dur-1: 120ms;
+  --dur-2: 200ms;
+  --dur-3: 320ms;
+  --dur-4: 520ms;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  /* Brand constants, the same in both themes. Status hues are fills only (dots, meters, checks). */
+  --blue: #1559ff;
+  --blue-ink: #0a3bc4;
+  --sun: #ffb020;
+  --coral: #ff6a4d;
+  --mint: #13b385;
+  --sky: #18b6e0;
+
+  /* Light roles. */
+  --card: #ffffff;
+  --wash: #e2e9f3;
+  --line-strong: #aebcd0;
+  --ink: #0a0f1c;
+  --ink-2: #202a3d;
+  --ink-3: #414e66;
+  --accent-hover: #0f47e0;
+  --accent-ink: #0a3bc4;
+  --on-accent: #ffffff;
+  --bubble: #13203f;
+  --on-bubble: #ffffff;
+  --ok-soft: #def4ee;
+  --ok-fill: var(--mint);
+  --warn-soft: #fff4e0;
+  --warn-fill: var(--sun);
+  --danger-soft: #ffeae6;
+  --danger-fill: var(--coral);
+  --info: #0a6a86;
+  --info-soft: #dff5fb;
+  --info-fill: var(--sky);
+  --glow: rgba(21, 89, 255, 0.1);
+  --e1: 0 1px 3px rgba(10, 18, 34, 0.08), 0 1px 2px rgba(10, 18, 34, 0.04);
+  --e2: 0 1px 2px rgba(12, 18, 34, 0.05), 0 10px 28px -10px rgba(10, 59, 196, 0.2);
+  --e3: 0 22px 48px -14px rgba(10, 40, 120, 0.26), 0 4px 12px rgba(12, 18, 34, 0.07);
+  --e4: 0 32px 80px -20px rgba(10, 30, 90, 0.36), 0 6px 18px rgba(12, 18, 34, 0.1);
+  --scrim: rgba(12, 18, 34, 0.34);
+  --skel: #e3eaf4;
+  --skel-hi: #f1f5fb;
 }
 
 /* The packaged desktop shell (`<html data-shell="desktop">`, written once by `main.tsx`): no GPU, so every
@@ -309,26 +455,26 @@ html[data-shell="desktop"] {
   --scroll-thumb-active: color-mix(in srgb, var(--text) 48%, transparent);
 }
 
-/* The dark desk, matched to the light one's warmth rather than the old blue-black. */
+/* The dark desk (v3 Direction C deep slate + electric brand blue). */
 .dark {
   color-scheme: dark;
-  --bg: #12141b;
-  --surface: #1a1d26;
-  --surface-2: #232734;
-  --line: #313646;
-  --text: #f2f4fa;
-  --text-2: #c9cedc;
-  /* #948e84 fell to 4.09:1 on --accent-soft and 4.28:1 on --surface-2; +8 per channel is the
-     smallest lift that clears 4.5:1 on both (`lib/contrast-tokens.test.ts`). */
-  --text-3: #9aa1b4;
-  --accent: #6ea4ff;
-  --accent-soft: #1d2a47;
+  --bg: #090e1a;
+  --surface: #0f172a;
+  --surface-2: var(--wash);
+  --line: #2e3e60;
+  --text: var(--ink);
+  --text-2: var(--ink-2);
+  --text-3: var(--ink-3);
+  --accent: #2f64ff;
+  --accent-soft: #172952;
+  --accent-contrast: #ffffff;
   --accent-2: #4fd8f0;
-  --accent-3: #b69cff;
-  --accent-4: #ff8fb0;
-  --mark: #8cb6ff;
-  --teal: #7fc7a1;
-  --danger: #f87171;
+  --accent-3: #7cb4ff;
+  --accent-4: #5cc8f5;
+  --mark: var(--accent-ink);
+  --teal: #3fd3a3;
+  --danger: #ff8a72;
+  --warn: #ffc24d;
   --ok: var(--teal);
   --shadow-raise: var(--shadow-float);
   /* Softer on the dark desk: the same lift at 38% reads heavy against near-black. */
@@ -336,15 +482,15 @@ html[data-shell="desktop"] {
   --scroll-thumb: color-mix(in srgb, var(--text) 22%, transparent);
   --scroll-thumb-hover: color-mix(in srgb, var(--text) 38%, transparent);
   --scroll-thumb-active: color-mix(in srgb, var(--text) 52%, transparent);
-  --rail: #13161e;
-  --rail-text: #f2f4fa;
-  --rail-text-2: #c9cedc;
-  --rail-text-3: #9aa1b4;
-  --rail-line: #232836;
-  --rail-hover: #1d212e;
-  --rail-active: #252b3b;
-  --rail-active-text: #ffffff;
-  --rail-accent: #8cb6ff;
+  --rail: var(--surface);
+  --rail-text: var(--ink);
+  --rail-text-2: var(--ink-2);
+  --rail-text-3: var(--ink-3);
+  --rail-line: var(--line);
+  --rail-hover: var(--wash);
+  --rail-active: var(--card);
+  --rail-active-text: var(--ink);
+  --rail-accent: var(--accent-ink);
   /* Mode colours on the dark desk. The light set sits at 1.9-3.4:1 against its own 14% tile on the
      dark rail (#2a3144), so the Legal, Research, Education and Channels icons read dark-on-dark.
      Each hue is lifted only as far as it takes to clear 3.6:1 (WCAG 1.4.11 asks 3:1 for a glyph),
@@ -354,15 +500,15 @@ html[data-shell="desktop"] {
      on the rail and the cards. */
   --mode-chat: #6997f6;
   --mode-documents: #0ea5e9;
-  --mode-research: #ae85f4;
+  --mode-research: #4f9be0;
   --mode-finance: #18b050;
   --mode-data: #09a5ca;
   --mode-market: #f46c26;
-  --mode-legal: #938eef;
-  --mode-meeting: #e76da3;
-  --mode-images: #ec6e89;
+  --mode-legal: #94a3b8;
+  --mode-meeting: #84b42a;
+  --mode-images: #ec7a62;
   --mode-videos: #e97575;
-  --mode-music: #d76be4;
+  --mode-music: #38a9dc;
   --mode-edit: #e37c06;
   --mode-presentations: #ca8a04;
   --mode-education: #16aca1;
@@ -370,7 +516,7 @@ html[data-shell="desktop"] {
   --mode-knowledge: #0fab9e;
   --mode-channels: #7098f2;
   --mode-customers: #3fb86a;
-  --mode-workspaces: #8d8ff5;
+  --mode-workspaces: #7f9fc8;
   --mode-usage: #06af7a;
   --mode-settings: #8e9bae;
   --on-mode: var(--bg);
@@ -378,6 +524,54 @@ html[data-shell="desktop"] {
      own glow, which already clears 8:1. The four fills in `:root` are the art's colours and stay. */
   --nultron-blue-text: #5fb0f1;
   --nultron-cyan-text: #44e3eb;
+
+  /* v3 roles on the dark desk. `--accent-hover` is tuned from `#4775ff` (4.00:1 on `#ffffff`) to
+     `#3468ff` (4.60:1 on `#ffffff`, same brightening hover direction, hue 224.6°) so primary button
+     hover strictly clears WCAG 1.4.3 (4.5:1). `--wash` is tuned to `#1c2841` (hue 220.5°) so main
+     ink (`#f8faff`) clears 14:1, `--accent-ink` (`#92bbff`) clears 7:1, and `--accent` (`#2f64ff`)
+     clears 3:1 across every surface step. */
+  --card: #162138;
+  --wash: #1c2841;
+  --line-strong: #445882;
+  --ink: #f8faff;
+  --ink-2: #dae2f1;
+  --ink-3: #a8b5ce;
+  --accent-hover: #3468ff;
+  --accent-ink: #92bbff;
+  --on-accent: #ffffff;
+  --bubble: #1d2c55;
+  --on-bubble: #f3f5fa;
+  --ok-soft: #0f3329;
+  --warn-soft: #3a2c10;
+  --danger-soft: #3a1f1a;
+  --info: #5fd0f0;
+  --info-soft: #0d2f3d;
+  --glow: rgba(47, 100, 255, 0.16);
+  --e1: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --e2: 0 1px 2px rgba(0, 0, 0, 0.35), 0 12px 30px -10px rgba(0, 0, 0, 0.6);
+  --e3: 0 24px 52px -14px rgba(0, 0, 0, 0.7), 0 4px 12px rgba(0, 0, 0, 0.35);
+  --e4: 0 36px 90px -20px rgba(0, 0, 0, 0.8), 0 6px 18px rgba(0, 0, 0, 0.4);
+  --scrim: rgba(3, 6, 14, 0.62);
+  --skel: #1b2742;
+  --skel-hi: #263559;
+}
+
+/* v3 shell: the collapsed rail, and a phone's larger controls, gutter and headings. */
+html[data-rail="collapsed"] {
+  --rail-w: var(--rail-c);
+}
+
+@media (max-width: 768px) {
+  :root {
+    --gutter: 16px;
+    --ctl: 44px;
+    --ctl-sm: 40px;
+    --t-3xl: 26px;
+    --lh-3xl: 34px;
+    --t-4xl: 28px;
+    --lh-4xl: 36px;
+    --bar-h: 56px;
+  }
 }
 
 /* Firefox has no ::-webkit-scrollbar; Chromium drops the pseudo-elements as soon as
@@ -485,14 +679,23 @@ body {
    themselves. */
 body {
   overflow: hidden;
-  @apply bg-app text-inkbase antialiased;
+  @apply bg-app text-inkbase;
   font-family: var(--font);
+  font-weight: 450;
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
   background: var(--backdrop);
   background-attachment: fixed;
   color: var(--text);
   font-size: var(--fs-14);
   line-height: var(--lh-body);
   letter-spacing: 0;
+}
+
+.dark body,
+html[data-theme="dark"] body {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 h1,
@@ -558,16 +761,19 @@ h6 {
 }
 
 .btn:disabled {
-  opacity: 0.45;
+  background: var(--wash);
+  border: 1px solid var(--line-strong);
+  color: var(--ink-3);
+  opacity: 1;
   cursor: not-allowed;
 }
 
-/* The on-accent colour is `--surface`, as on every `bg-[var(--accent)]` button in the studios.
-   A literal white was the same in light but read 2.36:1 on the dark desk's lighter accent. */
+/* Primary button ink is `--on-accent` (`#ffffff` in both themes: 5.38:1 on light `#1559ff`,
+   4.79:1 on dark `#2f64ff`). */
 .btn-primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: var(--surface);
+  color: var(--on-accent);
   font-weight: 600;
   box-shadow: 0 3px 0 var(--accent-edge);
   transition:
@@ -584,9 +790,9 @@ h6 {
 
 .btn-primary:disabled {
   opacity: 1;
-  background: var(--line);
-  border-color: var(--line);
-  color: var(--text-3);
+  background: var(--wash);
+  border-color: var(--line-strong);
+  color: var(--ink-3);
   box-shadow: none;
   filter: none;
 }
@@ -625,60 +831,6 @@ h6 {
   color: var(--rail-active-text);
 }
 
-/* The rail's Account group, pinned to the bottom edge of the scrolling nav (`AppRail`). The full rail
-   is about 830px of rows and a laptop window is 700 to 900px, so the group that sat last was the one
-   that fell out of reach: all five rows below the fold at 1366x768, Settings half under the footer at
-   900px. Opaque, so the job modes scroll behind it. The fade above it shows only while rows are
-   hidden below (`data-more`, from `useMoreBelow`), together with a hairline, so a pinned group never
-   looks like the end of the list. */
-.rail-pinned {
-  position: sticky;
-  bottom: 0;
-  z-index: 10;
-  background: var(--rail);
-}
-
-.rail-pinned::before {
-  content: "";
-  position: absolute;
-  inset-inline: 0;
-  bottom: 100%;
-  height: 20px;
-  background: linear-gradient(to top, var(--rail), transparent);
-  pointer-events: none;
-  opacity: 0;
-}
-
-.rail-pinned[data-more="true"] {
-  box-shadow: 0 -1px 0 var(--rail-line);
-}
-
-.rail-pinned[data-more="true"]::before {
-  opacity: 1;
-}
-
-/* Short windows. Under 940px the rail's rows step down from 32px to 28px (the height the session and
-   sub-list rows already are), the mode tile with them, and the group labels lose a third of their
-   air, so a 768 or 800px window shows nearly every mode beside the pinned Account group instead of
-   scrolling it. Selectors beat the `h-8` / `pt-4` utilities by specificity and source order. */
-@media (max-height: 940px) {
-  [data-rail-row] {
-    height: 28px;
-  }
-
-  [data-rail-row] [data-tile] {
-    width: 22px;
-    height: 22px;
-    border-radius: 8px;
-  }
-
-  [data-tour="rail-modes"] > p,
-  [data-tour="rail-modes"] .rail-pinned > p {
-    padding-top: 10px;
-    padding-bottom: 4px;
-  }
-}
-
 .tag {
   display: inline-flex;
   align-items: center;
@@ -692,7 +844,7 @@ h6 {
 
 .tag-accent {
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-  color: var(--accent);
+  color: var(--accent-ink);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 
@@ -723,6 +875,14 @@ h6 {
   font-size: var(--fs-14);
   padding: 8px 10px;
   border-radius: var(--radius-sm);
+}
+
+.input::placeholder,
+input::placeholder,
+textarea::placeholder {
+  color: var(--ink-3);
+  opacity: 1;
+  font-weight: 450;
 }
 
 .input:focus,
@@ -762,7 +922,7 @@ h6 {
 .seg-opt[data-on="true"],
 .seg-opt[aria-pressed="true"] {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 @layer components {
@@ -1193,16 +1353,16 @@ h6 {
 .desk-canvas {
   position: relative;
   isolation: isolate;
-  background-color: var(--surface);
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background-color: var(--bg);
   background-image: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--page-mode, var(--accent)) 4%, var(--surface)) 0,
-    var(--surface) 360px
+    color-mix(in srgb, var(--page-mode, var(--accent)) 4%, transparent) 0,
+    transparent 320px
   );
-  border: 1px solid var(--line);
-  box-shadow: var(--elev-1);
-  border-radius: var(--r-card);
-  margin: 8px 8px 8px 0;
 }
 
 /* The desk's backdrop takes the colour of the mode on screen: a wash at the top (the canvas' own
@@ -1236,20 +1396,20 @@ h6 {
   z-index: 1;
 }
 
-/* Chat has its own sky instead of the desk's dot grid: the helmet's blue at the top thinning into the
-   page, a cyan glow off the top right like light off the gem, and a faint blue floor where the composer
-   sits. Static paint; the pointer's light still travels over it. Each stop stays at or under 12% so the
-   muted text keeps 4.5:1. */
+/* Chat paints crisp bright paper (`var(--card)`) in light mode and deep slate (`var(--bg)`) in dark mode,
+   with a clean subtle top brand-blue radial glow so Chat separates cleanly from the rail. */
 .desk-canvas:has([data-testid="chat-home"]:not([hidden] *)) {
-  background-image:
-    radial-gradient(55% 38% at 92% -4%, color-mix(in srgb, var(--nultron-cyan) 6%, transparent), transparent 72%),
-    radial-gradient(60% 30% at 8% 104%, color-mix(in srgb, var(--nultron-blue) 4%, transparent), transparent 70%),
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--nultron-blue) 5%, var(--surface)) 0,
-      color-mix(in srgb, var(--nultron-cyan) 2.5%, var(--surface)) 46%,
-      var(--surface) 80%
-    );
+  background-color: var(--card);
+  background-image: radial-gradient(
+    880px 360px at 50% -12%,
+    color-mix(in srgb, var(--accent) 5%, transparent),
+    transparent 70%
+  );
+}
+
+.dark .desk-canvas:has([data-testid="chat-home"]:not([hidden] *)),
+html[data-theme="dark"] .desk-canvas:has([data-testid="chat-home"]:not([hidden] *)) {
+  background-color: var(--bg);
 }
 
 .desk-canvas:has([data-testid="chat-home"]:not([hidden] *)) .desk-grid {
@@ -1286,7 +1446,7 @@ h6 {
   height: 24rem;
   margin: -12rem 0 0 -12rem;
   border-radius: 50%;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--page-mode, var(--accent)) 8%, transparent), transparent);
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--page-mode, var(--accent)) 4%, transparent), transparent);
   opacity: 0;
   transform: translate(var(--pointer-x, 0px), var(--pointer-y, 0px));
   transition: opacity var(--motion-4) var(--ease-out);
@@ -1309,20 +1469,26 @@ h6 {
 .desk-grid {
   position: absolute;
   inset: 0 0 auto 0;
-  height: 460px;
-  -webkit-mask-image: linear-gradient(180deg, #000 0, transparent 100%);
-  mask-image: linear-gradient(180deg, #000 0, transparent 100%);
+  height: 160px;
+  opacity: 0.35;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, transparent 72%);
+  mask-image: linear-gradient(to bottom, #000 0%, transparent 72%);
 }
 
 .desk-grid::before {
   content: "";
   position: absolute;
   inset: -30px -6px -6px -30px;
-  background-image: radial-gradient(circle, color-mix(in srgb, var(--page-mode, var(--accent)) 30%, transparent) 1.3px, transparent 1.8px);
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--page-mode, var(--accent)) 4%, transparent) 1.3px, transparent 1.8px);
   background-size: 24px 24px;
   animation: nx-grid-drift var(--motion-drift) var(--ease-ambient-steady) infinite;
   transform: translate(calc(var(--grid-x, 0) * -1px), calc(var(--grid-y, 0) * -1px));
   will-change: transform;
+}
+
+.dark .desk-grid::before,
+html[data-theme="dark"] .desk-grid::before {
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--page-mode, var(--accent)) 5%, transparent) 1.3px, transparent 1.8px);
 }
 
 /* A ring from a click on the empty desk (`lib/desk-ripple.ts` adds it to the backdrop, plays one Web
@@ -1334,7 +1500,7 @@ h6 {
   margin: -9rem 0 0 -9rem;
   border: 2px solid color-mix(in srgb, var(--page-mode, var(--accent)) 38%, transparent);
   border-radius: 50%;
-  background: radial-gradient(closest-side, transparent 72%, color-mix(in srgb, var(--page-mode, var(--accent)) 4%, transparent));
+  background: radial-gradient(closest-side, transparent 72%, color-mix(in srgb, var(--page-mode, var(--accent)) 2%, transparent));
   opacity: 0;
   pointer-events: none;
 }
@@ -1385,7 +1551,7 @@ aside nav > p {
 }
 
 .formatted-md strong {
-  font-weight: 500;
+  font-weight: 650;
 }
 
 .formatted-md em {
@@ -1393,7 +1559,7 @@ aside nav > p {
 }
 
 .formatted-md a {
-  color: var(--accent);
+  color: var(--accent-ink);
   text-decoration: underline;
 }
 
@@ -1437,7 +1603,7 @@ aside nav > p {
 .formatted-md h2,
 .formatted-md h3 {
   font-family: var(--font);
-  font-weight: 500;
+  font-weight: 700;
   line-height: var(--lh-tight);
   margin: 0.8em 0 0.35em;
 }
@@ -1479,7 +1645,7 @@ aside nav > p {
 }
 
 .formatted-md .formatted-table th {
-  font-weight: 500;
+  font-weight: 600;
   background: color-mix(in srgb, var(--text) 5%, transparent);
   text-align: left;
 }
@@ -1683,13 +1849,11 @@ aside nav > p {
 @keyframes nx-page {
   0% {
     opacity: 0;
-    translate: 0 32px;
-    scale: 0.97;
+    translate: 0 6px;
   }
   100% {
     opacity: 1;
     translate: 0 0;
-    scale: 1;
   }
 }
 
@@ -1697,7 +1861,7 @@ aside nav > p {
    element, which made it the containing block for fixed menus and a second
    scrollport. The motion plays, then the pane is a plain box again. */
 .page-enter {
-  animation: nx-page var(--motion-5) var(--ease-spring);
+  animation: nx-page var(--dur-2) var(--ease);
 }
 
 /* Empty chat centers when it fits. `safe` keeps the hero inside the pane when
@@ -2523,7 +2687,7 @@ aside nav > p {
 .chat-status-pill {
   gap: clamp(0.3125rem, 2cqi, 0.5rem);
   padding: 0.3rem clamp(0.4rem, 3cqi, 0.75rem);
-  font-size: clamp(0.6875rem, 0.544rem + 0.88cqi, 0.875rem);
+  font-size: clamp(0.8125rem, 0.7rem + 0.5cqi, 0.875rem);
 }
 
 /* Shapes shrink with the column and thin out: tier 1 always, 2 from 26rem, 3 from 44rem. A

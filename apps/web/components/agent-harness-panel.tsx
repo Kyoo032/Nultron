@@ -1,10 +1,11 @@
 "use client";
 
 import "./agent-harness.css";
+import { Badge, Button } from "@/components/ui";
 import { callsLine, loopLine, repairLine, skillLabel, stepsLine, toolLabel } from "@/lib/harness-copy";
 import { t } from "@/lib/i18n";
-import type { UnifiedAgentView } from "@agentforge/core";
 import { Link } from "@/lib/nav";
+import type { UnifiedAgentView } from "@agentforge/core";
 
 /**
  * What an agent is made of, as a panel beside its conversation. It is in two parts, because they are
@@ -39,7 +40,13 @@ export function AgentHarnessPanel({
   const title = t("harness.panel.title", { name });
   const ownRunsHere = agent.conversation === "harness";
   const modeKey = agent.mode ?? agent.templateId ?? "chat";
-  const provenance = agent.provenance === "default" ? t("agents.provenance.default") : agent.provenance === "custom" ? t("agents.provenance.custom") : t("agents.provenance.template", { label: agent.templateLabel ?? agent.templateId ?? "" });
+  const provenance =
+    agent.provenance === "default"
+      ? t("agents.provenance.default")
+      : agent.provenance === "custom"
+        ? t("agents.provenance.custom")
+        : t("agents.provenance.template", { label: agent.templateLabel ?? agent.templateId ?? "" });
+
   return (
     <aside
       className="agent-harness-panel"
@@ -50,9 +57,11 @@ export function AgentHarnessPanel({
     >
       <header className="agent-harness-head">
         <h2 className="agent-harness-title">{title}</h2>
-        <button
-          type="button"
-          className="btn btn-ghost btn-icon agent-harness-close"
+        <Button
+          variant="ghost"
+          size="sm"
+          iconOnly
+          className="agent-harness-close"
           onClick={onClose}
           aria-label={t("harness.panel.close")}
           title={t("harness.panel.close")}
@@ -70,7 +79,7 @@ export function AgentHarnessPanel({
           >
             <path d="M18 6 6 18M6 6l12 12" />
           </svg>
-        </button>
+        </Button>
       </header>
 
       <div className="agent-harness-body">
@@ -78,53 +87,22 @@ export function AgentHarnessPanel({
         <div className="agent-harness-part" data-testid="agent-harness-agent-details">
           <h3 className="agent-harness-part-title">{t("agents.details.title")}</h3>
           <p className="agent-harness-note">{agent.role}</p>
-          <div className="agent-harness-facts">
-            <span className="agent-harness-chip" data-testid="agent-harness-provenance">{provenance}</span>
+          <div className="agent-harness-inline">
+            <Badge size="sm" tone="neutral" data-testid="agent-harness-provenance">
+              {provenance}
+            </Badge>
             {agent.canEdit ? (
-              <Link href={`/agents/${agent.id}`} className="agent-harness-chip" data-testid="agent-harness-edit">
+              <Link
+                href={`/agents/${agent.id}`}
+                data-ui="button"
+                data-variant="secondary"
+                data-size="sm"
+                data-testid="agent-harness-edit"
+              >
                 {t("agents.page.edit")}
               </Link>
             ) : null}
           </div>
-        </div>
-        <div className="agent-harness-part" data-testid="agent-harness-in-chat">
-          <h3 className="agent-harness-part-title">{t("harness.panel.inChat")}</h3>
-
-          <section className="agent-harness-section" aria-labelledby="agent-harness-tools">
-            <h4 className="agent-harness-heading" id="agent-harness-tools">
-              {t("harness.panel.tools")}
-            </h4>
-            {agent.toolKeys.length === 0 ? (
-              <p className="agent-harness-note" data-testid="agent-harness-no-tools">
-                {t("harness.panel.noTools")}
-              </p>
-            ) : (
-              <ul className="agent-harness-chips" data-testid="agent-harness-tools">
-                {agent.toolKeys.map((key) => (
-                  <li key={key} className="agent-harness-chip" data-tool={key}>
-                    {toolLabel(key)}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          {/* A step and call budget bounds a tool loop. An agent that binds no tools has none to bound. */}
-          {agent.toolKeys.length > 0 ? (
-            <section className="agent-harness-section" aria-labelledby="agent-harness-limits">
-              <h4 className="agent-harness-heading" id="agent-harness-limits">
-                {t("harness.panel.limits")}
-              </h4>
-              <ul className="agent-harness-facts" data-testid="agent-harness-limits">
-                <li>{stepsLine(agent.budget.maxSteps)}</li>
-                <li>{callsLine(agent.budget.maxToolCalls)}</li>
-              </ul>
-            </section>
-          ) : null}
-
-          <p className="agent-harness-enforced" data-testid="agent-harness-enforced">
-            {t("harness.panel.enforced")}
-          </p>
         </div>
 
         <div className="agent-harness-part" data-testid="agent-harness-own" data-runs={ownRunsHere ? "chat" : "studio"}>
@@ -133,46 +111,107 @@ export function AgentHarnessPanel({
             {ownRunsHere ? t("harness.panel.runsInChat") : t("harness.panel.runsInStudio", { name })}
           </p>
           {!agent.isDefault && onOpenStudio ? (
-            <button
-              type="button"
-              className="btn btn-secondary agent-harness-open-studio"
+            <Button
+              variant="secondary"
+              size="sm"
+              className="agent-harness-open-studio"
               onClick={onOpenStudio}
               data-testid="agent-harness-open-studio"
             >
               {t("agents.home.openStudio", { name })}
-            </button>
+            </Button>
           ) : null}
-          <p className="agent-harness-loop" data-testid="agent-harness-loop">
-            {loopLine(agent.loop)}
-          </p>
 
-          <section className="agent-harness-section" aria-labelledby="agent-harness-skills">
-            <h4 className="agent-harness-heading" id="agent-harness-skills">
-              {t("harness.panel.skills")}
-            </h4>
-            <ul className="agent-harness-list" data-testid="agent-harness-skills">
-              {agent.skills.map((skill) => (
-                <li key={skill.id} className="agent-harness-skill" data-status={skill.status}>
-                  <span className="agent-harness-skill-name">{skillLabel(modeKey, skill)}</span>
-                  {skill.status === "new" ? (
-                    <span className="agent-harness-mark">{t("harness.panel.statusNew")}</span>
-                  ) : null}
-                  {skill.status === "off" ? (
-                    <span className="agent-harness-mark agent-harness-mark-off">{t("harness.panel.statusOff")}</span>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          </section>
+          <details className="agent-harness-disclosure" data-testid="agent-harness-own-details">
+            <summary>{t("harness.panel.technicalToggle")}</summary>
+            <div className="agent-harness-disclosure-body">
+              <p className="agent-harness-loop" data-testid="agent-harness-loop">
+                {loopLine(agent.loop)}
+              </p>
 
-          <section className="agent-harness-section" aria-labelledby="agent-harness-checks">
-            <h4 className="agent-harness-heading" id="agent-harness-checks">
-              {t("harness.panel.checks")}
-            </h4>
-            <p className="agent-harness-note" data-testid="agent-harness-checks">
-              {repairLine(agent.repairRounds)}
-            </p>
-          </section>
+              <section className="agent-harness-section" aria-labelledby="agent-harness-skills">
+                <h4 className="agent-harness-heading" id="agent-harness-skills">
+                  {t("harness.panel.skills")}
+                </h4>
+                <ul className="agent-harness-list" data-testid="agent-harness-skills">
+                  {agent.skills.map((skill) => (
+                    <li key={skill.id} className="agent-harness-skill" data-status={skill.status}>
+                      <span className="agent-harness-skill-name">{skillLabel(modeKey, skill)}</span>
+                      {skill.status === "new" ? (
+                        <Badge size="sm" tone="accent">
+                          {t("harness.panel.statusNew")}
+                        </Badge>
+                      ) : null}
+                      {skill.status === "off" ? (
+                        <Badge size="sm" tone="neutral">
+                          {t("harness.panel.statusOff")}
+                        </Badge>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+
+              <section className="agent-harness-section" aria-labelledby="agent-harness-checks">
+                <h4 className="agent-harness-heading" id="agent-harness-checks">
+                  {t("harness.panel.checks")}
+                </h4>
+                <p className="agent-harness-note" data-testid="agent-harness-checks">
+                  {repairLine(agent.repairRounds)}
+                </p>
+              </section>
+            </div>
+          </details>
+        </div>
+
+        <div className="agent-harness-part" data-testid="agent-harness-in-chat">
+          <details className="agent-harness-disclosure" data-testid="agent-harness-in-chat-details">
+            <summary>
+              <span className="agent-harness-part-title">{t("harness.panel.inChat")}</span>
+              <Badge size="sm" tone="neutral">
+                {agent.toolKeys.length}
+              </Badge>
+            </summary>
+            <div className="agent-harness-disclosure-body">
+              <section className="agent-harness-section" aria-labelledby="agent-harness-tools">
+                <h4 className="agent-harness-heading" id="agent-harness-tools">
+                  {t("harness.panel.tools")}
+                </h4>
+                {agent.toolKeys.length === 0 ? (
+                  <p className="agent-harness-note" data-testid="agent-harness-no-tools">
+                    {t("harness.panel.noTools")}
+                  </p>
+                ) : (
+                  <ul className="agent-harness-chips" data-testid="agent-harness-tools">
+                    {agent.toolKeys.map((key) => (
+                      <li key={key} data-tool={key}>
+                        <Badge size="sm" tone="neutral">
+                          {toolLabel(key)}
+                        </Badge>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              {/* A step and call budget bounds a tool loop. An agent that binds no tools has none to bound. */}
+              {agent.toolKeys.length > 0 ? (
+                <section className="agent-harness-section" aria-labelledby="agent-harness-limits">
+                  <h4 className="agent-harness-heading" id="agent-harness-limits">
+                    {t("harness.panel.limits")}
+                  </h4>
+                  <ul className="agent-harness-facts" data-testid="agent-harness-limits">
+                    <li>{stepsLine(agent.budget.maxSteps)}</li>
+                    <li>{callsLine(agent.budget.maxToolCalls)}</li>
+                  </ul>
+                </section>
+              ) : null}
+
+              <p className="agent-harness-enforced" data-testid="agent-harness-enforced">
+                {t("harness.panel.enforced")}
+              </p>
+            </div>
+          </details>
         </div>
       </div>
     </aside>

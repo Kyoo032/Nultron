@@ -537,7 +537,10 @@ export async function handlePostSettings(request: HostRequest, deps: ServerModeD
         );
       }
     }
-    if (candidateOpenaiKey !== undefined && (serverMode || isReplacingExistingKey)) {
+    // Owner decision (2026-12-08): setting the FIRST gateway key is onboarding, not a credential
+    // swap -- the person authenticated moments ago and there is no prior secret to protect. Only
+    // replacing a key that already exists asks for fresh proof (and only a hosted desk has one).
+    if (candidateOpenaiKey !== undefined && isReplacingExistingKey) {
       await requireActionProof(request, tenant, serverMode, "gateway_key_change", deps.verifyStepUp);
     }
 
@@ -595,6 +598,18 @@ export async function handlePostSettings(request: HostRequest, deps: ServerModeD
       researchGenModel: readOptionalString(body.researchGenModel),
       presentationGenModel: readOptionalString(body.presentationGenModel),
     };
+
+    // The first-key waiver above was decided from `settingsBefore`, before the gateway probe
+    // (seconds of network time). If another request stored a key meanwhile, this request is a
+    // replacement after all and never proved itself: refuse instead of silently swapping it.
+    if (candidateOpenaiKey !== undefined && serverMode && !isReplacingExistingKey &&
+        Boolean(loadSettings(tenant).openaiApiKey?.trim())) {
+      throw new ApiError(
+        REAUTH_REQUIRED_CODE,
+        "Enter a fresh verification credential to confirm this action.",
+        403,
+      );
+    }
 
     const auditedFields = [
       ...(body.locale !== undefined ? ["locale"] : []),

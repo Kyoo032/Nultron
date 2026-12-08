@@ -137,7 +137,7 @@ export function NotOnDeskCard({ mode, canAdminister }: { mode: Exclude<ProductMo
           <section className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-6 shadow-sm">
             <div className="flex items-start gap-3">
               <span
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--accent-soft)] text-[var(--accent-ink)]"
                 aria-hidden="true"
               >
                 <ModeIcon name={mode} size={20} strokeWidth={1.75} />

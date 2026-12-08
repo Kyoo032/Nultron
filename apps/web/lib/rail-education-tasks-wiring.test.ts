@@ -22,7 +22,6 @@ function source(relative: string): string {
 
 const block = source("components/rail-education-tasks.tsx");
 const finance = source("components/rail-finance-tasks.tsx");
-const appRail = source("components/app-rail.tsx");
 const studio = source("components/education-studio.tsx");
 const prefs = source("lib/rail-prefs.ts");
 
@@ -87,24 +86,6 @@ describe("rail education tasks block", () => {
     expect(idRail.educationTasksWord).not.toBe(enRail.educationTasksWord);
     expect(enEducation.guide.lead.length).toBeGreaterThan(0);
     expect(idEducation.guide.lead).not.toBe(enEducation.guide.lead);
-  });
-});
-
-describe("app rail education block", () => {
-  it("hangs the tasks off the Education row inside one h-8 row", () => {
-    expect(appRail).toContain('<div key={mode.href} className="shrink-0" data-testid="rail-education-mode">');
-    // The chevron rides in the row's own `trailing` slot, so the current-row card spans it.
-    expect(/<RailItem\s+\{\.\.\.itemProps\}\s+trailing=\{\s*<RailEducationTasksToggle/.test(appRail)).toBe(true);
-    expect(appRail).not.toContain('<div className="flex h-8 items-center gap-0.5">');
-    expect(appRail).toContain("{educationTasks.open ? <RailEducationTasks /> : null}");
-    expect(appRail).toContain("enabled={educationTasks.enabled}");
-  });
-
-  it("renders nothing extra while the rail is collapsed", () => {
-    expect(appRail).toContain(
-      'if (collapsed || (mode.id !== "market" && mode.id !== "finance" && mode.id !== "education")) {',
-    );
-    expect(appRail).toContain("      return item;");
   });
 });
 

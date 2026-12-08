@@ -15,7 +15,8 @@ import { subscribeModeHandoff } from "@/lib/mode-handoff";
 import { EnhancePromptButton } from "@/components/enhance-prompt-button";
 import { ExampleGallery } from "@/components/example-gallery";
 import { ModelSelect } from "@/components/model-select";
-import { ModeHeader } from "@/components/mode-header";
+import { StudioAlert, StudioFrame } from "@/components/studio-frame";
+import { Button } from "@/components/ui";
 import type { JobRegenSubmit } from "@/components/job-regen-panel";
 import type { DocumentDraft } from "@/lib/document-outline";
 import { checksNote, sourceFilesBody, splitDraftResponse, type DocumentChecksView } from "@/lib/documents-desk-sources";
@@ -230,74 +231,64 @@ export function DocumentsStudio() {
   }
 
   return (
-    <main
-      data-mode="documents"
-      className="flex min-h-full w-full flex-col px-6 py-4 text-[var(--text)]"
-      data-testid="documents-studio"
+    <StudioFrame
+      mode="documents"
+      headerVariant="mode"
+      title={t("documents.title")}
+      outcome={t("documents.expectedInputs")}
+      testId="documents-studio"
+      actions={
+        draft ? (
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void onCheck()}
+              disabled={busy !== null}
+              data-testid="documents-check"
+            >
+              {busy === "check" ? t("documents.checking") : t("documents.check")}
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => void onDownload()}
+              disabled={busy !== null}
+              data-testid="documents-download"
+            >
+              {busy === "download" ? <WorkingStatus label={t("documents.building")} /> : t("documents.download")}
+            </Button>
+          </>
+        ) : null
+      }
+      alerts={
+        error && !isGatewayBlockedText(error) ? (
+          <StudioAlert tone="danger" testId="documents-error">
+            {needsSettingsHint(error)}
+            {/gateway|api key|settings|runtime_stub|live gateway/i.test(error) && !/settings/i.test(error) ? (
+              <>
+                {" "}
+                {t("documents.openSettingsLead")}{" "}
+                <Link href="/settings" className="underline">
+                  {t("documents.settings")}
+                </Link>
+                .
+              </>
+            ) : null}
+          </StudioAlert>
+        ) : null
+      }
     >
-      <ModeHeader
-        icon="documents"
-        title={t("documents.title")}
-        outcome={t("documents.expectedInputs")}
-        actions={
-          draft ? (
-            <>
-              <button
-                type="button"
-                onClick={() => void onCheck()}
-                disabled={busy !== null}
-                className="btn btn-ghost rounded-pill px-4"
-                data-testid="documents-check"
-              >
-                {busy === "check" ? t("documents.checking") : t("documents.check")}
-              </button>
-              <button
-                type="button"
-                onClick={() => void onDownload()}
-                disabled={busy !== null}
-                className="btn btn-primary rounded-pill px-4"
-                data-testid="documents-download"
-              >
-                {busy === "download" ? <WorkingStatus label={t("documents.building")} /> : t("documents.download")}
-              </button>
-            </>
-          ) : null
-        }
-      />
-
-      {error && !isGatewayBlockedText(error) ? (
-        <div
-          className="mt-6 rounded-lg border border-[var(--line)] px-4 py-3 text-sm text-[var(--danger)]"
-          role="alert"
-          data-testid="documents-error"
-        >
-          {needsSettingsHint(error)}
-          {/gateway|api key|settings|runtime_stub|live gateway/i.test(error) && !/settings/i.test(error) ? (
-            <>
-              {" "}
-              {t("documents.openSettingsLead")}{" "}
-              <Link href="/settings" className="underline">
-                {t("documents.settings")}
-              </Link>
-              .
-            </>
-          ) : null}
-        </div>
-      ) : null}
-
       {sourceCheck ? (
-        <div
-          className="mt-6 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-4 py-3"
-          data-testid="documents-source-check"
-        >
+        <div className="studio-panel" data-testid="documents-source-check">
           {sourceCheck.checked ? (
-            <ul className="space-y-2 text-sm">
+            <ul className="space-y-2 text-[length:var(--t-sm)]">
               {sourceCheck.items.map((item) => (
                 <li
                   key={item.sentence}
                   data-testid={item.supported ? "documents-source-supported" : "documents-source-unsupported"}
                 >
-                  <span className="font-medium">
+                  <span className="font-semibold">
                     {item.supported ? t("documents.sourceCheck.supported") : t("documents.sourceCheck.unsupported")}
                   </span>
                   {": "}
@@ -306,7 +297,7 @@ export function DocumentsStudio() {
               ))}
             </ul>
           ) : (
-            <p className="text-sm text-[var(--text-2)]" data-testid="documents-source-check-empty">
+            <p className="text-[length:var(--t-sm)] text-[var(--ink-2)]" data-testid="documents-source-check-empty">
               {t("documents.sourceCheck.empty")}
             </p>
           )}
@@ -318,104 +309,107 @@ export function DocumentsStudio() {
       <ExampleGallery mode="documents" onSelect={(entry) => setPrompt(entry.prompt)} />
 
       {draft ? null : (
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-2">
           {documentStarters().map((starter) => (
             <button
               key={starter.id}
               type="button"
-              className="wash rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-left hover:bg-[var(--accent-soft)]"
+              data-ui="card"
+              data-interactive=""
+              className="px-4 py-3 text-left"
               onClick={() => {
                 showStarter(starter.draft);
                 setError(null);
               }}
               data-testid="documents-starter"
             >
-              <p className="text-sm font-medium text-[var(--text)]">{starter.label}</p>
-              <p className="mt-1 text-xs text-[var(--text-2)]">{starter.description}</p>
+              <p className="text-[length:var(--t-sm)] font-semibold text-[var(--ink)]">{starter.label}</p>
+              <p className="mt-1 text-[length:var(--t-xs)] text-[var(--ink-2)]">{starter.description}</p>
             </button>
           ))}
         </div>
       )}
 
       <form
-        className="mt-6 space-y-2 rounded-xl border border-[var(--line)] bg-transparent p-3"
+        className="studio-composer"
         onSubmit={(event) => void onGenerate(event)}
         // A file made in Chat since this pane mounted shows up the next time the form is used.
         onFocusCapture={() => setDeskRefresh((count) => count + 1)}
         data-testid="documents-studio-prompt-bar"
       >
-        <SourceMaterialField
-          value={sourceText}
-          onChange={setSourceText}
-          title={sourceTitle}
-          onTitle={setSourceTitle}
-          disabled={busy !== null}
-          testIdPrefix="documents"
-        />
-        <DeskSourcePicker
-          selected={deskSources}
-          onChange={setDeskSources}
-          disabled={busy !== null}
-          pastedChars={sourceText.length}
-          refreshKey={deskRefresh}
-        />
-        <ModelSelect
-          models={models}
-          value={model}
-          onChange={setModel}
-          disabled={busy !== null || models.length === 0}
-          testId="documents-studio-model"
-          className="select-field w-full"
-        />
-        <div className={PROMPT_ROW}>
-          <EnhancePromptButton
-            text={prompt}
-            surface="documents"
-            model={model}
+        <div className="studio-composer-body">
+          <div className={PROMPT_ROW}>
+            <EnhancePromptButton
+              text={prompt}
+              surface="documents"
+              model={model}
+              disabled={busy !== null}
+              testId="documents-enhance"
+              onApply={setPrompt}
+            />
+            <input
+              type="text"
+              value={prompt}
+              onChange={(event) => setPrompt(event.target.value)}
+              className={PROMPT_INPUT}
+              placeholder={t("documents.placeholder")}
+              disabled={busy !== null}
+              data-testid="documents-prompt"
+              aria-label={t("documents.topicAria")}
+            />
+            {busy === "generate" ? (
+              <MascotSlot mode="documents" placement="beside" busy phase="drafting" decorative />
+            ) : null}
+            <Button
+              type="submit"
+              variant="primary"
+              className={PROMPT_SUBMIT}
+              disabled={busy !== null || !prompt.trim() || needsKey}
+              title={needsKey ? t("documents.needsKeyQuiet") : undefined}
+              data-testid="documents-generate"
+            >
+              {busy === "generate" ? <WorkingStatus label={t("documents.generating")} /> : t("documents.generate")}
+            </Button>
+            {keyBlocked ? (
+              <NeedsKeyNote testId="documents-needs-key" />
+            ) : needsKey ? (
+              <p className="basis-full text-[length:var(--t-xs)] text-[var(--ink-3)]" data-testid="documents-needs-key">
+                {t("documents.needsKeyQuiet")}
+              </p>
+            ) : null}
+          </div>
+          <SourceMaterialField
+            value={sourceText}
+            onChange={setSourceText}
+            title={sourceTitle}
+            onTitle={setSourceTitle}
             disabled={busy !== null}
-            testId="documents-enhance"
-            onApply={setPrompt}
+            testIdPrefix="documents"
           />
-          <input
-            type="text"
-            value={prompt}
-            onChange={(event) => setPrompt(event.target.value)}
-            className={PROMPT_INPUT}
-            placeholder={t("documents.placeholder")}
+          <DeskSourcePicker
+            selected={deskSources}
+            onChange={setDeskSources}
             disabled={busy !== null}
-            data-testid="documents-prompt"
-            aria-label={t("documents.topicAria")}
+            pastedChars={sourceText.length}
+            refreshKey={deskRefresh}
           />
-          {busy === "generate" ? (
-            <MascotSlot mode="documents" placement="beside" busy phase="drafting" decorative />
-          ) : null}
-          <button
-            type="submit"
-            className={`${PROMPT_SUBMIT} ${
-              needsKey
-                ? "inline-flex h-8 shrink-0 items-center justify-center rounded-pill bg-[var(--line)] px-4 text-sm text-[var(--text-3)]"
-                : "wash inline-flex h-8 shrink-0 items-center justify-center rounded-pill bg-[var(--accent)] px-4 text-sm font-medium text-[var(--surface)] disabled:opacity-45"
-            }`}
-            disabled={busy !== null || !prompt.trim() || needsKey}
-            title={needsKey ? t("documents.needsKeyQuiet") : undefined}
-            data-testid="documents-generate"
-          >
-            {busy === "generate" ? <WorkingStatus label={t("documents.generating")} /> : t("documents.generate")}
-          </button>
-          {keyBlocked ? (
-            <NeedsKeyNote testId="documents-needs-key" />
-          ) : needsKey ? (
-            <p className="basis-full text-xs text-[var(--text-3)]" data-testid="documents-needs-key">
-              {t("documents.needsKeyQuiet")}
-            </p>
-          ) : null}
+        </div>
+        <div className="studio-composer-bar">
+          <ModelSelect
+            models={models}
+            value={model}
+            onChange={setModel}
+            disabled={busy !== null || models.length === 0}
+            testId="documents-studio-model"
+            className="select-field w-full"
+          />
         </div>
       </form>
 
       {draft || busy !== null ? null : <StudioEmptyDesk mode="documents" />}
 
       {draft ? (
-        <div className="relative mt-8">
+        <div className="relative pt-2">
           {landed > 0 ? <Confetti key={landed} /> : null}
           <DocumentPreview
             draft={draft}
@@ -426,6 +420,6 @@ export function DocumentsStudio() {
           />
         </div>
       ) : null}
-    </main>
+    </StudioFrame>
   );
 }

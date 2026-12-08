@@ -15,8 +15,9 @@ import { BUDDY_PRIORITY } from "@/lib/desk-buddy-state";
 import { flashBuddy, useBuddyStaged, useBuddyTakesStatus } from "@/lib/desk-buddy-store";
 import { useBuddyClaim } from "@/lib/use-buddy-claim";
 
-/** How long an empty desk waves before settling into its home pose. */
+/** How long an empty desk waves or a completed run celebrates before settling back to idle (~1.4 s). */
 const WAVE_MS = 1400;
+const CELEBRATE_MS = 1400;
 /** Empty and untouched long enough that the character nods off. */
 const SLEEP_MS = 45_000;
 
@@ -48,11 +49,33 @@ function readPreview(): Preview {
 export function MascotSlot(context: MascotContext & { decorative?: boolean }) {
   const [preview, setPreview] = useState<Preview>({ state: null, mode: null, busy: false });
   const [waving, setWaving] = useState(context.placement === "empty");
+  const [hovered, setHovered] = useState(false);
   const [asleep, setAsleep] = useState(false);
+  const [celebrationSettled, setCelebrationSettled] = useState(false);
+  const wasBusyRef = useRef(Boolean(context.busy));
 
   useEffect(() => {
     setPreview(readPreview());
   }, []);
+
+  useEffect(() => {
+    if (context.busy) {
+      wasBusyRef.current = true;
+      setCelebrationSettled(false);
+      return;
+    }
+    if (context.done && !context.failed && wasBusyRef.current && !preview.state) {
+      setCelebrationSettled(false);
+      const timer = window.setTimeout(() => {
+        setCelebrationSettled(true);
+        wasBusyRef.current = false;
+      }, CELEBRATE_MS);
+      return () => window.clearTimeout(timer);
+    }
+    if (!context.done) {
+      setCelebrationSettled(false);
+    }
+  }, [context.busy, context.done, context.failed, preview.state]);
 
   useEffect(() => {
     if (context.placement !== "empty" || preview.state) {
@@ -77,7 +100,9 @@ export function MascotSlot(context: MascotContext & { decorative?: boolean }) {
   // What this slot can turn into from here; the mascot fetches those stills when idle.
   const next = useMemo(() => slotNextStates(mode, context.placement), [mode, context.placement]);
   let state = preview.state ?? mascotStateFor({ ...context, mode });
-  if (!preview.state && waving && !context.busy && !context.failed && !context.done) {
+  if (!preview.state && celebrationSettled && state === "celebrating") {
+    state = "idle";
+  } else if (!preview.state && (waving || hovered) && !context.busy && !context.failed && !context.done) {
     state = "wave";
   } else if (!preview.state && asleep && state !== "error" && state !== "celebrating") {
     state = "sleep";
@@ -109,7 +134,7 @@ export function MascotSlot(context: MascotContext & { decorative?: boolean }) {
     return null;
   }
 
-  return (
+  const mascot = (
     <NultronMascot
       state={state}
       placement={previewBusy ? "beside" : context.placement}
@@ -120,4 +145,18 @@ export function MascotSlot(context: MascotContext & { decorative?: boolean }) {
       next={next}
     />
   );
+
+  if (context.placement === "empty" && !preview.state) {
+    return (
+      <span
+        className="inline-flex"
+        onPointerEnter={() => setHovered(true)}
+        onPointerLeave={() => setHovered(false)}
+      >
+        {mascot}
+      </span>
+    );
+  }
+
+  return mascot;
 }

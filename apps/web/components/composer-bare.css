@@ -10,9 +10,10 @@
 .composer-bare {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: 26px;
-  background: var(--surface);
+  background: var(--card);
+  box-shadow: var(--e2);
   transition: border-color var(--motion-focus), box-shadow var(--motion-focus);
 }
 
@@ -53,7 +54,9 @@
 }
 
 .composer-bare-text::placeholder {
-  color: var(--text-3);
+  color: var(--ink-3);
+  opacity: 1;
+  font-weight: 450;
 }
 
 .composer-bare-text:focus {
@@ -97,7 +100,7 @@
   width: 36px;
   height: 36px;
   padding: 0;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: 50%;
   background: transparent;
   color: var(--text-2);
@@ -112,7 +115,11 @@
 }
 
 .composer-plus-btn:disabled {
-  opacity: 0.45;
+  background: var(--wash);
+  border-color: var(--line-strong);
+  color: var(--ink-3);
+  opacity: 1;
+  font-weight: 500;
   cursor: not-allowed;
 }
 
@@ -134,7 +141,7 @@
   width: 36px;
   height: 36px;
   padding: 0;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: 50%;
   background: transparent;
   color: var(--text-2);
@@ -154,7 +161,11 @@
 }
 
 .composer-mic[aria-disabled="true"] {
-  opacity: 0.45;
+  background: var(--wash);
+  border-color: var(--line-strong);
+  color: var(--ink-3);
+  opacity: 1;
+  font-weight: 500;
   cursor: not-allowed;
 }
 
@@ -178,9 +189,10 @@
   max-width: min(20rem, calc(100vw - 2 * var(--chat-gutter, 12px)));
   padding: 6px;
   border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--surface);
-  color: var(--text);
+  border-radius: var(--r-md, 14px);
+  background: var(--card, var(--surface));
+  color: var(--ink, var(--text));
+  box-shadow: var(--e3);
 }
 
 .composer-plus-menu[hidden] {
@@ -197,11 +209,11 @@
   min-height: 40px;
   height: auto;
   padding: 8px 12px;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: 10px;
   background: transparent;
   font-size: 0.875rem;
-  font-weight: 400;
+  font-weight: 500;
   text-align: left;
   cursor: pointer;
 }
@@ -218,7 +230,11 @@
 
 .composer-plus-row:disabled,
 .composer-plus-menu .enhance-btn:disabled {
-  opacity: 0.45;
+  background: var(--wash);
+  border-color: var(--line-strong);
+  color: var(--ink-3);
+  opacity: 1;
+  font-weight: 500;
   cursor: not-allowed;
 }
 

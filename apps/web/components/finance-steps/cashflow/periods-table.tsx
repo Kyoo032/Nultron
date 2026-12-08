@@ -111,13 +111,13 @@ export function CashflowPeriodsTable({ items, onItems, preview, disabled }: Cash
                   />
                   <div className="mt-1 flex flex-wrap gap-1">
                     {SLICES.map((slice) => (
-                      <label key={slice} className="text-[10px] text-[var(--text-3)]">
+                      <label key={slice} className="text-[length:var(--t-xs)] text-[var(--text-3)]">
                         {t(`finance.cashflow.${slice}`)}
                         <input
                           type="number"
                           step="any"
                           aria-label={`${t(`finance.cashflow.${slice}`)} ${row.period}`}
-                          className="input w-20 px-1 py-0.5 text-right text-[10px]"
+                          className="input w-20 px-1 py-0.5 text-right text-[length:var(--t-xs)]"
                           value={row.breakdown[slice]}
                           onChange={(event) =>
                             onItems(

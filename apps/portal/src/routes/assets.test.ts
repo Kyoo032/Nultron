@@ -78,15 +78,16 @@ describe("GET /assets/logo.png", () => {
   it("serves nothing else out of /assets", async () => {
     // There is no directory here and no path joining: one exact path, one file read at module
     // load. A traversal has nothing to traverse, and this says so rather than assuming it.
-    for (const path of ["/assets/", "/assets/logo.png/", "/assets/../config.ts", "/assets/other.png"]) {
+    // `/assets/dm-sans.woff2` is the retired pre-v3 face: gone with its file, not left as an alias.
+    for (const path of ["/assets/", "/assets/logo.png/", "/assets/../config.ts", "/assets/other.png", "/assets/dm-sans.woff2"]) {
       expect((await fetch(`${base}${path}`)).status, path).toBe(404);
     }
   });
 });
 
-describe("GET /assets/dm-sans.woff2", () => {
+describe("GET /assets/plus-jakarta-sans.woff2", () => {
   it("is served at the path the page shell's font-face asks for", () => {
-    expect(FONT_PATH).toBe("/assets/dm-sans.woff2");
+    expect(FONT_PATH).toBe("/assets/plus-jakarta-sans.woff2");
   });
 
   it("hands back the woff2 byte for byte", async () => {

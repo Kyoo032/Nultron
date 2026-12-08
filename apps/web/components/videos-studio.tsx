@@ -12,11 +12,12 @@ import { GalleryVideo } from "@/components/gallery-media";
 import { MascotSlot } from "@/components/mascot-slot";
 import { UnverifiedNote, VideoControls } from "@/components/media-controls";
 import { MediaControlsNote } from "@/components/media-controls-note";
-import { ModeIcon } from "@/components/mode-icons";
 import { ModelSelect } from "@/components/model-select";
 import { SavedPicturePicker } from "@/components/saved-picture-picker";
 import { SettingsLinkHint } from "@/components/settings-link-hint";
 import { StudioEmptyDesk } from "@/components/studio-empty-desk";
+import { StudioAlert, StudioFrame } from "@/components/studio-frame";
+import { Button, Chip } from "@/components/ui";
 import { VideoExamples } from "@/components/video-examples";
 import { WorkingStatus } from "@/components/working-status";
 import { apiFetch, mediaSrc } from "@/lib/api-client";
@@ -41,7 +42,6 @@ import { stillSource, type SavedPicture } from "@/lib/saved-picture";
 import { studioPickerEmpty } from "@/lib/studio-picker-empty";
 import { localizedLibrary } from "@/lib/ui-copy";
 import { useHostedNeedsKey } from "@/lib/use-desk-needs-key";
-import "@/components/studio-minimal.css";
 
 type StudioModel = {
   id: string;
@@ -319,71 +319,63 @@ export function VideosStudio() {
   );
 
   return (
-    <main data-mode="videos" className="studio-shell" data-testid="videos-studio">
-      <header className="studio-head">
-        <div className="studio-head-main">
-          <span className="studio-head-icon" aria-hidden="true">
-            <ModeIcon name="videos" size={18} strokeWidth={1.75} />
-          </span>
-          <div className="min-w-0">
-            <h1 className="studio-head-title">{t("videos.title")}</h1>
-            <p className="studio-head-sub">{t("videos.expectedInputs")}</p>
-          </div>
-        </div>
-        <button
-          type="button"
-          className={`studio-pill-toggle ${showTemplates ? "studio-pill-toggle-active" : ""}`}
+    <StudioFrame
+      mode="videos"
+      title={t("videos.title")}
+      outcome={t("videos.expectedInputs")}
+      testId="videos-studio"
+      actions={
+        <Chip
+          pressed={showTemplates}
           aria-expanded={showTemplates}
           data-testid="videos-studio-templates-toggle"
           onClick={() => setShowTemplates((open) => !open)}
         >
-          <span>{t("videos.templatesToggle")}</span>
-        </button>
-      </header>
-
-      {shownCostConfirm ? (
-        <div
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-sm text-[var(--text)]"
-          role="alert"
-          data-testid="videos-studio-cost-confirm"
-        >
-          <div className="min-w-0 flex-1">
-            <p className="font-medium text-[var(--text)]">{t("videos.costConfirm.title")}</p>
-            <p className="mt-0.5 text-xs text-[var(--text-2)]">{shownCostConfirm.message}</p>
-          </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <button
-              type="button"
-              className="btn btn-primary h-8 rounded-pill px-3 text-xs"
-              disabled={generating}
-              onClick={() => void submitVideo({ confirmCost: true })}
-              data-testid="videos-studio-cost-confirm-submit"
+          {t("videos.templatesToggle")}
+        </Chip>
+      }
+      alerts={
+        <>
+          {shownCostConfirm ? (
+            <StudioAlert
+              tone="warn"
+              testId="videos-studio-cost-confirm"
+              actions={
+                <>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={generating}
+                    onClick={() => void submitVideo({ confirmCost: true })}
+                    data-testid="videos-studio-cost-confirm-submit"
+                  >
+                    {t("videos.costConfirm.confirm")}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={generating}
+                    onClick={() => setCostConfirm(null)}
+                    data-testid="videos-studio-cost-confirm-cancel"
+                  >
+                    {t("videos.costConfirm.cancel")}
+                  </Button>
+                </>
+              }
             >
-              {t("videos.costConfirm.confirm")}
-            </button>
-            <button
-              type="button"
-              className="studio-pill-toggle"
-              disabled={generating}
-              onClick={() => setCostConfirm(null)}
-              data-testid="videos-studio-cost-confirm-cancel"
-            >
-              {t("videos.costConfirm.cancel")}
-            </button>
-          </div>
-        </div>
-      ) : null}
+              <p className="font-semibold text-[var(--ink)]">{t("videos.costConfirm.title")}</p>
+              <p className="mt-0.5 text-[length:var(--t-xs)] text-[var(--ink-2)]">{shownCostConfirm.message}</p>
+            </StudioAlert>
+          ) : null}
 
-      {error && !isGatewayBlockedText(error) ? (
-        <div
-          className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-sm text-[var(--danger)]"
-          role="alert"
-          data-testid="videos-studio-error"
-        >
-          {error}
-        </div>
-      ) : null}
-
+          {error && !isGatewayBlockedText(error) ? (
+            <StudioAlert tone="danger" testId="videos-studio-error">
+              {error}
+            </StudioAlert>
+          ) : null}
+        </>
+      }
+    >
       <form className="studio-composer" onSubmit={onSubmit} data-testid="videos-studio-prompt-bar">
         <div className="studio-composer-top">
           <input
@@ -403,13 +395,9 @@ export function VideosStudio() {
             onApply={changePrompt}
           />
           {generating ? <MascotSlot mode="videos" placement="beside" busy decorative /> : null}
-          <button
+          <Button
             type="submit"
-            className={
-              keyReady
-                ? "btn btn-primary h-9 shrink-0 rounded-pill px-4"
-                : "inline-flex h-9 shrink-0 items-center justify-center rounded-pill bg-[var(--line)] px-4 text-sm text-[var(--text-3)]"
-            }
+            variant="primary"
             disabled={generating || !keyReady || !prompt.trim() || noModels}
             title={
               keyReady ? noModelsTitle : t("videos.needsKey", { gateway: gatewayName, settings: t("rail.settings") })
@@ -417,7 +405,7 @@ export function VideosStudio() {
             data-testid="videos-studio-submit"
           >
             {generating ? <WorkingStatus label={t("videos.generating")} /> : t("videos.generate")}
-          </button>
+          </Button>
         </div>
 
         <div className="studio-composer-bar">
@@ -437,17 +425,15 @@ export function VideosStudio() {
             />
           )}
           {model ? <VideoControls spec={spec} pick={pick} onChange={changePick} disabled={generating} variant="pill" /> : null}
-          <button
-            type="button"
-            className={`studio-pill-toggle ${showReference || hasReference ? "studio-pill-toggle-active" : ""}`}
+          <Chip
+            pressed={showReference || hasReference}
             aria-expanded={showReference}
             disabled={generating}
             data-testid="videos-studio-reference-toggle"
             onClick={() => setShowReference((open) => !open)}
           >
-            <span className="studio-pill-dot" aria-hidden="true" />
-            <span>{t("videos.referenceImage")}</span>
-          </button>
+            {t("videos.referenceImage")}
+          </Chip>
           {!model || estimate.unknown ? null : (
             <span
               className="studio-cost-pill"
@@ -471,7 +457,7 @@ export function VideosStudio() {
                 <input
                   type="text"
                   inputMode="url"
-                  className="text-field w-full outline-none placeholder:text-[var(--text-3)]"
+                  className="text-field w-full outline-none placeholder:text-[var(--ink-3)]"
                   placeholder={t("videos.stillPlaceholder")}
                   value={stillUrl}
                   onChange={(event) => {
@@ -487,14 +473,14 @@ export function VideosStudio() {
                     <img
                       src={mediaSrc(savedPicture.url)}
                       alt={savedPicture.prompt || t("videos.savedPicture.optionAlt")}
-                      className="h-10 w-10 shrink-0 rounded-lg object-cover"
+                      className="h-10 w-10 shrink-0 rounded-[var(--r-sm)] object-cover"
                     />
-                    <span className="min-w-0 flex-1 truncate text-xs text-[var(--text-2)]">
+                    <span className="min-w-0 flex-1 truncate text-[length:var(--t-xs)] text-[var(--ink-2)]">
                       {t("videos.savedPicture.chosen")}
                     </span>
                     <button
                       type="button"
-                      className="shrink-0 text-xs text-[var(--text-2)] underline disabled:opacity-50"
+                      className="shrink-0 text-[length:var(--t-xs)] text-[var(--ink-2)] underline disabled:opacity-50"
                       disabled={generating}
                       onClick={() => {
                         setSavedPicture(null);
@@ -516,7 +502,7 @@ export function VideosStudio() {
                 />
               </div>
             ) : model ? (
-              <p className="text-xs text-[var(--text-3)]">{t("videos.textToVideoOnly")}</p>
+              <p className="text-[length:var(--t-xs)] text-[var(--ink-3)]">{t("videos.textToVideoOnly")}</p>
             ) : null}
           </div>
         ) : null}
@@ -525,8 +511,8 @@ export function VideosStudio() {
           <div className="studio-composer-notes">
             {noModels ? (
               <div data-testid="videos-studio-no-models">
-                <p className="text-xs font-medium text-[var(--text)]">{t("videos.noModels.title")}</p>
-                <p className="mt-0.5 text-xs text-[var(--text-2)]">
+                <p className="text-[length:var(--t-xs)] font-semibold text-[var(--ink)]">{t("videos.noModels.title")}</p>
+                <p className="mt-0.5 text-[length:var(--t-xs)] text-[var(--ink-2)]">
                   <SettingsLinkHint i18nKey="videos.noModels.body" vars={{ gateway: gatewayName }} />
                 </p>
               </div>
@@ -534,7 +520,7 @@ export function VideosStudio() {
             {model ? <UnverifiedNote kind="videos" unverified={spec.unverified} /> : null}
             <MediaControlsNote kind="videos" note={note} made={made} />
             {keyMissing || (!ready && !loading) ? (
-              <p className="text-xs text-[var(--text-3)]" data-testid="videos-studio-needs-key">
+              <p className="text-[length:var(--t-xs)] text-[var(--ink-3)]" data-testid="videos-studio-needs-key">
                 <SettingsLinkHint i18nKey="videos.needsKey" vars={{ gateway: gatewayName }} />
               </p>
             ) : null}
@@ -546,13 +532,9 @@ export function VideosStudio() {
         <section className="studio-drawer" data-testid="videos-studio-templates-drawer">
           <div className="studio-drawer-head">
             <h2 className="studio-drawer-title">{t("videos.templatesToggle")}</h2>
-            <button
-              type="button"
-              className="text-xs text-[var(--text-3)] underline underline-offset-2 hover:text-[var(--text)]"
-              onClick={() => setShowTemplates(false)}
-            >
+            <Button variant="ghost" size="sm" onClick={() => setShowTemplates(false)}>
               {t("videos.templatesClose")}
-            </button>
+            </Button>
           </div>
           {starters.length > 0 ? (
             <div className="studio-chips-row" data-testid="example-gallery">
@@ -582,7 +564,7 @@ export function VideosStudio() {
       <section className="relative pt-2" data-testid="videos-studio-gallery">
         {landed > 0 ? <Confetti key={landed} /> : null}
         {loading ? (
-          <p className="text-sm text-[var(--text-3)]">{t("videos.loadingGallery")}</p>
+          <p className="text-[length:var(--t-sm)] text-[var(--ink-3)]">{t("videos.loadingGallery")}</p>
         ) : items.length === 0 ? (
           generating ? null : (
             <StudioEmptyDesk mode="videos" flush />
@@ -598,7 +580,7 @@ export function VideosStudio() {
                 <GalleryVideo src={mediaSrc(item.url)} missing={item.fileMissing === true} index={index} />
                 <div className="flex items-center justify-between gap-2 px-3 py-2.5">
                   {item.prompt ? (
-                    <p className="min-w-0 truncate text-xs text-[var(--text-2)]">{item.prompt}</p>
+                    <p className="min-w-0 truncate text-[length:var(--t-xs)] text-[var(--ink-2)]">{item.prompt}</p>
                   ) : (
                     <span />
                   )}
@@ -606,7 +588,7 @@ export function VideosStudio() {
                     <a
                       href={mediaSrc(item.url)}
                       download={`agentforge-video-${item.id}.mp4`}
-                      className="shrink-0 text-xs text-[var(--text-2)] underline underline-offset-2 hover:text-[var(--text)]"
+                      className="shrink-0 text-[length:var(--t-xs)] font-semibold text-[var(--accent-ink)] underline underline-offset-2"
                       data-testid="videos-studio-download"
                     >
                       {t("videos.download")}
@@ -618,6 +600,6 @@ export function VideosStudio() {
           </ul>
         )}
       </section>
-    </main>
+    </StudioFrame>
   );
 }

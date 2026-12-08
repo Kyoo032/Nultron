@@ -10,7 +10,13 @@
     "connect": "Hubungkan bot",
     "connected": "Terhubung sebagai @{username}",
     "disconnect": "Putuskan",
-    "sandbox": "Aplikasi ini diarahkan ke server uji lokal, bukan ke Telegram."
+    "sandbox": "Aplikasi ini diarahkan ke server uji lokal, bukan ke Telegram.",
+    "liveCount": "{count} aktif"
+  },
+  "whatsapp": {
+    "label": "WhatsApp Business",
+    "intro": "Hubungkan nomor WhatsApp Business yang dihubungi pelanggan Anda di halaman Pelanggan.",
+    "open": "Buka pengaturan WhatsApp"
   },
   "list": {
     "label": "Channel di meja kerja ini",
@@ -19,7 +25,14 @@
     "add": "Tambah",
     "remove": "Hapus",
     "hint": "Tambahkan bot ke grup atau channel dulu. Paling banyak {max} channel per meja kerja.",
-    "empty": "Belum ada channel."
+    "empty": "Belum ada channel.",
+    "columns": {
+      "channel": "Channel",
+      "kind": "Jenis",
+      "status": "Status"
+    },
+    "statusLive": "Aktif",
+    "statusNeedsBot": "Perlu bot"
   },
   "conversation": {
     "none": "Pilih satu channel untuk melihat percakapannya.",
