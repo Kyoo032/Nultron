@@ -119,7 +119,7 @@ Four modes use it, each with its own checks file and each reading `repairRounds`
 |---|---|---|
 | Documents | `packages/host/src/document-generate.ts:247` (`repairRounds: finance ? 0 : harnessSpecFor("documents").repairRounds`) | `documents-checks.ts`: `structure`, and `grounding` when the request had source text. A Finance job that reuses this path passes no checks and 0 rounds. |
 | Presentation | `packages/host/src/presentation-generate.ts:240` | `presentation-checks.ts`: slide count, slide content, duplicate titles, and text that overflows the exported slide. Open Slide decks are not checked. |
-| Research | `packages/host/src/research-dossier.ts:744-767`, in `synthesizeChecked` | `research-checks.ts`: every finding cites a source, every cited id was given to the run, no empty section. |
+| Research | `packages/host/src/research-dossier.ts:791-816`, in `synthesizeChecked` | `research-checks.ts`: every finding cites a source, every cited id was given to the run, no empty section. |
 | Meeting | `packages/host/src/meeting/run.ts:306` | `packages/host/src/meeting/minutes-checks.ts:24`: `MINUTES_CHECK_IDS` (shape, owners, quoted dates, summary). Transcription and translation are not checked. |
 
 Each of the four keeps the draft it already has when a repair call cannot be made or comes back unreadable, so a failed repair does not cost the person the first draft.

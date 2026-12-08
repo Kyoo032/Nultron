@@ -86,6 +86,7 @@ const PASSWORD_MODE_ROUTES = [
   "GET /activate",
   "GET /assets/dm-sans.woff2",
   "GET /assets/logo.png",
+  "GET /assets/portal.js",
   "GET /auth/activity",
   "GET /auth/mfa",
   "GET /auth/session",
@@ -103,6 +104,7 @@ const PASSWORD_MODE_ROUTES = [
   "POST /auth/mfa/confirm",
   "POST /auth/mfa/disable",
   "POST /auth/mfa/setup",
+  "POST /auth/password/change",
   "POST /auth/step-up",
   "POST /auth/token",
   "POST /authorize/password",
@@ -190,6 +192,7 @@ describe("the default mode on the wire", () => {
       "/authorize/password/change",
       "/activate/password",
       "/activate/password/change",
+      "/auth/password/change",
     ]) {
       const reply = await agent.postForm(path, { csrf_token: token, identifier: "x", password: "y" });
       expect(reply.status, path).toBe(404);
@@ -210,6 +213,22 @@ describe("the default mode on the wire", () => {
       email: "x@y.test",
     });
     expect(reply.status).toBe(403);
+  });
+});
+
+describe("the password-only script asset", () => {
+  it("is served as immutable JavaScript in password mode", async () => {
+    const reply = await createAgent(password.origin).get("/assets/portal.js");
+    expect(reply.status).toBe(200);
+    expect(reply.headers.get("content-type")).toContain("application/javascript");
+    expect(reply.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+    expect(reply.text).toContain("data-pw-toggle");
+  });
+
+  it("does not exist in code mode", async () => {
+    const reply = await createAgent(portal.origin).get("/assets/portal.js");
+    expect(reply.status).toBe(404);
+    expect(reply.json()).toEqual({ error: "not_found" });
   });
 });
 

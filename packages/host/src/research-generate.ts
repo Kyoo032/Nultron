@@ -35,6 +35,7 @@ import { RESEARCH_CAPS, runResearchDossier, type SearchHit } from "./research-do
 import { pageWindow } from "./research-page-window";
 import { localeForRun } from "./run-context";
 import { log } from "./log";
+import { extractFile } from "./file-extract/index";
 
 /** Notes (existing preview shape) plus the saved dossier. `artifactId` mirrors `dossierId` for older callers. */
 export type ResearchResult = ResearchNotes & {
@@ -189,7 +190,20 @@ export async function generateResearchNotes(
         search: async (query) =>
           hitsFromSearch(await runWithToolSecrets(scope, () => webSearchTool.execute({ query }, tenant))),
         readPage: async (url, focus) => {
-          const page = await fetchPageText(url, { maxChars: PAGE_TEXT_MAX_CHARS, signal: abortSignal });
+          const page = await fetchPageText(url, {
+            maxChars: PAGE_TEXT_MAX_CHARS,
+            signal: abortSignal,
+            extractPdf: async (bytes) => {
+              try {
+                const extracted = await extractFile({ filename: "source.pdf", bytes, mime: "application/pdf" });
+                return extracted.text || extracted.markdown;
+              } catch (error) {
+                const refusal = new ApiError("tool_failed", "Could not read PDF source", 422);
+                refusal.cause = error;
+                throw refusal;
+              }
+            },
+          });
           const hit = guardBypass ? null : scanInjection(pageWindow(page.text, focus, RESEARCH_CAPS.pageChars));
           if (hit) {
             throw new ApiError("injection_blocked", `blocked by injection guard (rule: ${hit.rule})`, 400);

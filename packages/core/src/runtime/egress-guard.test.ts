@@ -560,6 +560,16 @@ describe("createEgressGuard that starts tainted", () => {
     expect(guard.beforeCall("web_fetch", { url: "https://other.example/" })).toEqual(REFUSAL);
   });
 
+  it("allows a host a research_dossier of this run returned through its source urls", () => {
+    const guard = createEgressGuard({ userText: [], tainted: true });
+    guard.afterCall(fakeTool("research_dossier", "network"), {
+      ok: true,
+      sourceUrls: ["https://dossier.example/report", "not a url"],
+    });
+    expect(guard.beforeCall("web_fetch", { url: "https://dossier.example/report" })).toBeNull();
+    expect(guard.beforeCall("web_fetch", { url: "https://other.example/" })).toEqual(REFUSAL);
+  });
+
   it("is untainted by default and when told not to be", () => {
     for (const options of [{ userText: [] }, { userText: [], tainted: false }]) {
       const guard = createEgressGuard(options);

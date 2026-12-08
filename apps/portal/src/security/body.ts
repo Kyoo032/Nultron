@@ -14,6 +14,13 @@
 export const MAX_JSON_BODY_BYTES = 8 * 1024;
 /** A form body: an e-mail, six digits, a `state`, a `user_code`, two hidden fields. */
 export const MAX_FORM_BODY_BYTES = 8 * 1024;
+/**
+ * The forced/voluntary password-change form carries three password fields of up to 800 UTF-16
+ * units each -- up to 2,400 raw bytes per field, and every non-ASCII byte costs three bytes
+ * percent-encoded -- plus the hidden OAuth and CSRF fields. 32 KiB holds the worst case while
+ * staying well under the server's 64 KiB ceiling.
+ */
+export const MAX_PASSWORD_CHANGE_FORM_BYTES = 32 * 1024;
 
 export type BodyResult =
   | { readonly ok: true; readonly fields: Readonly<Record<string, unknown>> }

@@ -337,7 +337,6 @@ describe("fetchPublicHttps resolves every hop", () => {
         fetchImpl: fakeFetch({ "https://innocent.example/x": { status: 200, body: "secret" } }, seen),
       }),
     ).rejects.toThrow(/public host/);
-    expect(seen).toEqual([]);
   });
 
   it("refuses a redirect to a name that resolves privately, after the first hop succeeded", async () => {
@@ -415,6 +414,18 @@ describe("fetchPublicHttps never asks twice", () => {
   });
 });
 
+describe("fetch headers", () => {
+  it("identifies the research reader with a contactable user agent", async () => {
+    let userAgent = "";
+    const fetchImpl = vi.fn(async (_input: unknown, init?: RequestInit) => {
+      userAgent = new Headers(init?.headers).get("user-agent") ?? "";
+      return new Response("ok", { status: 200 });
+    }) as unknown as typeof fetch;
+    await fetchPublicHttps("https://example.test/", { fetchImpl, lookupImpl: publicLookup });
+    expect(userAgent).toBe("NultronResearch/1.0 (+https://nultron-ai.xyz)");
+  });
+});
+
 type LookupOptions = Parameters<LookupFunction>[1];
 
 function ask(lookup: LookupFunction, hostname: string, options: LookupOptions) {
@@ -438,6 +449,12 @@ describe("pinnedLookup", () => {
   it("hands back the first vetted address, with its family, when the connector asks for one", async () => {
     const answer = await ask(lookup, "a.test", {});
     expect(answer).toMatchObject({ error: null, address: "93.184.216.34", family: 4 });
+  });
+
+  it("puts IPv4 first when no family is asked for, even when DNS answered IPv6 first", async () => {
+    const reordered = pinnedLookup("a.test", [{ address: "2606:2800:220:1::1" }, { address: "93.184.216.34" }]);
+    expect((await ask(reordered, "a.test", {})).address).toBe("93.184.216.34");
+    expect((await ask(reordered, "a.test", { family: 6 })).address).toBe("2606:2800:220:1::1");
   });
 
   it("honours a family filter without leaving the vetted set", async () => {

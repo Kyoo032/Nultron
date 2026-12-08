@@ -15,6 +15,12 @@
     "submit": "Sign in",
     "missing": "Enter your username and your password.",
     "invalid": "That username or password is not right. If you keep seeing this, ask your admin.",
+    "unknownIdentifier": "We could not find an account with that username or e-mail. Check for typos or ask your admin.",
+    "wrongPassword": "That password is not right. Check your spelling or Caps Lock and try again, or ask your admin to reset it.",
+    "locked": "Too many wrong password attempts. Wait 15 minutes and try again, or ask your admin.",
+    "inactive": "This account is disabled. Ask your admin for help.",
+    "show": "Show password",
+    "hide": "Hide password",
     "rateLimited": "Too many attempts. Try again in a few minutes.",
     "busy": "Sign-in is busy right now. Wait a moment, then try again.",
     "ssoRequired": "Your organization requires single sign-on. Use the sign-in button above."
@@ -50,6 +56,7 @@
     "hint": "At least {min} characters, and not your username or e-mail.",
     "submit": "Save and sign in",
     "missing": "Fill in all three fields.",
+    "wrongCurrent": "Your current password is not right. Check your spelling or Caps Lock and try again.",
     "refusal": {
       "too_short": "Use at least {min} characters.",
       "too_long": "Use at most {max} characters.",

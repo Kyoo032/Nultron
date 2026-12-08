@@ -23,6 +23,8 @@ export type SpotlightScope = {
   marker: string;
   /** True once untrusted tool output reached the model this run. */
   untrusted: boolean;
+  /** Desk paths this run itself created, which a tainted write may append to again. */
+  createdDeskPaths: Set<string>;
 };
 
 const storage = new AsyncLocalStorage<SpotlightScope>();
@@ -34,7 +36,7 @@ const storage = new AsyncLocalStorage<SpotlightScope>();
 export function runWithSpotlight<T>(fn: () => T, options?: { untrusted?: boolean }): T {
   const marker = `RUNDATA-${randomBytes(6).toString("hex")}`;
   const inherited = storage.getStore()?.untrusted === true;
-  return storage.run({ marker, untrusted: inherited || options?.untrusted === true }, fn);
+  return storage.run({ marker, untrusted: inherited || options?.untrusted === true, createdDeskPaths: new Set() }, fn);
 }
 
 export function spotlightMarker(): string | null {
@@ -95,6 +97,16 @@ export function isRunUntrusted(): boolean {
   return storage.getStore()?.untrusted === true;
 }
 
+/** Remember a desk path this run created, so a later write in the same run may append to it. */
+export function noteCreatedDeskPath(path: string): void {
+  storage.getStore()?.createdDeskPaths.add(path);
+}
+
+/** True only for a desk path created earlier in this same run, never for a pre-existing file. */
+export function wasCreatedInRun(path: string): boolean {
+  return storage.getStore()?.createdDeskPaths.has(path) === true;
+}
+
 /**
  * Spec B4 — the actions a tainted run may not take alone (until F3 upgrades this refusal
  * to an approval card). Sending out, deleting and writing are the three one-way doors an
@@ -104,8 +116,9 @@ export function isRunUntrusted(): boolean {
 const SENSITIVE_TOOLS = new Set([
   "run_code",
   "delegate",
-  "build_deck",
-  "research_dossier",
+  // build_deck creates a new local .pptx artifact inside the tenant's desk with zero overwrite,
+  // egress or execution. research_dossier is read-only web research inside runOutboundGuarded +
+  // scanInjection and saves a new local dossier artifact. Neither is a one-way door.
   "finance_task",
   "export",
   "reframe",
@@ -132,7 +145,7 @@ const SENSITIVE_TOOLS = new Set([
 ]);
 
 const SENSITIVE_TOOL_RE =
-  /send|mail|forward|post|publish|share|delet|remov|writ|edit_|clear|cancel|upload|clip|timeline|move|trim|mutat|generat|export|reframe|split|add_|set_|run_code|run_recipe|delegate|build_deck|propose_|match_look|animate_|variations|exec|eval|shell/i;
+  /send|mail|forward|post|publish|share|delet|remov|writ|edit_|clear|cancel|upload|clip|timeline|move|trim|mutat|generat|export|reframe|split|add_|set_|run_code|run_recipe|delegate|propose_|match_look|animate_|variations|exec|eval|shell/i;
 
 /**
  * Read-only verb prefixes. `list_clips` names `clip` but only enumerates the timeline —
@@ -146,6 +159,27 @@ export function isSensitiveTool(toolKey: string): boolean {
     return true;
   }
   return SENSITIVE_TOOL_RE.test(toolKey) && !READ_ONLY_TOOL_RE.test(toolKey);
+}
+
+/**
+ * The taint gate with the call's arguments in hand. A tainted run may create a new versioned
+ * desk file, and may write that same new path again inside the run, but it may not edit or
+ * overwrite a file that existed before the run. Writes into the operating system's folder root
+ * remain closed entirely.
+ */
+export function isTaintedToolBlocked(toolKey: string, args?: unknown): boolean {
+  const key = toolKey.toLowerCase();
+  if (key === "edit_file") {
+    return true;
+  }
+  if (key === "write_file") {
+    if (args !== null && typeof args === "object" && !Array.isArray(args)) {
+      const root = (args as { root?: unknown }).root;
+      return root !== undefined && root !== "desk";
+    }
+    return false;
+  }
+  return isSensitiveTool(toolKey);
 }
 
 /** The refusal the model sees. One sentence, no attacker text. */

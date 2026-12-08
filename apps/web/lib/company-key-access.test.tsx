@@ -116,10 +116,25 @@ describe("Settings", () => {
     expect(enMarkup).toContain(t("settings.gatewayHelp"));
     expect(enMarkup).toContain(escaped(t("settings.statusReading")));
     expect(enMarkup).toContain(t("settings.introNeedsKey", { gatewayName: "Toko Token" }));
+    expect(enMarkup).toContain('data-testid="settings-security-privacy"');
+    expect(enMarkup).toContain("Security &amp; Privacy");
+    expect(enMarkup).toContain('data-testid="privacy-note"');
+    expect(enMarkup).toContain('data-testid="openai-key-toggle"');
+    expect(enMarkup).toContain('aria-label="Show password"');
 
     const idMarkup = await renderSettings(SESSIONS_OFF, DESK, "id");
     expect(idMarkup).toContain('data-testid="openai-key"');
     expect(idMarkup).toContain(t("settings.gatewayHelp"));
+  });
+
+  it("groups Change password, 2FA, and the privacy note under Security & Privacy on a hosted password desk", async () => {
+    const markup = await renderSettings({ ...signedIn("owner"), signInMode: "password" }, HOSTED);
+    expect(markup).toContain('data-testid="settings-security-privacy"');
+    expect(markup).toContain('data-testid="settings-password-card"');
+    expect(markup).toContain('data-testid="settings-mfa-card"');
+    expect(markup).toContain('data-testid="privacy-note"');
+    expect(markup.indexOf('data-testid="settings-password-card"')).toBeLessThan(markup.indexOf('data-testid="settings-mfa-card"'));
+    expect(markup.indexOf('data-testid="settings-mfa-card"')).toBeLessThan(markup.indexOf('data-testid="privacy-note"'));
   });
 
   it("the status line says No key to whoever may paste one, and No company key to a member", async () => {

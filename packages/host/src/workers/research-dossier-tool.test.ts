@@ -66,6 +66,7 @@ describe("runResearchWorker, a good result", () => {
       summary: "A short summary.",
       sections: ["Rules"],
       sourceCount: 1,
+      sourceUrls: ["https://a.example/1"],
       checks: { passed: true, rounds: 0, failed: [] },
     });
   });
@@ -146,6 +147,22 @@ describe("runResearchWorker, a good result", () => {
     expect(out.ok && out.sections).toHaveLength(12);
     expect(out.ok && out.sections[0]).toBe("Section 1");
     expect(out.ok && out.sections[11]).toBe("Section 12");
+  });
+
+  it("passes up to 25 unique https source urls to the run's outbound guard", async () => {
+    const { createOutboundGuard, runOutboundGuarded } = await import("@agentforge/core");
+    generate.mockResolvedValue(resultWith({
+      notes: [note("Rules", [
+        source("https://a.example/1"),
+        source("https://a.example/1"),
+        source("https://b.example/2"),
+        source("http://not-allowed.example/3"),
+      ])],
+    }));
+    const guard = createOutboundGuard({ userText: [], privateText: [], locale: "en" });
+    const out = await runOutboundGuarded(guard, () => runResearchWorker({ question: QUESTION }, tenant));
+    expect(out.ok && out.sourceUrls).toEqual(["https://a.example/1", "https://b.example/2"]);
+    expect(guard.judgeUrl("https://a.example/1")).toBeNull();
   });
 
   it("counts distinct sources across notes: the same url twice counts once", async () => {

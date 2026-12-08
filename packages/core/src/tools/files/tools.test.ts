@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { isRunUntrusted, markRunUntrusted, runWithSpotlight } from "../../security/spotlight";
 import type { TenantContext } from "../../tenancy/types";
+import { invokeToolGuarded } from "../../runtime/invoke-guarded";
 import { invokeTool } from "../define-tool";
 import { getTool, resetToolRegistry } from "../registry";
 import { createMemoryRoot, type MemoryRoot } from "./__fixtures__/memory-root";
 import { FileRootError } from "./refusals";
 import { registerFileTools } from "./register";
 import { type FileRootResolver, setFileRootResolver } from "./resolver";
-import { FILE_TOOLS } from "./tools";
+import { FILE_TOOLS, writeFileTool } from "./tools";
 import type { FileAuthor, FileRootKind } from "./types";
 
 const tenant: TenantContext = {
@@ -303,6 +305,103 @@ describe("file tools", () => {
         ok: false,
         code: "too_many_files",
       });
+    });
+  });
+
+  describe("write_file on a tainted run", () => {
+    it("creates a new desk file and may write it again in the same run, but never overwrites a pre-existing one", async () => {
+      const desk = createMemoryRoot("desk", { "old.md": "original" });
+      useRoots({ desk });
+      await runWithSpotlight(async () => {
+        markRunUntrusted();
+        expect(await run("write_file", { path: "new.md", content: "one" })).toMatchObject({
+          ok: true,
+          status: "saved",
+        });
+        const first = desk.calls.find((call) => call.path === "new.md");
+        expect(first?.options).toEqual({ createOnly: true });
+
+        // The run itself created new.md, so a second write in the same run appends a version.
+        expect(await run("write_file", { path: "new.md", content: "two" })).toMatchObject({
+          ok: true,
+          status: "saved",
+        });
+        const second = desk.calls.filter((call) => call.path === "new.md")[1];
+        expect(second).not.toHaveProperty("options");
+        expect(desk.files.get("new.md")).toEqual({ text: "two", version: 2 });
+
+        // A file that existed before the run is never overwritten: the write is create-only.
+        expect(await run("write_file", { path: "old.md", content: "overwrite" })).toMatchObject({
+          ok: false,
+          code: "conflict",
+        });
+        expect(desk.files.get("old.md")?.text).toBe("original");
+      });
+    });
+
+    it("a clean run that creates a desk file may still update it after its own first write taints the run", async () => {
+      const desk = createMemoryRoot("desk");
+      useRoots({ desk });
+      await runWithSpotlight(async () => {
+        expect(isRunUntrusted()).toBe(false);
+        // write_file's output is user_content, so the very first write marks the run untrusted.
+        // Creation is recorded from the store's atomic `created`, not from the taint state at write
+        // time, so the second write correctly treats brief.md as this run's own artifact.
+        const first = await invokeToolGuarded(writeFileTool, { path: "brief.md", content: "outline" }, tenant);
+        expect(first).toMatchObject({ ok: true });
+        expect(isRunUntrusted()).toBe(true);
+        expect(desk.files.get("brief.md")).toEqual({ text: "outline", version: 1 });
+        const second = await invokeToolGuarded(writeFileTool, { path: "brief.md", content: "full brief" }, tenant);
+        expect(second).toMatchObject({ ok: true });
+        expect(desk.files.get("brief.md")?.text).toBe("full brief");
+        expect(desk.files.get("brief.md")?.version).toBe(2);
+      });
+    });
+
+    it("a pre-taint no-op write to a pre-existing file does not unlock overwriting it", async () => {
+      const desk = createMemoryRoot("desk", { "preexisting.md": "keep" });
+      useRoots({ desk });
+      await runWithSpotlight(async () => {
+        // Before any taint, an identical rewrite of the pre-existing file is a no-op save. It must
+        // NOT register the path as created-in-this-run: nothing was created, the file was already there.
+        expect(await run("write_file", { path: "preexisting.md", content: "keep" })).toMatchObject({ ok: true });
+        markRunUntrusted();
+        expect(await run("write_file", { path: "preexisting.md", content: "hijacked" })).toMatchObject({
+          ok: false,
+          code: "conflict",
+        });
+        expect(desk.files.get("preexisting.md")?.text).toBe("keep");
+      });
+    });
+
+    it("does not treat a different run's creation as its own", async () => {
+      const desk = createMemoryRoot("desk");
+      useRoots({ desk });
+      await runWithSpotlight(async () => {
+        markRunUntrusted();
+        expect(await run("write_file", { path: "shared.md", content: "first" })).toMatchObject({ ok: true });
+      });
+      // A fresh tainted run sees shared.md as pre-existing even though a tainted run created it.
+      await runWithSpotlight(async () => {
+        markRunUntrusted();
+        expect(await run("write_file", { path: "shared.md", content: "hijack" })).toMatchObject({
+          ok: false,
+          code: "conflict",
+        });
+      });
+      expect(desk.files.get("shared.md")?.text).toBe("first");
+    });
+
+    it("a clean run still overwrites desk files without any create-only constraint", async () => {
+      const desk = createMemoryRoot("desk", { "plan.md": "v1" });
+      useRoots({ desk });
+      await runWithSpotlight(async () => {
+        expect(await run("write_file", { path: "plan.md", content: "v2" })).toMatchObject({
+          ok: true,
+          status: "saved",
+        });
+      });
+      expect(desk.files.get("plan.md")?.text).toBe("v2");
     });
   });
 

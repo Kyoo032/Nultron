@@ -37,7 +37,7 @@ import {
   webSessionCookieFor,
   needsTotpProof,
 } from "../flows/web-session";
-import { boundedField, stringField } from "../security/body";
+import { boundedField, MAX_PASSWORD_CHANGE_FORM_BYTES, stringField } from "../security/body";
 import { redirectResponse } from "../security/headers";
 import { oidcSsoLinks } from "./oidc";
 import type { WebSession } from "../security/web-session";
@@ -147,7 +147,7 @@ export function authorizeRoutes(runtime: PortalRuntime): readonly PortalRoute[] 
       {
         method: "POST",
         path: PASSWORD_CHANGE_PATH,
-        handle: (request) => authorizePost(runtime, request, (flow) => postPasswordChange(runtime, flow)),
+        handle: (request) => authorizePost(runtime, request, (flow) => postPasswordChange(runtime, flow), MAX_PASSWORD_CHANGE_FORM_BYTES),
       },
     ];
   }
@@ -232,9 +232,10 @@ async function authorizePost(
   runtime: PortalRuntime,
   request: PortalRequest,
   handle: (flow: AuthorizeFlow) => Promise<PortalResponse>,
+  maxFormBytes?: number,
 ): Promise<PortalResponse> {
   const context = requestContext(runtime, request);
-  const body = readForm(request);
+  const body = readForm(request, maxFormBytes);
   if (!body.ok) {
     return htmlError(context, "error.badRequest", { status: body.reason === "too_large" ? 413 : 400 });
   }

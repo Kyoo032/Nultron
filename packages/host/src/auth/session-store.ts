@@ -23,7 +23,7 @@
  * row that has been revoked in the meantime. `save` touches neither.
  */
 import type { Database } from "@agentforge/db";
-import { and, eq, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { hashSessionId, type SessionRecord } from "./session";
 import { endpointMac, endpointMacVerify, openEndpointKey, sealEndpointKey } from "./session-secrets";
 
@@ -65,6 +65,11 @@ export interface SessionStore {
     gatewayEndpoint?: string | null,
     endpointKey?: string | null,
   ): Promise<void>;
+  /**
+   * Revoke every other live browser session of one user and wipe its sealed credentials. Returns
+   * the number of rows newly revoked; `keepSessionId` is the caller's own session and stays live.
+   */
+  revokeOtherSessionsForUser(userId: string, keepSessionId: string, at: number): Promise<number>;
   /** The sealed refresh token of a live (unrevoked) session, or null. */
   readRefreshSealed(id: string): Promise<string | null>;
   /**
@@ -160,6 +165,19 @@ export function createMemorySessionStore(seed: readonly SessionRecord[] = []): S
           endpointKeys.delete(key);
         }
       }
+    },
+    async revokeOtherSessionsForUser(userId, keepSessionId, at) {
+      const keepKey = hashSessionId(keepSessionId);
+      let revoked = 0;
+      for (const [key, row] of rows) {
+        if (row.userId === userId && key !== keepKey && row.revokedAt === null) {
+          rows.set(key, { ...row, revokedAt: at });
+          sealed.delete(key);
+          endpointKeys.delete(key);
+          revoked += 1;
+        }
+      }
+      return revoked;
     },
     async readRefreshSealed(id) {
       const key = hashSessionId(id);
@@ -349,6 +367,20 @@ export function createDrizzleSessionStore(database: Database): SessionStore {
         })
         .where(eq(authSessions.id, idHash));
     },
+    async revokeOtherSessionsForUser(userId, keepSessionId, at) {
+      const authSessions = await table();
+      const result = await database
+        .update(authSessions)
+        .set({ revokedAt: at, refreshSealed: null, endpointKeySealed: null })
+        .where(
+          and(
+            eq(authSessions.userId, userId),
+            ne(authSessions.id, hashSessionId(keepSessionId)),
+            isNull(authSessions.revokedAt),
+          ),
+        );
+      return Number((result as { changes?: number }).changes ?? 0);
+    },
     async readRefreshSealed(id) {
       const authSessions = await table();
       const [row] = await database
@@ -426,6 +458,9 @@ export function createHostSessionStore(): SessionStore {
     },
     async recordRotation(id, at, refreshSealed, gatewayEndpoint, endpointKey) {
       return (await resolve()).recordRotation(id, at, refreshSealed, gatewayEndpoint, endpointKey);
+    },
+    async revokeOtherSessionsForUser(userId, keepSessionId, at) {
+      return (await resolve()).revokeOtherSessionsForUser(userId, keepSessionId, at);
     },
     async readRefreshSealed(id) {
       return (await resolve()).readRefreshSealed(id);
