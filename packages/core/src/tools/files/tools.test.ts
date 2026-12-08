@@ -338,6 +338,22 @@ describe("file tools", () => {
       });
     });
 
+    it("a pre-taint no-op write to a pre-existing file does not unlock overwriting it", async () => {
+      const desk = createMemoryRoot("desk", { "preexisting.md": "keep" });
+      useRoots({ desk });
+      await runWithSpotlight(async () => {
+        // Before any taint, an identical rewrite of the pre-existing file is a no-op save. It must
+        // NOT register the path as created-in-this-run: nothing was created, the file was already there.
+        expect(await run("write_file", { path: "preexisting.md", content: "keep" })).toMatchObject({ ok: true });
+        markRunUntrusted();
+        expect(await run("write_file", { path: "preexisting.md", content: "hijacked" })).toMatchObject({
+          ok: false,
+          code: "conflict",
+        });
+        expect(desk.files.get("preexisting.md")?.text).toBe("keep");
+      });
+    });
+
     it("does not treat a different run's creation as its own", async () => {
       const desk = createMemoryRoot("desk");
       useRoots({ desk });

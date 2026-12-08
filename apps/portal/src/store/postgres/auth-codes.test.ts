@@ -68,6 +68,38 @@ function consume(input: { rawCode: string; clientId?: string; redirectUri?: stri
 }
 
 describe("authorization codes", () => {
+  it("retires a code committed by a concurrent transaction after this one began, without tripping the created_at check", async () => {
+    clock.set(new Date());
+    const raw = randomToken();
+    const state = randomToken(16);
+    let revocations = 0;
+    await store.tx(fixture.tenant.id, async (ops) => {
+      // This transaction's `now()` is fixed at its start. Give wall time a moment, then let a
+      // concurrent transaction mint and COMMIT a fresh code for the same user: its created_at is
+      // necessarily later than this transaction's `now()`, the interleaving the GREATEST guard
+      // exists for.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await store.tx(fixture.tenant.id, (inner) =>
+        inner.authCodes.issue({
+          rawCode: raw,
+          tenantId: fixture.tenant.id,
+          orgId: fixture.org.id,
+          userId: fixture.user.id,
+          clientId: CLIENT_ID,
+          redirectUri: REDIRECT,
+          state,
+        }),
+      );
+      revocations = await ops.authCodes.revokeForUser(fixture.user.id);
+    });
+    expect(revocations).toBeGreaterThanOrEqual(1);
+    const replay = await consume({ rawCode: raw });
+    expect(replay.ok).toBe(false);
+    if (replay.ok) return;
+    expect(replay.reason).toBe("already_used");
+  });
+
+
   it("is exchanged once and refused the second time", async () => {
     const { raw } = await issue();
     const first = await consume({ rawCode: raw });

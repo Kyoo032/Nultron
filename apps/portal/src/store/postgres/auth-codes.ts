@@ -86,7 +86,10 @@ export function authCodesOps(client: PoolClient, clock: Clock): PortalOps["authC
 
     async revokeForUser(userId) {
       const result = await client.query(
-        `UPDATE auth_codes SET consumed_at = now() WHERE user_id = $1 AND consumed_at IS NULL`,
+        // GREATEST with created_at: a code minted by a concurrent transaction that committed after
+        // this one began is still retired at its own creation instant rather than before it, so the
+        // consumed_at >= created_at CHECK cannot trip on PostgreSQL's transaction-start now().
+        `UPDATE auth_codes SET consumed_at = GREATEST(statement_timestamp(), created_at) WHERE user_id = $1 AND consumed_at IS NULL`,
         [userId],
       );
       return result.rowCount ?? 0;

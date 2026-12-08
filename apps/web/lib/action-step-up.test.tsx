@@ -79,6 +79,9 @@ describe("useActionStepUp password visibility reset", () => {
     // The test DOM does not implement the dialog modal machinery; the open attribute is all this test needs.
     HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
       this.open = true;
+      // A real dialog focuses its first focusable control on showModal; the regression this pins is
+      // that a key remount must not steal that focus right back.
+      this.querySelector("input")?.focus();
     };
     HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
       this.open = false;
@@ -107,6 +110,8 @@ describe("useActionStepUp password visibility reset", () => {
     const input = document.querySelector('input[name="proof"]') as HTMLInputElement;
     expect(input).not.toBeNull();
     expect(input.type).toBe("password");
+    // showModal focused the field, and no key remount dropped that focus afterwards.
+    expect(document.activeElement).toBe(input);
 
     const toggle = document.querySelector('[data-testid="action-proof-password-toggle"]') as HTMLButtonElement;
     await act(async () => {
@@ -130,6 +135,7 @@ describe("useActionStepUp password visibility reset", () => {
     });
     const reopened = document.querySelector('input[name="proof"]') as HTMLInputElement;
     expect(reopened.type).toBe("password");
+    expect(document.activeElement).toBe(reopened);
     expect(
       reopened.closest("span")?.querySelector('[data-testid="action-proof-password-toggle"]')?.getAttribute("aria-pressed"),
     ).toBe("false");

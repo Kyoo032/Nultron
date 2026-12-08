@@ -122,7 +122,10 @@ export const writeFileTool = defineTool({
     return withRoot(tenant, rootKind, async ({ root, author }) => {
       const createOnly = isRunUntrusted() && root.kind === "desk" && !wasCreatedInRun(parsed);
       const outcome = await root.write(parsed, content, author, createOnly ? { createOnly: true } : undefined);
-      if (root.kind === "desk" && outcome.status === "saved" && outcome.version === 1) {
+      // createOnly is true only while the run is already untrusted and the store has just proved,
+      // under the desk lock, that no live file existed at this path. A pre-taint no-op write to a
+      // file that already existed must not count as a creation.
+      if (createOnly && root.kind === "desk" && outcome.status === "saved") {
         noteCreatedDeskPath(parsed);
       }
       return writeResult(root.kind, outcome);

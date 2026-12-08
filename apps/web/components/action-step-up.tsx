@@ -76,7 +76,6 @@ export function useActionStepUp() {
     setMethod(defaultStepUpMethod(passwordMode, false));
     setSending(false);
     setNotice("");
-    setPromptSeq((current) => current + 1);
     element.current.showModal();
     if (session.status === "signed-in") {
       void probeTotp(generation);

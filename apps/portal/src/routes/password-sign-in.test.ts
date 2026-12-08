@@ -500,6 +500,29 @@ describe("the forced change", () => {
     expect((await signIn(person.username, person.password)).text).toContain('name="current_password"');
   }, 60_000);
 
+  it("accepts a 200-code-point decomposed-Hangul password whose percent-encoded form is larger than 8 KiB", async () => {
+    const person = await makePerson(pilot);
+    typed.push(person.password);
+    const agent = browserAt(pilot.portal);
+    const page = seen(await signInFresh(agent, "state-hangul", person.username, person.password));
+
+    // 600 UTF-16 units raw, composing to exactly 200 syllable code points after NFKC: valid policy-wise,
+    // but new+confirm percent-encode to over 10.8 KiB, past the 8 KiB default form ceiling.
+    const hangul = "각".repeat(200);
+    typed.push(hangul);
+    const done = await postChange(agent, page, "state-hangul", {
+      identifier: person.username,
+      current: person.password,
+      next: hangul,
+    });
+    expect(done.status).toBe(302);
+    expect(redirectedWith(done)).not.toBeNull();
+
+    // And the same decomposed password signs the person in: normalization sees the same 200 syllables.
+    const again = await signIn(person.username, hangul, "state-hangul-2");
+    expect(redirectedWith(again)).not.toBeNull();
+  }, 60_000);
+
   it("ends every browser session the person held, and records the change", async () => {
     const person = await makePerson(pilot);
     typed.push(person.password);
