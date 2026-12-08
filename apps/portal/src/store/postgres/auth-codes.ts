@@ -32,8 +32,9 @@ export function authCodesOps(client: PoolClient, clock: Clock): PortalOps["authC
       const expiresAt = new Date(clock.now().getTime() + (input.ttlMs ?? DEFAULT_TTL_MS));
       const { rows } = await client.query<Row>(
         `INSERT INTO auth_codes (tenant_id, org_id, user_id, client_id, code_hash, redirect_uri,
-                                 state_hash, expires_at, created_ip)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                                 state_hash, expires_at, created_ip, password_epoch)
+         SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9,
+                coalesce((SELECT password_epoch FROM user_credentials WHERE user_id = $3), 0)
          RETURNING *`,
         [
           input.tenantId,

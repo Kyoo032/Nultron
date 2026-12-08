@@ -252,7 +252,12 @@ export interface PortalOps {
      * `null` when it conflicted: the person already has one, or the username is taken in the tenant.
      */
     create(input: CreateCredentialInput): Promise<Credential | null>;
-    findByUserId(userId: string): Promise<Credential | null>;
+    /**
+     * The person's credential row. `lock: "share"` takes a FOR SHARE row lock: a concurrent
+     * `setPassword` waits for the transaction to end, so a session minted under this read cannot
+     * outlive a password change that started after it.
+     */
+    findByUserId(userId: string, options?: { readonly lock?: "share" }): Promise<Credential | null>;
     /** By username, or by e-mail address when the identifier holds an `@`, inside one tenant. */
     findAccount(tenantId: string, identifier: string): Promise<Account | null>;
     /** Every person in the org, oldest first, with their credential when they have one. */

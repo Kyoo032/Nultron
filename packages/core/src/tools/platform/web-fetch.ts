@@ -2,6 +2,7 @@ import { z } from "zod";
 import { HTML_TEXT_DEFAULT_MAX_CHARS, htmlToText, isHtmlContent, plainToText } from "../../content/html-text";
 import { ApiError } from "../../errors";
 import { OutboundRefusedError, type OutboundRefusal } from "../../security/outbound-guard";
+import { PDF_MAX_BYTES } from "../../pdf/limits";
 import { fetchPublicHttps } from "../../security/safe-fetch";
 import { defineTool } from "../define-tool";
 
@@ -47,22 +48,35 @@ export async function fetchPageText(
   options: { maxChars?: number; signal?: AbortSignal; fetchImpl?: typeof fetch; extractPdf?: (bytes: Buffer, url: string) => Promise<string> } = {},
 ): Promise<WebFetchPage> {
   const maxChars = Math.min(options.maxChars ?? HTML_TEXT_DEFAULT_MAX_CHARS, PAGE_TEXT_MAX_CHARS);
-  const result = await fetchPublicHttps(url, {
-    maxBytes: WEB_FETCH_MAX_BYTES,
-    oversize: "truncate",
+  const request = (maxBytes: number, oversize: "truncate" | "throw") => fetchPublicHttps(url, {
+    maxBytes,
+    oversize,
     timeoutMs: WEB_FETCH_TIMEOUT_MS,
     signal: options.signal,
     fetchImpl: options.fetchImpl,
     headers: { Accept: "text/html, application/xhtml+xml, text/plain;q=0.9, */*;q=0.5" },
   });
+  let result = await request(WEB_FETCH_MAX_BYTES, "truncate");
   if (result.status < 200 || result.status >= 300) {
     throw new ApiError("tool_failed", `Page returned HTTP ${result.status}`, 502);
   }
-  const contentType = result.contentType.split(";")[0]?.trim().toLowerCase() ?? "";
-  const genericPdf =
+  let contentType = result.contentType.split(";")[0]?.trim().toLowerCase() ?? "";
+  const isGenericPdf = () =>
     options.extractPdf !== undefined &&
     (contentType === "application/octet-stream" || contentType === "") &&
     isPdfBytes(result.body);
+  const isPdf = () => contentType === "application/pdf" || isGenericPdf();
+  // An HTML prefix is still readable text; a PDF page object past the cut is not. A PDF gets the
+  // extractor's own byte limit (and an explicit refusal past it) instead of being parsed as a
+  // truncated prefix that silently loses evidence.
+  if (options.extractPdf && isPdf() && result.truncated) {
+    result = await request(PDF_MAX_BYTES, "throw");
+    if (result.status < 200 || result.status >= 300) {
+      throw new ApiError("tool_failed", `Page returned HTTP ${result.status}`, 502);
+    }
+    contentType = result.contentType.split(";")[0]?.trim().toLowerCase() ?? "";
+  }
+  const genericPdf = isGenericPdf();
   if (options.extractPdf && (contentType === "application/pdf" || genericPdf)) {
     const extracted = await options.extractPdf(result.body, result.finalUrl);
     const page = plainToText(extracted, { maxChars });

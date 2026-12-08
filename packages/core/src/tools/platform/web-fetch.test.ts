@@ -125,6 +125,33 @@ describe("webFetchTool", () => {
   });
 
 
+  it("re-fetches a truncated PDF up to the extractor's own limit instead of parsing a prefix", async () => {
+    const head = Buffer.concat([Buffer.from("%PDF-1.7\n"), Buffer.alloc(WEB_FETCH_MAX_BYTES)]);
+    const full = Buffer.concat([head, Buffer.from("\n%%EOF tail page object")]);
+    vi.mocked(undiciFetch)
+      .mockResolvedValueOnce(new Response(head, { headers: { "content-type": "application/pdf" } }) as never)
+      .mockResolvedValueOnce(new Response(full, { headers: { "content-type": "application/pdf" } }) as never);
+    let received = 0;
+    const page = await fetchPageText("https://example.test/big.pdf", {
+      extractPdf: async (bytes) => {
+        received = bytes.byteLength;
+        return "tail-page evidence";
+      },
+    });
+    expect(received).toBe(full.byteLength);
+    expect(page.text).toBe("tail-page evidence");
+    expect(page.truncated).toBe(false);
+  });
+
+  it("refuses a PDF beyond the extractor's limit rather than parsing its prefix", async () => {
+    const over = Buffer.concat([Buffer.from("%PDF-1.7\n"), Buffer.alloc(25 * 1024 * 1024 + 8)]);
+    vi.mocked(undiciFetch)
+      .mockResolvedValueOnce(new Response(over, { headers: { "content-type": "application/pdf" } }) as never)
+      .mockResolvedValueOnce(new Response(over, { headers: { "content-type": "application/pdf" } }) as never);
+    await expect(fetchPageText("https://example.test/huge.pdf", { extractPdf: async () => "unused" }))
+      .rejects.toThrow(/exceeds/);
+  });
+
   it("extracts PDF bytes served as application/octet-stream and still refuses other binary octet streams", async () => {
     stubFetch("\n%PDF-1.7\nbody", { contentType: "application/octet-stream" });
     const page = await fetchPageText("https://example.test/file.bin", {

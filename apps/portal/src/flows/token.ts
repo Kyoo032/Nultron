@@ -138,6 +138,24 @@ export async function exchangeAuthorizationCode(
       return { ok: false as const, reason: "invalid_grant" as const };
     }
 
+    // A password change revokes outstanding codes, but one already being exchanged can still be
+    // holding the code lock. The code carries the credential epoch it was issued under, and the
+    // FOR SHARE read here serializes against the password change itself: a code from an older epoch
+    // mints nothing, and a change that starts after this read waits until this session exists (and
+    // then revokes it with the rest).
+    const credential = await ops.credentials.findByUserId(user.id, { lock: "share" });
+    if (credential && consumed.code.passwordEpoch < credential.passwordEpoch) {
+      await ops.audit.append({
+        tenantId,
+        actorKind: "system",
+        action: "auth_code.rejected",
+        targetKind: "auth_code",
+        reasonCode: "password_changed",
+        ip: grant.ip ?? null,
+      });
+      return { ok: false as const, reason: "invalid_grant" as const };
+    }
+
     const gate = await runBrowserLoginGate(ops, {
       tenantId,
       user,
