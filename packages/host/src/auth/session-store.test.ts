@@ -246,6 +246,36 @@ describe.each(implementations)("SessionStore (%s)", (_name, make) => {
     expect(await store.readEndpointKey(idle.id, endpoint)).toBeNull();
   });
 
+  it("revokes every other session of one user on demand, wiping sealed credentials and counting only newly revoked rows", async () => {
+    const store = make();
+    const endpoint = "https://assigned-gateway.example/v1";
+    const own = sessionFor({ userId: "usr_rotate" });
+    const other = sessionFor({ userId: "usr_rotate", gatewayEndpoint: endpoint });
+    const alreadyRevoked = sessionFor({ userId: "usr_rotate" });
+    const stranger = sessionFor({ userId: "usr_stranger" });
+    await store.create(own, "sealed-own");
+    await store.create(other, "sealed-other", "sk-endpoint-other");
+    await store.create(alreadyRevoked, "sealed-old");
+    await store.save(revokedSession(alreadyRevoked, T0 + 5));
+    await store.create(stranger, "sealed-stranger");
+
+    const count = await store.revokeOtherSessionsForUser("usr_rotate", own.id, T0 + 100);
+    expect(count).toBe(1);
+    expect((await store.find(other.id))?.revokedAt).toBe(T0 + 100);
+    expect(await store.readRefreshSealed(other.id)).toBeNull();
+    expect(await store.readEndpointKey(other.id, endpoint)).toBeNull();
+
+    // The caller's own session, the stranger's session, and the earlier revocation are untouched.
+    expect((await store.find(own.id))?.revokedAt).toBeNull();
+    expect(await store.readRefreshSealed(own.id)).toBe("sealed-own");
+    expect((await store.find(stranger.id))?.revokedAt).toBeNull();
+    expect(await store.readRefreshSealed(stranger.id)).toBe("sealed-stranger");
+    expect((await store.find(alreadyRevoked.id))?.revokedAt).toBe(T0 + 5);
+
+    // A second pass revokes nothing new.
+    expect(await store.revokeOtherSessionsForUser("usr_rotate", own.id, T0 + 200)).toBe(0);
+  });
+
   it("never pairs a rotated endpoint key with the endpoint it replaced", async () => {
     const store = make();
     const first = "https://gateway-one.example/v1";

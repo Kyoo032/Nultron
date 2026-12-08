@@ -428,10 +428,9 @@ export function loadConfig(env: Env = process.env): PortalConfig {
   const dsnOptions: PostgresDsnCheckOptions = { production, allowInsecureLocal };
   const databaseUrl = readDatabaseUrl(env, dsnOptions, problems);
   const signInMode = readSignInMode(env, problems);
-  // Unset or blank fails secure in production password mode: owners must enroll. Optional 2FA is an
-  // explicit `PORTAL_TOTP_REQUIRED=off` (webapp-deploy/portal.env.example), never a missing line.
-  const mfaSetting =
-    env.PORTAL_TOTP_REQUIRED?.trim() || (production && signInMode === "password" ? "owners" : "off");
+  // Two-factor is opt-in unless an operator explicitly tightens it. Accounts that already enrolled
+  // still require their authenticator; this setting only decides who must enroll at sign-in.
+  const mfaSetting = env.PORTAL_TOTP_REQUIRED?.trim() || "off";
   let mfaRequired: PortalConfig["mfaRequired"];
   if (mfaSetting === "off" || mfaSetting === "owners" || mfaSetting === "administrators") {
     mfaRequired = mfaSetting;

@@ -32,8 +32,9 @@ export function authCodesOps(client: PoolClient, clock: Clock): PortalOps["authC
       const expiresAt = new Date(clock.now().getTime() + (input.ttlMs ?? DEFAULT_TTL_MS));
       const { rows } = await client.query<Row>(
         `INSERT INTO auth_codes (tenant_id, org_id, user_id, client_id, code_hash, redirect_uri,
-                                 state_hash, expires_at, created_ip)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                                 state_hash, expires_at, created_ip, password_epoch)
+         SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9,
+                coalesce((SELECT password_epoch FROM user_credentials WHERE user_id = $3), 0)
          RETURNING *`,
         [
           input.tenantId,
@@ -48,6 +49,12 @@ export function authCodesOps(client: PoolClient, clock: Clock): PortalOps["authC
         ],
       );
       return toAuthCode(rows[0]);
+    },
+
+    async peek(rawCode) {
+      const { rows } = await client.query<Row>(`SELECT user_id FROM auth_codes WHERE code_hash = $1`, [sha256(rawCode)]);
+      const row = first(rows);
+      return row ? { userId: String(row.user_id) } : null;
     },
 
     async consume(input): Promise<ConsumeAuthCodeResult> {
@@ -82,6 +89,17 @@ export function authCodesOps(client: PoolClient, clock: Clock): PortalOps["authC
         return { ok: false, reason: "already_used" };
       }
       return { ok: true, code: toAuthCode(updated) };
+    },
+
+    async revokeForUser(userId) {
+      const result = await client.query(
+        // GREATEST with created_at: a code minted by a concurrent transaction that committed after
+        // this one began is still retired at its own creation instant rather than before it, so the
+        // consumed_at >= created_at CHECK cannot trip on PostgreSQL's transaction-start now().
+        `UPDATE auth_codes SET consumed_at = GREATEST(statement_timestamp(), created_at) WHERE user_id = $1 AND consumed_at IS NULL`,
+        [userId],
+      );
+      return result.rowCount ?? 0;
     },
   };
 }

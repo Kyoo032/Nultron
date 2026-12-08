@@ -14,6 +14,7 @@ import { authorizeRoutes } from "./authorize";
 import { logoutRoutes } from "./logout";
 import { mfaRoutes } from "./mfa";
 import { oidcRoutes, type OidcSeams } from "./oidc";
+import { passwordChangeRoutes } from "./password-change";
 import { signInModeRoutes } from "./signin-mode";
 import { stepUpRoutes } from "./step-up";
 import { tokenRoutes } from "./tokens";
@@ -34,12 +35,14 @@ export function portalRoutes(runtime: PortalRuntime, options: PortalRouteOptions
     ...authActivityRoutes(runtime),
     ...stepUpRoutes(runtime),
     ...mfaRoutes(runtime),
+    // Empty unless PORTAL_SIGNIN_MODE=password: the voluntary in-app password change.
+    ...passwordChangeRoutes(runtime),
     // Empty unless a `PORTAL_OIDC_*` provider is configured (F8b): four literal paths per
     // provider (start + callback for google and/or microsoft).
     ...oidcRoutes(runtime, options.oidcSeams),
     // The brand mark the page shell references. Static, unauthenticated, and the only non-text
     // response the portal sends.
-    ...assetRoutes(),
+    ...assetRoutes(runtime.config.signInMode),
   ]);
 }
 

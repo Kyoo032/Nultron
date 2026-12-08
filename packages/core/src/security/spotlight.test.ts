@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   isRunUntrusted,
   isSensitiveTool,
+  isTaintedToolBlocked,
   markRunUntrusted,
   runWithSpotlight,
   spotlightMarker,
@@ -108,8 +109,6 @@ describe("spotlight", () => {
     for (const key of [
       "run_code",
       "delegate",
-      "build_deck",
-      "research_dossier",
       "finance_task",
       "add_title",
       "add_caption",
@@ -131,6 +130,28 @@ describe("spotlight", () => {
     // Read-only SQL and MCP tools remain allowed on tainted runs.
     for (const key of ["run_sql", "mcp_list_sources", "mcp_fetch", "past_sessions", "self_check"]) {
       expect(isSensitiveTool(key), `${key} must stay read-only`).toBe(false);
+    }
+    // Local artifact construction is not a one-way door: it stays inside the tenant's desk.
+    for (const key of ["build_deck", "research_dossier"]) {
+      expect(isSensitiveTool(key), `${key} must stay local-artifact-only`).toBe(false);
+    }
+  });
+
+  it("lets a tainted run create versioned desk files while edits and OS folder writes stay closed", () => {
+    for (const args of [undefined, {}, { root: "desk", path: "notes/a.md" }] as const) {
+      expect(isTaintedToolBlocked("write_file", args)).toBe(false);
+    }
+    for (const args of [{ root: "folder", path: "a.md" }, { root: "os", path: "a.md" }] as const) {
+      expect(isTaintedToolBlocked("write_file", args)).toBe(true);
+    }
+    for (const args of [undefined, {}, { root: "desk", path: "notes/a.md" }, { root: "folder", path: "a.md" }] as const) {
+      expect(isTaintedToolBlocked("edit_file", args)).toBe(true);
+    }
+    for (const key of ["build_deck", "research_dossier"]) {
+      expect(isTaintedToolBlocked(key, {})).toBe(false);
+    }
+    for (const key of ["delete_file", "run_code", "delegate", "send_mail", "image_generate", "video_generate", "export"]) {
+      expect(isTaintedToolBlocked(key, {}), `${key} must stay blocked`).toBe(true);
     }
   });
 

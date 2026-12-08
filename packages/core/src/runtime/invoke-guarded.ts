@@ -7,7 +7,7 @@ import { canaryBlockedOutput, canaryLeakJson } from "../security/canary";
 import { judgeUntrusted } from "../security/injection-judge";
 import {
   isRunUntrusted,
-  isSensitiveTool,
+  isTaintedToolBlocked,
   markRunUntrusted,
   spotlightWrapJson,
   taintedRunRefusal,
@@ -106,7 +106,7 @@ export async function invokeToolGuarded<TSchema extends ZodTypeAny>(
 
   // F6 (B4): a run marked untrusted (untrusted tool output reached the model) may not
   // send, delete or write on its own — the F3 approval card replaces this refusal.
-  if (isRunUntrusted() && isSensitiveTool(tool.key)) {
+  if (isRunUntrusted() && isTaintedToolBlocked(tool.key, args)) {
     const blocked = taintedRunRefusal(tool.key);
     reportToolIo({ toolKey: tool.key, input: rawArgs, full: blocked, thin: blocked });
     auditCall("denied", undefined, "taint_gate");

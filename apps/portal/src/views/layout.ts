@@ -27,6 +27,9 @@ export const LOGO_PATH = "/assets/logo.png";
  */
 export const FONT_PATH = "/assets/dm-sans.woff2";
 
+/** The password-mode helper, served only when password sign-in is enabled. */
+export const PORTAL_SCRIPT_PATH = "/assets/portal.js";
+
 const STYLE = `
 @font-face{font-family:"DM Sans";font-style:normal;font-weight:400;font-display:swap;src:url("${FONT_PATH}") format("woff2")}
 :root{color-scheme:light;--surface:#ffffff;--surface-2:#f3f5fa;--line:#e4e7ef;--text:#0b1020;--text-2:#2c3244;--text-3:#5a6072;--accent:#0e58f0;--accent-edge:color-mix(in srgb,var(--accent) 72%,#000);--danger:#b42318;--nultron-blue:#1277c8;--nultron-cyan:#19bddc;--nultron-blue-text:#116eb8;--nultron-cyan-text:#107589;--shadow-float:0 10px 30px -12px color-mix(in srgb,var(--accent) 38%,transparent);--font:"DM Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -84,9 +87,12 @@ export interface PageOptions {
    * ask for this -- every screen of the e-mailed-code sign-in -- is unchanged.
    */
   readonly extraStyle?: string;
+  /** External same-origin script path. Omitted, the shell is byte for byte unchanged. */
+  readonly scriptSrc?: string;
 }
 
 export function page(options: PageOptions): string {
+  const script = options.scriptSrc ? `${html`<script src="${options.scriptSrc}" defer></script>`}\n` : "";
   return `<!doctype html>${html`<html lang="${options.locale}">
 <head>
 <meta charset="utf-8">
@@ -94,7 +100,7 @@ export function page(options: PageOptions): string {
 <meta name="robots" content="noindex,nofollow">
 <title>${options.title} — ${options.product}</title>
 <style>${raw(STYLE)}${raw(options.extraStyle ?? "")}</style>
-</head>
+${raw(script)}</head>
 <body>
 <main>
 <div class="brand"><img src="${LOGO_PATH}" alt="${options.product}" width="24" height="24"><span class="wordmark">${options.product}</span></div>

@@ -47,6 +47,7 @@ export const API_KEY_FORBIDDEN_ROUTES: ReadonlySet<string> = new Set([
   "POST /api/v1/settings/mfa/confirm",
   "POST /api/v1/settings/mfa/disable",
   "POST /api/v1/settings/mfa/cancel",
+  "POST /api/v1/settings/password",
 ]);
 
 /** True when a userId represents a service API key rather than a human session. */
@@ -69,6 +70,7 @@ export const AUDITOR_READ_ROUTES: ReadonlySet<string> = new Set([
   "POST /api/v1/settings/mfa/confirm",
   "POST /api/v1/settings/mfa/disable",
   "POST /api/v1/settings/mfa/cancel",
+  "POST /api/v1/settings/password",
   "GET /api/v1/usage",
   "GET /api/v1/storage/usage",
   "GET /api/v1/workspaces",

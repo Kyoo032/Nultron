@@ -97,6 +97,37 @@ function wideHasher(): CountingHasher {
   return countingHasher(createPasswordHasher({ maxInFlight: 256 }));
 }
 
+describe("the refusal says which part failed", () => {
+  it("distinguishes an unknown identifier, a wrong password, a lock, and a disabled account", async () => {
+    const deps = depsWith(wideHasher());
+    const who = await person();
+
+    const ghost = await signIn(deps, { userId: "ghost", username: "ghost.flow", email: "ghost@flowpilot.test" }, WRONG, "198.51.100.20");
+    expect(ghost).toEqual({ kind: "refused", reason: "unknown_identifier" });
+
+    const wrong = await signIn(deps, who, WRONG, "198.51.100.21");
+    expect(wrong).toEqual({ kind: "refused", reason: "wrong_password" });
+
+    const lockedDeps = depsWith(wideHasher());
+    const lockedPerson = await person();
+    for (let attempt = 0; attempt < PASSWORD_MAX_FAILED_ATTEMPTS; attempt += 1) {
+      await signIn(lockedDeps, lockedPerson, WRONG, "198.51.100.22");
+    }
+    const locked = await signIn(lockedDeps, lockedPerson, CHOSEN, "198.51.100.22");
+    expect(locked).toEqual({ kind: "refused", reason: "account_locked" });
+
+    const disabledDeps = depsWith(wideHasher());
+    const disabledPerson = await person();
+    const disabled = await disableAccount(
+      { store: test.store, passwords: real, clock: test.store.clock },
+      { tenantSlug: SLUG, person: { by: "username", username: disabledPerson.username } },
+    );
+    expect(disabled.ok).toBe(true);
+    const inactive = await signIn(disabledDeps, disabledPerson, CHOSEN, "198.51.100.23");
+    expect(inactive).toEqual({ kind: "refused", reason: "account_inactive" });
+  }, 60_000);
+});
+
 describe("the lock is not a free way to keep a named person out", () => {
   it("lets the person in from an address of their own while the attacker's address stays locked out", async () => {
     const hasher = wideHasher();

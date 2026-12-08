@@ -78,6 +78,7 @@ describe("desk file store", () => {
         status: "saved",
         path: "notes/plan.md",
         version: 1,
+        created: true,
       });
       expect(await root.write(path("notes/plan.md"), "1. gather\n2. rewrite\n3. ship\n", agent)).toEqual({
         status: "saved",
@@ -231,6 +232,45 @@ describe("desk file store", () => {
     });
   });
 
+  describe("create-only writes", () => {
+    it("refuses createOnly over a live file and leaves every byte of it untouched, but saves to a fresh path", async () => {
+      await root.write(path("tainted/exists.md"), "pre-existing", person);
+      const refused = await refusalOf(root.write(path("tainted/exists.md"), "overwrite", agent, { createOnly: true }));
+      expect(refused.code).toBe("conflict");
+      expect(refused.message).toMatch(/new file path/);
+      expect((await root.read(path("tainted/exists.md"))).text).toBe("pre-existing");
+      expect((await store.listVersions(tenant, path("tainted/exists.md"))).length).toBe(1);
+
+      const fresh = await root.write(path("tainted/new.md"), "fresh", agent, { createOnly: true });
+      expect(fresh).toMatchObject({
+        status: "saved",
+        version: 1,
+        created: true,
+      });
+      // Without the flag the same overwrite is an ordinary versioned write -- never a creation.
+      const overwritten = await root.write(path("tainted/exists.md"), "overwrite", agent);
+      expect(overwritten).toMatchObject({
+        status: "saved",
+        version: 2,
+      });
+      expect(overwritten).not.toHaveProperty("created");
+      // A byte-identical rewrite is the no-op shortcut: same version, never a creation.
+      const noop = await root.write(path("tainted/exists.md"), "overwrite", agent);
+      expect(noop).toMatchObject({ status: "saved", version: 2 });
+      expect(noop).not.toHaveProperty("created");
+    });
+
+    it("lets a soft-deleted path be created again, because no live file exists", async () => {
+      await root.write(path("tainted/gone.md"), "one", person);
+      await root.remove(path("tainted/gone.md"), agent);
+      const recreated = await root.write(path("tainted/gone.md"), "two", agent, { createOnly: true });
+      expect(recreated).toMatchObject({
+        status: "saved",
+        created: true,
+      });
+    });
+  });
+
   describe("delete", () => {
     it("is soft: the file disappears, its history stays, and a new write starts a new file", async () => {
       await root.write(path("old.md"), "first life", person);
@@ -246,6 +286,7 @@ describe("desk file store", () => {
         status: "saved",
         path: "old.md",
         version: 1,
+        created: true,
       });
       const rows = db.prepare("SELECT id, deleted_at FROM desk_files ORDER BY created_at, rowid").all() as Array<{
         id: string;

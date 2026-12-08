@@ -15,6 +15,12 @@
     "submit": "Masuk",
     "missing": "Masukkan nama pengguna dan kata sandi Anda.",
     "invalid": "Nama pengguna atau kata sandi salah. Kalau masih gagal, hubungi admin Anda.",
+    "unknownIdentifier": "Akun dengan nama pengguna atau email tersebut tidak ditemukan. Periksa kembali penulisannya atau hubungi admin Anda.",
+    "wrongPassword": "Kata sandi salah. Periksa ejaan atau Caps Lock lalu coba lagi, atau minta admin untuk mengatur ulang.",
+    "locked": "Terlalu banyak percobaan kata sandi yang salah. Tunggu 15 menit lalu coba lagi, atau hubungi admin Anda.",
+    "inactive": "Akun ini dinonaktifkan. Hubungi admin Anda untuk bantuan.",
+    "show": "Tampilkan kata sandi",
+    "hide": "Sembunyikan kata sandi",
     "rateLimited": "Terlalu banyak percobaan. Tunggu beberapa menit, lalu coba lagi.",
     "busy": "Layanan masuk sedang sibuk. Tunggu sebentar, lalu coba lagi.",
     "ssoRequired": "Organisasi Anda mewajibkan single sign-on. Gunakan tombol masuk di atas."
@@ -50,6 +56,7 @@
     "hint": "Minimal {min} karakter, dan bukan nama pengguna atau email Anda.",
     "submit": "Simpan dan masuk",
     "missing": "Isi ketiga kolom.",
+    "wrongCurrent": "Kata sandi saat ini tidak benar. Periksa ejaan atau Caps Lock lalu coba lagi.",
     "refusal": {
       "too_short": "Gunakan minimal {min} karakter.",
       "too_long": "Gunakan paling banyak {max} karakter.",

@@ -312,6 +312,13 @@ export async function pollDeviceToken(runtime: PortalRuntime, input: PollInput):
         return { ok: false as const, reason: reason as PortalReason };
       }
 
+      // An approval given before the person's last password change is spent: the same FOR SHARE
+      // read serializes against that change so a racing approval cannot mint a new session.
+      const credential = await ops.credentials.findByUserId(code.userId as string, { lock: "share" });
+      if (credential && (code.passwordEpoch ?? 0) < credential.passwordEpoch) {
+        return { ok: false as const, reason: "invalid_grant" as const };
+      }
+
       const minted = await mintSession(runtime, ops, {
         tenantId: code.tenantId as string,
         orgId: code.orgId as string,

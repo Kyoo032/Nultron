@@ -42,7 +42,11 @@ import { createPasswordHasher } from "../password";
 
 const WRONG = "wrong-fake-password-0";
 const CHOSEN = "chosen-fake-password-1";
-const REFUSED_SENTENCE = "That username or password is not right.";
+const WRONG_PASSWORD_SENTENCE = "That password is not right. Check your spelling or Caps Lock and try again, or ask your admin to reset it.";
+const UNKNOWN_IDENTIFIER_SENTENCE = "We could not find an account with that username or e-mail. Check for typos or ask your admin.";
+const LOCKED_SENTENCE = "Too many wrong password attempts. Wait 15 minutes and try again, or ask your admin.";
+const WRONG_CURRENT_SENTENCE = "Your current password is not right. Check your spelling or Caps Lock and try again.";
+const INACTIVE_SENTENCE = "This account is disabled. Ask your admin for help.";
 
 let pilot: PasswordPilot;
 let counting: CountingHasher;
@@ -100,6 +104,10 @@ describe("GET /authorize in password mode", () => {
     // exactly as the code form does, or the redirect back to the app would be blocked by the browser.
     expect(reply.text).toContain('action="/authorize/password"');
     expect(reply.headers.get("content-security-policy")).toContain("form-action 'self' https://localhost:3443;");
+    expect(reply.headers.get("content-security-policy")).toContain("script-src 'self'");
+    expect(reply.headers.get("content-security-policy")).toContain("script-src 'self'; style-src");
+    expect(reply.text).toContain('<script src="/assets/portal.js" defer></script>');
+    expect(reply.text).toContain('data-pw-toggle aria-controls="password"');
     expect(agent.cookies.has(pilot.portal.runtime.cookies.csrf)).toBe(true);
   });
 
@@ -180,14 +188,20 @@ describe("a sign-in that succeeds", () => {
 });
 
 describe("a sign-in that fails", () => {
-  it("gives the same answer for a wrong password as for a username that does not exist", async () => {
+  it("says clearly whether the identifier or the password was wrong, and marks the field", async () => {
     const person = await makePerson(pilot, { chosen: CHOSEN });
     const wrong = await signIn(person.username, WRONG);
     const ghost = await signIn("ghost.user", WRONG);
 
     expect(wrong.status).toBe(400);
-    expect(wrong.text).toContain(REFUSED_SENTENCE);
-    expect(shapeOf(wrong)).toEqual(shapeOf(ghost));
+    expect(wrong.text).toContain(WRONG_PASSWORD_SENTENCE);
+    expect(wrong.text).not.toContain(UNKNOWN_IDENTIFIER_SENTENCE);
+    expect(wrong.text).toContain('id="password" name="password" type="password" autocomplete="current-password" required autofocus aria-invalid="true"');
+    expect(ghost.status).toBe(400);
+    expect(ghost.text).toContain(UNKNOWN_IDENTIFIER_SENTENCE);
+    expect(ghost.text).not.toContain(WRONG_PASSWORD_SENTENCE);
+    expect(ghost.text).toContain('id="identifier" name="identifier" type="text" autocomplete="username" autocapitalize="none"');
+    expect(ghost.text).toContain('aria-invalid="true"');
     expect(wrong.location).toBeNull();
     expect(ghost.location).toBeNull();
   });
@@ -235,7 +249,7 @@ describe("a sign-in that fails", () => {
     const before = { ...counting.calls };
     const reply = await signIn(person.username, "x".repeat(300));
     expect(reply.status).toBe(400);
-    expect(reply.text).toContain(REFUSED_SENTENCE);
+    expect(reply.text).toContain(WRONG_PASSWORD_SENTENCE);
     expect(delta(before)).toEqual({ hash: 0, verify: 0, dummy: 1 });
     expect((await credentialRow(pilot, person.userId)).failedAttempts).toBe(0);
   });
@@ -333,7 +347,10 @@ describe("the lockout", () => {
     );
     for (const reply of replies) {
       expect(reply.status).toBe(400);
-      expect(reply.text).toContain(REFUSED_SENTENCE);
+      expect(
+        reply.text.includes(WRONG_PASSWORD_SENTENCE) || reply.text.includes(LOCKED_SENTENCE),
+        reply.text,
+      ).toBe(true);
     }
     // Twelve guesses fired at once; five were compared, the other seven met the lock.
     expect(counting.calls.verify - before.verify).toBe(PASSWORD_MAX_FAILED_ATTEMPTS);
@@ -475,11 +492,35 @@ describe("the forced change", () => {
       }),
     );
     expect(reply.status).toBe(400);
-    expect(reply.text).toContain(REFUSED_SENTENCE);
+    expect(reply.text).toContain(WRONG_CURRENT_SENTENCE);
+    expect(reply.text).toContain('id="current_password" name="current_password" type="password" autocomplete="current-password" required autofocus aria-invalid="true"');
     expect(reply.text).toContain('name="current_password"');
     expect((await credentialRow(pilot, person.userId)).failedAttempts).toBe(1);
     // And it did not change anything: the generated password still opens the change page.
     expect((await signIn(person.username, person.password)).text).toContain('name="current_password"');
+  }, 60_000);
+
+  it("accepts a 200-code-point decomposed-Hangul password whose percent-encoded form is larger than 8 KiB", async () => {
+    const person = await makePerson(pilot);
+    typed.push(person.password);
+    const agent = browserAt(pilot.portal);
+    const page = seen(await signInFresh(agent, "state-hangul", person.username, person.password));
+
+    // 600 UTF-16 units raw, composing to exactly 200 syllable code points after NFKC: valid policy-wise,
+    // but new+confirm percent-encode to over 10.8 KiB, past the 8 KiB default form ceiling.
+    const hangul = "각".repeat(200);
+    typed.push(hangul);
+    const done = await postChange(agent, page, "state-hangul", {
+      identifier: person.username,
+      current: person.password,
+      next: hangul,
+    });
+    expect(done.status).toBe(302);
+    expect(redirectedWith(done)).not.toBeNull();
+
+    // And the same decomposed password signs the person in: normalization sees the same 200 syllables.
+    const again = await signIn(person.username, hangul, "state-hangul-2");
+    expect(redirectedWith(again)).not.toBeNull();
   }, 60_000);
 
   it("ends every browser session the person held, and records the change", async () => {
@@ -512,7 +553,7 @@ describe("the forced change", () => {
 });
 
 describe("a disabled person", () => {
-  it("is refused with the correct password and the same sentence, and is let back in when enabled", async () => {
+  it("is refused with the correct password and the disabled-account sentence, and is let back in when enabled", async () => {
     const person = await makePerson(pilot, { chosen: CHOSEN });
     // Signed in on one browser before they are disabled.
     const old = browserAt(pilot.portal);
@@ -546,7 +587,9 @@ describe("a disabled person", () => {
     const refused = await signIn(person.username, CHOSEN);
     const ghost = await signIn("ghost.user", CHOSEN);
     expect(refused.status).toBe(400);
-    expect(shapeOf(refused)).toEqual(shapeOf(ghost));
+    expect(refused.text).toContain(INACTIVE_SENTENCE);
+    expect(refused.text).not.toContain(UNKNOWN_IDENTIFIER_SENTENCE);
+    expect(ghost.text).toContain(UNKNOWN_IDENTIFIER_SENTENCE);
     expect(delta(before)).toEqual({ hash: 0, verify: 0, dummy: 2 });
     const withheld = (await auditActions(pilot, "password.withheld")).filter((row) => row.targetId === person.userId);
     expect(withheld).toHaveLength(1);
@@ -804,7 +847,7 @@ describe("the device-code approval page", () => {
       }),
     );
     expect(refused.status).toBe(400);
-    expect(refused.text).toContain(REFUSED_SENTENCE);
+    expect(refused.text).toContain(WRONG_PASSWORD_SENTENCE);
     expect(hiddenValue(refused.text, "user_code")).toBe(started.user_code);
     expect(agent.cookies.has(pilot.portal.runtime.cookies.session)).toBe(false);
   }, 60_000);
@@ -921,7 +964,8 @@ describe("a lock is not a way to keep a named person out", () => {
     const compared = counting.calls.verify;
     const refused = await signInAt(attacker, person.username, CHOSEN);
     expect(refused.status).toBe(400);
-    expect(refused.text).toContain(REFUSED_SENTENCE);
+    expect(refused.text).toContain(LOCKED_SENTENCE);
+    expect(refused.text).toContain('aria-invalid="true"');
     expect(refused.location).toBeNull();
     expect(counting.calls.verify).toBe(compared);
 
@@ -952,7 +996,10 @@ describe("a lock is not a way to keep a named person out", () => {
     );
     for (const reply of replies) {
       expect(reply.status).toBe(400);
-      expect(reply.text).toContain(REFUSED_SENTENCE);
+      expect(
+        reply.text.includes(WRONG_PASSWORD_SENTENCE) || reply.text.includes(LOCKED_SENTENCE),
+        reply.text,
+      ).toBe(true);
     }
     const bound = PASSWORD_MAX_FAILED_ATTEMPTS + PASSWORD_GRACE_ATTEMPTS;
     expect(counting.calls.verify - before.verify).toBe(bound);
@@ -1063,7 +1110,7 @@ describe("when too many sign-ins are deriving", () => {
       for (const reply of [refused, ghost]) {
         expect(reply.status).toBe(503);
         expect(reply.text).toContain("Sign-in is busy right now");
-        expect(reply.text).not.toContain(REFUSED_SENTENCE);
+        expect(reply.text).not.toContain(WRONG_PASSWORD_SENTENCE);
         expect(reply.headers.get("retry-after")).toBe("2");
         expect(reply.text).toContain('name="identifier"');
         expect(reply.location).toBeNull();

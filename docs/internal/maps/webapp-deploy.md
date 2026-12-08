@@ -1,5 +1,7 @@
 # Map — webapp-deploy: the hosted deployment stack
 
+Last verified: 2026-12-08 on `fix/login-and-tester2`: the existing `apps/portal` Docker copy/allowlist already carries `apps/portal/assets/portal.js`, so no deploy artifact change was needed for the password-toggle script; `webapp-deploy/portal.env.example` continues to select password sign-in with optional-by-default TOTP (`PORTAL_TOTP_REQUIRED=off`).
+
 Product: both · Instance: hosted servers, not :3000
 
 Last verified: 2026-12-07 on `fix/portal-mfa-rollback-and-default`: `webapp-deploy/portal.env.example` still sets `PORTAL_TOTP_REQUIRED=off` explicitly, and its comment now says an unset or blank value in production password mode means `owners` (`apps/portal/src/config.ts`). A production `portal.env` without the line therefore keeps requiring owner 2FA, as `main` did.

@@ -143,6 +143,8 @@ export interface Credential {
   /** In the future: the account is locked and no password is compared. Past or null: it is not. */
   readonly lockedUntil: Iso | null;
   readonly passwordChangedAt: Iso;
+  /** Incremented by every password change; auth codes and device grants copy it when issued. */
+  readonly passwordEpoch: number;
   readonly lastSignInAt: Iso | null;
   readonly createdAt: Iso;
   readonly updatedAt: Iso;
@@ -217,6 +219,8 @@ export interface DeviceCode {
   readonly approvedAt: Iso | null;
   readonly deniedAt: Iso | null;
   readonly usedAt: Iso | null;
+  /** The credential epoch at approval; a later password change retires the grant. */
+  readonly passwordEpoch: number | null;
 }
 
 export interface LoginOtp {
@@ -259,6 +263,8 @@ export interface AuthCode {
   readonly createdAt: Iso;
   readonly expiresAt: Iso;
   readonly consumedAt: Iso | null;
+  /** The credential epoch this code was issued under; a later password change retires it. */
+  readonly passwordEpoch: number;
 }
 
 export interface OAuthClient {

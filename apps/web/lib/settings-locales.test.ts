@@ -54,6 +54,44 @@ describe("settings surface locales", () => {
     }
   });
 
+  it("ships every Security & Privacy and password-change key in both locales", () => {
+    const expected = [
+      "securityPrivacy.heading",
+      "securityPrivacy.help",
+      "password.title",
+      "password.help",
+      "password.open",
+      "password.currentLabel",
+      "password.newLabel",
+      "password.confirmLabel",
+      "password.hint",
+      "password.submit",
+      "password.cancel",
+      "password.changing",
+      "password.success",
+      "password.errorTooShort",
+      "password.errorTooLong",
+      "password.errorControlCharacters",
+      "password.errorMismatch",
+      "password.errorSameAsUsername",
+      "password.errorSameAsEmail",
+      "password.errorSameAsCurrent",
+      "password.errorWrongCurrent",
+      "password.errorModeOnly",
+      "password.errorSessionRequired",
+      "password.errorRateLimited",
+      "password.errorBusy",
+      "password.errorInvalid",
+      "password.errorFailed",
+    ];
+    for (const locale of ["en", "id"] as const) {
+      const catalog = load(locale, "settings") as Record<string, string>;
+      for (const key of expected) {
+        expect(catalog[key], `${locale} ${key}`).toBeTruthy();
+      }
+    }
+  });
+
   it("ships every Erase company account key in both locales (owner decision 2026-10-01, SR-65)", () => {
     const expected = [
       "reset.eraseAccount",

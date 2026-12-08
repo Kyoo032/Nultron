@@ -116,6 +116,14 @@ export async function exchangeAuthorizationCode(
       return { ok: false as const, reason: "invalid_client" as const };
     }
 
+    // Same lock order as a password change (credential, then code): peek at the code without
+    // locking it, take the credential lock, and only then consume the code. Reversing the two
+    // would let a password change and an exchange deadlock on each other.
+    const peeked = await ops.authCodes.peek(grant.code);
+    if (!peeked) {
+      return { ok: false as const, reason: "invalid_grant" as const };
+    }
+    const credential = await ops.credentials.findByUserId(peeked.userId, { lock: "share" });
     const consumed = await ops.authCodes.consume({
       rawCode: grant.code,
       clientId: grant.clientId,
@@ -135,6 +143,22 @@ export async function exchangeAuthorizationCode(
 
     const user = await ops.users.findById(consumed.code.userId);
     if (!user) {
+      return { ok: false as const, reason: "invalid_grant" as const };
+    }
+
+    // A password change revokes outstanding codes, but one already being exchanged can still be
+    // holding the code lock. The code carries the credential epoch it was issued under: a code from
+    // an older epoch mints nothing, and the SHARE lock taken above makes a change that starts after
+    // this read wait until this session exists (and then revoke it with the rest).
+    if (credential && consumed.code.passwordEpoch < credential.passwordEpoch) {
+      await ops.audit.append({
+        tenantId,
+        actorKind: "system",
+        action: "auth_code.rejected",
+        targetKind: "auth_code",
+        reasonCode: "password_changed",
+        ip: grant.ip ?? null,
+      });
       return { ok: false as const, reason: "invalid_grant" as const };
     }
 

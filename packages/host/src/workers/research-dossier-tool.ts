@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ApiError, defineTool, type TenantContext } from "@agentforge/core";
+import { ApiError, currentOutboundGuard, defineTool, type TenantContext } from "@agentforge/core";
 import { generateResearchNotes } from "../research-generate";
 import { currentWorkerChannel, runWithWorkerProgress } from "./worker-channel";
 
@@ -31,6 +31,7 @@ export type ResearchWorkerResult =
       readonly summary: string;
       readonly sections: readonly string[];
       readonly sourceCount: number;
+      readonly sourceUrls?: readonly string[];
       readonly checks: {
         readonly passed: boolean;
         readonly rounds: number;
@@ -76,14 +77,19 @@ export async function runResearchWorker(
       ),
     );
     const sources = new Set<string>();
+    const sourceUrls: string[] = [];
     for (const note of result.notes) {
       for (const source of note.sources) {
         const key = source.url || source.title;
         if (key) {
           sources.add(key);
         }
+        if (typeof source.url === "string" && source.url.startsWith("https://") && !sourceUrls.includes(source.url) && sourceUrls.length < 25) {
+          sourceUrls.push(source.url);
+        }
       }
     }
+    currentOutboundGuard()?.noteSearchResults(sourceUrls);
     return {
       ok: true,
       queries,
@@ -91,6 +97,7 @@ export async function runResearchWorker(
       summary: clip(result.summary, SUMMARY_MAX),
       sections: result.notes.slice(0, SECTIONS_MAX).map((note) => note.heading),
       sourceCount: sources.size,
+      sourceUrls,
       checks: {
         passed: result.checks.passed,
         rounds: result.checks.rounds,

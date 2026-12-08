@@ -24,7 +24,7 @@ import type { OidcSsoLink } from "./oidc";
 import { changePasswordAndSignIn, normaliseIdentifier, signInWithPassword } from "../flows/password-sign-in";
 import type { PortalRuntime } from "../flows/context";
 import { checkPasswordFactor, type FactorResult } from "../flows/totp";
-import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, type PasswordRefusal } from "../password/policy";
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, PASSWORD_RAW_MAX, type PasswordRefusal } from "../password/policy";
 import { boundedField } from "../security/body";
 import { sourceBucket } from "../security/client-ip";
 import { htmlResponse } from "../security/headers";
@@ -58,12 +58,13 @@ function respond(
   csrf: { readonly cookie: string | undefined },
   spec: PasswordSpec,
   body: string,
-  options: { readonly status?: number; readonly retryAfter?: number } = {},
+  options: { readonly status?: number; readonly retryAfter?: number; readonly allowSelfScript?: boolean } = {},
 ): PortalResponse {
   return htmlResponse(body, {
     status: options.status ?? 200,
     cookie: csrf.cookie,
     formActionOrigins: spec.formActionOrigins,
+    allowSelfScript: options.allowSelfScript,
     headers: options.retryAfter === undefined ? undefined : { "retry-after": String(options.retryAfter) },
   });
 }
@@ -84,6 +85,7 @@ export function passwordEntryResponse(
     readonly factor?: FactorResult;
     readonly factorAction?: "enroll" | "disable";
     readonly mfaChallenge?: string;
+    readonly invalidField?: "identifier" | "password";
   } = {},
 ): PortalResponse {
   const csrf = ensureCsrf(runtime, context);
@@ -102,8 +104,9 @@ export function passwordEntryResponse(
       factor: options.factor,
       factorAction: options.factorAction,
       mfaChallenge: options.mfaChallenge,
+      invalidField: options.invalidField,
     }),
-    { status: options.status, retryAfter: options.retryAfter },
+    { status: options.status, retryAfter: options.retryAfter, allowSelfScript: !options.mfaChallenge },
   );
 }
 
@@ -118,6 +121,7 @@ function changeEntryResponse(
     readonly retryAfter?: number;
     readonly factor?: FactorResult;
     readonly factorAction?: "enroll";
+    readonly invalidField?: "current_password";
   },
 ): PortalResponse {
   const csrf = ensureCsrf(runtime, context);
@@ -135,8 +139,9 @@ function changeEntryResponse(
       error: options.error,
       factor: options.factor,
       factorAction: options.factorAction,
+      invalidField: options.invalidField,
     }),
-    { status: options.status, retryAfter: options.retryAfter },
+    { status: options.status, retryAfter: options.retryAfter, allowSelfScript: true },
   );
 }
 
@@ -242,7 +247,7 @@ function mfaChallengeAllowed(
  */
 function passwordField(fields: Fields, name: string): string | null {
   const value = fields[name];
-  return typeof value === "string" && value !== "" ? value : null;
+  return typeof value === "string" && value !== "" && value.length <= PASSWORD_RAW_MAX ? value : null;
 }
 
 function factorInput(context: RequestContext, fields: Fields, allowDisable: boolean) {
@@ -271,6 +276,22 @@ function logAuthRefusal(runtime: PortalRuntime, context: RequestContext, outcome
     userAgent: context.userAgent,
     at: runtime.clock.now().toISOString(),
   });
+}
+
+function passwordRefusalCopy(
+  context: RequestContext,
+  reason: "unknown_identifier" | "wrong_password" | "account_locked" | "account_inactive",
+): { readonly error: string; readonly invalidField: "identifier" | "password" } {
+  switch (reason) {
+    case "unknown_identifier":
+      return { error: context.t("password.unknownIdentifier"), invalidField: "identifier" };
+    case "wrong_password":
+      return { error: context.t("password.wrongPassword"), invalidField: "password" };
+    case "account_locked":
+      return { error: context.t("password.locked"), invalidField: "password" };
+    case "account_inactive":
+      return { error: context.t("password.inactive"), invalidField: "identifier" };
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -396,16 +417,19 @@ export async function handlePasswordStep(
           status: 403,
         }),
       };
-    case "refused":
-      logAuthRefusal(runtime, context, state.kind);
+    case "refused": {
+      logAuthRefusal(runtime, context, state.reason);
+      const copy = passwordRefusalCopy(context, state.reason);
       return {
         kind: "response",
         response: passwordEntryResponse(runtime, context, spec, {
           identifier,
-          error: context.t("password.invalid"),
+          error: copy.error,
+          invalidField: copy.invalidField,
           status: 400,
         }),
       };
+    }
     default: {
       const unhandled: never = state;
       return unhandled;
@@ -665,7 +689,8 @@ export async function handleChangeStep(
         kind: "response",
         response: changeEntryResponse(runtime, context, spec, {
           identifier,
-          error: context.t("password.invalid"),
+          error: context.t("change.wrongCurrent"),
+          invalidField: "current_password",
           status: 400,
         }),
       };

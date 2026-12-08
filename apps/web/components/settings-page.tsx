@@ -23,6 +23,8 @@ import { useSession } from "@/lib/session";
 import { useWorkspaceScope } from "@/lib/workspace-scope";
 import { AccountPlanPanel } from "./account-plan-panel";
 import { AccountSessionRow } from "./account-session-row";
+import { PasswordInput } from "./password-input";
+import { SettingsPasswordCard } from "./settings-password-card";
 import { SettingsTwoFactorCard } from "./settings-two-factor-card";
 import { useActionStepUp } from "./action-step-up";
 import { SettingsGuideCard } from "./settings-guide-card";
@@ -659,9 +661,9 @@ export function SettingsPage() {
           {mayChangeKey ? (
             <label className="block text-xs font-medium text-[var(--text-2)]">
               {t("settings.keyLabel")}
-              <input
-                className={fieldClass}
-                type="password"
+              <PasswordInput
+                containerClassName="relative mt-1.5 block"
+                className={fieldClass.replace("mt-1.5 ", "")}
                 autoComplete="off"
                 placeholder={hasOpenai ? t("settings.keyPlaceholderSaved") : t("settings.keyPlaceholderEmpty")}
                 value={openaiApiKey}
@@ -672,6 +674,7 @@ export function SettingsPage() {
                   }
                 }}
                 data-testid="openai-key"
+                toggleTestId="openai-key-toggle"
               />
             </label>
           ) : (
@@ -719,14 +722,15 @@ export function SettingsPage() {
             >
               <label className="block text-xs font-medium text-[var(--text-2)]">
                 {t("settings.reauthPasswordLabel")}
-                <input
-                  className={fieldClass}
-                  type="password"
+                <PasswordInput
+                  containerClassName="relative mt-1.5 block"
+                  className={fieldClass.replace("mt-1.5 ", "")}
                   autoComplete="current-password"
                   placeholder={t("settings.reauthPasswordPlaceholder")}
                   value={reauthPassword}
                   onChange={(event) => setReauthPassword(event.target.value)}
                   data-testid="settings-reauth-password"
+                  toggleTestId="settings-reauth-password-toggle"
                 />
               </label>
               <button
@@ -823,10 +827,19 @@ export function SettingsPage() {
           </div>
         </section>
 
+      </form>
+
+      <section className="space-y-4" data-testid="settings-security-privacy">
+        <div className="space-y-1">
+          <h2 className="text-sm font-semibold text-[var(--text)]">{t("settings.securityPrivacy.heading")}</h2>
+          <p className="text-xs text-[var(--text-3)]">{t("settings.securityPrivacy.help")}</p>
+        </div>
+        <SettingsPasswordCard />
+        <SettingsTwoFactorCard />
         <p className="px-1 text-xs text-[var(--text-3)]" data-testid="privacy-note">
           {t("settings.privacy", { productName, gatewayName, gatewayHost: gatewayHostLabel(gatewayEndpoint) })}
         </p>
-      </form>
+      </section>
 
       {/* Preferences: Language (UiSelect) & Guide */}
       <section className="space-y-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5">
@@ -875,7 +888,6 @@ export function SettingsPage() {
       {/* Account, Plan & collapsible Advanced (Models, Storage) + Reset */}
       <div className="space-y-4">
         <AccountSessionRow />
-        <SettingsTwoFactorCard />
         <AccountPlanPanel />
         <details
           className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-5 py-3.5"

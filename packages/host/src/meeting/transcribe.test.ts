@@ -211,7 +211,7 @@ describe("transcribeChunks over the chat wire", () => {
     process.env.AGENTFORGE_MEETING_ASR_MODEL = "mimo-v2.5-asr";
     process.env.OPENAI_API_KEY = "sk-test";
     const { fetchImpl } = recorder(() => new Response("upstream exploded", { status: 503 }));
-    await expect(transcribeChunks([chunkA], { fetchImpl })).rejects.toMatchObject({ status: 502 });
+    await expect(transcribeChunks([chunkA], { fetchImpl, retryDelayMs: 0 })).rejects.toMatchObject({ status: 502 });
   });
 });
 
@@ -303,24 +303,64 @@ describe("the audio payload each model family accepts", () => {
 });
 
 describe("the fallback chain", () => {
-  it("moves to the next model when the first one's supply pool is dead", async () => {
+  it("retries a transient overload once on the same model and uses its recovery without marking it down", async () => {
     delete process.env.AGENTFORGE_MEETING_ASR_MODEL;
     seedCatalog(["gemini-3.5-flash", "gpt-audio-mini"]);
     process.env.OPENAI_API_KEY = "sk-test";
-    const { calls, fetchImpl } = recorder((_call, index) =>
-      index === 0
+    let overloaded = false;
+    const { calls, fetchImpl } = recorder(() => {
+      if (!overloaded) {
+        overloaded = true;
+        return new Response(JSON.stringify({ error: { message: "CPU overload, temporarily unavailable" } }), {
+          status: 503,
+        });
+      }
+      return chatReply("Recovered model heard it.");
+    });
+    const transcript = await transcribeChunks([chunkA], { fetchImpl, retryDelayMs: 0 });
+
+    expect(calls).toHaveLength(2);
+    expect(calls.map((call) => bodyJson(call).model)).toEqual(["gemini-3.5-flash", "gemini-3.5-flash"]);
+    expect(transcript.text).toBe("Recovered model heard it.");
+    expect(transcript.model).toBe("gemini-3.5-flash");
+  });
+
+  it("moves to the next model when the transient overload happens twice", async () => {
+    delete process.env.AGENTFORGE_MEETING_ASR_MODEL;
+    seedCatalog(["gemini-3.5-flash", "gpt-audio-mini"]);
+    process.env.OPENAI_API_KEY = "sk-test";
+    const { calls, fetchImpl } = recorder((call) =>
+      bodyJson(call).model === "gemini-3.5-flash"
         ? new Response(JSON.stringify({ error: { code: "get_channel_failed", message: "Supply pool unavailable" } }), {
             status: 503,
           })
         : chatReply("Second model heard it."),
     );
-    const transcript = await transcribeChunks([chunkA], { fetchImpl });
+    const transcript = await transcribeChunks([chunkA], { fetchImpl, retryDelayMs: 0 });
 
-    expect(calls).toHaveLength(2);
-    expect(bodyJson(calls[0] as Call).model).toBe("gemini-3.5-flash");
-    expect(bodyJson(calls[1] as Call).model).toBe("gpt-audio-mini");
+    expect(calls).toHaveLength(3);
+    expect(calls.map((call) => bodyJson(call).model)).toEqual([
+      "gemini-3.5-flash",
+      "gemini-3.5-flash",
+      "gpt-audio-mini",
+    ]);
     expect(transcript.text).toBe("Second model heard it.");
     expect(transcript.model).toBe("gpt-audio-mini");
+  });
+
+  it("does not retry a non-transient 400 before moving to the next candidate", async () => {
+    delete process.env.AGENTFORGE_MEETING_ASR_MODEL;
+    seedCatalog(["gemini-3.5-flash", "gpt-audio-mini"]);
+    process.env.OPENAI_API_KEY = "sk-test";
+    const { calls, fetchImpl } = recorder((call) =>
+      bodyJson(call).model === "gemini-3.5-flash"
+        ? new Response(JSON.stringify({ error: { message: "audio format is invalid" } }), { status: 400 })
+        : chatReply("Second model heard it."),
+    );
+    const transcript = await transcribeChunks([chunkA], { fetchImpl, retryDelayMs: 0 });
+
+    expect(calls.map((call) => bodyJson(call).model)).toEqual(["gemini-3.5-flash", "gpt-audio-mini"]);
+    expect(transcript.text).toBe("Second model heard it.");
   });
 
   it("treats a 200 with no words as a refusal and asks the next model", async () => {
@@ -342,9 +382,10 @@ describe("the fallback chain", () => {
         ? new Response("nope", { status: 503 })
         : chatReply(`chunk ${calls.length}`),
     );
-    await transcribeChunks([chunkA, chunkB], { fetchImpl });
-    // First chunk: gemini refuses, gpt-audio-mini answers. Second chunk: gpt-audio-mini only.
+    await transcribeChunks([chunkA, chunkB], { fetchImpl, retryDelayMs: 0 });
+    // First chunk: gemini overloads twice, gpt-audio-mini answers. Second chunk: gpt-audio-mini only.
     expect(calls.map((call) => bodyJson(call).model)).toEqual([
+      "gemini-3.5-flash",
       "gemini-3.5-flash",
       "gpt-audio-mini",
       "gpt-audio-mini",
@@ -361,7 +402,7 @@ describe("the fallback chain", () => {
           status: 503,
         }),
     );
-    const failure = await transcribeChunks([chunkA], { fetchImpl }).catch((error: unknown) => error);
+    const failure = await transcribeChunks([chunkA], { fetchImpl, retryDelayMs: 0 }).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(ApiError);
     expect((failure as ApiError).code).toBe("transcription_failed");
     expect((failure as Error).message).toContain("gemini-3.5-flash");
