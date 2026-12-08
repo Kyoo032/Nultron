@@ -28,7 +28,7 @@ import { OTP_TTL_MINUTES } from "../otp/send";
 import { verifyLoginOtp } from "../otp/verify";
 import { MAX_EMAIL_LENGTH } from "../flows/authorize";
 import { liveWebSessionUser, mustChangePasswordFirst, needsTotpProof, webSessionCookieFor } from "../flows/web-session";
-import { boundedField, stringField } from "../security/body";
+import { boundedField, MAX_PASSWORD_CHANGE_FORM_BYTES, stringField } from "../security/body";
 import { htmlResponse } from "../security/headers";
 import type { PortalRequest, PortalResponse, PortalRoute } from "../server";
 import type { DeviceCode } from "../store/types";
@@ -91,7 +91,7 @@ export function activateRoutes(runtime: PortalRuntime): readonly PortalRoute[] {
       {
         method: "POST",
         path: PASSWORD_CHANGE_PATH,
-        handle: (request) => activatePost(runtime, request, (flow) => postPasswordChange(runtime, flow)),
+        handle: (request) => activatePost(runtime, request, (flow) => postPasswordChange(runtime, flow), MAX_PASSWORD_CHANGE_FORM_BYTES),
       },
       { method: "POST", path: APPROVE_PATH, handle: (request) => postApprove(runtime, request) },
     ];
@@ -274,9 +274,10 @@ async function activatePost(
   runtime: PortalRuntime,
   request: PortalRequest,
   handle: (flow: ActivateFlow) => Promise<PortalResponse>,
+  maxFormBytes?: number,
 ): Promise<PortalResponse> {
   const context = requestContext(runtime, request);
-  const body = readForm(request);
+  const body = readForm(request, maxFormBytes);
   if (!body.ok) {
     return htmlError(context, "error.badRequest", { status: body.reason === "too_large" ? 413 : 400 });
   }

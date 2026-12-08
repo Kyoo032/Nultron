@@ -24,7 +24,9 @@ import { useSession } from "@/lib/session";
 import { getStoredTheme, resolveTheme, setStoredTheme, type Theme } from "@/lib/theme";
 import { useWorkspaceScope } from "@/lib/workspace-scope";
 import { AccountPlanPanel } from "./account-plan-panel";
+import { PasswordInput } from "./password-input";
 import { AccountSessionRow } from "./account-session-row";
+import { SettingsPasswordCard } from "./settings-password-card";
 import { SettingsTwoFactorCard } from "./settings-two-factor-card";
 import { useActionStepUp } from "./action-step-up";
 import { SettingsGuideCard } from "./settings-guide-card";
@@ -683,8 +685,7 @@ export function SettingsPage() {
 
             {mayChangeKey ? (
               <Field label={t("settings.keyLabel")}>
-                <Input
-                  type="password"
+                <PasswordInput
                   autoComplete="off"
                   placeholder={hasOpenai ? t("settings.keyPlaceholderSaved") : t("settings.keyPlaceholderEmpty")}
                   value={openaiApiKey}
@@ -695,6 +696,7 @@ export function SettingsPage() {
                     }
                   }}
                   data-testid="openai-key"
+                  toggleTestId="openai-key-toggle"
                 />
               </Field>
             ) : (
@@ -744,13 +746,13 @@ export function SettingsPage() {
                 data-testid="settings-reauth-panel"
               >
                 <Field label={t("settings.reauthPasswordLabel")}>
-                  <Input
-                    type="password"
+                  <PasswordInput
                     autoComplete="current-password"
                     placeholder={t("settings.reauthPasswordPlaceholder")}
                     value={reauthPassword}
                     onChange={(event) => setReauthPassword(event.target.value)}
                     data-testid="settings-reauth-password"
+                    toggleTestId="settings-reauth-password-toggle"
                   />
                 </Field>
                 <Button
@@ -853,9 +855,6 @@ export function SettingsPage() {
           </CardFoot>
         </Card>
 
-        <p className="px-1 text-label text-[var(--ink-3)]" data-testid="privacy-note">
-          {t("settings.privacy", { productName, gatewayName, gatewayHost: gatewayHostLabel(gatewayEndpoint) })}
-        </p>
       </form>
 
       {/* Preferences: Appearance (Theme) & Language */}
@@ -932,7 +931,17 @@ export function SettingsPage() {
       {/* Account, Security, Plan & collapsible Advanced (Models, Storage, API Keys) + Reset */}
       <div className="space-y-5">
         <AccountSessionRow />
-        <SettingsTwoFactorCard />
+        <section className="space-y-3" data-testid="settings-security-privacy">
+          <div className="space-y-1 px-1">
+            <h2 className="text-body font-bold text-[var(--ink)]">{t("settings.securityPrivacy.heading")}</h2>
+            <p className="text-label text-[var(--ink-3)]">{t("settings.securityPrivacy.help")}</p>
+          </div>
+          <SettingsPasswordCard />
+          <SettingsTwoFactorCard />
+        <p className="px-1 text-label text-[var(--ink-3)]" data-testid="privacy-note">
+          {t("settings.privacy", { productName, gatewayName, gatewayHost: gatewayHostLabel(gatewayEndpoint) })}
+        </p>
+        </section>
         <AccountPlanPanel />
         <details className="group space-y-4" data-testid="settings-advanced">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-card border border-[var(--line)] bg-[var(--card)] px-5 py-4 text-body font-bold text-[var(--ink)] shadow-e1 transition-colors hover:border-[color-mix(in_srgb,var(--accent)_35%,var(--line))]">

@@ -277,6 +277,8 @@ export interface PortalOps {
   readonly authCodes: {
     issue(input: IssueAuthCodeInput): Promise<AuthCode>;
     consume(input: ConsumeAuthCodeInput): Promise<ConsumeAuthCodeResult>;
+    /** Retire every unconsumed authorization code minted for this user; used when the password rotates. */
+    revokeForUser(userId: string): Promise<number>;
   };
 
   readonly oauthClients: {

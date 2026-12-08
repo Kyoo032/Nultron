@@ -131,8 +131,8 @@ export function readJson(request: PortalRequest): BodyResult {
   return parseJsonBody(request.body);
 }
 
-export function readForm(request: PortalRequest): BodyResult {
-  return parseFormBody(request.body);
+export function readForm(request: PortalRequest, maxBytes?: number): BodyResult {
+  return parseFormBody(request.body, maxBytes);
 }
 
 /** A `POST /auth/device/approve` may arrive from the portal's own form or from a JSON caller. */

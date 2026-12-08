@@ -5,6 +5,7 @@ import { Button, Field, Input, Select } from "@/components/ui";
 import { type ActionProof, apiFetch } from "@/lib/api-client";
 import { t } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
+import { PasswordInput } from "./password-input";
 
 type Action = "gateway_key_change" | "gateway_key_delete" | "data_reset";
 export type StepUpMethod = "password" | "totp" | "emailCode";
@@ -28,13 +29,15 @@ export function useActionStepUp() {
   const statusProbe = useRef(0);
   const session = useSession();
   const passwordMode = session.signInMode === "password";
-  const [method, setMethod] = useState<StepUpMethod>("password");
+  const [method, setMethod] = useState<StepUpMethod>(() => defaultStepUpMethod(passwordMode, false));
   const [totpEnabled, setTotpEnabled] = useState(false);
   const [sending, setSending] = useState(false);
+  const [promptSeq, setPromptSeq] = useState(0);
   const [notice, setNotice] = useState("");
 
   function finish(proof: ActionProof | null) {
     statusProbe.current += 1;
+    setPromptSeq((current) => current + 1);
     const resolve = pending.current;
     pending.current = null;
     action.current = null;
@@ -158,16 +161,28 @@ export function useActionStepUp() {
           </Field>
         ) : null}
         <Field label={t("settings.actionProofValue")}>
-          <Input
-            key={method}
-            name="proof"
-            type={method === "password" ? "password" : "text"}
-            required
-            maxLength={200}
-            inputMode={method === "password" ? undefined : "numeric"}
-            autoComplete={method === "password" ? "current-password" : "one-time-code"}
-            onInput={(event) => event.currentTarget.setCustomValidity("")}
-          />
+          {method === "password" ? (
+            <PasswordInput
+              key={`${method}-${promptSeq}`}
+              name="proof"
+              required
+              maxLength={800}
+              autoComplete="current-password"
+              toggleTestId="action-proof-password-toggle"
+              onInput={(event) => event.currentTarget.setCustomValidity("")}
+            />
+          ) : (
+            <Input
+              key={method}
+              name="proof"
+              type="text"
+              required
+              maxLength={200}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              onInput={(event) => event.currentTarget.setCustomValidity("")}
+            />
+          )}
         </Field>
         {method === "emailCode" ? (
           <div>

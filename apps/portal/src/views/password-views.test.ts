@@ -20,9 +20,16 @@ const INJECTIONS = [
 
 function expectNoInjectedMarkup(markup: string, payload: string): void {
   expect(markup).not.toContain(payload);
-  for (const opening of ["<script", "<svg", "<textarea"]) {
-    expect(markup).not.toContain(opening);
+  // The password screens may load exactly one first-party script; interpolation never adds another.
+  const scripts = markup.match(/<script\b/g) ?? [];
+  expect(scripts.length).toBeLessThanOrEqual(1);
+  if (scripts.length === 1) {
+    expect(markup).toContain('<script src="/assets/portal.js" defer></script>');
   }
+  expect(markup).not.toContain("<textarea");
+  // Every password toggle contributes exactly its two eye icons; interpolation must add no SVG.
+  const expectedSvgs = (markup.match(/data-pw-toggle\b/g) ?? []).length * 2;
+  expect(markup.match(/<svg\b/g) ?? []).toHaveLength(expectedSvgs);
   // The shell's brand mark is the one image, and one `</style>` closes the one stylesheet.
   expect(markup.split("<img")).toHaveLength(2);
   expect(markup.split("</style>")).toHaveLength(2);
@@ -46,13 +53,40 @@ describe("the password sign-in page", () => {
     expect(markup).toContain('value="person.name"');
     const passwordInput = /<input id="password"[^>]*>/.exec(markup)?.[0] ?? "";
     expect(passwordInput).not.toContain("value=");
+    expect(passwordInput).toContain('maxlength="800"');
     expect(markup).toContain('name="csrf_token" value="csrf-fixed"');
     expect(markup).toContain("<footer>Never share your password with anyone.</footer>");
   });
 
-  it("shows a refusal as one sentence under the heading", () => {
+  it("shows a refusal as an alert under the heading", () => {
     const markup = screen("en", { error: translator("en")("password.invalid") });
-    expect(markup).toContain('<p class="bad">That username or password is not right.');
+    expect(markup).toContain('<p class="bad" role="alert">That username or password is not right.');
+  });
+
+  it("marks the identifier or password invalid, focuses the password after a password refusal", () => {
+    const badIdentifier = screen("en", { invalidField: "identifier", error: "x" });
+    expect(badIdentifier).toMatch(/<input id="identifier"[^>]*aria-invalid="true"/);
+    expect(badIdentifier).not.toMatch(/<input id="password"[^>]*aria-invalid="true"/);
+
+    const badPassword = screen("en", { invalidField: "password", error: "x" });
+    expect(badPassword).toMatch(/<input id="password"[^>]*autofocus aria-invalid="true"/);
+    expect(badPassword).not.toMatch(/<input id="identifier"[^>]*aria-invalid="true"/);
+  });
+
+  it("loads the first-party toggle script and renders an accessible eye toggle", () => {
+    const markup = screen("en");
+    expect(markup).toContain('<script src="/assets/portal.js" defer></script>');
+    expect(markup).toContain('class="pw-toggle" data-pw-toggle aria-controls="password" aria-pressed="false"');
+    expect(markup).toContain('aria-label="Show password"');
+    expect(markup).toContain('data-show-label="Show password"');
+    expect(markup).toContain('data-hide-label="Hide password"');
+    expect(markup).toContain('data-pw-icon="show"');
+    expect(markup).toContain('data-pw-icon="hide" hidden');
+  });
+
+  it("does not load the password script on the second-factor challenge", () => {
+    const markup = screen("en", { identifier: "nultron", mfaChallenge: "k1:challenge-token" });
+    expect(markup).not.toContain("/assets/portal.js");
   });
 
   it("escapes the identifier it shows back, whatever it holds", () => {
@@ -131,6 +165,18 @@ describe("the change-password page", () => {
     const markup = screen("id");
     expect(markup).toContain("Pilih kata sandi baru");
     expect(markup).toContain("Minimal 12 karakter");
+    expect(markup).toContain('aria-label="Tampilkan kata sandi"');
     expect(markup).not.toMatch(/\{\w+\}/);
+  });
+
+  it("gives all three secrets a toggle and marks only the current password invalid", () => {
+    const markup = screen("en", { invalidField: "current_password", error: "x" });
+    expect(markup).toContain('<script src="/assets/portal.js" defer></script>');
+    for (const name of ["current_password", "new_password", "confirm_password"]) {
+      expect(markup).toContain(`data-pw-toggle aria-controls="${name}"`);
+    }
+    expect(markup).toMatch(/<input id="current_password"[^>]*autofocus aria-invalid="true"/);
+    expect(markup).not.toMatch(/<input id="new_password"[^>]*aria-invalid="true"/);
+    expect(markup).not.toMatch(/<input id="confirm_password"[^>]*aria-invalid="true"/);
   });
 });

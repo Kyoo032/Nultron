@@ -2,9 +2,10 @@
  * The v3 "Brand line" shell (`docs/internal/ui-haul/v3/design-system.md`), held as invariants rather than
  * pixels:
  *
- *   - **No script, ever.** The CSP is `script-src 'none'`; a screen that grew a `<script>`, an inline
- *     handler or a `javascript:` URL would be broken at best. Every screen, both locales, the two-factor
- *     screens included.
+ *   - **No inline script, ever.** The CSP is `script-src 'none'`, relaxed to `script-src 'self'` only on
+ *     the password screens so the show/hide helper `/assets/portal.js` can load (SR-165). That one
+ *     same-origin tag is the whole allowance: any other `<script>`, an inline handler or a `javascript:`
+ *     URL would be broken at best. Every screen, both locales, the two-factor screens included.
  *   - **The palette.** The exact v3 tokens in both schemes, measured contrast at the floors the system
  *     promises, and no violet, lavender or pink anywhere in the rendered document.
  *   - **Readable type.** Nothing under 13px; inputs at 16px so iOS never zooms into a field.
@@ -130,11 +131,12 @@ function hueSat([r, g, b]: [number, number, number]): { hue: number; sat: number
 }
 
 describe("the v3 shell", () => {
-  it("has no script, no inline handler and no javascript: URL on any screen", () => {
+  it("has no inline script or handler and no javascript: URL; password pages load only same-origin portal.js", () => {
     for (const { label, html } of ALL) {
-      expect(html, label).not.toMatch(/<script/i);
-      expect(html, label).not.toMatch(/\son[a-z]+\s*=/i);
-      expect(html, label).not.toMatch(/javascript:/i);
+      const withoutHelper = html.replaceAll('<script src="/assets/portal.js" defer></script>', "");
+      expect(withoutHelper, label).not.toMatch(/<script/i);
+      expect(withoutHelper, label).not.toMatch(/\son[a-z]+\s*=/i);
+      expect(withoutHelper, label).not.toMatch(/javascript:/i);
     }
   });
 

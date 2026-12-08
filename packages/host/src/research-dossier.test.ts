@@ -9,6 +9,7 @@ import {
   EXTRACT_SYSTEM,
   PLAN_SYSTEM,
   SYNTHESIS_SYSTEM,
+  boundedSourceBlocks,
   buildComparison,
   claimsForRun,
   dedupeCandidates,
@@ -22,7 +23,9 @@ import {
   parseSynthesis,
   passageBackedIds,
   runResearchDossier,
+  PASSAGE_MAX,
   RESEARCH_CAPS,
+  SYNTHESIS_SOURCES_MAX_CHARS,
   stripInventedQuotes,
   type DossierDeps,
 } from "./research-dossier";
@@ -91,6 +94,38 @@ describe("parseExtraction", () => {
     expect(
       parseExtraction(JSON.stringify({ passages: ['Recyclers "report" thin returns - for now...'] }), curly).passages,
     ).toEqual(['Recyclers "report" thin returns - for now...']);
+  });
+});
+
+describe("bounded research prompts", () => {
+  it("clips an overlong verbatim passage on a word boundary without inventing text", () => {
+    const longPassage = `${"recycling margins stayed thin ".repeat(55)}in 2026.`;
+    const page = `Preamble. ${longPassage} Afterword.`;
+    const [passage] = parseExtraction(JSON.stringify({ passages: [longPassage], notes: "" }), page).passages;
+    expect(passage).toBeDefined();
+    expect(passage?.length).toBeLessThanOrEqual(PASSAGE_MAX);
+    expect(passage?.length).toBeGreaterThanOrEqual(20);
+    expect(page.includes(passage ?? "")).toBe(true);
+    expect(passage?.endsWith("thin")).toBe(true);
+  });
+
+  it("keeps every source id while bounding the evidence block", () => {
+    const sources = Array.from({ length: 10 }, (_, index): DossierSource => ({
+      id: `S${index + 1}`,
+      title: `Source ${index + 1}`,
+      url: `https://s${index + 1}.example/`,
+      retrievedAt: "2026-12-08T00:00:00.000Z",
+      foundBy: "query",
+      status: "read",
+      passages: Array.from({ length: 5 }, (_, passage) => `${"evidence ".repeat(100)}${index}-${passage}`),
+      notes: "",
+    }));
+    const bounded = boundedSourceBlocks(sources, 12_000);
+    expect(bounded.length).toBeLessThanOrEqual(12_000);
+    for (const source of sources) {
+      expect(bounded).toContain(`${source.id} —`);
+    }
+    expect(boundedSourceBlocks(sources).length).toBeLessThanOrEqual(SYNTHESIS_SOURCES_MAX_CHARS);
   });
 });
 

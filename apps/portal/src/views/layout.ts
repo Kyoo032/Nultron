@@ -38,6 +38,9 @@ export const FONT_PATH = "/assets/plus-jakarta-sans.woff2";
  * two-factor setup included (it widens to `main.wide` and splits into two columns instead of growing
  * tall).
  */
+/** The password-mode helper, served only when password sign-in is enabled. */
+export const PORTAL_SCRIPT_PATH = "/assets/portal.js";
+
 const STYLE = `
 @font-face{font-family:"Plus Jakarta Sans";font-style:normal;font-weight:400 800;font-display:swap;src:url("${FONT_PATH}") format("woff2")}
 :root{color-scheme:light;--bg:#f4f6fa;--surface:#eaf0f7;--card:#ffffff;--wash:#e2e9f3;--line:#d0dae8;--line-strong:#aebcd0;--ink:#0a0f1c;--ink-2:#202a3d;--ink-3:#414e66;--accent:#1559ff;--accent-hover:#0f47e0;--accent-ink:#0a3bc4;--accent-soft:#e6eeff;--on-accent:#ffffff;--danger:#b8321a;--danger-soft:#ffeae6;--ok:#0a7353;--ok-soft:#def4ee;--warn:#8a5300;--warn-soft:#fff4e0;--glow:rgba(21,89,255,.10);--e1:0 1px 2px rgba(12,18,34,.05),0 1px 1px rgba(12,18,34,.03);--e2:0 1px 2px rgba(12,18,34,.05),0 10px 28px -10px rgba(10,59,196,.20);--r-xs:6px;--r-sm:10px;--r-md:14px;--r-lg:20px;--ctl:40px;--ctl-lg:44px;--ease:cubic-bezier(.2,.7,.2,1);--font:"Plus Jakarta Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
@@ -119,9 +122,12 @@ export interface PageOptions {
    * scrolling. Absent, `<main>` has no class and every other screen is unchanged.
    */
   readonly wide?: boolean;
+  /** External same-origin script path. Omitted, the shell is byte for byte unchanged. */
+  readonly scriptSrc?: string;
 }
 
 export function page(options: PageOptions): string {
+  const script = options.scriptSrc ? `${html`<script src="${options.scriptSrc}" defer></script>`}\n` : "";
   return `<!doctype html>${html`<html lang="${options.locale}">
 <head>
 <meta charset="utf-8">
@@ -129,7 +135,7 @@ export function page(options: PageOptions): string {
 <meta name="robots" content="noindex,nofollow">
 <title>${options.title} — ${options.product}</title>
 <style>${raw(STYLE)}${raw(options.extraStyle ?? "")}</style>
-</head>
+${raw(script)}</head>
 <body>
 <main${options.wide ? html` class="wide"` : ""}>
 <div class="brand"><img src="${LOGO_PATH}" alt="${options.product}" width="24" height="24"><span class="wordmark">${options.product}</span></div>

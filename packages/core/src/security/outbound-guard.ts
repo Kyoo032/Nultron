@@ -170,6 +170,43 @@ export type OutboundGuardInit = {
   readonly locale: AppLocale;
 };
 
+
+const URL_IN_USER_TEXT = /https?:\/\/[^\s<>"'`()[\]{},;]+/giu;
+const TRAILING_SENTENCE_PUNCTUATION = /[.,!?]+$/u;
+
+/** A URL form that ignores casing, fragments, and cosmetic trailing slashes for permission comparison. */
+export function normalizeComparableUrl(raw: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    return null;
+  }
+  url.protocol = url.protocol.toLowerCase();
+  url.hostname = url.hostname.toLowerCase();
+  url.hash = "";
+  while (url.pathname.length > 1 && url.pathname.endsWith("/")) {
+    url.pathname = url.pathname.slice(0, -1);
+  }
+  return url.toString();
+}
+
+function urlsTypedByUser(lines: readonly string[]): Set<string> {
+  const urls = new Set<string>();
+  for (const line of lines) {
+    for (const match of line.match(URL_IN_USER_TEXT) ?? []) {
+      const normalized = normalizeComparableUrl(match.replace(TRAILING_SENTENCE_PUNCTUATION, ""));
+      if (normalized !== null) {
+        urls.add(normalized);
+      }
+    }
+  }
+  return urls;
+}
+
 type MutableIndex = { spans: Set<string>; figures: Set<string>; shortFigures: Set<string>; codes: Set<string> };
 
 function mergeInto(target: MutableIndex, index: TextIndex): void {
@@ -186,6 +223,8 @@ export function createOutboundGuard(init: OutboundGuardInit): OutboundGuard {
   const userIndex = indexPlain(userJoined);
   const privateIndex: MutableIndex = { spans: new Set(), figures: new Set(), shortFigures: new Set(), codes: new Set() };
   const searched = new Set<string>();
+  const searchedNormalized = new Set<string>();
+  const userUrlsNormalized = urlsTypedByUser(init.userText);
   const hostMedia = new Set<string>();
   let tainted = init.tainted === true;
   let refusals = 0;
@@ -209,7 +248,13 @@ export function createOutboundGuard(init: OutboundGuardInit): OutboundGuard {
   for (const text of figuresOnly) {
     mergeInto(privateIndex, indexFiguresOnly(text));
   }
-  const typed = (url: string) => searched.has(url) || userJoined.includes(url);
+  const typed = (url: string) => {
+    if (searched.has(url) || userJoined.includes(url)) {
+      return true;
+    }
+    const normalized = normalizeComparableUrl(url);
+    return normalized !== null && (searchedNormalized.has(normalized) || userUrlsNormalized.has(normalized));
+  };
   const privateRefusal = (text: string): OutboundRefusal | null => {
     if (!tainted) {
       return null;
@@ -226,6 +271,10 @@ export function createOutboundGuard(init: OutboundGuardInit): OutboundGuard {
     noteSearchResults(urls) {
       for (const url of urls) {
         searched.add(url);
+        const normalized = normalizeComparableUrl(url);
+        if (normalized !== null) {
+          searchedNormalized.add(normalized);
+        }
       }
     },
     noteHostMedia(urls) {

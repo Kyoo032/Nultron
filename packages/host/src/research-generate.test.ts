@@ -19,9 +19,23 @@ const PASSED_CHECKS = { passed: true, rounds: 0, verdicts: [{ ok: true }, { ok: 
 let pipelineChecks: Record<string, unknown> = PASSED_CHECKS;
 let repairLabelSeen: string | undefined;
 
+const { fetchPageTextMock, extractFileMock } = vi.hoisted(() => ({
+  fetchPageTextMock: vi.fn(async () => ({ title: "Source", text: "Readable page text.", truncated: false })),
+  extractFileMock: vi.fn(async () => ({ text: "Extracted PDF text", markdown: "" })),
+}));
+
 vi.mock("@agentforge/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@agentforge/core")>();
-  return { ...actual, listToolRoutes: () => ({ web: { ready: true } }) };
+  return {
+    ...actual,
+    listToolRoutes: () => ({ web: { ready: true } }),
+    fetchPageText: fetchPageTextMock,
+  };
+});
+
+vi.mock("./file-extract/index", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./file-extract/index")>();
+  return { ...actual, extractFile: extractFileMock };
 });
 
 vi.mock("./register-tools", () => ({ ensureToolsRegistered: () => {} }));
@@ -32,11 +46,16 @@ vi.mock("./research-dossier", async (importOriginal) => {
     ...actual,
     runResearchDossier: async (
       input: { question: string; models: string[] },
-      deps: { ask: (system: string, prompt: string) => Promise<string>; repairLabel?: string },
+      deps: {
+        ask: (system: string, prompt: string) => Promise<string>;
+        readPage?: (url: string, focus: { question: string; snippet: string }) => Promise<unknown>;
+        repairLabel?: string;
+      },
     ) => {
       repairLabelSeen = deps.repairLabel;
       await deps.ask("plan the queries", input.question);
       await deps.ask("write the dossier", input.question);
+      await deps.readPage?.("https://example.test/source.pdf", { question: input.question, snippet: "" });
       const dossier: Dossier = {
         title: "Vendor landscape",
         question: input.question,
@@ -130,6 +149,8 @@ describe("the model a Research job uses and records", () => {
     answers = [];
     pipelineChecks = PASSED_CHECKS;
     repairLabelSeen = undefined;
+    fetchPageTextMock.mockClear();
+    extractFileMock.mockClear();
     vi.stubEnv("AGENTFORGE_RUNTIME", "ai");
   });
 
@@ -225,6 +246,31 @@ describe("the model a Research job uses and records", () => {
     expect(result.dossierId).toBe("artifact-1");
     expect(result.checks).toEqual(pipelineChecks);
     expect(ingested).toHaveLength(1);
+  });
+
+  it("wires PDF pages to the local extractor and wraps extraction failures as unreadable sources", async () => {
+    await generateResearchNotes(tenant, { prompt: "Who sells vendor billing?", model: "deepseek-v4-flash" });
+    const call = fetchPageTextMock.mock.calls[0] as unknown as
+      | [string, { extractPdf?: (bytes: Buffer, url: string) => Promise<string> }]
+      | undefined;
+    const options = call?.[1];
+    expect(options?.extractPdf).toBeTypeOf("function");
+
+    await expect(options?.extractPdf?.(Buffer.from("pdf"), "https://example.test/source.pdf")).resolves.toBe(
+      "Extracted PDF text",
+    );
+    expect(extractFileMock).toHaveBeenCalledWith({
+      filename: "source.pdf",
+      bytes: expect.any(Buffer),
+      mime: "application/pdf",
+    });
+
+    extractFileMock.mockRejectedValueOnce(new Error("encrypted"));
+    await expect(options?.extractPdf?.(Buffer.from("pdf"), "https://example.test/source.pdf")).rejects.toMatchObject({
+      code: "tool_failed",
+      message: "Could not read PDF source",
+      status: 422,
+    });
   });
 
   it("hands the pipeline the repair-round label in the desk language", async () => {

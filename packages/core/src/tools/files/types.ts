@@ -37,7 +37,13 @@ export type SearchHit = {
 };
 
 export type WriteOutcome =
-  | { readonly status: "saved"; readonly path: DeskPath; readonly version: number }
+  | {
+      readonly status: "saved";
+      readonly path: DeskPath;
+      readonly version: number;
+      /** True only when the store created a new live file where none existed under the lock. */
+      readonly created?: boolean;
+    }
   | { readonly status: "pending_approval"; readonly path: DeskPath; readonly proposalId: string };
 
 /**
@@ -51,6 +57,8 @@ export type WriteOutcome =
  */
 export type WriteOptions = {
   readonly expectedSha256?: string;
+  /** Refuse the write when any live file already exists at the path. */
+  readonly createOnly?: boolean;
 };
 
 export type FileRoot = {

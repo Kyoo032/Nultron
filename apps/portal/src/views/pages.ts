@@ -22,7 +22,7 @@ import { qrMatrixToSvg } from "../security/qr";
 import { formatSetupKey } from "../security/totp";
 import { html, raw, type SafeHtml } from "./escape";
 import type { PortalLocale, Translate } from "./i18n";
-import { page } from "./layout";
+import { page, PORTAL_SCRIPT_PATH } from "./layout";
 
 export interface ScreenBase {
   readonly locale: PortalLocale;
@@ -38,6 +38,11 @@ function hiddenFields(fields: Readonly<Record<string, string>>): SafeHtml {
 
 function errorLine(message: string | undefined): SafeHtml | string {
   return message ? html`<p class="bad">${message}</p>` : "";
+}
+
+/** Password-mode errors are asserted to assistive technology; the code-mode helper above is untouched. */
+function passwordErrorLine(message: string | undefined): SafeHtml | string {
+  return message ? html`<p class="bad" role="alert">${message}</p>` : "";
 }
 
 function noticeLine(message: string | undefined): SafeHtml | string {
@@ -172,6 +177,13 @@ const MULTI_FIELD_STYLE = [
   ".recovery-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:2px 16px;margin:0;padding:8px 12px;list-style:none;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--wash)}",
   ".recovery-grid li{margin:0}",
   ".recovery-grid code{font-family:var(--mono);font-size:13px;line-height:22px;color:var(--ink);-webkit-user-select:all;user-select:all}",
+  ".pw-wrap{position:relative;display:flex;align-items:center}",
+  ".pw-wrap input{padding-right:42px}",
+  ".pw-toggle{position:absolute;right:6px;width:32px;height:32px;min-height:32px;margin:0;padding:0;border:none;border-radius:var(--r-xs);background:transparent;color:var(--ink-3);box-shadow:none}",
+  ".pw-toggle:hover{color:var(--ink);background:var(--wash)}",
+  ".pw-toggle:active:not(:disabled){transform:none}",
+  ".pw-toggle svg{width:18px;height:18px;display:block}",
+  ".pw-toggle [hidden]{display:none}",
   "@media (min-width:640px){main.wide .fields-row{grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}.mfa-grid{grid-template-columns:15rem minmax(0,1fr)}.mfa-grid.mfa-codes{grid-template-columns:fit-content(31rem) minmax(11rem,1fr)}.recovery-grid{grid-template-columns:repeat(2,max-content)}}",
 ].join("");
 
@@ -188,6 +200,7 @@ export interface PasswordSignInScreen extends ScreenBase {
   /** Re-shown after a refusal so a typo costs one field, not two. The password never is. */
   readonly identifier?: string;
   readonly error?: string;
+  readonly invalidField?: "identifier" | "password";
   readonly factor?: FactorResult;
   readonly factorAction?: "enroll" | "disable";
   /** Short-lived sealed token carrying a verified password step into the second-factor prompt. */
@@ -261,10 +274,30 @@ ${submit}`;
 }
 
 
+const EYE_SHOW = raw(`<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-pw-icon="show"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>`);
+const EYE_HIDE = raw(`<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-pw-icon="hide" hidden><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17.3 17.3 0 0 1-2.16 3.19"/><path d="M6.61 6.61A17.7 17.7 0 0 0 2 12s3.5 7 10 7a10.5 10.5 0 0 0 3.8-.72"/><path d="m2 2 20 20"/></svg>`);
+
+function passwordInput(
+  t: ScreenBase["t"],
+  input: {
+    readonly id: string;
+    readonly name: string;
+    readonly autocomplete: "current-password" | "new-password";
+    readonly autofocus?: boolean;
+    readonly invalid?: boolean;
+    readonly minLength?: number;
+  },
+): SafeHtml {
+  return html`<div class="pw-wrap">
+<input id="${input.id}" name="${input.name}" type="password" autocomplete="${input.autocomplete}" required${input.autofocus ? raw(" autofocus") : raw("")}${input.invalid ? raw(' aria-invalid="true"') : raw("")}${input.minLength === undefined ? raw("") : raw(` minlength="${input.minLength}"`)} maxlength="800">
+<button type="button" class="pw-toggle" data-pw-toggle aria-controls="${input.id}" aria-pressed="false" aria-label="${t("password.show")}" data-show-label="${t("password.show")}" data-hide-label="${t("password.hide")}">${EYE_SHOW}${EYE_HIDE}</button>
+</div>`;
+}
+
 /**
  * The one screen: a username (or the e-mail address on record) and a password. There is no "send me a
- * code" and no "use a different e-mail": a refusal re-renders this page with one sentence, which is
- * the same sentence whatever the reason. The password field is never given a `value`.
+ * code" and no "use a different e-mail": a refusal re-renders this page with the sentence for the
+ * field that failed (identifier, password, lock or disabled account). The password field is never given a `value`.
  */
 export function passwordSignInPage(screen: PasswordSignInScreen): string {
   const { t } = screen;
@@ -290,7 +323,7 @@ ${hiddenFields({ ...carried, restart: "1" })}
 </form>`,
     });
   }
-  const focusPassword = Boolean(screen.factor && screen.identifier);
+  const focusPassword = screen.invalidField === "password" || Boolean(screen.factor && screen.identifier);
   return page({
     locale: screen.locale,
     product: t("product"),
@@ -298,21 +331,21 @@ ${hiddenFields({ ...carried, restart: "1" })}
     footer: t("footer.note"),
     extraStyle: MULTI_FIELD_STYLE,
     wide: wideFactor(screen.factor),
+    scriptSrc: PORTAL_SCRIPT_PATH,
     body: html`<h1>${t("password.title")}</h1>
 <p class="lead">${t("password.intro")}</p>
-${errorLine(screen.error)}
+${passwordErrorLine(screen.error)}
 <form method="post" action="${screen.action}">
 ${hiddenFields({ ...screen.hidden, csrf_token: screen.csrfToken })}
 <div class="fields-row">
 <div class="field">
 <label for="identifier">${t("password.identifierLabel")}</label>
 <input id="identifier" name="identifier" type="text" autocomplete="username" autocapitalize="none"
- spellcheck="false" required${focusPassword ? raw("") : raw(" autofocus")} maxlength="254" value="${screen.identifier ?? ""}">
+ spellcheck="false" required${focusPassword ? raw("") : raw(" autofocus")}${screen.invalidField === "identifier" ? raw(' aria-invalid="true"') : raw("")} maxlength="254" value="${screen.identifier ?? ""}">
 </div>
 <div class="field">
 <label for="password">${t("password.passwordLabel")}</label>
-<input id="password" name="password" type="password" autocomplete="current-password" required${focusPassword ? raw(" autofocus") : raw("")}
- maxlength="200">
+${passwordInput(t, { id: "password", name: "password", autocomplete: "current-password", autofocus: focusPassword, invalid: screen.invalidField === "password" })}
 </div>
 </div>
 ${factorFieldsAndSubmit(t, screen.factor, screen.factorAction, html`<button type="submit">${t("password.submit")}</button>`)}
@@ -329,6 +362,7 @@ export interface ChangePasswordScreen extends ScreenBase {
   readonly identifier: string;
   readonly minLength: number;
   readonly error?: string;
+  readonly invalidField?: "current_password";
   readonly factor?: FactorResult;
   readonly factorAction?: "enroll";
 }
@@ -346,26 +380,24 @@ export function changePasswordPage(screen: ChangePasswordScreen): string {
     footer: t("footer.note"),
     extraStyle: MULTI_FIELD_STYLE,
     wide: wideFactor(screen.factor),
+    scriptSrc: PORTAL_SCRIPT_PATH,
     body: html`<h1>${t("change.title")}</h1>
 <p class="lead">${t("change.lead")}</p>
-${errorLine(screen.error)}
+${passwordErrorLine(screen.error)}
 <form method="post" action="${screen.action}">
 ${hiddenFields({ ...screen.hidden, csrf_token: screen.csrfToken, identifier: screen.identifier })}
 <div class="fields-row">
 <div class="field">
 <label for="current_password">${t("change.currentLabel")}</label>
-<input id="current_password" name="current_password" type="password" autocomplete="current-password"
- required autofocus maxlength="200">
+${passwordInput(t, { id: "current_password", name: "current_password", autocomplete: "current-password", autofocus: true, invalid: screen.invalidField === "current_password" })}
 </div>
 <div class="field">
 <label for="new_password">${t("change.newLabel")}</label>
-<input id="new_password" name="new_password" type="password" autocomplete="new-password" required
- minlength="${screen.minLength}" maxlength="200">
+${passwordInput(t, { id: "new_password", name: "new_password", autocomplete: "new-password", minLength: screen.minLength })}
 </div>
 <div class="field">
 <label for="confirm_password">${t("change.confirmLabel")}</label>
-<input id="confirm_password" name="confirm_password" type="password" autocomplete="new-password" required
- minlength="${screen.minLength}" maxlength="200">
+${passwordInput(t, { id: "confirm_password", name: "confirm_password", autocomplete: "new-password", minLength: screen.minLength })}
 </div>
 </div>
 <p class="hint">${t("change.hint", { min: screen.minLength })}</p>

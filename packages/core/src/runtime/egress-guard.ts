@@ -209,6 +209,14 @@ export function createEgressGuard(options: {
           searched.add(host);
         }
       }
+      if (tool.key === "research_dossier" && isRecord(output) && output.ok === true && Array.isArray(output.sourceUrls)) {
+        for (const url of output.sourceUrls) {
+          const host = hostOfUrl(url);
+          if (host !== null) {
+            searched.add(host);
+          }
+        }
+      }
     },
   };
 }

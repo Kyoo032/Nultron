@@ -5,6 +5,7 @@ import { Badge, Button, Card, CardBody, CardHead, Field, Input } from "@/compone
 import { apiFetch } from "@/lib/api-client";
 import { t } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
+import { PasswordInput } from "./password-input";
 
 export type MfaStatus = {
   readonly enabled: boolean;
@@ -469,13 +470,14 @@ export function SettingsTwoFactorCard({
               <p className="mt-1 text-label text-[var(--ink-3)]">{t("settings.mfa.passwordHelp")}</p>
             </div>
             <Field label={t("settings.mfa.passwordLabel")}>
-              <Input
-                type="password"
+              <PasswordInput
                 value={password}
                 required
+                maxLength={800}
                 autoComplete="current-password"
                 onChange={(event) => setPassword(event.currentTarget.value)}
                 data-testid="settings-mfa-password"
+                toggleTestId="settings-mfa-password-toggle"
               />
             </Field>
             <div className="flex flex-wrap gap-2">
@@ -674,13 +676,14 @@ export function SettingsTwoFactorCard({
             </div>
             {passwordMode ? (
               <Field label={t("settings.mfa.passwordLabel")}>
-                <Input
-                  type="password"
+                <PasswordInput
                   value={disablePassword}
                   required
+                  maxLength={800}
                   autoComplete="current-password"
                   onChange={(event) => setDisablePassword(event.currentTarget.value)}
                   data-testid="settings-mfa-disable-password"
+                  toggleTestId="settings-mfa-disable-password-toggle"
                 />
               </Field>
             ) : null}

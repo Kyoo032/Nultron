@@ -17,6 +17,8 @@ import { normalisePassword } from "./hash";
 
 export const PASSWORD_MIN_LENGTH = 12;
 export const PASSWORD_MAX_LENGTH = 200;
+/** Raw UTF-16 units accepted at the transport boundary; the policy above is in code points after normalization. */
+export const PASSWORD_RAW_MAX = 800;
 
 /** A refusal the person can act on. None of them says anything about any account. */
 export type PasswordRefusal =

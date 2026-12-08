@@ -92,8 +92,8 @@ function notFound(): never {
   throw new FileRootError("not_found", NOT_FOUND);
 }
 
-function saved(path: DeskPath, version: number): WriteOutcome {
-  return { status: "saved", path, version };
+function saved(path: DeskPath, version: number, created?: boolean): WriteOutcome {
+  return created ? { status: "saved", path, version, created: true } : { status: "saved", path, version };
 }
 
 function authorColumns(by: FileAuthor): { kind: "user" | "agent"; id: string; mode: string | null } {
@@ -222,6 +222,9 @@ export function createDeskFileStore(db: Database.Database, keyProvider: () => Bu
     const data = Buffer.from(content, "utf8");
     const sha256 = createHash("sha256").update(data).digest("hex");
     const live = findLive(tenant.workspaceId, path);
+    if (options?.createOnly && live) {
+      throw new FileRootError("conflict", "Cannot overwrite an existing desk file after reading untrusted content. Save to a new file path instead.");
+    }
     // Before the no-op shortcut: a stale edit that happens to equal the head is still a lost update
     // for the caller, who computed it from older text.
     if (options?.expectedSha256 !== undefined && live?.sha256 !== options.expectedSha256) {
@@ -271,7 +274,7 @@ export function createDeskFileStore(db: Database.Database, keyProvider: () => Bu
       throw error;
     }
     log.info("desk_file_saved", { fileId, version, bytes: data.length, authorKind: author.kind });
-    return saved(path, version);
+    return saved(path, version, !live);
   }
 
   async function readVersionLocked(tenant: TenantContext, path: DeskPath, version: number): Promise<FileRead> {
