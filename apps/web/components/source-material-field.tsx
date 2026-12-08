@@ -24,7 +24,7 @@ export function SourceMaterialField({ value, onChange, title = null, onTitle, di
 
   return (
     <div
-      className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2"
+      className="rounded-[var(--r-md)] border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5"
       data-testid={`${testIdPrefix}-source`}
     >
       <div className="flex flex-wrap items-center gap-2">

@@ -24,7 +24,6 @@ function source(relative: string): string {
 
 const block = source("components/rail-market-specialists.tsx");
 const shared = source("components/rail-submenu.tsx");
-const appRail = source("components/app-rail.tsx");
 const prefs = source("lib/rail-prefs.ts");
 
 describe("rail market specialists block", () => {
@@ -143,7 +142,6 @@ describe("rail market specialists block", () => {
     expect(shared).toContain("enabled = true,");
     expect(shared).toContain("disabled={!enabled}");
     expect(block).toContain("enabled={enabled}");
-    expect(appRail).toContain("enabled={marketSpecialists.enabled}");
   });
 
   it("scrolls with the viewport instead of pinning eleven rows on a laptop", () => {
@@ -176,62 +174,6 @@ describe("rail market specialists block", () => {
     expect(toggleEnd).not.toContain("router.push");
     expect(toggleEnd).not.toContain("<Link");
     expect(toggleEnd).not.toContain("href");
-  });
-});
-
-describe("app rail market block", () => {
-  it("hangs the agents off the Market row, above the next group", () => {
-    const marketBranch = appRail.indexOf(
-      'if (collapsed || (mode.id !== "market" && mode.id !== "finance" && mode.id !== "education"))',
-    );
-    const toggle = appRail.indexOf("<RailMarketSpecialistsToggle");
-    const rows = appRail.indexOf("<RailMarketSpecialists />");
-    const account = appRail.indexOf("rail.groupAccount");
-    expect(marketBranch).toBeGreaterThan(-1);
-    expect(toggle).toBeGreaterThan(marketBranch);
-    expect(rows).toBeGreaterThan(toggle);
-    expect(account).toBeGreaterThan(rows);
-  });
-
-  it("keeps the job-mode order: Chat, its sessions, JOB MODES, then Market's agents", () => {
-    const chatItem = appRail.indexOf("mode-${chatMode.href.slice(1)}");
-    const sessions = appRail.indexOf("<RailRecentThreads");
-    const jobModes = appRail.indexOf("rail.groupJobs");
-    const specialists = appRail.indexOf("<RailMarketSpecialists />");
-    expect(chatItem).toBeGreaterThan(-1);
-    expect(sessions).toBeGreaterThan(chatItem);
-    expect(jobModes).toBeGreaterThan(sessions);
-    expect(specialists).toBeGreaterThan(jobModes);
-  });
-
-  it("renders nothing extra while the rail is collapsed", () => {
-    expect(appRail).toContain(
-      'if (collapsed || (mode.id !== "market" && mode.id !== "finance" && mode.id !== "education")) {',
-    );
-    expect(appRail).toContain("      return item;");
-    expect(appRail).toContain("{marketSpecialists.open ? <RailMarketSpecialists /> : null}");
-  });
-
-  it("keeps the Market row one h-8 row like every other job mode", () => {
-    // Closed, nothing renders below it: the branch, its margins and its border
-    // all live inside the sub-list component, which is mounted only when open.
-    expect(appRail).toContain('<div key={mode.href} className="shrink-0" data-testid="rail-market-mode">');
-    // The chevron rides in the row's own `trailing` slot, so the current-row card spans it.
-    expect(/<RailItem\s+\{\.\.\.itemProps\}\s+trailing=\{\s*<RailMarketSpecialistsToggle/.test(appRail)).toBe(true);
-    expect(appRail).not.toContain('<div className="flex h-8 items-center gap-0.5">');
-    expect(appRail).toContain("flex h-8 shrink-0 items-center rounded-md ${rowTone}");
-    expect(shared).toContain("<div className={BRANCH} data-testid={branchTestId}>");
-    const branchInAppRail = appRail.includes("border-l border-[var(--line)]");
-    expect(branchInAppRail).toBe(false);
-  });
-
-  it("stops the nav squashing rows, which is what made Market look spaced out", () => {
-    // The nav is a column flex box; without `shrink-0` a rail taller than the
-    // viewport shrinks bare rows but not a wrapped one, so Market read as taller.
-    expect(appRail).toContain("flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-sm");
-    expect(appRail).toContain(
-      '<p className="shrink-0 px-2 pt-4 pb-1.5 text-xs font-medium tracking-normal text-[var(--rail-text-3)]">',
-    );
   });
 });
 

@@ -288,7 +288,15 @@ export function ChatComposer({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [sentKick, setSentKick] = useState(false);
   const dragDepth = useRef(0);
+  useEffect(() => {
+    if (!busy) return;
+    setSentKick(true);
+    const id = window.setTimeout(() => setSentKick(false), 360);
+    return () => window.clearTimeout(id);
+  }, [busy]);
   /** The session on screen as of this render, read by a run to know whether it still is. */
   const sessionRef = useRef(sessionKey);
   sessionRef.current = sessionKey;
@@ -655,13 +663,18 @@ export function ChatComposer({
   }
 
   const sendLabel = busy ? t("agents.composer.sending") : t("agents.composer.send");
+  const sendState = busy ? "busy" : sendDisabled ? "empty" : "ready";
 
   return (
     <form
       className={`composer-shell composer-bare shrink-0${busy ? " composer-sending" : ""}`}
       data-testid="composer"
-      // The whole bar takes a dropped file and shows the accent ring while one is over it (`composer-bare.css`).
       data-dragover={dragOver ? "true" : undefined}
+      data-sent={sentKick ? "true" : undefined}
+      onFocus={() => setFocused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false);
+      }}
       onSubmit={(event) => {
         event.preventDefault();
         void send();
@@ -687,12 +700,9 @@ export function ChatComposer({
         addFiles(event.dataTransfer.files);
       }}
     >
+      <span className="composer-orbit-ring" aria-hidden="true" data-busy={focused || busy ? "" : undefined} />
       <div className="composer-bare-row" data-testid="composer-dropzone">
-        {/*
-          Everything the toolbar used to hold lives under the plus: Add files, Enhance and, when the pane
-          offers a choice, the tier picker. The rows stay mounted while the menu is closed, so Enhance keeps
-          the prompt it can revert.
-        */}
+        {/* Add files, Enhance and optional TierPicker live under `+`, mounted so Enhance keeps revert state. */}
         <ComposerPlusMenu disabled={busy} onAddFiles={() => fileInputRef.current?.click()}>
           <EnhancePromptButton
             text={text}
@@ -717,23 +727,15 @@ export function ChatComposer({
           rows={1}
           placeholder={placeholder ?? t("chat.composer.placeholder")}
           value={text}
-          onChange={(event) => {
-            setText(event.target.value);
-          }}
+          onChange={(event) => setText(event.target.value)}
           onPaste={(event) => {
-            // A file pasted on its own (copied in the file manager, a screenshot) is an attachment and
-            // takes the same route as the picker and a drop; a paste that carries text is left alone.
             const pasted = pastedFiles(event.clipboardData);
             if (pasted.length > 0) {
               event.preventDefault();
               addFiles(pasted);
             }
           }}
-          onKeyDown={(event) => {
-            submitOnEnter(event, () => {
-              void send();
-            });
-          }}
+          onKeyDown={(event) => submitOnEnter(event, () => void send())}
           data-testid="composer-text"
         />
         <VoiceMicButton voice={voice} busy={busy} />
@@ -747,21 +749,17 @@ export function ChatComposer({
           disabled={sendDisabled}
           aria-label={sendLabel}
           title={needsKey ? t("chat.composer.needsKey") : sendLabel}
+          data-state={sendState}
+          data-busy={busy ? "" : undefined}
           data-testid="composer-send"
         >
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M12 19V5M5 12l7-7 7 7" />
-          </svg>
+          {busy ? (
+            <span className="composer-send-stop-sq" aria-hidden="true" />
+          ) : (
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 19V5M5 12l7-7 7 7" />
+            </svg>
+          )}
         </button>
         {/* The Add files row clicks this. Kept out of the tab order: it is a 1px control with no name. */}
         <input

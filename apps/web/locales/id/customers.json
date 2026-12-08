@@ -29,7 +29,9 @@
     "copy": "Salin",
     "copied": "Disalin",
     "notReady": "Server ini belum punya app secret dari Meta dan verify token, jadi Meta belum bisa mengirim pesan ke sini. Minta orang yang mengurus server untuk mengisinya.",
-    "sandbox": "Aplikasi ini sedang terhubung ke server uji coba lokal, bukan ke WhatsApp yang asli."
+    "sandbox": "Aplikasi ini sedang terhubung ke server uji coba lokal, bukan ke WhatsApp yang asli.",
+    "statusConnected": "WhatsApp terhubung",
+    "statusDisconnected": "WhatsApp belum terhubung"
   },
   "filters": {
     "all": "Semua",
@@ -38,6 +40,7 @@
     "closed": "Selesai"
   },
   "list": {
+    "title": "Kotak masuk",
     "search": "Cari nama atau nomor",
     "empty": "Belum ada percakapan. Pesan dari pelanggan ke nomor yang terhubung akan muncul di sini.",
     "emptyFiltered": "Tidak ada yang cocok.",

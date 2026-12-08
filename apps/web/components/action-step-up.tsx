@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useRef, useState } from "react";
+import { Button, Field, Input, Select } from "@/components/ui";
 import { type ActionProof, apiFetch } from "@/lib/api-client";
 import { t } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
@@ -111,48 +112,82 @@ export function useActionStepUp() {
 
   const methods = stepUpMethods(passwordMode, totpEnabled);
   const dialog = (
-    <dialog ref={element} aria-labelledby={name} className="rounded-xl border p-5 backdrop:bg-black/50"
-      onCancel={(event) => { event.preventDefault(); finish(null); }}>
-      <form className="grid gap-3" onSubmit={(event) => {
+    <dialog
+      ref={element}
+      aria-labelledby={name}
+      className="w-[min(440px,calc(100vw-32px))] rounded-sheet border border-[var(--line)] bg-[var(--card)] p-0 text-[var(--ink)] shadow-e4 backdrop:bg-[var(--scrim)]"
+      onCancel={(event) => {
         event.preventDefault();
-        event.stopPropagation();
-        const fields = new FormData(event.currentTarget);
-        const raw = String(fields.get("proof") ?? "");
-        const code = method === "password" ? raw : raw.replace(/\s+/g, "");
-        if (!code || (method !== "password" && !/^\d{6}$/.test(code))) {
-          const input = event.currentTarget.elements.namedItem("proof") as HTMLInputElement;
-          input.setCustomValidity(t("settings.actionProofInvalid"));
-          input.reportValidity();
-          return;
-        }
-        finish(method === "totp" ? { totp: code } : method === "emailCode" ? { emailCode: code } : { password: code });
-      }}>
-        <h2 id={name}>{t("settings.actionProofTitle")}</h2>
+        finish(null);
+      }}
+    >
+      <form
+        className="grid gap-4 p-6"
+        onSubmit={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          const fields = new FormData(event.currentTarget);
+          const raw = String(fields.get("proof") ?? "");
+          const code = method === "password" ? raw : raw.replace(/\s+/g, "");
+          if (!code || (method !== "password" && !/^\d{6}$/.test(code))) {
+            const input = event.currentTarget.elements.namedItem("proof") as HTMLInputElement;
+            input.setCustomValidity(t("settings.actionProofInvalid"));
+            input.reportValidity();
+            return;
+          }
+          finish(method === "totp" ? { totp: code } : method === "emailCode" ? { emailCode: code } : { password: code });
+        }}
+      >
+        <h2 id={name} className="font-heading text-title font-bold tracking-[var(--track-snug)] text-[var(--ink)]">
+          {t("settings.actionProofTitle")}
+        </h2>
         {methods.length > 1 ? (
-          <label>{t("settings.actionProofMethod")}
-            <select name="method" className="ms-2" value={method} onChange={(event) => {
-              const next = event.currentTarget.value;
-              if (next === "password" || next === "totp" || next === "emailCode") setMethod(next);
-            }}>
+          <Field label={t("settings.actionProofMethod")}>
+            <Select
+              name="method"
+              value={method}
+              onChange={(event) => {
+                const next = event.currentTarget.value;
+                if (next === "password" || next === "totp" || next === "emailCode") setMethod(next);
+              }}
+            >
               {methods.includes("password") ? <option value="password">{t("settings.actionProofPassword")}</option> : null}
               {methods.includes("emailCode") ? <option value="emailCode">{t("settings.actionProofEmailCode")}</option> : null}
               {methods.includes("totp") ? <option value="totp">{t("settings.actionProofTotp")}</option> : null}
-            </select>
-          </label>
+            </Select>
+          </Field>
         ) : null}
-        <label>{t("settings.actionProofValue")}
-          <input key={method} name="proof" type={method === "password" ? "password" : "text"} required maxLength={200}
+        <Field label={t("settings.actionProofValue")}>
+          <Input
+            key={method}
+            name="proof"
+            type={method === "password" ? "password" : "text"}
+            required
+            maxLength={200}
             inputMode={method === "password" ? undefined : "numeric"}
             autoComplete={method === "password" ? "current-password" : "one-time-code"}
-            className="ms-2 rounded border px-2" onInput={(event) => event.currentTarget.setCustomValidity("")} />
-        </label>
-        {method === "emailCode" && <button type="button" disabled={sending} onClick={() => void sendCode()}>
-          {t("settings.actionProofSendCode")}
-        </button>}
-        {notice && <p role="status">{notice}</p>}
-        <div className="flex justify-end gap-3">
-          <button type="button" onClick={() => finish(null)}>{t("settings.actionProofCancel")}</button>
-          <button type="submit">{t("settings.actionProofContinue")}</button>
+            onInput={(event) => event.currentTarget.setCustomValidity("")}
+          />
+        </Field>
+        {method === "emailCode" ? (
+          <div>
+            <Button type="button" variant="secondary" size="sm" busy={sending} disabled={sending} onClick={() => void sendCode()}>
+              {t("settings.actionProofSendCode")}
+            </Button>
+          </div>
+        ) : null}
+        {notice ? (
+          <p role="status" className="rounded-control bg-[var(--info-soft)] px-3 py-2 text-label font-medium text-[var(--info)]">
+            {notice}
+          </p>
+        ) : null}
+        <div className="flex justify-end gap-2 border-t border-[var(--line)] pt-3">
+          <Button type="button" variant="ghost" onClick={() => finish(null)}>
+            {t("settings.actionProofCancel")}
+          </Button>
+          <Button type="submit" variant="primary">
+            {t("settings.actionProofContinue")}
+          </Button>
         </div>
       </form>
     </dialog>

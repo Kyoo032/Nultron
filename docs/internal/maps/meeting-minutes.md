@@ -24,7 +24,7 @@ Five things to hold onto.
 
 ### 1. Reaching the surface
 
-`mode-meeting` on the left rail is built from the product mode's href (`packages/core/src/agents/product-modes.ts:12`, `href: "/meeting"`), so there is no literal `data-testid="mode-meeting"` to grep, the rail composes it (`apps/web/components/app-rail.tsx:321`, in the job-modes `map` at `:312-325`). `/meeting` itself is `<Route path="/meeting" element={null} />` (`apps/web/src/App.tsx:402`); the studio mounts through `WorkModeKeepAlive` (`apps/web/components/work-mode-keep-alive.tsx:35`), not through the route element.
+Meeting (`packages/core/src/agents/product-modes.ts:12`, `href: "/meeting"`) is reached via `AgentRail` (`apps/web/components/agent-rail.tsx:832`, `agent-va-meeting`, replacing retired `AppRail`'s `mode-meeting`) or the Dashboard studio hub (`apps/web/components/dashboard-page.tsx:151`). `/meeting` itself is `<Route path="/meeting" element={null} />` (`apps/web/src/App.tsx:402`); the studio mounts through `WorkModeKeepAlive` (`apps/web/components/work-mode-keep-alive.tsx:35`), not through the route element.
 
 `MeetingStudio` (`apps/web/components/meeting-studio.tsx:279`) renders `meeting-studio`. On mount it fires one GET, `/api/v1/meetings`, which returns both the list and a **capability** block (`packages/host/src/handlers/meetings.ts:37-41`), whether this desk has a recogniser and whether ffmpeg is installed. That is what lets the studio say "paste the transcript instead" *before* the owner uploads 25 MB and finds out.
 

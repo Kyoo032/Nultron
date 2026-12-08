@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { translator } from "./i18n";
+import { SHARED_STYLE_LAST_RULE } from "./layout";
 import { changePasswordPage, passwordSignInPage } from "./pages";
 
 const HIDDEN = {
@@ -71,8 +72,8 @@ describe("the password sign-in page", () => {
 
   it("adds its own spacing to the shared stylesheet and does not replace it", () => {
     const markup = screen("en");
-    expect(markup).toContain("label:not(:first-of-type){margin-top:1rem}");
-    expect(markup).toContain("footer{margin:20px 0 0;font-size:12px;line-height:1.5;color:var(--text-3);text-align:center}label:not(");
+    expect(markup).toContain(".fields-row{display:grid;gap:12px;min-width:0}");
+    expect(markup).toContain(`${SHARED_STYLE_LAST_RULE}p.hint{`);
   });
 
   it("renders a focused second-factor challenge without asking for the password again", () => {

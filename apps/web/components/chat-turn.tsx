@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import { isRenderableImageUrl, isRenderableVideoUrl } from "@/lib/composer-attach";
 import { mediaSrc } from "@/lib/api-client";
 import { FormattedText } from "@/components/formatted-text";
@@ -19,6 +19,7 @@ import { DossierCards } from "@/components/chat-dossier-card";
 import { FinanceCards } from "@/components/chat-finance-card";
 import { MediaPermissionCards } from "@/components/chat-media-permission-card";
 import "@/components/chat-turn-bubbles.css";
+import { classifyOutcome, readCodeResult } from "@/components/tool-rows/results";
 import { ToolRowBody, isRichTool } from "@/components/tool-rows/tool-row";
 import { showsToolSpinner, toolActivityLabel, toolCallSummary } from "@/lib/tool-labels";
 import type { ContentPart, ToolCallPart } from "@agentforge/core/content";
@@ -36,7 +37,12 @@ export type LiveTool = {
   output?: unknown;
   /** The latest progress line of a started tool (a worker's phase), drawn in its live row. */
   progress?: string;
+  /** Client timestamps for the Thinking cascade's per-step tabular mono duration. */
+  startedAt?: number;
+  finishedAt?: number;
 };
+
+type StepState = "run" | "done" | "error";
 
 type Props = {
   role: string;
@@ -50,6 +56,8 @@ type Props = {
     failed?: boolean;
     /** The thread has no assistant reply yet: this is the first turn of a new chat. */
     firstTurn?: boolean;
+    /** Client timestamp (ms) when this live turn started, for the live tabular elapsed timer. */
+    startedAt?: number;
   };
   /** Sends the word the step-limit sentence asks for. Absent, Continue is shown disabled. */
   onContinue?: (text: string) => void;
@@ -67,6 +75,67 @@ function PulseDots() {
       <span />
     </span>
   );
+}
+
+/** Classify a tool row for the Thinking cascade's status glyph (`run` spinner -> `done` check -> `error`). */
+export function toolStepState(tool: LiveTool): StepState {
+  if (tool.status === "started") {
+    return "run";
+  }
+  const outcome = classifyOutcome(tool.key, tool.status, tool.output);
+  if (outcome.state === "refused" || outcome.state === "budget") {
+    return "error";
+  }
+  if (tool.key === "run_code") {
+    const code = readCodeResult(tool.output);
+    if (code && !code.ok) {
+      return "error";
+    }
+  }
+  if (tool.output && typeof tool.output === "object" && !Array.isArray(tool.output)) {
+    const record = tool.output as Record<string, unknown>;
+    if (record.ok === false || (typeof record.error === "string" && record.error.trim().length > 0)) {
+      return "error";
+    }
+  }
+  return "done";
+}
+
+function formatStepDuration(startedAt?: number, finishedAt?: number): string | null {
+  if (typeof startedAt !== "number" || typeof finishedAt !== "number" || finishedAt < startedAt) {
+    return null;
+  }
+  const seconds = Math.max(0.1, (finishedAt - startedAt) / 1000);
+  return t("chat.turn.elapsedSeconds", { seconds: seconds.toFixed(1) });
+}
+
+function useElapsedSeconds(active: boolean, startedAt?: number): number | null {
+  const [elapsed, setElapsed] = useState<number | null>(null);
+  useEffect(() => {
+    if (!active) {
+      return;
+    }
+    const origin = typeof startedAt === "number" ? startedAt : Date.now();
+    const tick = () => setElapsed(Math.max(0, (Date.now() - origin) / 1000));
+    tick();
+    const id = window.setInterval(tick, 100);
+    return () => window.clearInterval(id);
+  }, [active, startedAt]);
+  return elapsed;
+}
+
+function plainAnswerText(content: unknown): string {
+  if (typeof content === "string") {
+    return content.trim();
+  }
+  if (!Array.isArray(content)) {
+    return "";
+  }
+  return content
+    .filter((part) => part && typeof part === "object" && (part as { type?: unknown }).type === "text")
+    .map((part) => String((part as { text?: unknown }).text ?? ""))
+    .join("\n\n")
+    .trim();
 }
 
 export function ChatTurn({ role, content, live, onContinue, continueDisabled = false, onRunMedia }: Props) {
@@ -103,9 +172,33 @@ export function ChatTurn({ role, content, live, onContinue, continueDisabled = f
    */
   const hasActivity = Boolean(thinking) || visibleTools.length > 0;
   const showDisclosure = hasActivity || showThinkingPlaceholder;
+  const isLiveThinking = Boolean(live?.running) && showDisclosure;
+  const elapsedSeconds = useElapsedSeconds(isLiveThinking, live?.startedAt);
+  const completedSteps = visibleTools.filter((tool) => tool.status === "completed").length;
+  const railFill = visibleTools.length > 0 ? completedSteps / visibleTools.length : 0;
   const jobs = jobEmbedsFromTools(visibleTools);
   // The host's step_limit part, not the sentence. A live bubble has not been saved yet, so it has no mark.
   const stepLimitTools = !isUser && !live ? stepLimitToolsOf(content) : null;
+  const copyText = !isUser && !live ? plainAnswerText(content) : "";
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) {
+      return;
+    }
+    const timer = window.setTimeout(() => setCopied(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  function copyAnswer() {
+    if (!copyText || typeof navigator === "undefined" || !navigator.clipboard) {
+      return;
+    }
+    void navigator.clipboard.writeText(copyText).then(
+      () => setCopied(true),
+      () => undefined,
+    );
+  }
 
   return (
     <article
@@ -125,55 +218,106 @@ export function ChatTurn({ role, content, live, onContinue, continueDisabled = f
           <div className="min-w-0 flex-1 space-y-2">
             {showDisclosure ? (
               <details
-                className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 shadow-elev-1"
+                className="chat-thinking-details"
                 data-testid="message-thinking"
+                data-live={isLiveThinking ? "true" : "false"}
+                data-busy={isLiveThinking ? "" : undefined}
                 open={Boolean(live)}
               >
-                <summary className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[var(--text-3)]">
-                  {t("chat.turn.thinking")}
+                <summary className="chat-thinking-summary">
+                  <span className="chat-thinking-dot" aria-hidden="true" />
+                  <span className="chat-thinking-shimmer">{t("chat.turn.thinking")}</span>
+                  {visibleTools.length > 0 ? (
+                    <span className="chat-thinking-meta" data-testid="thinking-step-count">
+                      ·{" "}
+                      {visibleTools.length === 1
+                        ? t("chat.turn.stepOne")
+                        : t("chat.turn.stepsCount", { n: visibleTools.length })}
+                    </span>
+                  ) : null}
+                  {elapsedSeconds !== null ? (
+                    <span className="chat-thinking-timer" data-testid="thinking-timer">
+                      · {t("chat.turn.elapsedSeconds", { seconds: elapsedSeconds.toFixed(1) })}
+                    </span>
+                  ) : null}
                   {live?.running && thinking ? <PulseDots /> : null}
+                  <svg className="chat-thinking-chev" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <path d="m6 9 6 6 6-6" />
+                  </svg>
                 </summary>
-                {thinking ? (
-                  /* Markdown, not a raw `<pre>`: reasoning arrives with lists, emphasis and fenced
-                   code, and the block should embed them the way a message does. */
-                  <div className="mt-2 max-h-72 overflow-auto" data-testid="thinking-text">
-                    <FormattedText text={thinking} className="text-xs" />
-                  </div>
-                ) : (
-                  <p
-                    className="mt-2 flex items-center gap-2 text-xs text-[var(--text-2)]"
-                    data-testid="thinking-placeholder"
-                  >
-                    {live?.running ? <PulseDots /> : null}
-                    {t("chat.turn.thinkingPlaceholder")}
-                  </p>
-                )}
-                {visibleTools.length > 0 ? (
-                  <ul className="mt-2 space-y-1" data-testid="message-tools">
-                    {visibleTools.map((tool, index) => (
-                      <li
-                        // biome-ignore lint/suspicious/noArrayIndexKey: parts and runs have no id and only grow while a turn streams, so the position is the identity
-                        key={`${tool.key}-${index}`}
-                        className="whitespace-pre-wrap break-words rounded-xl border border-[var(--line)] px-3 py-1.5 font-mono text-xs text-[var(--text-2)]"
-                        data-testid="message-tool"
-                        data-tool={tool.key}
-                      >
-                        {tool.status === "started" && tool.progress ? (
-                          <span className="flex items-center gap-2" data-testid="message-tool-progress">
-                            {tool.progress}
-                            <PulseDots />
-                          </span>
-                        ) : isRichTool(tool.key) ? (
-                          <ToolRowBody tool={tool} />
-                        ) : tool.status === "started" && showsToolSpinner(tool.key) ? (
-                          toolActivityLabel(tool.key, tool.input)
-                        ) : (
-                          toolCallSummary(tool.key, tool.input, tool.output)
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
+                <div className="chat-thinking-body">
+                  {thinking ? (
+                    /* Markdown, not a raw `<pre>`: reasoning arrives with lists, emphasis and fenced
+                     code, and the block should embed them the way a message does. */
+                    <div className="max-h-72 overflow-auto chat-thinking-prose" data-testid="thinking-text">
+                      <FormattedText text={thinking} className="text-[var(--t-xs)]" />
+                    </div>
+                  ) : showThinkingPlaceholder ? (
+                    <p
+                      className="flex items-center gap-2 text-[var(--t-xs)] text-[var(--text-2)]"
+                      data-testid="thinking-placeholder"
+                    >
+                      {live?.running ? <PulseDots /> : null}
+                      {t("chat.turn.thinkingPlaceholder")}
+                    </p>
+                  ) : null}
+                  {visibleTools.length > 0 ? (
+                    <ul
+                      className="chat-steps"
+                      data-testid="message-tools"
+                      style={{ "--fill": railFill } as CSSProperties}
+                    >
+                      <span className="chat-steps-rail-fill" aria-hidden="true" />
+                      {visibleTools.map((tool, index) => {
+                        const state = toolStepState(tool);
+                        const stepDuration = formatStepDuration(tool.startedAt, tool.finishedAt);
+                        return (
+                          <li
+                            // biome-ignore lint/suspicious/noArrayIndexKey: parts and runs have no id and only grow while a turn streams, so the position is the identity
+                            key={`${tool.key}-${index}`}
+                            className="chat-step-row whitespace-pre-wrap break-words font-mono text-[var(--t-xs)] text-[var(--text-2)]"
+                            style={{ "--i": index } as CSSProperties}
+                            data-testid="message-tool"
+                            data-tool={tool.key}
+                            data-state={state}
+                            data-busy={state === "run" ? "" : undefined}
+                          >
+                            <span className="chat-step-ic" aria-hidden="true">
+                              {state === "done" ? (
+                                <svg viewBox="0 0 24 24" focusable="false">
+                                  <path d="m5 12.5 4.5 4.5L19 7.5" />
+                                </svg>
+                              ) : state === "error" ? (
+                                <svg viewBox="0 0 24 24" focusable="false">
+                                  <path d="M7 7l10 10M17 7 7 17" />
+                                </svg>
+                              ) : null}
+                            </span>
+                            <div className="chat-step-content">
+                              {tool.status === "started" && tool.progress ? (
+                                <span className="flex items-center gap-2" data-testid="message-tool-progress">
+                                  {tool.progress}
+                                  <PulseDots />
+                                </span>
+                              ) : isRichTool(tool.key) ? (
+                                <ToolRowBody tool={tool} />
+                              ) : tool.status === "started" && showsToolSpinner(tool.key) ? (
+                                toolActivityLabel(tool.key, tool.input)
+                              ) : (
+                                toolCallSummary(tool.key, tool.input, tool.output)
+                              )}
+                            </div>
+                            {stepDuration ? (
+                              <span className="chat-step-time" data-testid="message-tool-duration">
+                                {stepDuration}
+                              </span>
+                            ) : null}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : null}
+                </div>
               </details>
             ) : null}
             {live?.streaming ? (
@@ -186,16 +330,31 @@ export function ChatTurn({ role, content, live, onContinue, continueDisabled = f
             ) : (
               <>
                 <MessageBody content={content} outputOnly />
-                {stepLimitTools && onContinue ? (
-                  <button
-                    type="button"
-                    className="btn"
-                    data-testid="chat-continue"
-                    disabled={continueDisabled}
-                    onClick={() => onContinue?.(continuePrompt(getLocale()))}
-                  >
-                    {t("chat.turn.continue")}
-                  </button>
+                {(stepLimitTools && onContinue) || copyText ? (
+                  <div className="chat-turn-actions">
+                    {stepLimitTools && onContinue ? (
+                      <button
+                        type="button"
+                        className="btn"
+                        data-testid="chat-continue"
+                        disabled={continueDisabled}
+                        onClick={() => onContinue?.(continuePrompt(getLocale()))}
+                      >
+                        {t("chat.turn.continue")}
+                      </button>
+                    ) : null}
+                    {copyText ? (
+                      <button
+                        type="button"
+                        className="chat-copy-btn"
+                        data-copied={copied ? "true" : undefined}
+                        data-testid="chat-copy-answer"
+                        onClick={copyAnswer}
+                      >
+                        {copied ? t("chat.turn.copied") : t("chat.turn.copy")}
+                      </button>
+                    ) : null}
+                  </div>
                 ) : null}
                 {live?.running && !showDisclosure ? <PulseDots /> : null}
               </>

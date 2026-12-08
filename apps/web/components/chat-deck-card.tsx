@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { PresentationPreview } from "@/components/presentation-preview";
+import { Button } from "@/components/ui";
 import { saveChatFile } from "@/lib/chat-file-save";
 import { t } from "@/lib/i18n";
 import { DECK_TOOL_KEY, readDeckResult, type DeckCardModel } from "./tool-rows/deck-result";
@@ -57,23 +58,24 @@ export function DeckCard({ model, defaultOpen = false }: CardProps) {
 
   return (
     <section
-      className={`${open && outline ? "" : "max-w-[24rem] "}min-w-0 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-3 shadow-elev-1`}
+      className="chat-result-card min-w-0 p-4"
+      data-ui="card"
       data-testid="chat-deck-card"
       data-artifact-id={model.artifactId}
       data-open={open && outline ? "true" : "false"}
     >
       <div className="min-w-0">
-        <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-[var(--text-3)]">
+        <p className="text-[var(--t-xs)] font-semibold uppercase tracking-[0.08em] text-[var(--ink-3)]">
           {t("chat.deck.label")}
         </p>
         <h4
-          className="mt-0.5 break-words text-sm font-semibold text-[var(--text)] [overflow-wrap:anywhere]"
+          className="mt-1 break-words text-[var(--t-md)] font-semibold text-[var(--ink)] [overflow-wrap:anywhere]"
           data-testid="chat-deck-title"
         >
           {title}
         </h4>
         <p
-          className="mt-0.5 min-w-0 text-xs text-[var(--text-2)] [overflow-wrap:anywhere]"
+          className="mt-1 min-w-0 text-[var(--t-xs)] text-[var(--ink-2)] [overflow-wrap:anywhere]"
           data-testid="chat-deck-meta"
         >
           {slidesLabel(model.slideCount)} · {filename}
@@ -82,13 +84,13 @@ export function DeckCard({ model, defaultOpen = false }: CardProps) {
 
       {outline ? (
         <ol
-          className="mt-2 space-y-0.5 text-xs text-[var(--text-2)]"
+          className="mt-3 space-y-1 text-[var(--t-xs)] text-[var(--ink-2)]"
           aria-label={t("chat.deck.outlineAria")}
           data-testid="chat-deck-outline"
         >
           {headings.map(({ position, heading }) => (
             <li key={position} className="flex min-w-0 gap-2">
-              <span className="shrink-0 tabular-nums text-[var(--text-3)]">{position}</span>
+              <span className="shrink-0 font-mono tabular-nums text-[var(--ink-3)]">{position}</span>
               <span className="min-w-0 truncate" title={heading}>
                 {heading}
               </span>
@@ -96,38 +98,40 @@ export function DeckCard({ model, defaultOpen = false }: CardProps) {
           ))}
         </ol>
       ) : (
-        <p className="mt-2 text-xs text-[var(--text-3)]" data-testid="chat-deck-no-preview">
+        <p className="mt-2 text-[var(--t-xs)] text-[var(--ink-3)]" data-testid="chat-deck-no-preview">
           {t("chat.deck.noPreview")}
         </p>
       )}
 
       <div className="mt-3 flex gap-2">
         {outline ? (
-          <button
-            type="button"
-            className="btn btn-secondary flex-1"
+          <Button
+            variant="secondary"
+            size="sm"
+            className="flex-1"
             onClick={() => setOpen((current) => !current)}
             aria-expanded={open}
             aria-label={t(open ? "chat.deck.closeAria" : "chat.deck.openAria", { title })}
             data-testid="chat-deck-open"
           >
             {open ? t("chat.deck.close") : t("chat.deck.open")}
-          </button>
+          </Button>
         ) : null}
-        <button
-          type="button"
-          className="btn btn-primary flex-1"
+        <Button
+          variant="primary"
+          size="sm"
+          className="flex-1"
           disabled={state === "busy"}
           onClick={() => void onDownload()}
           aria-label={t("chat.deck.downloadAria", { title, filename })}
           data-testid="chat-deck-download"
         >
           {state === "busy" ? t("chat.deck.downloading") : t("chat.deck.download")}
-        </button>
+        </Button>
       </div>
 
       {state === "failed" ? (
-        <p className="mt-2 text-xs text-[var(--danger)]" role="alert" data-testid="chat-deck-error">
+        <p className="mt-2 text-[var(--t-xs)] text-[var(--danger)]" role="alert" data-testid="chat-deck-error">
           {reason ?? t("chat.deck.downloadFailed")}
         </p>
       ) : null}

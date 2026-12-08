@@ -404,7 +404,7 @@ describe("Edit's other model entry points, hosted, no usable key", () => {
     const SUBMIT_BEFORE =
       '<button type="submit" class="btn btn-primary w-full px-2 py-1.5 text-xs" disabled="" data-testid="edit-generate-submit">Generate</button>';
     const NOTE_BEFORE =
-      '<p class="rounded-md border border-[var(--line)] bg-[var(--line)]/30 px-2 py-2 text-xs text-[var(--text-2)]" data-testid="edit-needs-key">Add a Toko Token gateway key in <a class="underline" href="/settings" data-discover="true">Settings</a> to generate.</p>';
+      '<p class="rounded-md border border-[var(--line)] bg-[var(--line)]/30 px-2 py-2 text-xs text-[var(--text-2)]" data-testid="edit-needs-key">Add a Toko Token gateway key in <a class="font-medium text-[var(--accent-ink)] underline underline-offset-2 hover:text-[var(--accent)]" href="/settings" data-discover="true">Settings</a> to generate.</p>';
     const PROMPT_BEFORE =
       '<textarea class="min-h-[72px] min-w-0 w-full rounded-md border border-[var(--line)] bg-transparent px-2 py-1 text-xs" placeholder="Describe a video…" data-testid="edit-generate-prompt"></textarea>';
 

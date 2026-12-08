@@ -21,39 +21,43 @@ import { renderCodeModePages } from "../testing/code-pages";
 import { authorizeUrl, setupPilot } from "../testing/sign-in-kit";
 import * as pages from "../views/pages";
 import { translator } from "../views/i18n";
+import { SHARED_STYLE_LAST_RULE } from "../views/layout";
 import { portalRoutes } from "./index";
 
 /**
- * Produced by `renderCodeModePages` over the current views. Recomputed on 2026-11-30 for the native
- * Nultron theme: DM Sans, the light-first blue/cyan surface tokens, the branded card, and the styled SSO block.
+ * Produced by `renderCodeModePages` over the current views. Recomputed on 2026-12-08 for the v3
+ * "Brand line" shell and QA readability palette (Plus Jakarta Sans, crisp high-contrast tokens,
+ * `.field` groups, side-by-side follow-up and approve/deny actions); CSS/markup-only -- every form,
+ * hidden field, input attribute and route is unchanged. Before that: 2026-11-30 for the native
+ * Nultron theme.
  */
 const GOLDEN: Readonly<Record<string, string>> = {
-  "en.signIn": "4f872651c357e91888a47473403d9d5a0a1de5b8da2d2ba54e43c35834550893",
-  "en.signIn.error": "389213cd601c9c712e8b1dfd08265b41d07f19d48c02cbc09131e4f90158bd75",
-  "en.enterCode": "27c21e2367a682b4d068549768283354cf3743573eee30bb10589c2b4665014d",
-  "en.invite": "550ee44f784f069b4f83ce52a6359fe980052fbedf8236053e8ec144cec07f0c",
-  "en.state": "c2be1392fb3bc0e185c94119da2254e270003dc46adb89c96d01c3392423bbb1",
-  "en.userCode": "c1b76d3cef0887f2956eefbdd6545eb983b89c089cb890294e9c647bb26cea73",
-  "en.approve": "373a4d983716024ddf63cb93a299a9b872c3dcb041cacb1cc795b590e675d265",
-  "en.signedOut": "c100e05bbee5b148aa09a25540196c86584d0e9e48bcb2d7ba6be8c190d336e9",
-  "en.error": "141959b0f46ffafb1d2ac355294c31db9d77690b7482ca704abfffd519a67ae1",
-  "id.signIn": "09b5b05b251d74aa884d84a56a75cf750a065c1dd1d2ceb9fdf0e99399a7439a",
-  "id.signIn.error": "615d50430f26354deb5b0a8a3d328b5ca6f67007347347f311edbe3a25c5051f",
-  "id.enterCode": "97877e09baba3d910b632891de6c366e2bf779fc701d5f592171c9443d62ec47",
-  "id.invite": "0084f4be6283af82312d2038ab882121b7e8542da0cad866a9ca291d6e85c088",
-  "id.state": "b9faaa5278ac7f9eaa0cedcd47cda0c9f785d44f93eb59a8062115e8d3bd872d",
-  "id.userCode": "9558b068541cfaddec5a146fbe09baca3ec9a7541c3c576529d39dc1cbc77b4a",
-  "id.approve": "09ce95455760c7f413182cd690f658a1be067b7a67367a09a22b43c31d311d3f",
-  "id.signedOut": "36c612eb70749eee73455f554ccdcb196bdd79855cab7904b42ca432373a390a",
-  "id.error": "10b2bf96fa80a3dd27078cca3f9de204cad96b0bedef10f2aadc3fb9c8d85834",
+  "en.signIn": "a14a8d818fad2a2e2df1733b3cf1ebd985aeb000aa8a9159374c311473897781",
+  "en.signIn.error": "bde0bf03d5bf2ea55948ef0f451449a4ade7fee520d25d27c2e20cf863af1d25",
+  "en.enterCode": "130ce01eba96484ba2d749d2a41d58da0a7cb82ae73296c21d7a1fd6d0119800",
+  "en.invite": "145f25d762263018a4bc1a90874012df4daad6cb9339d368849bf5f7235d91f9",
+  "en.state": "04d9de08a7f794d84535810e560ca267434d3c94f4166baedc66d4634be8964b",
+  "en.userCode": "168dac1f293db03407d0ef5f0611d29594d7454bbf15d994325532e3c4a71bc2",
+  "en.approve": "4f603c85576031c15dbadadc1f010bb0b9fd3a12e5b8483c36fa349943c0ee35",
+  "en.signedOut": "e4c737e5dec73be64a29f5141e7b14a670a6a9cab52162aacf78465da915f09e",
+  "en.error": "c6fe2a55528caa9686a771862a7cd71a5ef50aab2e171916fb4dfcb83e3d53d0",
+  "id.signIn": "d0fb6c27562a5b62d1afc2602a12aaf7468001eb517a80f321d96d71f7f7e5ff",
+  "id.signIn.error": "63c8fdca8d5ffe0476ab38694c76b1932640395dd1a6d788a5444522f25a3b5a",
+  "id.enterCode": "ab4a1891fb2a0962b3177f8a4788924f59ec16e8bdab3e2f2d43add69b660bdc",
+  "id.invite": "566153ab54d8327c9454946b923f156ca7d5a3397be7c70beb1eb478ea4b7ae1",
+  "id.state": "70477bb4a4442143c48e043a7344f1133355d861684fbf2c85cda454bcf60a30",
+  "id.userCode": "41da017b0f33cb3e7fb4ed1086a2251d1346d955bdff5fb6255f31a1030687bc",
+  "id.approve": "49606655ceabc2e42487e3becd6b777ab793096f5aa0c2dafd8a47cd2b2b2257",
+  "id.signedOut": "1d42080252a439367aac15055a7f05228b30191a741bd5dd390e8f11e77fc946",
+  "id.error": "aa838c358bf75c48132de84c09beddb3a1cea8ccb6e6fe1bea6ddada1d2308aa",
 };
 
 /** Every route of the default mode, as `main` registers them. */
 const CODE_MODE_ROUTES = [
   "GET /.well-known/jwks.json",
   "GET /activate",
-  "GET /assets/dm-sans.woff2",
   "GET /assets/logo.png",
+  "GET /assets/plus-jakarta-sans.woff2",
   "GET /auth/mfa",
   "GET /auth/session",
   "GET /authorize",
@@ -84,8 +88,8 @@ const CODE_MODE_ROUTES = [
 const PASSWORD_MODE_ROUTES = [
   "GET /.well-known/jwks.json",
   "GET /activate",
-  "GET /assets/dm-sans.woff2",
   "GET /assets/logo.png",
+  "GET /assets/plus-jakarta-sans.woff2",
   "GET /auth/activity",
   "GET /auth/mfa",
   "GET /auth/session",
@@ -147,7 +151,8 @@ describe("the screens of the e-mailed-code sign-in", () => {
     const rendered = renderCodeModePages({ translator, ...pages } as never);
     for (const [name, markup] of Object.entries(rendered)) {
       expect(markup, name).not.toContain("label:not(:first-of-type)");
-      expect(markup, name).toContain("footer{margin:20px 0 0;font-size:12px;line-height:1.5;color:var(--text-3);text-align:center}</style>");
+      expect(markup, name).not.toContain(".mfa-grid");
+      expect(markup, name).toContain(`${SHARED_STYLE_LAST_RULE}</style>`);
     }
   });
 

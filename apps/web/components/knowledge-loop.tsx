@@ -19,6 +19,9 @@ import {
   loopStageCounts,
 } from "@/lib/knowledge-loop";
 
+import { Badge, Button, Card, CardBody, CardHead } from "@/components/ui";
+import type { BadgeTone } from "@/components/ui";
+
 function formatVerifiedCopy(verified: LoopVerified, now = Date.now()): string {
   if (!verified || typeof verified !== "object") {
     return t("knowledge.loop.verified.none");
@@ -52,12 +55,11 @@ type Props = {
   onRefresh?: () => void | Promise<void>;
 };
 
-/** No amber token exists in the quiet-tool palette, so stale / never warms the muted ink. */
-const TONE_COLOR: Record<VerifiedTone, string> = {
-  pass: "var(--ok)",
-  fail: "var(--danger)",
-  stale: "color-mix(in srgb, var(--danger) 45%, var(--text-3))",
-  never: "color-mix(in srgb, var(--danger) 45%, var(--text-3))",
+const BADGE_TONE: Record<VerifiedTone, BadgeTone> = {
+  pass: "ok",
+  fail: "danger",
+  stale: "warn",
+  never: "neutral",
 };
 
 const TILE_LABEL: Record<HealthTile["key"], string> = {
@@ -122,120 +124,123 @@ export function KnowledgeLoop({ sources, retrievals, graph, verified, onRefresh 
   }
 
   return (
-    <section
-      className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4"
-      data-testid="knowledge-loop"
-      aria-label={t("knowledge.loop.aria")}
-    >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <p className="panel-label">{t("knowledge.loop.label")}</p>
-        <p className="text-xs text-[var(--text-2)]">{t("knowledge.loop.intro")}</p>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <span
-            className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--line)] px-2 py-1 text-xs"
-            data-testid={`knowledge-loop-stage-${verifiedStage?.stage ?? "Verified"}`}
-            data-value={verifiedStage?.value ?? 0}
-            data-state={verifiedStage?.state ?? "idle"}
-          >
-            <span
-              className="inline-block h-2 w-2 shrink-0 rounded-full"
-              style={{ backgroundColor: TONE_COLOR[tone] }}
-              aria-hidden
-            />
-            <span
-              className="text-[var(--text-2)]"
-              title={verified?.detail || undefined}
-              data-testid="knowledge-loop-verified"
+    <Card as="section" data-testid="knowledge-loop" aria-label={t("knowledge.loop.aria")}>
+      <CardHead
+        level={2}
+        title={t("knowledge.loop.label")}
+        sub={t("knowledge.loop.intro")}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge
+              tone={BADGE_TONE[tone]}
+              dot
+              size="sm"
+              data-testid={`knowledge-loop-stage-${verifiedStage?.stage ?? "Verified"}`}
+              data-value={verifiedStage?.value ?? 0}
               data-state={verifiedStage?.state ?? "idle"}
-              data-tone={tone}
             >
-              {t("knowledge.loop.verifiedLine", {
-                label: verifiedStage
-                  ? labeled(`knowledge.loop.verified.${verifiedStage.label}`, verifiedStage.label)
-                  : t("knowledge.loop.verified.never"),
-                detail: formatVerifiedCopy(verified),
-              })}
-            </span>
-          </span>
-          <button
-            type="button"
-            className="btn btn-ghost text-xs"
-            disabled={checking}
-            onClick={() => void runSelfCheck()}
-            data-testid="knowledge-loop-verify"
-          >
-            {checking ? t("knowledge.loop.checking") : t("knowledge.loop.runCheck")}
-          </button>
-        </div>
-      </div>
-
-      {checkError ? (
-        <p className="mt-2 text-xs text-[var(--danger)]" data-testid="knowledge-loop-verify-error">
-          {checkError}
-        </p>
-      ) : null}
-
-      <dl
-        className="mt-3 flex flex-wrap gap-2"
-        data-testid="knowledge-loop-summary"
-        aria-label={t("knowledge.loop.tilesAria")}
-      >
-        {tiles.map((tile) => (
-          <StatTile key={tile.key} tile={tile} />
-        ))}
-      </dl>
-
-      {counts.length === 0 ? (
-        <p className="mt-3 text-xs text-[var(--text-2)]" data-testid="knowledge-loop-empty">
-          {t("knowledge.loop.empty")}
-        </p>
-      ) : null}
-
-      {shouldShowByType(counts) ? (
-        <p
-          className="mt-2 text-xs text-[var(--text-3)]"
-          data-testid="knowledge-loop-counts"
-          aria-label={t("knowledge.loop.byTypeAria")}
-        >
-          {`${t("knowledge.loop.byType")}: `}
-          {counts.map((row, index) => (
-            <Fragment key={row.type}>
-              {index > 0 ? <span aria-hidden> · </span> : null}
               <span
-                data-testid={`knowledge-loop-count-${row.type}`}
-                data-count={row.total}
-                title={t("knowledge.loop.countTitle", {
-                  indexed: row.indexed,
-                  failed: row.failed,
-                  chunks: row.chunks,
-                })}
+                title={verified?.detail || undefined}
+                data-testid="knowledge-loop-verified"
+                data-state={verifiedStage?.state ?? "idle"}
+                data-tone={tone}
               >
-                {`${labeled(`knowledge.sourceType.${row.type}`, row.type)} `}
-                <span className="tabular-nums text-[var(--text-2)]">{row.total}</span>
+                {t("knowledge.loop.verifiedLine", {
+                  label: verifiedStage
+                    ? labeled(`knowledge.loop.verified.${verifiedStage.label}`, verifiedStage.label)
+                    : t("knowledge.loop.verified.never"),
+                  detail: formatVerifiedCopy(verified),
+                })}
               </span>
-            </Fragment>
+            </Badge>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              busy={checking}
+              disabled={checking}
+              onClick={() => void runSelfCheck()}
+              data-testid="knowledge-loop-verify"
+            >
+              {checking ? t("knowledge.loop.checking") : t("knowledge.loop.runCheck")}
+            </Button>
+          </div>
+        }
+      />
+
+      <CardBody>
+        {checkError ? (
+          <p
+            className="mb-3 rounded-control bg-[var(--danger-soft)] px-3 py-2 text-label text-[var(--danger)]"
+            data-testid="knowledge-loop-verify-error"
+          >
+            {checkError}
+          </p>
+        ) : null}
+
+        <dl
+          className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
+          data-testid="knowledge-loop-summary"
+          aria-label={t("knowledge.loop.tilesAria")}
+        >
+          {tiles.map((tile) => (
+            <StatTile key={tile.key} tile={tile} />
           ))}
-        </p>
-      ) : null}
-    </section>
+        </dl>
+
+        {counts.length === 0 ? (
+          <p className="mt-3 text-label text-[var(--ink-3)]" data-testid="knowledge-loop-empty">
+            {t("knowledge.loop.empty")}
+          </p>
+        ) : null}
+
+        {shouldShowByType(counts) ? (
+          <p
+            className="mt-3 text-label text-[var(--ink-3)]"
+            data-testid="knowledge-loop-counts"
+            aria-label={t("knowledge.loop.byTypeAria")}
+          >
+            {`${t("knowledge.loop.byType")}: `}
+            {counts.map((row, index) => (
+              <Fragment key={row.type}>
+                {index > 0 ? <span aria-hidden> · </span> : null}
+                <span
+                  data-testid={`knowledge-loop-count-${row.type}`}
+                  data-count={row.total}
+                  title={t("knowledge.loop.countTitle", {
+                    indexed: row.indexed,
+                    failed: row.failed,
+                    chunks: row.chunks,
+                  })}
+                >
+                  {`${labeled(`knowledge.sourceType.${row.type}`, row.type)} `}
+                  <span className="font-mono tabular-nums text-[var(--ink-2)]">{row.total}</span>
+                </span>
+              </Fragment>
+            ))}
+          </p>
+        ) : null}
+      </CardBody>
+    </Card>
   );
 }
 
 /**
- * One compact tile. The root carries the loop stage it replaced (testid, `data-value`,
- * `data-state`); the number carries the summary testid the old counters row used.
+ * One compact surface panel tile (max two boxes deep: panel inside card, not a nested card).
+ * The root carries the loop stage it replaced (testid, `data-value`, `data-state`); the number
+ * carries the summary testid the old counters row used.
  */
 function StatTile({ tile }: { tile: HealthTile }) {
   return (
     <div
-      className="min-w-[148px] flex-1 rounded-[var(--radius-sm)] border border-[var(--line)] bg-[var(--bg)] px-3 py-2"
+      className="rounded-control border border-[var(--line)] bg-[var(--wash)] px-4 py-3"
       data-testid={tile.stage ? `knowledge-loop-stage-${tile.stage}` : undefined}
       data-value={tile.stageValue}
       data-state={tile.stageState}
     >
-      <dt className="text-xs text-[var(--text-2)]">{t(TILE_LABEL[tile.key])}</dt>
+      <dt className="text-label font-semibold text-[var(--ink-2)]">{t(TILE_LABEL[tile.key])}</dt>
       <dd
-        className="mt-0.5 text-[20px] font-medium leading-tight tabular-nums"
+        className="mt-1 text-heading font-bold leading-tight tracking-[var(--track-tight)] tabular-nums text-[var(--ink)]"
         style={tile.danger ? { color: "var(--danger)" } : undefined}
         data-testid={`knowledge-loop-${tile.key}`}
         data-value={tile.value}
@@ -243,7 +248,7 @@ function StatTile({ tile }: { tile: HealthTile }) {
         {tile.value}
       </dd>
       <p
-        className="text-xs text-[var(--text-3)]"
+        className="mt-1 text-label text-[var(--ink-3)]"
         data-testid={tile.key === "indexed" ? "knowledge-loop-chunks" : undefined}
         data-value={tile.key === "indexed" ? tile.sub : undefined}
       >
