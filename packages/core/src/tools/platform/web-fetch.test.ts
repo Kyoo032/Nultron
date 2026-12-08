@@ -26,12 +26,15 @@ const tenant: TenantContext = {
 };
 const tool = webFetchTool as unknown as ToolDefinition;
 
-function stubFetch(body: string, init: { status?: number; contentType?: string } = {}) {
+function stubFetch(body: string, init: { status?: number; contentType?: string | null } = {}) {
   const mock = vi.mocked(undiciFetch);
+  const contentType = init.contentType === undefined ? "text/html; charset=utf-8" : init.contentType;
   mock.mockResolvedValue(
-    new Response(body, {
+    // A string body would force a text/plain content type on the Response, so a test that wants no
+    // content type at all must send bytes.
+    new Response(contentType === null ? new TextEncoder().encode(body) : body, {
       status: init.status ?? 200,
-      headers: { "content-type": init.contentType ?? "text/html; charset=utf-8" },
+      ...(contentType === null ? {} : { headers: { "content-type": contentType } }),
     }) as never,
   );
   return mock;
@@ -119,6 +122,38 @@ describe("webFetchTool", () => {
     });
     expect(page.text).toBe("PDF source text");
     expect(page.contentType).toBe("application/pdf");
+  });
+
+
+  it("extracts PDF bytes served as application/octet-stream and still refuses other binary octet streams", async () => {
+    stubFetch("\n%PDF-1.7\nbody", { contentType: "application/octet-stream" });
+    const page = await fetchPageText("https://example.test/file.bin", {
+      extractPdf: async (bytes) => {
+        expect(bytes.toString("utf8", 0, 5)).toBe("\n%PDF");
+        return "generic PDF text";
+      },
+    });
+    expect(page.text).toBe("generic PDF text");
+    expect(page.contentType).toBe("application/octet-stream");
+
+    stubFetch("not-a-pdf", { contentType: "application/octet-stream" });
+    await expect(
+      fetchPageText("https://example.test/file.bin", { extractPdf: async () => "unused" }),
+    ).rejects.toMatchObject({ status: 415, message: expect.stringMatching(/not readable text/) });
+  });
+
+  it("extracts PDF bytes served without a content type and still reads plain untyped text as text", async () => {
+    stubFetch("\ufeff %PDF-1.7\nbody", { contentType: null });
+    const page = await fetchPageText("https://example.test/file.pdf", {
+      extractPdf: async () => "untyped PDF text",
+    });
+    expect(page.text).toBe("untyped PDF text");
+    expect(page.contentType).toBe("");
+
+    stubFetch("plain untyped text", { contentType: null });
+    const plain = await fetchPageText("https://example.test/plain", { extractPdf: async () => "unused" });
+    expect(plain.text).toBe("plain untyped text");
+    expect(plain.contentType).toBe("");
   });
 
   it("treats an empty PDF extraction as no readable text", async () => {

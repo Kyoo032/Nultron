@@ -3470,6 +3470,19 @@ Controls, each with the test that holds it:
   target; only a person's own proof or change has them as the actor. Every such row follows a counted attempt, so what
   an outsider can add per account per window is bounded (five rows of `withheld` for a person who is not active).
 
+**Update 2026-12-08 (Devin Review SEC-0001/SEC-0002/BUG-0001).** Password rotation now revokes every parallel
+credential immediately, in both directions. Portal side, `changeOwnPassword` and `changePasswordAndSignIn` retire
+every unconsumed authorization code of the person inside the same write transaction that ends their web sessions
+(`ops.authCodes.revokeForUser`, `apps/portal/src/flows/password-sign-in.ts`), so a code minted before the change
+answers `invalid_grant` at `POST /auth/token` afterward. Host side, `POST /api/v1/settings/password` calls
+`store.revokeOtherSessionsForUser(userId, ownSessionId)` the moment Portal answers 200
+(`packages/host/src/auth/password.ts`), wiping the other sessions' sealed refresh tokens and sealed endpoint keys in
+the same write while the caller's own session stays live. Separately, every password field in the portal pages and
+the web app now allows 800 raw UTF-16 units (`PASSWORD_RAW_MAX`), matching the server-side bound, so a valid
+200-code-point password containing astral characters (for example emoji, which are two UTF-16 units each) is never
+truncated by the browser before the server's own NFKC code-point policy sees it; the 200-code-point policy itself is
+unchanged and still enforced after normalization.
+
 **Independent review, 2026-10-07, and what was done.** A reviewer who was not told the author's conclusions found no
 critical or high issue and said to ship after named fixes. All were applied test-first (a failing test, then the fix;
 where the code came first, the test was shown to fail by undoing it). The tests are named where they are described above;
@@ -8106,7 +8119,7 @@ Review fix 2026-11-29 on `devin/1795703645-injection-layer2` (Devin Review findi
 
 Gate: none — this is the mitigation itself. Known residual: a tainted run refuses sensitive tools until F3 approval cards ship (spec-accepted); the judge is fail-open on gateway errors (detection loss is audited via `guardrail.decision` and logged, not fatal).
 
-Update 2026-12-08: `taint_gate` now distinguishes destructive or external effects from non-destructive local artifacts. On a tainted run, `write_file` and `edit_file` remain blocked for OS `"folder"` roots but are allowed when `root` is omitted or `"desk"` (versioned tenant-local files), while `build_deck` and `research_dossier` are allowed because they create new local artifacts and research egress remains inside `runOutboundGuarded` plus injection scanning. `delete_file`, `run_code`, `delegate`, external sends, paid media generation, export, and folder mutations remain blocked, and canary/injection scanning still runs on tool arguments (`packages/core/src/security/spotlight.ts:104-170`, `packages/core/src/runtime/invoke-guarded.ts:109`).
+Update 2026-12-08: `taint_gate` now distinguishes destructive or external effects from non-destructive local artifacts. On a tainted run, `write_file` is allowed only when `root` is omitted or `"desk"`, and even then it is **create-only toward pre-existing files**: `spotlight.ts` tracks the desk paths the run itself created (`noteCreatedDeskPath`/`wasCreatedInRun`), and a tainted write to any other live desk path passes `createOnly` down to the store, which refuses with `conflict` before touching a byte (`packages/core/src/tools/files/tools.ts`, `packages/host/src/desk-files/file-store.ts`). A second write to a path the same run created is an ordinary versioned append. `edit_file` is blocked outright on a tainted run because it mutates existing content in place, as is `write_file` with `root: "folder"` or any other non-desk root. `build_deck` and `research_dossier` are allowed because they create new local artifacts and research egress remains inside `runOutboundGuarded` plus injection scanning. `delete_file`, `run_code`, `delegate`, external sends, paid media generation, export, and folder mutations remain blocked, and canary/injection scanning still runs on tool arguments (`packages/core/src/security/spotlight.ts`, `packages/core/src/runtime/invoke-guarded.ts`).
 
 ---
 

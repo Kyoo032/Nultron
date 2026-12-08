@@ -31,10 +31,12 @@ export function useActionStepUp() {
   const [method, setMethod] = useState<StepUpMethod>(() => defaultStepUpMethod(passwordMode, false));
   const [totpEnabled, setTotpEnabled] = useState(false);
   const [sending, setSending] = useState(false);
+  const [promptSeq, setPromptSeq] = useState(0);
   const [notice, setNotice] = useState("");
 
   function finish(proof: ActionProof | null) {
     statusProbe.current += 1;
+    setPromptSeq((current) => current + 1);
     const resolve = pending.current;
     pending.current = null;
     action.current = null;
@@ -74,6 +76,7 @@ export function useActionStepUp() {
     setMethod(defaultStepUpMethod(passwordMode, false));
     setSending(false);
     setNotice("");
+    setPromptSeq((current) => current + 1);
     element.current.showModal();
     if (session.status === "signed-in") {
       void probeTotp(generation);
@@ -143,7 +146,7 @@ export function useActionStepUp() {
         ) : null}
         <label>{t("settings.actionProofValue")}
           {method === "password" ? (
-            <PasswordInput key={method} name="proof" required maxLength={200}
+            <PasswordInput key={`${method}-${promptSeq}`} name="proof" required maxLength={800}
               autoComplete="current-password"
               containerClassName="relative ms-2 inline-block"
               className="rounded border px-2" toggleTestId="action-proof-password-toggle"

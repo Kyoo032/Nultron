@@ -471,6 +471,7 @@ export function SettingsTwoFactorCard({
               className={inputClass.replace("mt-1.5 ", "")}
               value={password}
               required
+              maxLength={800}
               autoComplete="current-password"
               onChange={(event) => setPassword(event.currentTarget.value)}
               data-testid="settings-mfa-password"
@@ -638,6 +639,7 @@ export function SettingsTwoFactorCard({
                 className={inputClass.replace("mt-1.5 ", "")}
                 value={disablePassword}
                 required
+                maxLength={800}
                 autoComplete="current-password"
                 onChange={(event) => setDisablePassword(event.currentTarget.value)}
                 data-testid="settings-mfa-disable-password"

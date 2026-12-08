@@ -24,7 +24,7 @@ import type { OidcSsoLink } from "./oidc";
 import { changePasswordAndSignIn, normaliseIdentifier, signInWithPassword } from "../flows/password-sign-in";
 import type { PortalRuntime } from "../flows/context";
 import { checkPasswordFactor, type FactorResult } from "../flows/totp";
-import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, type PasswordRefusal } from "../password/policy";
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, PASSWORD_RAW_MAX, type PasswordRefusal } from "../password/policy";
 import { boundedField } from "../security/body";
 import { sourceBucket } from "../security/client-ip";
 import { htmlResponse } from "../security/headers";
@@ -247,7 +247,7 @@ function mfaChallengeAllowed(
  */
 function passwordField(fields: Fields, name: string): string | null {
   const value = fields[name];
-  return typeof value === "string" && value !== "" ? value : null;
+  return typeof value === "string" && value !== "" && value.length <= PASSWORD_RAW_MAX ? value : null;
 }
 
 function factorInput(context: RequestContext, fields: Fields, allowDisable: boolean) {

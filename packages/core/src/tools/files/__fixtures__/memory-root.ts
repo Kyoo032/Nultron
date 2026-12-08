@@ -74,6 +74,9 @@ export function createMemoryRoot(kind: FileRootKind, seed: Record<string, string
       if (kind === "folder") {
         return { status: "pending_approval", path, proposalId: `proposal-${calls.length}` };
       }
+      if (options?.createOnly && files.has(path)) {
+        throw new FileRootError("conflict", "Cannot overwrite an existing desk file after reading untrusted content. Save to a new file path instead.");
+      }
       const version = (files.get(path)?.version ?? 0) + 1;
       files.set(path, { text: content, version });
       return { status: "saved", path, version };

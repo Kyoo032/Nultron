@@ -394,7 +394,6 @@ describe("F6 layer 2", () => {
       expect(isRunUntrusted()).toBe(true);
       for (const [key, args] of [
         ["write_file", { root: "desk", path: "notes/a.md", content: "x" }],
-        ["edit_file", { path: "notes/a.md", content: "x" }],
         ["build_deck", { title: "Deck" }],
         ["research_dossier", { query: "local artifacts" }],
       ] as const) {
@@ -402,7 +401,7 @@ describe("F6 layer 2", () => {
         expect(await invokeToolGuarded(entry.tool, args, tenant), key).toEqual({ ok: true });
         expect(entry.calls(), key).toBe(1);
       }
-      for (const key of ["delete_file", "run_code", "delegate", "send_mail", "image_generate", "video_generate", "export"]) {
+      for (const key of ["edit_file", "delete_file", "run_code", "delegate", "send_mail", "image_generate", "video_generate", "export"]) {
         const entry = make(key);
         const events = await withAuditLog(() => invokeToolGuarded(entry.tool, {}, tenant));
         expect(entry.calls(), key).toBe(0);

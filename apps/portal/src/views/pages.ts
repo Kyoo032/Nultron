@@ -222,7 +222,7 @@ function passwordInput(
   },
 ): SafeHtml {
   return html`<div class="pw-wrap">
-<input id="${input.id}" name="${input.name}" type="password" autocomplete="${input.autocomplete}" required${input.autofocus ? raw(" autofocus") : raw("")}${input.invalid ? raw(' aria-invalid="true"') : raw("")}${input.minLength === undefined ? raw("") : raw(` minlength="${input.minLength}"`)} maxlength="200">
+<input id="${input.id}" name="${input.name}" type="password" autocomplete="${input.autocomplete}" required${input.autofocus ? raw(" autofocus") : raw("")}${input.invalid ? raw(' aria-invalid="true"') : raw("")}${input.minLength === undefined ? raw("") : raw(` minlength="${input.minLength}"`)} maxlength="800">
 <button type="button" class="pw-toggle" data-pw-toggle aria-controls="${input.id}" aria-pressed="false" aria-label="${t("password.show")}" data-show-label="${t("password.show")}" data-hide-label="${t("password.hide")}">${EYE_SHOW}${EYE_HIDE}</button>
 </div>`;
 }

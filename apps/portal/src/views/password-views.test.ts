@@ -52,6 +52,7 @@ describe("the password sign-in page", () => {
     expect(markup).toContain('value="person.name"');
     const passwordInput = /<input id="password"[^>]*>/.exec(markup)?.[0] ?? "";
     expect(passwordInput).not.toContain("value=");
+    expect(passwordInput).toContain('maxlength="800"');
     expect(markup).toContain('name="csrf_token" value="csrf-fixed"');
     expect(markup).toContain("<footer>Never share your password with anyone.</footer>");
   });

@@ -231,6 +231,35 @@ describe("desk file store", () => {
     });
   });
 
+  describe("create-only writes", () => {
+    it("refuses createOnly over a live file and leaves every byte of it untouched, but saves to a fresh path", async () => {
+      await root.write(path("tainted/exists.md"), "pre-existing", person);
+      const refused = await refusalOf(root.write(path("tainted/exists.md"), "overwrite", agent, { createOnly: true }));
+      expect(refused.code).toBe("conflict");
+      expect(refused.message).toMatch(/new file path/);
+      expect((await root.read(path("tainted/exists.md"))).text).toBe("pre-existing");
+      expect((await store.listVersions(tenant, path("tainted/exists.md"))).length).toBe(1);
+
+      expect(await root.write(path("tainted/new.md"), "fresh", agent, { createOnly: true })).toMatchObject({
+        status: "saved",
+        version: 1,
+      });
+      // Without the flag the same overwrite is an ordinary versioned write.
+      expect(await root.write(path("tainted/exists.md"), "overwrite", agent)).toMatchObject({
+        status: "saved",
+        version: 2,
+      });
+    });
+
+    it("lets a soft-deleted path be created again, because no live file exists", async () => {
+      await root.write(path("tainted/gone.md"), "one", person);
+      await root.remove(path("tainted/gone.md"), agent);
+      expect(await root.write(path("tainted/gone.md"), "two", agent, { createOnly: true })).toMatchObject({
+        status: "saved",
+      });
+    });
+  });
+
   describe("delete", () => {
     it("is soft: the file disappears, its history stays, and a new write starts a new file", async () => {
       await root.write(path("old.md"), "first life", person);

@@ -137,13 +137,15 @@ describe("spotlight", () => {
     }
   });
 
-  it("lets a tainted run write versioned desk files while keeping OS folder writes and one-way doors closed", () => {
-    for (const key of ["write_file", "edit_file"]) {
-      expect(isTaintedToolBlocked(key)).toBe(false);
-      expect(isTaintedToolBlocked(key, {})).toBe(false);
-      expect(isTaintedToolBlocked(key, { root: "desk", path: "notes/a.md" })).toBe(false);
-      expect(isTaintedToolBlocked(key, { root: "folder", path: "a.md" })).toBe(true);
-      expect(isTaintedToolBlocked(key, { root: "os", path: "a.md" })).toBe(true);
+  it("lets a tainted run create versioned desk files while edits and OS folder writes stay closed", () => {
+    for (const args of [undefined, {}, { root: "desk", path: "notes/a.md" }] as const) {
+      expect(isTaintedToolBlocked("write_file", args)).toBe(false);
+    }
+    for (const args of [{ root: "folder", path: "a.md" }, { root: "os", path: "a.md" }] as const) {
+      expect(isTaintedToolBlocked("write_file", args)).toBe(true);
+    }
+    for (const args of [undefined, {}, { root: "desk", path: "notes/a.md" }, { root: "folder", path: "a.md" }] as const) {
+      expect(isTaintedToolBlocked("edit_file", args)).toBe(true);
     }
     for (const key of ["build_deck", "research_dossier"]) {
       expect(isTaintedToolBlocked(key, {})).toBe(false);

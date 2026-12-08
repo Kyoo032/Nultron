@@ -158,5 +158,6 @@ export async function changeAccountPassword(
     const status = [400, 401, 403, 429, 503].includes(response.status) ? response.status : 503;
     throw new ApiError(code, passwordMessage(code), status);
   }
+  await store.revokeOtherSessionsForUser(session.userId, session.id, Date.now());
   return stripPortalTokens(payload ?? {});
 }

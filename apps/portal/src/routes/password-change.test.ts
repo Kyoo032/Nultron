@@ -140,6 +140,46 @@ describe("POST /auth/password/change", () => {
     expect((await mfaStatus(access)).status).toBe(200);
   }, 60_000);
 
+
+  it("accepts a 200-code-point password that is longer than 200 UTF-16 units", async () => {
+    const original = "fixture-original-password-unicode";
+    const replacement = `${"a".repeat(190)}${"😀".repeat(10)}`;
+    expect([...replacement].length).toBe(200);
+    expect(replacement.length).toBe(210);
+    const person = await makePerson(pilot, { chosen: original });
+    const access = await passwordAccess(pilot, person, "change-unicode");
+
+    const reply = await change(access, {
+      currentPassword: original,
+      newPassword: replacement,
+      confirmPassword: replacement,
+    });
+    expect(reply.status).toBe(200);
+
+    const signIn = await signInFresh(createAgent(pilot.portal.origin), "unicode-signin", person.username, replacement);
+    expect(signIn.status).toBe(302);
+  }, 90_000);
+
+  it("retires an authorization code minted before the password change", async () => {
+    const original = "fixture-original-password-authcode";
+    const replacement = "fixture-replacement-password-authcode";
+    const person = await makePerson(pilot, { chosen: original });
+
+    const pendingReply = await signInFresh(createAgent(pilot.portal.origin), "pending-auth-code", person.username, original);
+    const pendingCode = redirected(pendingReply);
+    const access = await passwordAccess(pilot, person, "change-auth-code");
+    const changed = await change(access, {
+      currentPassword: original,
+      newPassword: replacement,
+      confirmPassword: replacement,
+    });
+    expect(changed.status).toBe(200);
+
+    const replay = await exchangeCode(pilot.portal, pilot.fixture.clientSecret, pendingCode);
+    expect(replay.status).toBe(400);
+    expect(replay.json<{ reason?: string }>().reason).toBe("invalid_grant");
+  }, 90_000);
+
   it("answers 401 without a live bearer session and never leaks a password in the response", async () => {
     const person = await makePerson(pilot, { chosen: "fixture-current-password-55" });
     const access = await passwordAccess(pilot, person, "change-auth");

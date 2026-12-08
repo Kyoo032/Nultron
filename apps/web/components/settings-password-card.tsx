@@ -99,6 +99,7 @@ export function SettingsPasswordCard({ initialOpen = false }: { readonly initial
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+  const [formKey, setFormKey] = useState(0);
 
   if (session.status !== "signed-in" || session.signInMode !== "password") {
     return null;
@@ -128,6 +129,7 @@ export function SettingsPasswordCard({ initialOpen = false }: { readonly initial
       clearFields();
       setOpen(false);
       setSuccess(true);
+      setFormKey((current) => current + 1);
     }
     setBusy(false);
   }
@@ -165,6 +167,7 @@ export function SettingsPasswordCard({ initialOpen = false }: { readonly initial
         </button>
       ) : (
         <form
+          key={formKey}
           className="mt-3 space-y-3 rounded-xl border border-[var(--line)] bg-[var(--surface-2)]/45 p-3"
           onSubmit={(event) => {
             event.preventDefault();

@@ -527,6 +527,7 @@ export async function changePasswordAndSignIn(
         return false;
       }
       await ops.sessions.revokeAllForUser(user.id, "session_revoked");
+      await ops.authCodes.revokeForUser(user.id);
       await revokeWebSessions(ops, { tenantId, orgId: user.orgId, userId: user.id, ip: input.ip });
       await personRow(ops, user, "password.changed", credential.mustChange ? "forced" : "voluntary", input.ip);
       return true;
@@ -661,6 +662,7 @@ export async function changeOwnPassword(
           await ops.sessions.revoke(other.id, "session_revoked");
         }
       }
+      await ops.authCodes.revokeForUser(freshUser.id);
       await revokeWebSessions(ops, {
         tenantId: freshUser.tenantId,
         orgId: freshUser.orgId,

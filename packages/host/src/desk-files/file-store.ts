@@ -222,6 +222,9 @@ export function createDeskFileStore(db: Database.Database, keyProvider: () => Bu
     const data = Buffer.from(content, "utf8");
     const sha256 = createHash("sha256").update(data).digest("hex");
     const live = findLive(tenant.workspaceId, path);
+    if (options?.createOnly && live) {
+      throw new FileRootError("conflict", "Cannot overwrite an existing desk file after reading untrusted content. Save to a new file path instead.");
+    }
     // Before the no-op shortcut: a stale edit that happens to equal the head is still a lost update
     // for the caller, who computed it from older text.
     if (options?.expectedSha256 !== undefined && live?.sha256 !== options.expectedSha256) {

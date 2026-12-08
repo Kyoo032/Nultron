@@ -1,5 +1,6 @@
 import type { PortalRuntime } from "../flows/context";
 import { changeOwnPassword } from "../flows/password-sign-in";
+import { PASSWORD_RAW_MAX } from "../password/policy";
 import { authenticate, readBearer } from "../flows/session";
 import { sourceBucket } from "../security/client-ip";
 import type { PortalRequest, PortalResponse, PortalRoute } from "../server";
@@ -20,7 +21,7 @@ function unauthorized(): PortalResponse {
 }
 
 function passwordField(value: unknown): string | null {
-  return typeof value === "string" && value.length >= 1 && value.length <= 800 ? value : null;
+  return typeof value === "string" && value.length >= 1 && value.length <= PASSWORD_RAW_MAX ? value : null;
 }
 
 /**

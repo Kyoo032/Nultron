@@ -4,6 +4,7 @@ import { applyExactEdit, matchFileLineEndings } from "./edit-text";
 import { checkGlob } from "./glob";
 import { cutText, MAX_FILE_BYTES, MAX_READ_LINES } from "./lines";
 import { formatNumberedLines } from "./numbered-lines";
+import { isRunUntrusted, noteCreatedDeskPath, wasCreatedInRun } from "../../security/spotlight";
 import { parseDeskPath } from "./path";
 import { isFileRefusal } from "./refusals";
 import { searchByRegex } from "./search-regex";
@@ -118,9 +119,14 @@ export const writeFileTool = defineTool({
     if (sizeRefusal) {
       return sizeRefusal;
     }
-    return withRoot(tenant, rootKind, async ({ root, author }) =>
-      writeResult(root.kind, await root.write(parsed, content, author)),
-    );
+    return withRoot(tenant, rootKind, async ({ root, author }) => {
+      const createOnly = isRunUntrusted() && root.kind === "desk" && !wasCreatedInRun(parsed);
+      const outcome = await root.write(parsed, content, author, createOnly ? { createOnly: true } : undefined);
+      if (root.kind === "desk" && outcome.status === "saved" && outcome.version === 1) {
+        noteCreatedDeskPath(parsed);
+      }
+      return writeResult(root.kind, outcome);
+    });
   },
 });
 

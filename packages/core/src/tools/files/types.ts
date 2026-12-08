@@ -51,6 +51,8 @@ export type WriteOutcome =
  */
 export type WriteOptions = {
   readonly expectedSha256?: string;
+  /** Refuse the write when any live file already exists at the path. */
+  readonly createOnly?: boolean;
 };
 
 export type FileRoot = {

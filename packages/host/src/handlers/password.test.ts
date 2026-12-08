@@ -218,6 +218,25 @@ describe("POST /api/v1/settings/password", () => {
     expect(second.status).toBe(200);
   });
 
+  it("immediately revokes the person's other host browser sessions after a successful change", async () => {
+    const userId = "password-user-revoke-others";
+    const session = await provision("owner", "revokee-caller", userId);
+    const other = await provision("owner", "revokee-other", userId);
+    const stranger = await provision("owner", "revokee-stranger", "password-user-unrelated");
+    const before = await store.find(other.id);
+    expect(before?.revokedAt).toBeNull();
+
+    const response = await json(dispatch(request(session, "POST", "/api/v1/settings/password", VALID)));
+    expect(response.status).toBe(200);
+
+    const after = await store.find(other.id);
+    expect(after?.revokedAt).not.toBeNull();
+    expect(await store.readRefreshSealed(other.id)).toBeNull();
+    // The caller's own session and an unrelated user's session stay live.
+    expect((await store.find(session.id))?.revokedAt).toBeNull();
+    expect((await store.find(stranger.id))?.revokedAt).toBeNull();
+  });
+
   it("refuses service API-key actors with 403 before the proxy", async () => {
     const session = await provision("owner", "apikey", "apikey-password-service");
     let calls = 0;

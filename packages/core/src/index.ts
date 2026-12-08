@@ -258,6 +258,8 @@ export {
   spotlightWrapJson,
   isSensitiveTool,
   isTaintedToolBlocked,
+  noteCreatedDeskPath,
+  wasCreatedInRun,
   taintedRunRefusal,
 } from "./security/spotlight";
 export { runWithCanary, canaryToken, canaryLeak, canaryLeakJson, canaryBlockedOutput } from "./security/canary";

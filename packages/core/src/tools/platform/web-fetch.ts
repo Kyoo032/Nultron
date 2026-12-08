@@ -10,6 +10,20 @@ export const WEB_FETCH_MAX_BYTES = 1_500_000;
 export const WEB_FETCH_TIMEOUT_MS = 15_000;
 export const PAGE_TEXT_MAX_CHARS = 400_000;
 
+
+/** True when the body's first significant bytes are the PDF magic, allowing a BOM or leading ASCII whitespace. */
+export function isPdfBytes(body: Buffer): boolean {
+  const head = body.subarray(0, 16);
+  let offset = 0;
+  if (head.length >= 3 && head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf) {
+    offset = 3;
+  }
+  while (offset < head.length && (head[offset] === 0x20 || head[offset] === 0x09 || head[offset] === 0x0a || head[offset] === 0x0d)) {
+    offset += 1;
+  }
+  return head.subarray(offset, offset + 5).toString("ascii") === "%PDF-";
+}
+
 const READABLE_TYPES =
   /^(text\/(html|plain|markdown|xml)|application\/(json|xml|xhtml\+xml|rss\+xml|atom\+xml|ld\+json)|)$/i;
 
@@ -45,10 +59,11 @@ export async function fetchPageText(
     throw new ApiError("tool_failed", `Page returned HTTP ${result.status}`, 502);
   }
   const contentType = result.contentType.split(";")[0]?.trim().toLowerCase() ?? "";
-  if (!READABLE_TYPES.test(contentType)) {
-    if (contentType !== "application/pdf" || !options.extractPdf) {
-      throw new ApiError("tool_failed", `Page is not readable text (${contentType || "unknown type"})`, 415);
-    }
+  const genericPdf =
+    options.extractPdf !== undefined &&
+    (contentType === "application/octet-stream" || contentType === "") &&
+    isPdfBytes(result.body);
+  if (options.extractPdf && (contentType === "application/pdf" || genericPdf)) {
     const extracted = await options.extractPdf(result.body, result.finalUrl);
     const page = plainToText(extracted, { maxChars });
     if (!page.text) {
@@ -62,6 +77,9 @@ export async function fetchPageText(
       truncated: page.truncated || result.truncated,
       contentType,
     };
+  }
+  if (!READABLE_TYPES.test(contentType)) {
+    throw new ApiError("tool_failed", `Page is not readable text (${contentType || "unknown type"})`, 415);
   }
   const body = result.body.toString("utf8");
   const page = isHtmlContent(contentType, body) ? htmlToText(body, { maxChars }) : plainToText(body, { maxChars });

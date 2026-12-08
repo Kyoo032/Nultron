@@ -23,6 +23,8 @@ export type SpotlightScope = {
   marker: string;
   /** True once untrusted tool output reached the model this run. */
   untrusted: boolean;
+  /** Desk paths this run itself created, which a tainted write may append to again. */
+  createdDeskPaths: Set<string>;
 };
 
 const storage = new AsyncLocalStorage<SpotlightScope>();
@@ -34,7 +36,7 @@ const storage = new AsyncLocalStorage<SpotlightScope>();
 export function runWithSpotlight<T>(fn: () => T, options?: { untrusted?: boolean }): T {
   const marker = `RUNDATA-${randomBytes(6).toString("hex")}`;
   const inherited = storage.getStore()?.untrusted === true;
-  return storage.run({ marker, untrusted: inherited || options?.untrusted === true }, fn);
+  return storage.run({ marker, untrusted: inherited || options?.untrusted === true, createdDeskPaths: new Set() }, fn);
 }
 
 export function spotlightMarker(): string | null {
@@ -95,6 +97,16 @@ export function isRunUntrusted(): boolean {
   return storage.getStore()?.untrusted === true;
 }
 
+/** Remember a desk path this run created, so a later write in the same run may append to it. */
+export function noteCreatedDeskPath(path: string): void {
+  storage.getStore()?.createdDeskPaths.add(path);
+}
+
+/** True only for a desk path created earlier in this same run, never for a pre-existing file. */
+export function wasCreatedInRun(path: string): boolean {
+  return storage.getStore()?.createdDeskPaths.has(path) === true;
+}
+
 /**
  * Spec B4 — the actions a tainted run may not take alone (until F3 upgrades this refusal
  * to an approval card). Sending out, deleting and writing are the three one-way doors an
@@ -150,18 +162,20 @@ export function isSensitiveTool(toolKey: string): boolean {
 }
 
 /**
- * The taint gate with the call's arguments in hand. Versioned desk files keep every prior version,
- * stay strictly local, and can neither execute nor exfiltrate, so desk writes remain available;
- * writes into the operating system's folder root are still the one-way door this gate closes.
+ * The taint gate with the call's arguments in hand. A tainted run may create a new versioned
+ * desk file, and may write that same new path again inside the run, but it may not edit or
+ * overwrite a file that existed before the run. Writes into the operating system's folder root
+ * remain closed entirely.
  */
 export function isTaintedToolBlocked(toolKey: string, args?: unknown): boolean {
   const key = toolKey.toLowerCase();
-  if (key === "write_file" || key === "edit_file") {
+  if (key === "edit_file") {
+    return true;
+  }
+  if (key === "write_file") {
     if (args !== null && typeof args === "object" && !Array.isArray(args)) {
       const root = (args as { root?: unknown }).root;
-      if (root !== undefined && root !== "desk") {
-        return true;
-      }
+      return root !== undefined && root !== "desk";
     }
     return false;
   }

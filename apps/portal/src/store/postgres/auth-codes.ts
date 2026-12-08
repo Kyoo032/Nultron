@@ -83,6 +83,14 @@ export function authCodesOps(client: PoolClient, clock: Clock): PortalOps["authC
       }
       return { ok: true, code: toAuthCode(updated) };
     },
+
+    async revokeForUser(userId) {
+      const result = await client.query(
+        `UPDATE auth_codes SET consumed_at = now() WHERE user_id = $1 AND consumed_at IS NULL`,
+        [userId],
+      );
+      return result.rowCount ?? 0;
+    },
   };
 }
 
