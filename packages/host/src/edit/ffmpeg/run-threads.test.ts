@@ -24,8 +24,12 @@ afterEach(() => {
 });
 
 describe("withHostedThreads", () => {
-  it("caps decoder threads at the front and encoder threads before the output in server mode", () => {
+  it("caps each decoder, both filter pools, and the encoder in server mode", () => {
     expect(withHostedThreads(["-i", "in.wav", "-vn", "out.wav"], "ffmpeg", true, {})).toEqual([
+      "-filter_threads",
+      String(DEFAULT_HOSTED_FFMPEG_THREADS),
+      "-filter_complex_threads",
+      String(DEFAULT_HOSTED_FFMPEG_THREADS),
       "-threads",
       String(DEFAULT_HOSTED_FFMPEG_THREADS),
       "-i",
@@ -35,6 +39,15 @@ describe("withHostedThreads", () => {
       String(DEFAULT_HOSTED_FFMPEG_THREADS),
       "out.wav",
     ]);
+  });
+
+  it("caps every input and the complex filter graph of a multi-clip export", () => {
+    const argv = ["-i", "a.mp4", "-i", "b.mp4", "-filter_complex", "[0:v][1:v]concat=n=2:v=1", "out.mp4"];
+    const capped = withHostedThreads(argv, "ffmpeg", true, { [FFMPEG_THREADS_ENV]: "2" });
+    expect(capped.filter((arg) => arg === "-threads")).toHaveLength(3);
+    expect(capped.slice(0, 4)).toEqual(["-filter_threads", "2", "-filter_complex_threads", "2"]);
+    expect(capped.join(" ")).toContain("-threads 2 -i a.mp4 -threads 2 -i b.mp4");
+    expect(capped.slice(-3)).toEqual(["-threads", "2", "out.mp4"]);
   });
 
   it("honours a positive integer override and falls back for garbage", () => {
@@ -58,6 +71,10 @@ describe("withHostedThreads", () => {
     }) as never);
     await runFfmpeg(["-i", "in.wav", "out.wav"], { timeoutMs: 1_000 });
     expect(calls[0]).toEqual([
+      "-filter_threads",
+      "1",
+      "-filter_complex_threads",
+      "1",
       "-threads",
       "1",
       "-protocol_whitelist",
