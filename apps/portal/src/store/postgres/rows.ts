@@ -161,6 +161,7 @@ export function toCredential(row: Row, prefix = ""): Credential {
     failedAttempts: int(at("failed_attempts")),
     lockedUntil: isoOrNull(at("locked_until")),
     passwordChangedAt: iso(at("password_changed_at")),
+    passwordEpoch: at("password_epoch") === undefined || at("password_epoch") === null ? 0 : int(at("password_epoch")),
     lastSignInAt: isoOrNull(at("last_sign_in_at")),
     createdAt: iso(at("created_at")),
     updatedAt: iso(at("updated_at")),
@@ -241,6 +242,8 @@ export function toDeviceCode(row: Row): DeviceCode {
     approvedAt: isoOrNull(row.approved_at),
     deniedAt: isoOrNull(row.denied_at),
     usedAt: isoOrNull(row.used_at),
+    passwordEpoch:
+      row.password_epoch === undefined || row.password_epoch === null ? null : int(row.password_epoch),
   });
 }
 
@@ -287,6 +290,7 @@ export function toAuthCode(row: Row): AuthCode {
     createdAt: iso(row.created_at),
     expiresAt: iso(row.expires_at),
     consumedAt: isoOrNull(row.consumed_at),
+    passwordEpoch: row.password_epoch === undefined || row.password_epoch === null ? 0 : int(row.password_epoch),
   });
 }
 

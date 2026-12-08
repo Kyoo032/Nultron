@@ -60,16 +60,29 @@ export function withHostedThreads(
   if (bin !== "ffmpeg" || !hosted || argv.includes("-threads")) {
     return [...argv];
   }
-  const pair = ["-threads", String(hostedThreadCount(env))];
-  const inputCapped = [...pair, ...argv];
-  if (!argv.includes("-i") || inputCapped.length < 2) {
-    return inputCapped;
+  const threads = String(hostedThreadCount(env));
+  // `-threads` before an input caps that input's decoder and before the output caps the encoder;
+  // it does not reach the filter pools a multi-clip export builds, which `-filter_threads` and
+  // `-filter_complex_threads` cap as global options (they must precede the first input).
+  const pair = ["-threads", threads];
+  const global = ["-filter_threads", threads, "-filter_complex_threads", threads];
+  const capped: string[] = [...global];
+  let sawInput = false;
+  for (const arg of argv) {
+    if (arg === "-i") {
+      capped.push(...pair);
+      sawInput = true;
+    }
+    capped.push(arg);
   }
-  const output = inputCapped[inputCapped.length - 1];
-  if (output !== "-" && output?.startsWith("-")) {
-    return inputCapped;
+  if (!sawInput) {
+    return capped;
   }
-  return [...inputCapped.slice(0, -1), ...pair, output as string];
+  const output = capped[capped.length - 1];
+  if (output !== "-" && !output?.startsWith("-")) {
+    return [...capped.slice(0, -1), ...pair, output];
+  }
+  return capped;
 }
 
 let execFileImpl: ExecFileFn = defaultExecFile as ExecFileFn;

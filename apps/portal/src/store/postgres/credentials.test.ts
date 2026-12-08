@@ -422,6 +422,20 @@ describe("clearAttempts", () => {
 });
 
 describe("recordSuccess and setPassword", () => {
+  it("increments the password epoch on every change so older auth codes and grants retire", async () => {
+    const { user } = await personIn(a);
+    const before = await store.tx(a.tenant.id, (ops) => ops.credentials.findByUserId(user.id));
+    expect(before?.passwordEpoch).toBe(0);
+    const next = await createPasswordHasher({ params: { n: 2 ** 15, r: 8, p: 1, keyLength: 32 } }).hash(
+      "epoch-password-for-the-store-tests",
+    );
+    expect(await store.tx(a.tenant.id, (ops) => ops.credentials.setPassword({
+      userId: user.id, secret: next, mustChange: false, now: new Date(),
+    }))).toBe(true);
+    const after = await store.tx(a.tenant.id, (ops) => ops.credentials.findByUserId(user.id));
+    expect(after?.passwordEpoch).toBe(1);
+  });
+
   it("clears the count and the lock, and can replace the hash with a newer one", async () => {
     const { user } = await personIn(a);
     const now = new Date();

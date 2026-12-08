@@ -252,7 +252,12 @@ export interface PortalOps {
      * `null` when it conflicted: the person already has one, or the username is taken in the tenant.
      */
     create(input: CreateCredentialInput): Promise<Credential | null>;
-    findByUserId(userId: string): Promise<Credential | null>;
+    /**
+     * The person's credential row. `lock: "share"` takes a FOR SHARE row lock: a concurrent
+     * `setPassword` waits for the transaction to end, so a session minted under this read cannot
+     * outlive a password change that started after it.
+     */
+    findByUserId(userId: string, options?: { readonly lock?: "share" }): Promise<Credential | null>;
     /** By username, or by e-mail address when the identifier holds an `@`, inside one tenant. */
     findAccount(tenantId: string, identifier: string): Promise<Account | null>;
     /** Every person in the org, oldest first, with their credential when they have one. */
@@ -276,6 +281,12 @@ export interface PortalOps {
 
   readonly authCodes: {
     issue(input: IssueAuthCodeInput): Promise<AuthCode>;
+    /**
+     * The code's user without a row lock. The token exchange takes the credential lock (the same
+     * order a password change uses) and only then consumes the code, so the two transactions can
+     * never hold what the other waits for.
+     */
+    peek(rawCode: string): Promise<{ readonly userId: string } | null>;
     consume(input: ConsumeAuthCodeInput): Promise<ConsumeAuthCodeResult>;
     /** Retire every unconsumed authorization code minted for this user; used when the password rotates. */
     revokeForUser(userId: string): Promise<number>;
