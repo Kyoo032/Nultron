@@ -285,9 +285,6 @@ export function TierPicker({ tiers, value, onChange, disabled, returnFocusRef }:
             style={{ top: pos.top, bottom: pos.bottom, left: pos.left, width: pos.width, maxHeight: pos.maxHeight }}
             role="presentation"
           >
-            <p className="tier-picker-header" aria-hidden="true">
-              {t("chat.tiers.aria")}
-            </p>
             <TierOptionList
               listId={listId}
               tiers={tiers}
@@ -308,7 +305,7 @@ export function TierPicker({ tiers, value, onChange, disabled, returnFocusRef }:
       <button
         ref={triggerRef}
         type="button"
-        className="tier-picker-trigger model-picker-trigger wash inline-flex w-full min-w-0 items-center overflow-hidden rounded-pill border border-[var(--line-strong)] bg-[var(--card)] px-3 text-left text-[var(--t-xs)] font-semibold text-[var(--text)] shadow-[var(--e1)] hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:opacity-45"
+        className="tier-picker-trigger model-picker-trigger wash inline-flex w-full min-w-0 items-center overflow-hidden rounded-pill border border-[var(--line)] bg-transparent px-3 text-left text-xs font-medium text-[var(--text)] hover:bg-[var(--accent-soft)] disabled:opacity-45"
         data-testid="tier-picker"
         aria-haspopup="listbox"
         aria-expanded={open}

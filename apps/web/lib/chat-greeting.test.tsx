@@ -18,35 +18,31 @@ function render(node: React.ReactNode): string {
 
 afterEach(() => resetLocaleForTests());
 
-describe("the default agent's empty chat (v3 single-viewport centered mascot + greeting)", () => {
-  it("draws the centered mascot, greeting hero, headline, and key status dot cleanly", () => {
+describe("the default agent's empty chat (owner, 2026-10-21: no character at the top, like a chat)", () => {
+  it("is a greeting with the headline and the key status, and no hero or character", () => {
     const html = render(<ChatGreeting />);
     expect(html).toContain('data-testid="chat-empty"');
     expect(html).toContain('data-layout="greeting"');
     expect(html).toMatch(/data-needs-key="(true|false)"/);
-    expect(html).toContain('data-testid="chat-hero"');
-    expect(html).toContain('data-testid="chat-hero-mascot"');
-    expect(html).toContain('data-state="idle"');
     expect(html).toContain('data-testid="chat-key-status"');
     expect(html).toContain(en.empty.headline);
-    expect(html).toContain('data-testid="chat-build-team"');
+    expect(html).not.toContain('data-testid="chat-hero"');
+    expect(html).not.toContain("chat-mascot");
+    expect(html).not.toContain('data-testid="chat-hero-mascot"');
   });
 
-  it("says the headline and mascot label in Indonesian on an id desk", () => {
+  it("says the headline in Indonesian on an id desk", () => {
     applyLocale("id");
-    const html = render(<ChatGreeting />);
-    expect(html).toContain(id.empty.headline);
-    expect(html).toContain(`aria-label="${id.empty.mascotHello}"`);
+    expect(render(<ChatGreeting />)).toContain(id.empty.headline);
   });
 
-  it("offers the four interactive idea chips with icons and staggered rise indices", () => {
+  it("offers the four ideas as chips that fill the composer", () => {
     const filled: string[] = [];
     const html = render(<ChatIdeaChips onSuggest={(text) => filled.push(text)} />);
     expect(html).toContain('data-testid="chat-suggestions"');
     expect(html.match(/data-testid="chat-suggestion"/g)).toHaveLength(CHAT_IDEAS.length);
-    for (const [index, idea] of CHAT_IDEAS.entries()) {
+    for (const idea of CHAT_IDEAS) {
       expect(html).toContain(`data-idea="${idea}"`);
-      expect(html).toContain(`--i:${index}`);
       expect(html).toContain(en.empty.ideas[idea].label);
     }
   });

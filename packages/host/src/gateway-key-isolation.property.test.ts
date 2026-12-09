@@ -338,7 +338,7 @@ beforeAll(async () => {
   });
 
   // Seed Bob's default-gateway org key via the real POST /api/v1/settings path.
-  const bobSave = await api(USER_BOB_DEFAULT, "POST", "/api/v1/settings", { openaiApiKey: TOKO_ORG_KEY });
+  const bobSave = await api(USER_BOB_DEFAULT, "POST", "/api/v1/settings", { openaiApiKey: TOKO_ORG_KEY, password: mockPortal.validPassword });
   expect(bobSave.status).toBe(200);
 });
 
@@ -378,6 +378,7 @@ describe("hosted assigned-endpoint self-service gateway key invariants (SR-297 /
     // First-key onboarding paste: NO step-up proof required, NO confirmKeyReplace required.
     const saved = await api(USER_PUSAT_FRESH, "POST", "/api/v1/settings", {
       openaiApiKey: PUSAT_SELF_KEY_1,
+      password: mockPortal.validPassword,
     });
     expect(saved.status).toBe(200);
     expect(gatewayOf(saved.body)).toMatchObject({
@@ -428,6 +429,7 @@ describe("hosted assigned-endpoint self-service gateway key invariants (SR-297 /
     // Alice (same ORG_SHARED, same assignedGwA) saves her own Pusat key.
     const aliceSave = await api(USER_ALICE_ASSIGNED, "POST", "/api/v1/settings", {
       openaiApiKey: PUSAT_SELF_KEY_1,
+      password: mockPortal.validPassword,
     });
     expect(aliceSave.status).toBe(200);
     expect(gatewayOf(aliceSave.body)).toMatchObject({
@@ -650,6 +652,7 @@ describe("hosted assigned-endpoint self-service gateway key invariants (SR-297 /
 
       const req1 = api("usr_pusat_race_isolated", "POST", "/api/v1/settings", {
         openaiApiKey: PUSAT_SELF_KEY_1,
+        password: mockPortal.validPassword,
       });
       await Promise.race([
         firstEnteredPromise,
@@ -661,6 +664,7 @@ describe("hosted assigned-endpoint self-service gateway key invariants (SR-297 /
       // Second concurrent request lands its key while req1 is still waiting on the network probe.
       const req2 = await api("usr_pusat_race_isolated", "POST", "/api/v1/settings", {
         openaiApiKey: PUSAT_RACED_KEY,
+        password: mockPortal.validPassword,
       });
       expect(req2.status).toBe(200);
 
@@ -867,6 +871,7 @@ describe("hosted assigned-endpoint self-service gateway key invariants (SR-297 /
 
       const req1 = api("usr_pusat_reassigned", "POST", "/api/v1/settings", {
         openaiApiKey: PUSAT_SELF_KEY_1,
+        password: mockPortal.validPassword,
       });
       await Promise.race([
         enteredPromise,
@@ -1120,7 +1125,8 @@ describe("hosted assigned-endpoint self-service gateway key invariants (SR-297 /
             const otherBefore = otherGw.hits.length;
             const res = await api(op.user, "POST", "/api/v1/settings", {
               openaiApiKey: op.key,
-              ...(hadKey ? { confirmKeyReplace: true, password: mockPortal.validPassword } : {}),
+              password: mockPortal.validPassword,
+              ...(hadKey ? { confirmKeyReplace: true } : {}),
             });
             expect(res.status).toBe(200);
             expect(defaultGw.hits.slice(defaultBefore)).toEqual([]);

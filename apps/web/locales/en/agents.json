@@ -232,20 +232,7 @@
     "cancelDelete": "Cancel",
     "deleting": "Deleting…",
     "openStudio": "Open studio",
-    "openStudioAria": "Open the studio for {name}",
-    "generalistLabel": "The generalist",
-    "specialistsTitle": "Specialists",
-    "sandboxScope": "Each one runs in its own sandbox scope",
-    "searchPlaceholder": "Search agents or templates",
-    "searchAria": "Search agents and templates",
-    "clearSearch": "Clear search",
-    "noMatchesTitle": "No matching agents",
-    "noMatchesBody": "Try a different search term or clear the filter to see every agent and template.",
-    "ready": "Ready",
-    "hireFromBriefTitle": "Hire from a brief",
-    "hireFromBriefBody": "Describe the work; {brand} proposes the specialists and you approve them.",
-    "hireFromBriefAction": "Build your team",
-    "buildFromBriefAction": "Build from a brief"
+    "openStudioAria": "Open the studio for {name}"
   },
   "notOnDesk": {
     "title": "{name} is not active on your desk",
@@ -288,8 +275,7 @@
     "add": "Add",
     "adding": "Adding…",
     "addAria": "Add the {label} template",
-    "toolsSummary": "{n} tools: {tools}",
-    "detailsToggle": "Details & tools ({n})"
+    "toolsSummary": "{n} tools: {tools}"
   },
   "brief": {
     "title": "Build from a brief",
@@ -304,20 +290,7 @@
     "installing": "Adding…",
     "installHint": "Selected agents are added as editable copies on this desk.",
     "installed": "Added {created} agents.",
-    "installedWithSkips": "Added {created} agents; skipped {skipped}.",
-    "stepperAria": "Steps to build agents from a brief",
-    "proposedBadge": "Proposed",
-    "advancedToggle": "Instructions & model tier",
-    "steps": {
-      "brief": "Brief",
-      "briefSub": "What you are working on",
-      "proposal": "Proposal",
-      "proposalSub": "Who {brand} suggests",
-      "review": "Review",
-      "reviewSub": "Edit before adding",
-      "add": "Add",
-      "addSub": "Start on your desk"
-    }
+    "installedWithSkips": "Added {created} agents; skipped {skipped}."
   },
   "editor": {
     "eyebrow": "Agent editor",
@@ -347,19 +320,7 @@
     "templateUpdatedTitle": "Template updated — review",
     "templateUpdatedBody": "The built-in template changed. Your edits are still intact; keep them or reset this agent to the new template.",
     "keepEdits": "Keep my edits",
-    "keeping": "Keeping…",
-    "advancedTitle": "Advanced settings",
-    "advancedSummary": "Instructions, model tier, and tools ({n} enabled)"
-  },
-  "guardrails": {
-    "title": "Guardrails",
-    "link": "Connector boundaries",
-    "readOnlyTitle": "Read-only connectors",
-    "readOnlyBody": "External writes, sends, and deletes are blocked at the host.",
-    "sandboxTitle": "Sandbox isolation",
-    "sandboxBody": "Agents cannot reach or edit anything outside the desk harness.",
-    "injectionTitle": "Injection scan",
-    "injectionBody": "Fetched connector content is scanned before it reaches the model."
+    "keeping": "Keeping…"
   },
   "details": {
     "title": "Agent details"

@@ -1,9 +1,8 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { TabHeader } from "@/components/shell/tab-header";
 import { t } from "@/lib/i18n";
-import { usePathname } from "@/lib/nav";
+import { Link, usePathname } from "@/lib/nav";
 
 export type AgentsTab = {
   readonly id: "agents";
@@ -27,19 +26,40 @@ export function AgentsShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
 
   return (
-    <div className="flex min-h-full w-full flex-col text-[var(--ink)]" data-testid="agents-shell">
-      <TabHeader
-        title={t("rail.agents")}
-        pathname={pathname}
-        tabsAriaLabel={t("agents.tabs.aria")}
-        tabsTestId="agents-tabs"
-        tabs={AGENTS_TABS.map((tab) => ({
-          id: tab.id,
-          href: tab.href,
-          label: t(tab.labelKey),
-          testId: tab.testId,
-        }))}
-      />
+    <div className="flex min-h-full w-full flex-col text-[var(--text)]" data-testid="agents-shell">
+      <header className="sticky top-0 z-10 border-b border-[var(--line)] bg-[var(--surface)]/95 backdrop-blur-sm">
+        <div className="mx-auto flex w-full max-w-[var(--content-wide)] flex-col gap-3 px-6 pt-5">
+          <div className="flex items-center justify-between gap-4">
+            <h1 className="font-heading text-lg font-semibold tracking-[var(--track)] text-[var(--text)]">
+              {t("rail.agents")}
+            </h1>
+          </div>
+          <nav
+            className="-mb-px flex items-center gap-1 overflow-x-auto"
+            aria-label={t("agents.tabs.aria")}
+            data-testid="agents-tabs"
+          >
+            {AGENTS_TABS.map((tab) => {
+              const active = pathname === tab.href || pathname.startsWith(`${tab.href}/`);
+              return (
+                <Link
+                  key={tab.id}
+                  href={tab.href}
+                  aria-current={active ? "page" : undefined}
+                  data-testid={tab.testId}
+                  className={
+                    active
+                      ? "relative shrink-0 border-b-2 border-[var(--accent)] px-3 py-2.5 text-sm font-semibold text-[var(--text)]"
+                      : "relative shrink-0 border-b-2 border-transparent px-3 py-2.5 text-sm font-medium text-[var(--text-3)] hover:text-[var(--text)]"
+                  }
+                >
+                  {t(tab.labelKey)}
+                </Link>
+              );
+            })}
+          </nav>
+        </div>
+      </header>
       <div className="min-h-0 flex-1">{children}</div>
     </div>
   );

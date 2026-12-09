@@ -10,11 +10,10 @@ import {
   MUSIC_TITLE_MAX,
 } from "@agentforge/core/audio-capabilities";
 import { GalleryAudio } from "@/components/gallery-media";
+import { ModeHeader } from "@/components/mode-header";
 import { MascotSlot } from "@/components/mascot-slot";
 import { ModelSelect } from "@/components/model-select";
 import { StudioEmptyDesk } from "@/components/studio-empty-desk";
-import { StudioAlert, StudioDisclosure, StudioFrame } from "@/components/studio-frame";
-import { Button } from "@/components/ui";
 import { WorkingStatus } from "@/components/working-status";
 import { SettingsLinkHint } from "@/components/settings-link-hint";
 import { isGatewayBlockedText } from "@/lib/gateway-blocked";
@@ -255,165 +254,62 @@ export function MusicStudio() {
   }
 
   return (
-    <StudioFrame
-      mode="music"
-      headerVariant="mode"
-      title={t("music.title")}
-      outcome={t("music.expectedInputs")}
-      testId="music-studio"
-      alerts={
-        <>
-          {shownCostConfirm ? (
-            <StudioAlert
-              tone="warn"
-              testId="music-studio-cost-confirm"
-              actions={
-                <>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => void submitMusic({ confirmCost: true })}
-                    data-testid="music-studio-cost-confirm-submit"
-                  >
-                    {t("music.costConfirm.confirm")}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => setCostConfirm(null)}
-                    data-testid="music-studio-cost-confirm-cancel"
-                  >
-                    {t("music.costConfirm.cancel")}
-                  </Button>
-                </>
-              }
-            >
-              <p className="font-semibold text-[var(--ink)]">{t("music.costConfirm.title")}</p>
-              <p className="mt-0.5 text-[length:var(--t-xs)] text-[var(--ink-2)]">{shownCostConfirm.message}</p>
-            </StudioAlert>
-          ) : null}
-
-          {error && !isGatewayBlockedText(error) ? (
-            <StudioAlert tone="danger" testId="music-studio-error">
-              {error}
-            </StudioAlert>
-          ) : null}
-        </>
-      }
+    <main
+      data-mode="music"
+      className="flex min-h-full w-full flex-col px-6 py-4 text-[var(--text)]"
+      data-testid="music-studio"
     >
-      <form className="studio-composer" onSubmit={onSubmit} data-testid="music-studio-prompt-bar">
-        <div className="studio-composer-body">
-          <div className={PROMPT_ROW}>
-            {caps.lyrics ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                className={PROMPT_SUBMIT}
-                onClick={() => void draftLyrics()}
-                disabled={busy || !keyReady || noModels || !prompt.trim()}
-                data-testid="music-studio-draft-lyrics"
-              >
-                {drafting ? <WorkingStatus label={t("music.writingLyrics")} /> : t("music.writeLyrics")}
-              </Button>
-            ) : null}
-            <input
-              type="text"
-              className={PROMPT_INPUT}
-              placeholder={t("music.promptPlaceholder")}
-              maxLength={MUSIC_PROMPT_MAX}
-              value={prompt}
-              onChange={(event) => setPrompt(event.target.value)}
-              disabled={busy}
-              data-testid="music-studio-prompt"
-            />
-            {generating ? <MascotSlot mode="music" placement="beside" busy decorative /> : null}
-            <Button
-              type="submit"
-              variant="primary"
-              className={PROMPT_SUBMIT}
-              disabled={busy || !keyReady || noModels || !brief.trim()}
-              title={keyReady ? undefined : t("music.needsKey", { gateway: gatewayName, settings: t("rail.settings") })}
-              data-testid="music-studio-submit"
-            >
-              {generating ? <WorkingStatus label={t("music.generating")} /> : t("music.generate")}
-            </Button>
-            {keyMissing || (!ready && !loading) ? (
-              <p className="basis-full text-[length:var(--t-xs)] text-[var(--ink-3)]" data-testid="music-studio-needs-key">
-                <SettingsLinkHint i18nKey="music.needsKey" vars={{ gateway: gatewayName }} />
-              </p>
-            ) : null}
+      <ModeHeader icon="music" title={t("music.title")} outcome={t("music.expectedInputs")} />
+
+      {shownCostConfirm ? (
+        <div
+          className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-sm text-[var(--text)]"
+          role="alert"
+          data-testid="music-studio-cost-confirm"
+        >
+          <div className="min-w-0 flex-1">
+            <p className="font-medium text-[var(--text)]">{t("music.costConfirm.title")}</p>
+            <p className="mt-0.5 text-xs text-[var(--text-2)]">{shownCostConfirm.message}</p>
           </div>
-
-          {mode === "custom" ? (
-            <textarea
-              data-ui="textarea"
-              className="min-h-[9rem] w-full resize-y"
-              placeholder={t("music.lyricsPlaceholder")}
-              maxLength={MUSIC_LYRICS_MAX}
-              value={lyrics}
-              onChange={(event) => setLyrics(event.target.value)}
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="btn btn-primary h-8 rounded-pill px-3 text-xs"
               disabled={busy}
-              data-testid="music-studio-lyrics"
-            />
-          ) : null}
-
-          {caps.style || caps.title || caps.instrumental ? (
-            /* Style, title and the instrumental toggle are optional on the Suno relay;
-               the description and the mode choice already describe the run. */
-            <StudioDisclosure summary={t("music.advanced")} testId="music-studio-advanced">
-              {caps.style || caps.title ? (
-                <div className="flex flex-wrap gap-2">
-                  {caps.style ? (
-                    <input
-                      type="text"
-                      data-ui="input"
-                      className="min-w-[10rem] flex-1"
-                      placeholder={t("music.stylePlaceholder")}
-                      maxLength={MUSIC_STYLE_MAX}
-                      value={style}
-                      onChange={(event) => setStyle(event.target.value)}
-                      disabled={busy}
-                      data-testid="music-studio-style"
-                    />
-                  ) : null}
-                  {caps.title ? (
-                    <input
-                      type="text"
-                      data-ui="input"
-                      className="min-w-[10rem] flex-1"
-                      placeholder={t("music.titlePlaceholder")}
-                      maxLength={MUSIC_TITLE_MAX}
-                      value={title}
-                      onChange={(event) => setTitle(event.target.value)}
-                      disabled={busy}
-                      data-testid="music-studio-title"
-                    />
-                  ) : null}
-                </div>
-              ) : null}
-              {caps.instrumental ? (
-                <label className="flex items-center gap-2 text-[length:var(--t-xs)] text-[var(--ink-2)]">
-                  <input
-                    type="checkbox"
-                    checked={instrumental}
-                    onChange={(event) => {
-                      setInstrumental(event.target.checked);
-                      setCostConfirm(null);
-                    }}
-                    disabled={busy}
-                    data-testid="music-studio-instrumental"
-                  />
-                  {t("music.instrumental")}
-                  <span className="text-[var(--ink-3)]">{t("music.instrumentalHint")}</span>
-                </label>
-              ) : null}
-            </StudioDisclosure>
-          ) : null}
+              onClick={() => void submitMusic({ confirmCost: true })}
+              data-testid="music-studio-cost-confirm-submit"
+            >
+              {t("music.costConfirm.confirm")}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary h-8 rounded-pill px-3 text-xs"
+              disabled={busy}
+              onClick={() => setCostConfirm(null)}
+              data-testid="music-studio-cost-confirm-cancel"
+            >
+              {t("music.costConfirm.cancel")}
+            </button>
+          </div>
         </div>
+      ) : null}
 
-        <div className="studio-composer-bar">
+      {error && !isGatewayBlockedText(error) ? (
+        <div
+          className="mt-4 rounded-xl border border-[var(--line)] px-4 py-3 text-sm text-[var(--danger)]"
+          role="alert"
+          data-testid="music-studio-error"
+        >
+          {error}
+        </div>
+      ) : null}
+
+      <form
+        className="mt-6 space-y-3 rounded-xl border border-[var(--line)] bg-transparent p-3"
+        onSubmit={onSubmit}
+        data-testid="music-studio-prompt-bar"
+      >
+        <div className="flex flex-wrap gap-2">
           <select
             className="select-field"
             value={mode}
@@ -444,42 +340,161 @@ export function MusicStudio() {
               className="select-field min-w-[12rem] flex-1"
             />
           )}
-          {!model || estimate.unknown ? null : (
-            <span className="studio-cost-pill" data-testid="music-studio-estimate">
-              <span>{estimate.line}</span>
-              {estimate.compare ? (
-                <span className="studio-cost-compare hidden md:inline" data-testid="music-studio-estimate-compare">
-                  · {estimate.compare}
-                </span>
-              ) : null}
-            </span>
-          )}
         </div>
 
-        <div className="studio-composer-notes">
-          {noModels ? (
-            <div data-testid="music-studio-no-models">
-              <p className="text-[length:var(--t-xs)] font-semibold text-[var(--ink)]">{t("music.noModels.title")}</p>
-              <p className="mt-0.5 text-[length:var(--t-xs)] text-[var(--ink-2)]">
-                <SettingsLinkHint i18nKey="music.noModels.body" vars={{ gateway: gatewayName }} />
+        {noModels ? (
+          <div className="rounded-lg border border-[var(--line)] px-3 py-2" data-testid="music-studio-no-models">
+            <p className="text-sm font-medium text-[var(--text)]">{t("music.noModels.title")}</p>
+            <p className="mt-1 text-xs text-[var(--text-2)]">
+              <SettingsLinkHint i18nKey="music.noModels.body" vars={{ gateway: gatewayName }} />
+            </p>
+          </div>
+        ) : null}
+
+        <p className="text-xs text-[var(--text-3)]" data-testid="music-studio-mode-hint">
+          {t(MODES.find((item) => item.id === mode)?.hintKey ?? "music.describeHint")}
+        </p>
+
+        {!model || estimate.unknown ? null : (
+          <div className="space-y-0.5">
+            <p className="text-xs text-[var(--text-2)]" data-testid="music-studio-estimate">
+              {estimate.line}
+            </p>
+            {estimate.compare ? (
+              <p className="text-xs text-[var(--text-3)]" data-testid="music-studio-estimate-compare">
+                {estimate.compare}
               </p>
+            ) : null}
+          </div>
+        )}
+        <p className="text-xs text-[var(--text-3)]" data-testid="music-studio-takes-note">
+          {t("music.takesNote")}
+        </p>
+
+        {mode === "custom" ? (
+          <textarea
+            className="text-field min-h-[9rem] w-full resize-y outline-none placeholder:text-[var(--text-3)]"
+            placeholder={t("music.lyricsPlaceholder")}
+            maxLength={MUSIC_LYRICS_MAX}
+            value={lyrics}
+            onChange={(event) => setLyrics(event.target.value)}
+            disabled={busy}
+            data-testid="music-studio-lyrics"
+          />
+        ) : null}
+
+        {caps.style || caps.title || caps.instrumental ? (
+          /* Style, title and the instrumental toggle are optional on the Suno relay;
+             the description and the mode choice already describe the run. */
+          <details className="rounded-lg border border-[var(--line)] px-3 py-2" data-testid="music-studio-advanced">
+            <summary className="cursor-pointer select-none text-xs font-medium text-[var(--text-2)]">
+              {t("music.advanced")}
+            </summary>
+            <div className="mt-2 space-y-2">
+              {caps.style || caps.title ? (
+                <div className="flex flex-wrap gap-2">
+                  {caps.style ? (
+                    <input
+                      type="text"
+                      className="text-field min-w-[10rem] flex-1 outline-none placeholder:text-[var(--text-3)]"
+                      placeholder={t("music.stylePlaceholder")}
+                      maxLength={MUSIC_STYLE_MAX}
+                      value={style}
+                      onChange={(event) => setStyle(event.target.value)}
+                      disabled={busy}
+                      data-testid="music-studio-style"
+                    />
+                  ) : null}
+                  {caps.title ? (
+                    <input
+                      type="text"
+                      className="text-field min-w-[10rem] flex-1 outline-none placeholder:text-[var(--text-3)]"
+                      placeholder={t("music.titlePlaceholder")}
+                      maxLength={MUSIC_TITLE_MAX}
+                      value={title}
+                      onChange={(event) => setTitle(event.target.value)}
+                      disabled={busy}
+                      data-testid="music-studio-title"
+                    />
+                  ) : null}
+                </div>
+              ) : null}
+              {caps.instrumental ? (
+                <label className="flex items-center gap-2 text-xs text-[var(--text-2)]">
+                  <input
+                    type="checkbox"
+                    checked={instrumental}
+                    onChange={(event) => {
+                      setInstrumental(event.target.checked);
+                      setCostConfirm(null);
+                    }}
+                    disabled={busy}
+                    data-testid="music-studio-instrumental"
+                  />
+                  {t("music.instrumental")}
+                  <span className="text-[var(--text-3)]">{t("music.instrumentalHint")}</span>
+                </label>
+              ) : null}
             </div>
+          </details>
+        ) : null}
+
+        <div className={PROMPT_ROW}>
+          {caps.lyrics ? (
+            <button
+              type="button"
+              className={`${PROMPT_SUBMIT} shrink-0 wash inline-flex h-8 items-center justify-center rounded-pill border border-[var(--line)] px-3 py-2 text-sm text-[var(--text-2)] disabled:opacity-45`}
+              onClick={() => void draftLyrics()}
+              disabled={busy || !keyReady || noModels || !prompt.trim()}
+              data-testid="music-studio-draft-lyrics"
+            >
+              {drafting ? <WorkingStatus label={t("music.writingLyrics")} /> : t("music.writeLyrics")}
+            </button>
           ) : null}
-          <p data-testid="music-studio-mode-hint">
-            {t(MODES.find((item) => item.id === mode)?.hintKey ?? "music.describeHint")}
-          </p>
-          <p data-testid="music-studio-takes-note">{t("music.takesNote")}</p>
-          {generating ? <p data-testid="music-studio-generating-hint">{t("music.generatingHint")}</p> : null}
+          <input
+            type="text"
+            className={PROMPT_INPUT}
+            placeholder={t("music.promptPlaceholder")}
+            maxLength={MUSIC_PROMPT_MAX}
+            value={prompt}
+            onChange={(event) => setPrompt(event.target.value)}
+            disabled={busy}
+            data-testid="music-studio-prompt"
+          />
+          {generating ? <MascotSlot mode="music" placement="beside" busy decorative /> : null}
+          <button
+            type="submit"
+            className={`${PROMPT_SUBMIT} ${
+              keyReady
+                ? "btn btn-primary h-8 shrink-0 rounded-pill px-4"
+                : "inline-flex h-8 shrink-0 items-center justify-center rounded-pill bg-[var(--line)] px-4 text-sm text-[var(--text-3)]"
+            }`}
+            disabled={busy || !keyReady || noModels || !brief.trim()}
+            title={keyReady ? undefined : t("music.needsKey", { gateway: gatewayName, settings: t("rail.settings") })}
+            data-testid="music-studio-submit"
+          >
+            {generating ? <WorkingStatus label={t("music.generating")} /> : t("music.generate")}
+          </button>
+          {keyMissing || (!ready && !loading) ? (
+            <p className="basis-full text-xs text-[var(--text-3)]" data-testid="music-studio-needs-key">
+              <SettingsLinkHint i18nKey="music.needsKey" vars={{ gateway: gatewayName }} />
+            </p>
+          ) : null}
         </div>
+        {generating ? (
+          <p className="text-xs text-[var(--text-3)]" data-testid="music-studio-generating-hint">
+            {t("music.generatingHint")}
+          </p>
+        ) : null}
       </form>
 
       {/* The voice-over half of the mode. It renders as a reason, not a dead button, because on this
           gateway there is no text-to-speech id a job route can reach. */}
       {speechUnavailable ? (
-        <section className="studio-panel" data-testid="music-studio-voice">
-          <h2 className="text-[length:var(--t-sm)] font-semibold text-[var(--ink)]">{t("music.voiceHeading")}</h2>
+        <section className="mt-6" data-testid="music-studio-voice">
+          <h2 className="text-sm font-medium tracking-[var(--track)] text-[var(--text)]">{t("music.voiceHeading")}</h2>
           <p
-            className="mt-1 max-w-[68ch] text-[length:var(--t-xs)] text-[var(--ink-3)]"
+            className="mt-1 max-w-[var(--content-narrow)] text-xs text-[var(--text-3)]"
             data-testid="music-studio-voice-unavailable"
           >
             {speechUnavailable === "realtime_only" ? (
@@ -493,9 +508,9 @@ export function MusicStudio() {
         </section>
       ) : null}
 
-      <section className="pt-2" data-testid="music-studio-library">
+      <section className="mt-8" data-testid="music-studio-library">
         {loading ? (
-          <p className="text-[length:var(--t-sm)] text-[var(--ink-3)]">{t("music.loadingLibrary")}</p>
+          <p className="text-sm text-[var(--text-3)]">{t("music.loadingLibrary")}</p>
         ) : items.length === 0 ? (
           busy ? null : (
             <StudioEmptyDesk mode="music" flush />
@@ -505,21 +520,19 @@ export function MusicStudio() {
             {items.map((item, index) => (
               <li
                 key={item.id}
-                data-ui="card"
-                data-padded=""
-                className="enter-rise"
+                className="card-live enter-rise px-3 py-3"
                 style={{ "--i": index } as CSSProperties}
                 data-testid="music-studio-track"
               >
                 <div className="flex items-baseline justify-between gap-2">
-                  <p className="min-w-0 truncate text-[length:var(--t-sm)] font-semibold text-[var(--ink)]">
+                  <p className="min-w-0 truncate text-sm font-medium text-[var(--text)]">
                     {item.title?.trim() || t("music.untitled")}
                   </p>
                   {item.fileMissing ? null : (
                     <a
                       href={mediaSrc(item.url)}
                       download={`agentforge-track-${item.id}.mp3`}
-                      className="shrink-0 text-[length:var(--t-xs)] font-semibold text-[var(--accent-ink)] underline underline-offset-2"
+                      className="shrink-0 text-xs underline text-[var(--text-2)]"
                       data-testid="music-studio-download"
                     >
                       {t("music.download")}
@@ -527,7 +540,7 @@ export function MusicStudio() {
                   )}
                 </div>
                 {item.style || item.durationSeconds ? (
-                  <p className="mt-0.5 truncate text-[length:var(--t-xs)] text-[var(--ink-3)]">
+                  <p className="mt-0.5 truncate text-xs text-[var(--text-3)]">
                     {[
                       item.style,
                       item.durationSeconds ? t("music.duration", { n: Math.round(item.durationSeconds) }) : "",
@@ -538,15 +551,13 @@ export function MusicStudio() {
                 ) : null}
                 <GalleryAudio src={mediaSrc(item.url)} missing={item.fileMissing === true} />
                 {item.prompt ? (
-                  <p className="mt-2 line-clamp-3 whitespace-pre-line text-[length:var(--t-xs)] text-[var(--ink-2)]">
-                    {item.prompt}
-                  </p>
+                  <p className="mt-2 line-clamp-3 whitespace-pre-line text-xs text-[var(--text-2)]">{item.prompt}</p>
                 ) : null}
               </li>
             ))}
           </ul>
         )}
       </section>
-    </StudioFrame>
+    </main>
   );
 }

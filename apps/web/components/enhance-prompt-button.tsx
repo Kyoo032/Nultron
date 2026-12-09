@@ -129,7 +129,7 @@ export function EnhancePromptButton({
     <>
       <button
         type="button"
-        className={`enhance-btn wash inline-flex shrink-0 items-center gap-1.5 border bg-transparent px-3 text-xs font-medium hover:bg-[var(--surface-2)] disabled:cursor-not-allowed disabled:border-[var(--line-strong)] disabled:bg-[var(--wash)] disabled:text-[var(--ink-3)] disabled:opacity-100 ${pill ? "rounded-pill" : "rounded-lg"} ${
+        className={`enhance-btn wash inline-flex shrink-0 items-center gap-1.5 border bg-transparent px-3 text-xs font-medium hover:bg-[var(--surface-2)] disabled:opacity-45 ${pill ? "rounded-pill" : "rounded-lg"} ${
           failed ? "border-[var(--danger)] text-[var(--danger)]" : "border-[var(--line)] text-[var(--text)]"
         }`}
         data-tip={failed ? error : actionLabel}

@@ -17,7 +17,7 @@ export function UsageWindowLabel({ usage }: { usage: Pick<RangeUsage, "range" | 
     return null;
   }
   return (
-    <p className="text-label text-[var(--ink-3)]" data-testid="usage-range-window">
+    <p className="mt-1 text-xs text-[var(--text-2)]" data-testid="usage-range-window">
       {t(`usage.chart.window.${usage.range}`, { count: period.count, span: period.span })}
     </p>
   );

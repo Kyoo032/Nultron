@@ -84,7 +84,7 @@ export function EditAgentPanel({
       </div>
       {emitLockActive ? (
         <p
-          className="border-b border-[var(--line)] px-3 py-1 text-xs text-[var(--accent-ink)]"
+          className="border-b border-[var(--line)] px-3 py-1 text-xs text-[var(--accent)]"
           data-testid="edit-emit-lock"
         >
           Agent writing…

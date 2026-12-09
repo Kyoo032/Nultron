@@ -10,32 +10,6 @@ Lanes: enterprise, tester
 - **Wiring.** The router, voice upgrade/ask paths, and the email channel bind the resolved per-user endpoint key (plus its non-secret portal fingerprint) into every `withAssignedGatewayEndpoint` scope.
 - **Formal proof.** New `verify-gateway-key-isolation` skill (`pnpm verify:gateway-key`): core key-isolation properties plus hosted invariants I1–I14 (multi-user/multi-endpoint fast-check cross-leak property, AST scan of every `withAssignedGatewayEndpoint` call site), with `--teeth` mutation proof (10/10 breaks caught), wired into `pnpm ci:local --formal` as `formal:gateway-key`.
 
-### Education PNG reader decompression cap (SR-295, target `nultron-enterprise`)
-
-Lanes: enterprise, tester
-
-- The Education book reader now rejects accumulated PNG IDAT input above zlib's deflate bound for the largest supported bitmap and caps zlib output at the declared image's exact scanline length, so a crafted small-dimension decompression bomb fails closed to the existing local empty result instead of allocating unbounded memory. Regression coverage builds a 1×1 PNG whose IDAT inflates to 200 MiB and asserts bounded time and RSS growth.
-
-### Egress attachment trust boundary (SR-294, 2026-12-09, target `nultron-enterprise`)
-
-Lanes: enterprise, tester
-
-- The live and stub runtimes no longer treat hosts named only inside attached files as person-approved `web_fetch` destinations after a run is tainted. Attachment text remains private material for the outbound guard, but only typed user text or same-run search results can authorize post-taint fetches. Regression coverage includes direct unit tests, a `fast-check` trust-boundary property test, and a real AI SDK run proving the attachment-named host is refused without executing.
-
-### Close HTML extraction regex denial of service (SR-296, target `nultron-enterprise`)
-
-Lanes: enterprise, tester
-
-- `packages/core/src/content/html-text.ts` now extracts HTML with bounded forward scans instead of lazy cross-tag regular expressions. Pages or uploaded HTML full of unclosed openings no longer make `web_fetch`, Research page reads, or Knowledge ingestion rescan the remaining input once per opening; normal title, main/article/body selection, chrome removal, entity decoding, and truncation behavior are preserved.
-- Regression coverage compares the linear parser with the legacy extraction oracle in `html-text.property.test.ts` and requires a 1.5 MB hostile page of repeated `<script ` starts to finish in under 200 ms in `html-text.test.ts`.
-
-### Nultron v3 Direction C ("Brand line") UI/UX overhaul (Phases 1–7, target `nultron-enterprise`)
-
-Lanes: enterprise, tester
-
-- **Foundation, vendored fonts, primitives, Phase 7 token flip & readability QA (`apps/web/app/globals.css`, `apps/web/tailwind.config.ts`, `apps/web/components/ui/**`, `apps/web/src/main.tsx`):** Vendored variable Plus Jakarta Sans + JetBrains Mono locally (no runtime font host), shipped the unified `components/ui/` primitive library (`Button`, `Card`, `Field`, `Tabs`, `Badge`, `ListRow`, `Popover`, `StatCard`, `SegmentedControl`, `Switch`, `Progress`, `Meter`, `Ring`, `Chip`, `Avatar`, `IconTile`, `PageHeader`, `Stepper`, `EmptyState`, `Skeleton`, `Kbd`, `ToastProvider`), retired dead `accent-100..900` Tailwind scales, fixed stylesheet import order so component styles override globals cleanly, and tuned light (`#f4f6fa` bg / `#eaf0f7` surface / `#ffffff` card / `#e2e9f3` wash / `#d0dae8` line / `#0a0f1c`–`#202a3d`–`#414e66` inks) and dark (`#090e1a` / `#0f172a` / `#162138` / `#1c2841` / `#2e3e60` / `#f8faff`–`#dae2f1`–`#a8b5ce` inks) surfaces for high-contrast readability (`450` base body weight, `auto` light smoothing, clean `#ffffff` light Chat backdrop, quieted `.desk-grid`, solid readable disabled controls and placeholders, and `--accent-ink` `#0a3bc4` / `#92bbff`). Zero violet, lavender, or pink anywhere; full WCAG 2.1 contrast and reduced-motion guards green (`design-tokens.test.ts`, `contrast-tokens.test.ts`, `desk-backdrop-contrast.test.ts`, `motion-tokens.test.ts`).
-- **Dual-state shell & rail (`apps/web/components/agent-rail.tsx`, `agent-rail.css`, `lib/agent-rail-state.ts`, `components/shell/tab-header.tsx`):** Retired legacy `AppRail` (`app-rail.tsx`) and `--sidebar`; `AgentRail` renders 272px expanded / 72px collapsed / ≤768px phone bottom sheet with Work, Recent (Today/Earlier + ⌘K search), Organisation, and Connect groups, folded specialist agents (`rail-agents-toggle`), and Account popover (`rail-account-trigger` holding percentage quota, `usage-link`, `activity-link`, theme/language toggles, and sign-out). Updated `apps/web/tests/e2e/foundation.spec.ts` to match the folded Agents disclosure, unified `agent-va-<mode>` testids, and Account popover `usage-link`.
-- **Chat, Agents, Organisation, Platform, Settings, Studios & Portal (`apps/web/components/**`, `apps/portal/src/**`):** Rebuilt Chat (`chat/chat.css`, cascading Thinking shimmer pill + step rail, orbiting composer + morphing send state, `ChatDetailsPopover`, `DossierCard` side sheet), Agents/Team, Channels, Customers, Activity, Knowledge, MCP, Data Sources, Usage, Settings (9 cards), Sign-in/Plans, Dashboard + all 13 Studios on shared `StudioFrame` + `studio.css` (retiring `dashboard-page.css`, `studio-minimal.css`, `virtual-agents-page.css`), and Portal login chrome (`GET /assets/plus-jakarta-sans.woff2`, zero-scroll login & 2-col `main.wide` MFA setup). Refreshed touched subsystem maps and verification recipes (`node scripts/map-rot.mjs` 0 HARD findings).
 ### Portal password security, research reliability, and hosted meeting CPU controls (2026-12-08, target `nultron-enterprise`)
 
 Lanes: enterprise, tester

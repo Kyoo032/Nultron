@@ -67,12 +67,13 @@ describe("the bar", () => {
     expect(html).toMatch(/<div class="composer-bare-row" data-testid="composer-dropzone">/);
   });
 
-  it("is a raised v3 card pill with a hairline border and e2 elevation", () => {
+  it("is a pill with a hairline border, a surface fill and no heavy shadow", () => {
     const bar = rule(".composer-bare");
     expect(bar).toContain("border-radius: 26px");
-    expect(bar).toContain("border: 1px solid var(--line-strong)");
-    expect(bar).toContain("background: var(--card)");
-    expect(bar).toContain("box-shadow: var(--e2)");
+    expect(bar).toContain("border: 1px solid var(--line)");
+    expect(bar).toContain("background: var(--surface)");
+    // Only the focus ring of a drag adds one; the resting bar has none (its transition may name it).
+    expect(bar).not.toMatch(/^\s*box-shadow:/m);
   });
 
   it("grows downward with the text, to about eight lines, and holds one line at every width", () => {

@@ -2,7 +2,6 @@
 
 import { useState, type InputHTMLAttributes } from "react";
 import { t } from "@/lib/i18n";
-import { Input } from "./ui";
 
 type PasswordInputProps = Omit<InputHTMLAttributes<HTMLInputElement>, "type"> & {
   readonly containerClassName?: string;
@@ -38,7 +37,7 @@ export function PasswordInput({
   const [visible, setVisible] = useState(false);
   return (
     <span className={containerClassName}>
-      <Input {...inputProps} className={`${className} pr-10`} type={visible ? "text" : "password"} />
+      <input {...inputProps} className={`${className} pr-10`} type={visible ? "text" : "password"} />
       <button
         type="button"
         className="absolute inset-y-0 right-2 my-auto flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-3)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]"

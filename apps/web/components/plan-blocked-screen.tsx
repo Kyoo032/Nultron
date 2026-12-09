@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { Badge, Button, Card } from "@/components/ui";
 import { useHostCapabilities } from "@/lib/host-capabilities";
 import { t } from "@/lib/i18n";
 import { usePlanBlock, type PlanBlockCode } from "@/lib/plan-block";
@@ -63,29 +62,24 @@ export function PlanBlockedScreen({ code, checkout, onRetry }: PlanBlockedScreen
 
   return (
     <main
-      className="grid h-full min-h-0 place-items-center overflow-y-auto bg-[var(--bg)] bg-[radial-gradient(900px_420px_at_50%_-10%,var(--glow),transparent_70%)] px-4 py-6 text-[var(--ink)]"
+      className="flex h-full min-h-0 items-center justify-center overflow-y-auto bg-app px-6 py-12 text-[var(--text)]"
       data-testid="plan-blocked"
       data-plan-block={code}
     >
-      <Card
-        as="section"
-        className="w-full max-w-[440px] space-y-4 rounded-sheet p-6 shadow-e2 sm:p-7"
+      <section
+        className="w-full max-w-md space-y-4 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-6"
         role="alert"
       >
-        <Badge tone={code === "plan_unavailable" ? "warn" : "danger"} dot>
-          {t("plans.kicker")}
-        </Badge>
-        <h1 className="font-heading text-heading font-bold tracking-[var(--track-tight)] text-[var(--ink)]">
+        <div className="kicker">{t("plans.kicker")}</div>
+        <h1 className="text-xl font-medium tracking-[var(--track)] text-[var(--text)]">
           {t(`plans.blocked.${code}.title`)}
         </h1>
-        <p className="text-control leading-[var(--lh-sm)] text-[var(--ink-2)]">{t(`plans.blocked.${code}.body`)}</p>
+        <p className="text-sm leading-relaxed text-[var(--text-2)]">{t(`plans.blocked.${code}.body`)}</p>
 
-        <div className="flex flex-wrap gap-2.5 pt-1">
+        <div className="flex flex-wrap gap-3 pt-1">
           {payable && checkout?.checkoutUrl ? (
             <a
-              data-ui="button"
-              data-variant="primary"
-              data-size="md"
+              className="btn btn-primary"
               href={checkout.checkoutUrl}
               rel="noreferrer noopener"
               data-testid="plan-blocked-checkout"
@@ -95,9 +89,7 @@ export function PlanBlockedScreen({ code, checkout, onRetry }: PlanBlockedScreen
           ) : null}
           {shape.offersPlans ? (
             <a
-              data-ui="button"
-              data-variant={payable ? "secondary" : "primary"}
-              data-size="md"
+              className={payable ? "btn btn-secondary" : "btn btn-primary"}
               href="/pricing"
               data-testid="plan-blocked-plans"
             >
@@ -105,9 +97,9 @@ export function PlanBlockedScreen({ code, checkout, onRetry }: PlanBlockedScreen
             </a>
           ) : null}
           {shape.offersRetry ? (
-            <Button
+            <button
               type="button"
-              variant="primary"
+              className="btn btn-primary"
               data-testid="plan-blocked-retry"
               onClick={() => {
                 if (onRetry) {
@@ -120,16 +112,16 @@ export function PlanBlockedScreen({ code, checkout, onRetry }: PlanBlockedScreen
               }}
             >
               {t("plans.blocked.retry")}
-            </Button>
+            </button>
           ) : null}
         </div>
 
         {shape.offersPayment && !payable ? (
-          <p className="text-label text-[var(--ink-3)]" data-testid="plan-blocked-contact">
+          <p className="text-xs text-[var(--text-3)]" data-testid="plan-blocked-contact">
             {t("plans.cta.contactHelp")}
           </p>
         ) : null}
-      </Card>
+      </section>
     </main>
   );
 }

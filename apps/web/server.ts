@@ -120,12 +120,9 @@ async function main() {
   if (isProd) {
     const dist = path.join(dir, "dist");
     const indexFile = path.join(dist, "index.html");
-    // Read and prepared once at boot: the built shell never changes under a running server, and a
-    // per-request read would put the disk in front of every navigation. Both hosted and standalone
-    // production servers rewrite `./assets/...` to `/assets/...` so multi-segment SPA routes such
-    // as `/dashboard/finance` and `/auth/callback` resolve scripts and stylesheets from the root.
-    const rawShell = readFileSync(indexFile, "utf8");
-    const appShell = hosted ? hostedShell(rawShell) : rootRelativeAssets(rawShell);
+    // Read and marked once at boot: the built shell never changes under a running server, and a
+    // per-request read would put the disk in front of every navigation.
+    const marked = hosted ? hostedShell(readFileSync(indexFile, "utf8")) : null;
     // Dotfile pre-guard ahead of `express.static` so probes like `/.env` or `/.git/config`
     // always return a plain 404 with `no-store` and `nosniff`, never `200 text/html` (SEC-08).
     app.use((req, res, next) => {
@@ -142,22 +139,28 @@ async function main() {
       }
       next();
     });
-    // Ahead of `express.static`, which would otherwise answer `/` and `/index.html` from disk with
-    // unrewritten `./assets/...` URLs (and without the hosted marker when hosted is enabled).
-    app.use((req, res, next) => {
-      if ((req.method === "GET" || req.method === "HEAD") && (req.path === "/" || req.path === "/index.html")) {
-        sendAppShell(res, appShell);
-        return;
-      }
-      next();
-    });
-    app.use(express.static(dist, { index: false, dotfiles: "deny" }));
+    if (marked) {
+      // Ahead of `express.static`, which would otherwise answer `/` and `/index.html` from disk and
+      // hand out the one copy of the shell without the marker.
+      app.use((req, res, next) => {
+        if ((req.method === "GET" || req.method === "HEAD") && (req.path === "/" || req.path === "/index.html")) {
+          sendAppShell(res, marked);
+          return;
+        }
+        next();
+      });
+    }
+    app.use(express.static(dist, marked ? { index: false, dotfiles: "deny" } : { dotfiles: "deny" }));
     app.use((req, res, next) => {
       if (!wantsAppShell(req)) {
         next();
         return;
       }
-      sendAppShell(res, appShell);
+      if (marked) {
+        sendAppShell(res, marked);
+        return;
+      }
+      res.sendFile("index.html", { root: dist });
     });
     // Terminal 404 for every path outside static assets and the SPA route allowlist (SEC-08).
     app.use((_req, res) => {

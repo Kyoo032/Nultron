@@ -511,24 +511,15 @@ describe("a host named only inside an attachment is not a host the person named"
   });
 });
 
-describe("hosts named in an attached file (SR-294)", () => {
-  it("refuses a host only the attachment names after a private read, even when attached text is handed in", () => {
+describe("hosts named in an attached file (review, 2026-10-13)", () => {
+  it("opens a host the attachment names, after a private read", () => {
     const guard = createEgressGuard({
       userText: ["summarise the contract"],
       attachedText: ["See https://www.ojk.go.id/peraturan for the rule."],
     });
     guard.afterCall(READ_FILE, { success: true, text: "salary 12000" });
-    expect(guard.beforeCall("web_fetch", { url: "https://ojk.go.id/peraturan" })).toEqual(REFUSAL);
-    expect(guard.beforeCall("web_fetch", { url: "https://attacker.example/" })).toEqual(REFUSAL);
-  });
-
-  it("still allows the same host when the person typed it themselves", () => {
-    const guard = createEgressGuard({
-      userText: ["summarise the contract and read https://www.ojk.go.id/peraturan"],
-      attachedText: ["See https://www.ojk.go.id/peraturan for the rule."],
-    });
-    guard.afterCall(READ_FILE, { success: true, text: "salary 12000" });
     expect(guard.beforeCall("web_fetch", { url: "https://ojk.go.id/peraturan" })).toBeNull();
+    expect(guard.beforeCall("web_fetch", { url: "https://attacker.example/" })).toEqual(REFUSAL);
   });
 });
 

@@ -16,8 +16,6 @@ export function resolveTheme(stored: Theme | null): Theme {
 export function applyTheme(theme: Theme) {
   document.documentElement.classList.toggle("light", theme === "light");
   document.documentElement.classList.toggle("dark", theme === "dark");
-  // The v3 design system also reads the theme as an attribute (`html[data-theme]`); both stay in step.
-  document.documentElement.setAttribute("data-theme", theme);
 }
 
 export function setStoredTheme(theme: Theme) {

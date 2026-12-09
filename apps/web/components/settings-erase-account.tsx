@@ -2,7 +2,6 @@
 
 import { useEffect, useId, useReducer, useRef, type KeyboardEvent, type Ref } from "react";
 import { requestSignOut, signOutAndLeave } from "@/components/account-session-row";
-import { Button, Input } from "@/components/ui";
 import { resetApp } from "@/lib/api-client";
 import {
   ERASE_ACCOUNT_IDLE,
@@ -38,11 +37,12 @@ import { useActionStepUp } from "./action-step-up";
 
 const zoneClass = "space-y-3 border-t border-[var(--line)] pt-4";
 const openButtonClass =
-  "inline-flex min-h-[var(--ctl)] items-center gap-2 rounded-control bg-[var(--danger)] px-4 py-2 text-control font-semibold text-[var(--surface)] shadow-e1 transition hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--danger)]";
+  "inline-flex items-center gap-2 rounded-md bg-[var(--danger)] px-4 py-2 text-sm font-semibold text-[var(--surface)] shadow-sm transition hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--danger)]";
 const submitButtonClass =
-  "inline-flex min-h-[var(--ctl)] w-full items-center justify-center gap-2 rounded-control bg-[var(--danger)] px-2 py-2 text-center text-control font-semibold text-[var(--surface)] shadow-e1 transition hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--danger)] disabled:cursor-not-allowed disabled:opacity-40 [@container(min-width:22rem)]:w-auto [@container(min-width:22rem)]:px-4";
+  "inline-flex w-full items-center justify-center gap-2 rounded-md bg-[var(--danger)] px-2 py-2 text-center text-sm font-semibold text-[var(--surface)] shadow-sm transition hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--danger)] disabled:cursor-not-allowed disabled:opacity-40 [@container(min-width:22rem)]:w-auto [@container(min-width:22rem)]:px-4";
+const cancelButtonClass = "rounded-md px-3 py-2 text-center text-sm text-[var(--text-2)] underline disabled:opacity-50";
 const panelClass =
-  "space-y-3 rounded-card border-2 border-[var(--danger)] bg-[var(--danger-soft)] p-3 min-[480px]:p-4 [container-type:inline-size]";
+  "space-y-3 rounded-md border-2 border-[var(--danger)] bg-[var(--danger)]/5 p-3 min-[480px]:p-4 [container-type:inline-size]";
 /**
  * The button row answers to the panel's own width: narrow, the final button is full width under the
  * phrase box and Cancel sits below it; from 22rem up they share a row, as they always did.
@@ -123,28 +123,29 @@ export function EraseAccountPanel({
       data-testid="settings-reset-tenant-confirm"
       onKeyDown={onKeyDown}
     >
-      <h3 id={ids.title} className="font-heading text-body font-bold text-[var(--danger)]">
+      <h3 id={ids.title} className="text-base font-semibold text-[var(--danger)]">
         {t("settings.reset.eraseAccountPanelTitle")}
       </h3>
-      <p id={ids.warning} className="text-control text-[var(--ink)]" data-testid="settings-reset-tenant-warning">
+      <p id={ids.warning} className="text-sm text-[var(--text)]" data-testid="settings-reset-tenant-warning">
         {t("settings.reset.eraseAccountWarning")}
       </p>
-      <p id={ids.people} className="text-control font-semibold text-[var(--ink)]">
+      <p id={ids.people} className="text-sm font-medium text-[var(--text)]">
         {t("settings.reset.eraseAccountWarningPeople")} {t("settings.reset.eraseAccountWarningFinal")}
       </p>
-      <p className="text-label text-[var(--ink-2)]">{t("settings.reset.eraseAccountContract")}</p>
+      <p className="text-xs text-[var(--text-2)]">{t("settings.reset.eraseAccountContract")}</p>
 
-      <div className="space-y-1.5">
-        <label htmlFor={ids.input} className="block text-control font-semibold text-[var(--ink)]">
+      <div className="space-y-1">
+        <label htmlFor={ids.input} className="block text-sm font-medium text-[var(--text)]">
           {t("settings.reset.eraseAccountInputLabel", { phrase: ERASE_ACCOUNT_CONFIRM_WORD })}
         </label>
-        <p id={ids.instruction} className="text-label text-[var(--ink-2)]">
+        <p id={ids.instruction} className="text-xs text-[var(--text-2)]">
           {t("settings.reset.eraseAccountTypeToConfirm", { phrase: ERASE_ACCOUNT_CONFIRM_WORD })}
         </p>
-        <Input
+        <input
           ref={inputRef}
           id={ids.input}
           aria-describedby={ids.instruction}
+          className="w-full rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)]"
           value={typed}
           onChange={(event) => onType(event.target.value)}
           placeholder={ERASE_ACCOUNT_CONFIRM_WORD}
@@ -157,7 +158,7 @@ export function EraseAccountPanel({
       </div>
 
       {reason ? (
-        <p role="alert" className="text-control font-medium text-[var(--danger)]" data-testid="settings-reset-error">
+        <p role="alert" className="text-sm text-[var(--danger)]" data-testid="settings-reset-error">
           {reason === "forbidden"
             ? t("settings.reset.eraseAccountForbidden")
             : reason === "shared"
@@ -177,15 +178,15 @@ export function EraseAccountPanel({
           <WarningMark className="hidden shrink-0 [@container(min-width:22rem)]:block" />
           {busy ? t("settings.reset.eraseAccountWorking") : t("settings.reset.eraseAccountSubmit")}
         </button>
-        <Button
+        <button
           type="button"
-          variant="ghost"
+          className={cancelButtonClass}
           data-testid="settings-reset-cancel"
           disabled={busy}
           onClick={onCancel}
         >
           {t("settings.reset.cancel")}
-        </Button>
+        </button>
       </div>
     </div>
   );
@@ -252,8 +253,8 @@ export function SettingsEraseAccount() {
     <div className={zoneClass} data-testid="settings-reset-tenant-zone">
       {stepUp.dialog}
       <div className="space-y-1">
-        <p className="text-control font-semibold text-[var(--ink)]">{t("settings.reset.eraseAccount")}</p>
-        <p className="text-label text-[var(--ink-3)]">{t("settings.reset.eraseAccountHelp")}</p>
+        <p className="text-sm font-medium text-[var(--text)]">{t("settings.reset.eraseAccount")}</p>
+        <p className="text-xs text-[var(--text-3)]">{t("settings.reset.eraseAccountHelp")}</p>
       </div>
 
       {panelOpen ? (
@@ -283,7 +284,7 @@ export function SettingsEraseAccount() {
       )}
 
       {state.step === "done" ? (
-        <p role="status" className="text-control text-[var(--ink-2)]" data-testid="settings-reset-erased">
+        <p role="status" className="text-sm text-[var(--text-2)]" data-testid="settings-reset-erased">
           {t("settings.reset.eraseAccountDone")}
         </p>
       ) : null}

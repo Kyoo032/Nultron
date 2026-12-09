@@ -137,7 +137,6 @@ export function AgentChatPane({ agentHandle, threadId }: Props) {
             onForeignThread: openForeignThread,
             onOpenStudio: openStudio,
             detailsTarget: detailsSlot,
-            teamSessions,
           }}
         />
       </div>

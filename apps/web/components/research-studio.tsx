@@ -7,13 +7,12 @@ import { Confetti } from "@/components/confetti";
 import { EnhancePromptButton } from "@/components/enhance-prompt-button";
 import { FormattedText } from "@/components/formatted-text";
 import { JobProgressList } from "@/components/job-progress";
+import { ModeIcon } from "@/components/mode-icons";
 import { ModelSelect } from "@/components/model-select";
 import { NeedsKeyNote } from "@/components/needs-key-note";
 import { ResearchChecksNote } from "@/components/research-checks-note";
 import { ResearchPreview } from "@/components/research-preview";
 import { StudioEmptyDesk } from "@/components/studio-empty-desk";
-import { StudioAlert, StudioFrame } from "@/components/studio-frame";
-import { Button } from "@/components/ui";
 import { WorkingStatus } from "@/components/working-status";
 import { isGatewayBlockedText } from "@/lib/gateway-blocked";
 import { t } from "@/lib/i18n";
@@ -26,6 +25,7 @@ import { localizedLibrary } from "@/lib/ui-copy";
 import { useHostedNeedsKey } from "@/lib/use-desk-needs-key";
 import { useJobModel } from "@/lib/use-job-model";
 import { useJobStream } from "@/lib/use-job-stream";
+import "@/components/studio-minimal.css";
 
 type ResearchResult = ResearchNotes & {
   artifactId: string | null;
@@ -52,8 +52,8 @@ function needsSettingsHint(message: string): boolean {
 
 function tabClass(active: boolean): string {
   return active
-    ? "select-row wash inline-flex h-8 items-center rounded-[var(--r-pill)] bg-[var(--accent)] px-3.5 text-[length:var(--t-xs)] font-semibold text-[var(--on-accent)]"
-    : "wash inline-flex h-8 items-center rounded-[var(--r-pill)] border border-[var(--line-strong)] bg-[var(--card)] px-3.5 text-[length:var(--t-xs)] font-medium text-[var(--ink-2)] hover:bg-[var(--wash)] hover:text-[var(--ink)]";
+    ? "select-row wash inline-flex h-8 items-center rounded-pill bg-[var(--accent)] px-3.5 text-xs font-medium text-[var(--surface)]"
+    : "wash inline-flex h-8 items-center rounded-pill border border-[var(--line)] bg-transparent px-3.5 text-xs text-[var(--text)] hover:bg-[var(--accent-soft)]";
 }
 
 export function ResearchStudio() {
@@ -102,12 +102,17 @@ export function ResearchStudio() {
   const showStarters = !shown && !job.busy && starters.length > 0;
 
   return (
-    <StudioFrame
-      mode="research"
-      title={t("research.title")}
-      outcome={t("research.expectedInputs")}
-      testId="research-studio"
-      actions={
+    <main data-mode="research" className="studio-shell" data-testid="research-studio">
+      <header className="studio-head">
+        <div className="studio-head-main">
+          <span className="studio-head-icon" aria-hidden="true">
+            <ModeIcon name="research" size={18} strokeWidth={1.75} />
+          </span>
+          <div className="min-w-0">
+            <h1 className="studio-head-title">{t("research.title")}</h1>
+            <p className="studio-head-sub">{t("research.expectedInputs")}</p>
+          </div>
+        </div>
         <ArtifactPicker
           mode="research"
           label={t("research.reopenSaved")}
@@ -124,26 +129,15 @@ export function ResearchStudio() {
             setTab("dossier");
           }}
         />
-      }
-      alerts={
-        error && !isGatewayBlockedText(error) ? (
-          <StudioAlert
-            tone="danger"
-            testId="research-error"
-            actions={
-              !needsKey && prompt.trim() ? (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={job.busy}
-                  onClick={() => void runResearch(prompt.trim())}
-                  data-testid="research-retry"
-                >
-                  {t("research.retry")}
-                </Button>
-              ) : null
-            }
-          >
+      </header>
+
+      {error && !isGatewayBlockedText(error) ? (
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-sm text-[var(--danger)]"
+          role="alert"
+          data-testid="research-error"
+        >
+          <div className="min-w-0 flex-1">
             {error}
             {needsSettingsHint(error) && !/settings/i.test(error) ? (
               <>
@@ -153,10 +147,21 @@ export function ResearchStudio() {
                 </Link>
               </>
             ) : null}
-          </StudioAlert>
-        ) : null
-      }
-    >
+          </div>
+          {!needsKey && prompt.trim() ? (
+            <button
+              type="button"
+              className="studio-pill-toggle shrink-0"
+              disabled={job.busy}
+              onClick={() => void runResearch(prompt.trim())}
+              data-testid="research-retry"
+            >
+              {t("research.retry")}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
       <form
         className="studio-composer"
         onSubmit={(event) => void onGenerate(event)}
@@ -185,18 +190,23 @@ export function ResearchStudio() {
             onApply={setPrompt}
           />
           {job.busy ? (
-            <Button variant="secondary" size="sm" onClick={job.cancel} data-testid="research-cancel">
+            <button
+              type="button"
+              className="studio-pill-toggle"
+              onClick={job.cancel}
+              data-testid="research-cancel"
+            >
               {t("research.cancel")}
-            </Button>
+            </button>
           ) : null}
-          <Button
+          <button
             type="submit"
-            variant="primary"
+            className="btn btn-primary h-9 shrink-0 rounded-pill px-4"
             disabled={job.busy || !prompt.trim() || needsKey}
             data-testid="research-generate"
           >
             {job.busy ? <WorkingStatus label={t("research.working")} /> : t("research.generate")}
-          </Button>
+          </button>
         </div>
 
         <div className="studio-composer-bar">
@@ -291,12 +301,15 @@ export function ResearchStudio() {
           {shown.kind === "run" && tab === "notes" ? (
             <ResearchPreview notes={shown.notes} />
           ) : (
-            <article className="studio-panel" data-testid="research-dossier-preview">
-              <FormattedText text={markdown} className="text-[length:var(--t-sm)] leading-[var(--lh-md)] text-[var(--ink-2)]" />
+            <article
+              className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-8 py-10"
+              data-testid="research-dossier-preview"
+            >
+              <FormattedText text={markdown} className="text-sm leading-relaxed text-[var(--text-2)]" />
             </article>
           )}
         </div>
       ) : null}
-    </StudioFrame>
+    </main>
   );
 }

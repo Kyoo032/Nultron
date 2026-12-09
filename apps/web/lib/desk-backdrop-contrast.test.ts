@@ -32,18 +32,8 @@ function tokens(selector: string): Map<string, string> {
 
 type Rgb = readonly [number, number, number];
 
-function resolveToken(value: string | undefined, theme: ReadonlyMap<string, string>, seen = new Set<string>()): string {
-  const trimmed = (value ?? "").trim();
-  const varMatch = /^var\(\s*(--[\w-]+)\s*\)$/.exec(trimmed);
-  if (!varMatch) return trimmed;
-  const name = varMatch[1] as string;
-  expect(seen.has(name), `circular token reference at ${name}`).toBe(false);
-  return resolveToken(theme.get(name), theme, new Set([...seen, name]));
-}
-
-function hex(value: string | undefined, theme?: ReadonlyMap<string, string>): Rgb {
-  const resolved = theme ? resolveToken(value, theme) : (value ?? "").trim();
-  const match = /^#([0-9a-f]{6})$/i.exec(resolved);
+function hex(value: string | undefined): Rgb {
+  const match = /^#([0-9a-f]{6})$/i.exec((value ?? "").trim());
   expect(match, `not a hex colour: ${value}`).not.toBeNull();
   const raw = (match as RegExpExecArray)[1];
   return [0, 2, 4].map((at) => Number.parseInt(raw.slice(at, at + 2), 16)) as unknown as Rgb;
@@ -104,13 +94,13 @@ describe("the desk backdrop keeps text readable", () => {
 
     it(`holds 4.5:1 for body text on the worst backdrop in the ${name} theme, in every mode's colour`, () => {
       expect(modes.length, "no --mode-* tokens found").toBeGreaterThan(10);
-      const surface = hex(theme.get("--surface"), theme);
+      const surface = hex(theme.get("--surface"));
       const failures: string[] = [];
       for (const mode of [...modes, "--accent"]) {
-        const colour = hex(theme.get(mode), theme);
+        const colour = hex(theme.get(mode));
         const ground = over(colour, over(colour, over(colour, surface, wash), spot), ripple);
         for (const text of ["--text", "--text-2", "--text-3"]) {
-          const ratio = contrast(hex(theme.get(text), theme), ground);
+          const ratio = contrast(hex(theme.get(text)), ground);
           if (ratio < 4.5) {
             failures.push(`${text} on ${mode} wash+spot+ring: ${ratio.toFixed(2)}:1`);
           }

@@ -2,8 +2,6 @@
 
 Product: both · Instance: main :3000
 
-Last verified: 2026-12-08 on `haul/ui-v3-gtm` (v3 Direction C overhaul): `CustomersPage` (`apps/web/components/customers-page.tsx`) and `customers-parts.tsx` migrated onto v3 `components/ui/` primitives (cards, stat tiles, badges, buttons) and v3 tokens; reached via `AgentRail` Organisation → `customers-link` (`apps/web/components/agent-rail.tsx:965`).
-
 Last verified: 2026-11-30 on `nultron-enterprise` integration (SEC-06, SEC-10): `packages/host/src/inbox/webhook.ts` stamps `Cache-Control: no-store, no-cache, must-revalidate, private` + `Pragma: no-cache` on webhook responses; `packages/host/src/handlers/customers.ts` emits `channel.connect`, `channel.disconnect`, and `resource.delete` audit events on WhatsApp configuration and erase mutations. Before that: 2026-11-24 on `main`, for AES-256-GCM sealing of `customer_conversations.contact_name`, `last_message_preview`, and `customer_messages.text` in `packages/host/src/inbox/store.ts` (SR-193, with legacy plaintext fallback and full wrap-key rotation coverage). Before that: 2026-11-03, on top of a5a87c8 plus the keep-everything and erase change (Phase 1). Driven in Chromium against the local sandbox (`scripts/whatsapp-sandbox.ts`) on a stub-runtime desk, erase included; never driven against Meta or on a hosted server.
 
 ## Overview
@@ -16,7 +14,7 @@ A desk connects one WhatsApp Business number. What customers send to it lands in
 
 ### Connect a number
 
-Rail → Organisation → **Customers** (`apps/web/components/agent-rail.tsx:965`, `testId="customers-link"`) → `/customers` (`apps/web/src/App.tsx`) → `CustomersPage` (`apps/web/components/customers-page.tsx`).
+Rail → Account → **Customers** (`apps/web/components/app-rail.tsx`, `testId="customers-link"`; also `ACCOUNT_LINKS` in `agent-rail.tsx`) → `/customers` (`apps/web/src/App.tsx`) → `CustomersPage` (`apps/web/components/customers-page.tsx`).
 
 `POST /api/v1/customers/whatsapp` → `handlePostWhatsApp` (`packages/host/src/handlers/customers.ts:124`), owner or admin only:
 

@@ -5,7 +5,6 @@ import { MemoryRouter } from "react-router-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it } from "vitest";
 import { AgentsPage } from "@/components/agents-page";
-import { AgentHarnessPanel } from "@/components/agent-harness-panel";
 import { AgentHistoryList, AgentNewChatLink } from "@/components/agent-chat-controls";
 import { applyLocale, resetLocaleForTests } from "./i18n";
 import { primeUnifiedAgentsCache, unifiedAgentNavHandle } from "./unified-agents";
@@ -104,48 +103,6 @@ describe("AgentsPage", () => {
     expect(html).toContain('href="/chat?agent=fin-personal"');
     expect(html).toContain('href="/chat?agent=fin-personal&amp;thread=thread-9"');
     expect(html).not.toContain("agent=va-finance");
-  });
-
-  it("renders v3 primitives, featured generalist mascot card, stepper, guardrails strip, and progressive disclosure", () => {
-    const html = renderPage();
-    expect(html).toContain('data-ui="page-header"');
-    expect(html).toContain('data-ui="card"');
-    expect(html).toContain('data-ui="icon-tile"');
-    expect(html).toContain('data-ui="badge"');
-    expect(html).toContain('data-ui="stepper"');
-    expect(html).toContain('data-mascot="nultron"');
-    expect(html).toContain('data-testid="agents-guardrails"');
-    expect(html).toContain('<details class="agents-disclosure"');
-  });
-
-  it("keeps agents-page.css and agent-harness.css free of legacy font families and banned violet/pink colors", () => {
-    const webDir = join(dirname(fileURLToPath(import.meta.url)), "..");
-    for (const file of ["agents-page.css", "agent-harness.css"]) {
-      const css = readFileSync(join(webDir, "components", file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-      expect(css, file).not.toMatch(/DM Sans|Source Serif 4/i);
-      expect(css, file).not.toMatch(/#(7b5cff|ff4f9a|8b5cf6|ff5c8a|7c3aed|4f46e5|db2777|c026d3)/i);
-      expect(css, file).not.toMatch(/\b(violet|lavender|purple|magenta|fuchsia|pink)\b/i);
-    }
-  });
-
-  it("declutters technical harness configuration behind progressive disclosure while keeping studio access visible", () => {
-    const specialist = unifiedAgentFixture({
-      id: "agent-rina",
-      slug: "rina",
-      name: "Rina",
-      role: "Research analyst",
-      mode: "research",
-      templateId: "research",
-    });
-    const html = renderToStaticMarkup(
-      <MemoryRouter>
-        <AgentHarnessPanel agent={specialist} name="Rina" onClose={() => {}} onOpenStudio={() => {}} />
-      </MemoryRouter>,
-    );
-    expect(html).toContain('data-testid="agent-harness-panel"');
-    expect(html).toContain('data-testid="agent-harness-open-studio"');
-    expect(html).toContain('data-testid="agent-harness-own-details"');
-    expect(html).toContain('data-testid="agent-harness-in-chat-details"');
   });
 });
 

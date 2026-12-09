@@ -1,8 +1,6 @@
 "use client";
 
 import { useRef, useState, type DragEvent, type FormEvent } from "react";
-import { StudioDisclosure } from "@/components/studio-frame";
-import { Button } from "@/components/ui";
 import { WorkingStatus } from "@/components/working-status";
 import { t } from "@/lib/i18n";
 import { MEETING_FILE_ACCEPT } from "@/lib/meeting-intake";
@@ -100,33 +98,33 @@ export function MeetingIntake(props: MeetingIntakeProps) {
 
   return (
     <form
-      className="studio-composer studio-composer-body"
+      className="mt-6 space-y-4 rounded-xl border border-[var(--line)] p-3 sm:p-4"
       onSubmit={onSubmit}
       data-testid="meeting-prompt-bar"
     >
       <div>
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-          <label htmlFor="meeting-prompt" className="text-[length:var(--t-sm)] font-semibold text-[var(--ink)]">
+          <label htmlFor="meeting-prompt" className="text-sm text-[var(--text-2)]">
             {t("meeting.prompt.label")}
           </label>
           {props.meetingTitle !== null ? (
-            <span className="flex min-w-0 items-center gap-2 text-[length:var(--t-xs)] text-[var(--ink-3)]">
+            <span className="flex min-w-0 items-center gap-2 text-xs text-[var(--text-3)]">
               <span className="min-w-0 max-w-[16rem] truncate" data-testid="meeting-current">
                 {props.meetingTitle}
               </span>
-              <Button
-                variant="secondary"
-                size="sm"
+              <button
+                type="button"
                 onClick={props.onNew}
                 disabled={props.fileDisabled}
+                className="inline-flex h-7 shrink-0 items-center rounded-pill border border-[var(--line)] px-3 text-xs text-[var(--text)] disabled:opacity-45"
                 data-testid="meeting-start-new"
               >
                 {t("meeting.startNew")}
-              </Button>
+              </button>
             </span>
           ) : null}
         </div>
-        <div className={`${PROMPT_ROW} mt-2`}>
+        <div className={`${PROMPT_ROW} mt-1.5`}>
           <input
             id="meeting-prompt"
             type="text"
@@ -141,30 +139,34 @@ export function MeetingIntake(props: MeetingIntakeProps) {
           />
           <div className={PROMPT_ACTIONS}>
             {props.jobBusy ? (
-              <Button variant="secondary" size="sm" onClick={props.onCancel} data-testid="meeting-cancel">
+              <button
+                type="button"
+                onClick={props.onCancel}
+                className="wash inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-transparent px-3 text-xs text-[var(--text)] hover:bg-[var(--accent-soft)]"
+                data-testid="meeting-cancel"
+              >
                 {t("meeting.cancel")}
-              </Button>
+              </button>
             ) : null}
-            <Button
+            <button
               type="submit"
-              variant="primary"
-              size="sm"
+              className="btn btn-primary h-8 shrink-0 rounded-pill px-4"
               disabled={props.jobBusy || props.busy || props.needsKey || !props.hasSource}
               data-testid="meeting-run"
             >
               {props.running ? <WorkingStatus label={t("meeting.running")} /> : runLabel}
-            </Button>
+            </button>
           </div>
         </div>
-        <p id="meeting-run-note" className="mt-1.5 text-[length:var(--t-xs)] text-[var(--ink-3)]" data-testid="meeting-run-note">
+        <p id="meeting-run-note" className="mt-1.5 text-xs text-[var(--text-3)]" data-testid="meeting-run-note">
           {note}
         </p>
       </div>
 
       <div>
         <label
-          className={`flex cursor-pointer flex-col items-center gap-1.5 rounded-[var(--r-md)] border border-dashed px-4 py-5 text-center text-[length:var(--t-sm)] transition-colors focus-within:border-[var(--accent)] ${
-            dragging ? "border-[var(--accent)] bg-[var(--accent-soft)]" : "border-[var(--line-strong)] bg-[var(--surface)]"
+          className={`flex cursor-pointer flex-col items-center gap-1.5 rounded-lg border border-dashed px-4 py-5 text-center text-sm focus-within:border-[var(--accent)] ${
+            dragging ? "border-[var(--accent)] bg-[var(--accent-soft)]" : "border-[var(--line)]"
           } ${props.fileDisabled ? "cursor-not-allowed opacity-60" : ""}`}
           onDragOver={onDragOver}
           onDragLeave={() => setDragging(false)}
@@ -182,27 +184,27 @@ export function MeetingIntake(props: MeetingIntakeProps) {
             data-testid="meeting-file"
           />
           {dragging ? (
-            <span className="font-semibold text-[var(--ink)]">{t("meeting.drop.over")}</span>
+            <span className="font-medium text-[var(--text)]">{t("meeting.drop.over")}</span>
           ) : props.recording || props.transcriptWords !== null ? (
             <>
               {props.recording ? (
-                <span className="font-semibold text-[var(--ink)]" data-testid="meeting-recording">
+                <span className="font-medium text-[var(--text)]" data-testid="meeting-recording">
                   {t("meeting.uploaded", { name: props.recording.name, size: readableSize(props.recording.bytes) })}
                 </span>
               ) : (
-                <span className="font-semibold text-[var(--ink)]" data-testid="meeting-transcript-ready">
+                <span className="font-medium text-[var(--text)]" data-testid="meeting-transcript-ready">
                   {t("meeting.transcriptReady", { words: String(props.transcriptWords) })}
                 </span>
               )}
-              <span className="text-[length:var(--t-xs)] text-[var(--ink-3)]">{t("meeting.drop.another")}</span>
+              <span className="text-xs text-[var(--text-3)]">{t("meeting.drop.another")}</span>
             </>
           ) : (
             <>
-              <span className="font-semibold text-[var(--ink)]">{t("meeting.drop.title")}</span>
-              <span className="max-w-[68ch] text-[length:var(--t-xs)] text-[var(--ink-3)]">
+              <span className="font-medium text-[var(--text)]">{t("meeting.drop.title")}</span>
+              <span className="max-w-[var(--content-narrow)] text-xs text-[var(--text-3)]">
                 {t("meeting.drop.hint")}
               </span>
-              <span className="mt-1 inline-flex h-8 items-center rounded-[var(--r-pill)] border border-[var(--line-strong)] bg-[var(--card)] px-4 text-[length:var(--t-xs)] font-semibold text-[var(--ink)]">
+              <span className="mt-1 inline-flex h-8 items-center rounded-pill border border-[var(--line)] px-4 text-xs text-[var(--text)]">
                 {t("meeting.drop.choose")}
               </span>
             </>
@@ -211,38 +213,38 @@ export function MeetingIntake(props: MeetingIntakeProps) {
         <div className="mt-2 space-y-1">
           {props.uploading ? <WorkingStatus label={t("meeting.uploading")} testId="meeting-uploading" /> : null}
           {props.notice ? (
-            <p className="text-[length:var(--t-xs)] text-[var(--danger)]" role="status" data-testid="meeting-drop-notice">
+            <p className="text-xs text-[var(--danger)]" role="status" data-testid="meeting-drop-notice">
               {props.notice}
             </p>
           ) : null}
-          <p className="text-[length:var(--t-xs)] text-[var(--ink-3)]">{t("meeting.drop.free")}</p>
+          <p className="text-xs text-[var(--text-3)]">{t("meeting.drop.free")}</p>
         </div>
       </div>
 
       {props.showPaste ? (
-        <StudioDisclosure summary={t("meeting.orPaste")} testId="meeting-how">
+        <details className="rounded-lg border border-[var(--line)] px-3 py-2" data-testid="meeting-how">
+          <summary className="cursor-pointer select-none text-xs font-medium text-[var(--text-2)]">
+            {t("meeting.orPaste")}
+          </summary>
           <textarea
             id="meeting-paste"
             value={props.paste}
             onChange={(event) => props.onPasteChange(event.target.value)}
             placeholder={t("meeting.pastePlaceholder")}
             rows={5}
-            data-ui="textarea"
-            className="w-full"
+            className="mt-2 w-full rounded-lg border border-[var(--line)] bg-transparent px-3 py-2 text-sm"
             data-testid="meeting-paste"
           />
-          <div>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={props.onSavePaste}
-              disabled={props.busy || !props.paste.trim()}
-              data-testid="meeting-save-paste"
-            >
-              {t("meeting.savePaste")}
-            </Button>
-          </div>
-        </StudioDisclosure>
+          <button
+            type="button"
+            onClick={props.onSavePaste}
+            disabled={props.busy || !props.paste.trim()}
+            className="mt-2 inline-flex h-8 items-center rounded-pill border border-[var(--line)] px-4 text-sm disabled:opacity-45"
+            data-testid="meeting-save-paste"
+          >
+            {t("meeting.savePaste")}
+          </button>
+        </details>
       ) : null}
     </form>
   );

@@ -59,7 +59,7 @@ function Summary({ items, params }: { items: readonly CashflowItem[]; params: Fi
     <div className="grid grid-cols-2 gap-2 text-xs" data-testid="cashflow-summary">
       {tiles.map(([label, value]) => (
         <div key={label} className="rounded-lg border border-[var(--line)] px-2 py-1.5">
-          <div className="text-[length:var(--t-xs)] uppercase tracking-wide text-[var(--text-3)]">{label}</div>
+          <div className="text-[10px] uppercase tracking-wide text-[var(--text-3)]">{label}</div>
           <div className="tabular-nums text-[var(--text)]">{value}</div>
         </div>
       ))}
@@ -90,13 +90,13 @@ function Classification({
             <span className="flex-1 truncate text-[var(--text-2)]" title={category.label}>
               {category.label}
             </span>
-            <span className="text-[length:var(--t-xs)] text-[var(--text-3)]">
+            <span className="text-[10px] text-[var(--text-3)]">
               {t(`finance.cashflow.${category.kind}`)}
               {category.confidence < CONFIRM_BELOW ? ` · ${t("finance.cashflow.needsConfirming")}` : ""}
             </span>
             {category.kind === "outflow" ? (
               <select
-                className="input w-28 px-1 py-0.5 text-[length:var(--t-xs)]"
+                className="input w-28 px-1 py-0.5 text-[11px]"
                 aria-label={`${t("finance.cashflow.costBehaviour")}: ${category.label}`}
                 value={category.behaviour ?? "fixed"}
                 onChange={(event) =>

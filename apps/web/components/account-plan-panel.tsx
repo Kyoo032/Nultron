@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { findTier } from "@agentforge/core/plans";
-import { Badge, Card, CardBody, CardHead, Progress, type BadgeTone } from "@/components/ui";
 import { useHostCapabilities } from "@/lib/host-capabilities";
 import { getLocale, t } from "@/lib/i18n";
 import { fetchAccountPlan, formatPeriodEnd, type AccountPlan } from "@/lib/plans-api";
@@ -39,20 +38,19 @@ function tierName(plan: AccountPlan): string | null {
 /** The `/pricing` link, which is the only door to the price list on a build with no rail entry. */
 function SeePlansLink() {
   return (
-    <a
-      className="text-label font-semibold text-[var(--accent-ink)] underline underline-offset-2 hover:text-[var(--accent)]"
-      href="/pricing"
-    >
+    <a className="text-[var(--text-3)] underline underline-offset-2 hover:text-[var(--text)]" href="/pricing">
       {t("plans.account.seePlans")}
     </a>
   );
 }
 
-const STATUS_TONE: Record<string, BadgeTone> = {
-  active: "ok",
-  past_due: "danger",
-  cancelled: "danger",
+const STATUS_TONE: Record<string, string> = {
+  active: "tag tag-accent",
+  past_due: "tag tag-outline text-[var(--danger)]",
+  cancelled: "tag tag-outline text-[var(--danger)]",
 };
+
+const SECTION_CLASS = "mt-6 space-y-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4";
 
 export type AccountPlanViewProps = {
   readonly plan: AccountPlan | null;
@@ -63,86 +61,84 @@ export type AccountPlanViewProps = {
 /** The hosted card, pure. The reading lives in `AccountPlanPanel`. */
 export function AccountPlanView({ plan, loaded }: AccountPlanViewProps) {
   const periodEnd = plan ? formatPeriodEnd(plan.periodEnd, getLocale()) : null;
-  const resolvedTier = plan ? tierName(plan) : null;
 
   return (
-    <Card as="section" data-testid="account-plan">
-      <CardHead
-        level={2}
-        title={t("plans.account.heading")}
-        actions={resolvedTier ? <SeePlansLink /> : undefined}
-      />
-      <CardBody className="space-y-3">
-        {!plan ? (
-          <p className="text-control text-[var(--ink-3)]">
-            {loaded ? t("plans.account.failed") : t("plans.account.loading")}
-          </p>
-        ) : !resolvedTier ? (
-          /* No tier the catalog sells. Naming one would be a claim about a sale nobody made — and
-             the fail-open default this used to read made that claim for every new tenant. */
-          <p className="text-control text-[var(--ink-2)]" data-testid="account-plan-none">
-            {t("plans.account.noPlan")} <SeePlansLink />
-          </p>
-        ) : (
-          <>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-body font-bold text-[var(--ink)]" data-testid="account-plan-tier">
-                {resolvedTier}
-              </span>
-              {plan.status ? (
-                <Badge
-                  tone={STATUS_TONE[plan.status] ?? "neutral"}
-                  dot
-                  data-testid="account-plan-status"
-                  data-status={plan.status}
-                >
-                  {t(`plans.account.status.${plan.status}`)}
-                </Badge>
-              ) : null}
-            </div>
+    <section className={SECTION_CLASS} data-testid="account-plan">
+      <div>
+        <h2 className="font-medium text-[var(--text)]">{t("plans.account.heading")}</h2>
+      </div>
 
-            {/* A null cap is "no cap configured", which admits everybody. There is no number to show,
-                and a defaulted 1 would be a claim the host does not enforce. */}
-            {plan.seatCap !== null ? (
-              <p className="text-control tabular-nums text-[var(--ink-2)]" data-testid="account-plan-seats">
-                {t("plans.account.seats", { used: plan.seatsInUse, cap: plan.seatCap })}
-              </p>
-            ) : null}
-
-            {plan.quotaUsedPercent !== null ? (
-              <div className="space-y-1.5" data-testid="account-plan-quota">
-                <p className="text-control font-medium tabular-nums text-[var(--ink-2)]">
-                  {t("plans.account.quotaUsed", { percent: plan.quotaUsedPercent })}
-                </p>
-                <Progress
-                  value={plan.quotaUsedPercent}
-                  tone={plan.quotaUsedPercent >= 95 ? "danger" : plan.quotaUsedPercent >= 80 ? "warn" : undefined}
-                  aria-label={t("plans.account.quotaUsed", { percent: plan.quotaUsedPercent })}
-                />
-                <p className="text-label text-[var(--ink-3)]">{t("plans.account.quotaReset")}</p>
-              </div>
-            ) : null}
-
-            {periodEnd ? (
-              <p className="text-label text-[var(--ink-3)]" data-testid="account-plan-period">
-                {t("plans.account.periodEnd", { date: periodEnd })}
-              </p>
-            ) : null}
-
-            {plan.warnings.length > 0 ? (
-              <ul
-                className="space-y-1 rounded-control bg-[var(--warn-soft)] px-3 py-2 text-label font-medium text-[var(--warn)]"
-                data-testid="account-plan-warnings"
+      {!plan ? (
+        <p className="text-sm text-[var(--text-3)]">
+          {loaded ? t("plans.account.failed") : t("plans.account.loading")}
+        </p>
+      ) : !tierName(plan) ? (
+        /* No tier the catalog sells. Naming one would be a claim about a sale nobody made — and
+           the fail-open default this used to read made that claim for every new tenant. */
+        <p className="text-[13px] text-[var(--text-2)]" data-testid="account-plan-none">
+          {t("plans.account.noPlan")} <SeePlansLink />
+        </p>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-medium text-[var(--text)]" data-testid="account-plan-tier">
+              {tierName(plan)}
+            </span>
+            {plan.status ? (
+              <span
+                className={STATUS_TONE[plan.status] ?? "tag tag-neutral"}
+                data-testid="account-plan-status"
+                data-status={plan.status}
               >
-                {plan.warnings.map((warning) => (
-                  <li key={warning}>{t(`plans.account.warning.${warning}`)}</li>
-                ))}
-              </ul>
+                {t(`plans.account.status.${plan.status}`)}
+              </span>
             ) : null}
-          </>
-        )}
-      </CardBody>
-    </Card>
+          </div>
+
+          {/* A null cap is "no cap configured", which admits everybody. There is no number to show,
+              and a defaulted 1 would be a claim the host does not enforce. */}
+          {plan.seatCap !== null ? (
+            <p className="text-[13px] text-[var(--text-2)]" data-testid="account-plan-seats">
+              {t("plans.account.seats", { used: plan.seatsInUse, cap: plan.seatCap })}
+            </p>
+          ) : null}
+
+          {plan.quotaUsedPercent !== null ? (
+            <div data-testid="account-plan-quota">
+              <p className="text-[13px] text-[var(--text-2)]">
+                {t("plans.account.quotaUsed", { percent: plan.quotaUsedPercent })}
+              </p>
+              <div
+                className="mt-1.5 h-2 overflow-hidden rounded-full bg-[var(--line)]"
+                role="img"
+                aria-label={t("plans.account.quotaUsed", { percent: plan.quotaUsedPercent })}
+              >
+                <div className="h-full rounded-full bg-accent" style={{ width: `${plan.quotaUsedPercent}%` }} />
+              </div>
+              <p className="mt-1 text-xs text-[var(--text-3)]">{t("plans.account.quotaReset")}</p>
+            </div>
+          ) : null}
+
+          {periodEnd ? (
+            <p className="text-xs text-[var(--text-3)]" data-testid="account-plan-period">
+              {t("plans.account.periodEnd", { date: periodEnd })}
+            </p>
+          ) : null}
+
+          {plan.warnings.length > 0 ? (
+            <ul className="space-y-1 text-[13px] text-[var(--text-2)]" data-testid="account-plan-warnings">
+              {plan.warnings.map((warning) => (
+                <li key={warning}>{t(`plans.account.warning.${warning}`)}</li>
+              ))}
+            </ul>
+          ) : null}
+
+          <p className="text-xs">
+            <SeePlansLink />
+          </p>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -152,11 +148,14 @@ export function AccountPlanView({ plan, loaded }: AccountPlanViewProps) {
  */
 function NotEnforcedCard() {
   return (
-    <Card as="section" padded data-testid="account-plan">
-      <p className="text-control text-[var(--ink-2)]">
-        {t("plans.account.notEnforced")} <SeePlansLink />
+    <section className={SECTION_CLASS} data-testid="account-plan">
+      <p className="text-[13px] text-[var(--text-2)]">
+        {t("plans.account.notEnforced")}{" "}
+        <a className="underline underline-offset-2 hover:text-[var(--text)]" href="/pricing">
+          {t("plans.account.seePlans")}
+        </a>
       </p>
-    </Card>
+    </section>
   );
 }
 

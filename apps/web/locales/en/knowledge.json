@@ -38,13 +38,7 @@
     "chunksOne": "{count} chunk",
     "remove": "Remove",
     "embedLocal": "Saved. Live embeddings timed out, so this source is on a local index until the gateway answers.",
-    "syncedTitle": "Synced from data sources",
-    "columns": {
-      "source": "Source",
-      "type": "Kind",
-      "chunks": "Chunks",
-      "status": "Status"
-    }
+    "syncedTitle": "Synced from data sources"
   },
   "status": {
     "Indexed": "Indexed",

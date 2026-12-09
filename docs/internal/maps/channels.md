@@ -18,7 +18,7 @@ It is **not** a product mode (no rail mode, no `productModes` entry, no pack see
 
 ### Connect a bot
 
-Rail → Organisation → **Channels** (`apps/web/components/agent-rail.tsx:977-990`, `testId="channels-link"` at `:980`; legacy `AppRail` retired in v3 Phase 2) → `/channels` (`apps/web/src/App.tsx`) → `ChannelsPage` (`apps/web/components/channels-page.tsx`).
+Rail → Account → **Channels** (`apps/web/components/app-rail.tsx:408-416`, `testId="channels-link"` at `:414`; the second row of the Account group, which is pinned to the bottom of the rail's scrolling nav as `.rail-pinned`, `:396`) → `/channels` (`apps/web/src/App.tsx:399-406`) → `ChannelsPage` (`apps/web/components/channels-page.tsx:150`).
 
 `POST /api/v1/channels/telegram/bot` (`packages/host/src/router.ts:292`) → `handlePostTelegramBot` (`packages/host/src/handlers/channels.ts:82`):
 

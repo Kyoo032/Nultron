@@ -3,9 +3,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "@/lib/nav";
 import { AgentChatHeader } from "@/components/agent-chat-controls";
-import { AgentChatDetails, ChatDetailsPopover, contextNearlyFull } from "@/components/agent-chat-details";
+import { AgentChatDetails, contextNearlyFull } from "@/components/agent-chat-details";
 import { AgentHome } from "@/components/agent-home";
-import "@/components/chat/chat.css";
 import { TierPicker } from "@/components/tier-picker";
 import { unifiedAgentHref, useUnifiedAgents } from "@/lib/unified-agents";
 import type { UnifiedAgentView } from "@agentforge/core";
@@ -42,7 +41,7 @@ import { useBuddyTakesStatus } from "@/lib/desk-buddy-store";
 import { useChatBuddyReactions } from "@/lib/use-chat-buddy-reactions";
 import { collectToolMediaParts } from "@/lib/tool-media";
 import { notifyThreadsChanged } from "@/lib/threads-events";
-import { notifySubagentsChanged, type DelegatedSessionInfo } from "@/lib/team-sessions";
+import { notifySubagentsChanged } from "@/lib/team-sessions";
 import { apiFetch } from "@/lib/api-client";
 import { useHostedNeedsKey } from "@/lib/use-desk-needs-key";
 import { DEFAULT_MODEL_TIER, type ModelTierId } from "@agentforge/core/tiers";
@@ -80,8 +79,6 @@ export type ChatSessionShell = {
   /** Set when the agent's own harness still runs from its studio: the empty conversation offers it. */
   onOpenStudio?: () => void;
   detailsTarget?: HTMLElement | null;
-  /** Delegated agent team sessions for this thread, surfaced inside the Chat Details popover. */
-  teamSessions?: readonly DelegatedSessionInfo[];
 };
 
 type Props = {
@@ -128,7 +125,6 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
    */
   const [fallback, setFallback] = useState<ModelFallbackNotice | null>(null);
   const [running, setRunning] = useState(false);
-  const [turnStartedAt, setTurnStartedAt] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** A refused send. The sentence lives on `composer-error`; this only holds the error mascot. */
   const [sendFailed, setSendFailed] = useState(false);
@@ -538,7 +534,7 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
 
   return (
     <main
-      className={`flex h-full min-h-0 flex-col${greeting ? " chat-pane-empty" : ""}`}
+      className="flex h-full min-h-0 flex-col"
       data-testid="chat-home"
       data-agent={shell?.agent.id}
       // A mode agent's pane takes its mode's colour, as its studio does. The generalist keeps Chat's.
@@ -548,7 +544,6 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
         <AgentChatHeader
           agent={shell.agent}
           name={shell.name}
-          running={running}
           // The tier is beside the name, not on the composer: the composer is only `+` and the box.
           tier={<TierPicker tiers={tiers} value={tierId} onChange={handleTierChange} disabled={running} />}
           chips={
@@ -564,14 +559,6 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
             </>
           }
           controls={shell.controls}
-          details={
-            <ChatDetailsPopover
-              usedTokens={contextTokens}
-              contextLength={selectedTier?.contextLength ?? undefined}
-              parts={contextParts}
-              teamSessions={shell.teamSessions}
-            />
-          }
         />
       ) : (
         <ChatHeader title={isDefaultChat ? t("chat.title") : agentName} compact={empty}>
@@ -677,7 +664,6 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
                   thinkingEnabled: tierThinkingEnabled(tierId),
                   failed: sendFailed,
                   firstTurn: messages.every((message) => message.role !== "assistant"),
-                  startedAt: turnStartedAt ?? undefined,
                 }}
               />
             </div>
@@ -767,7 +753,6 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
               setSendFailed(false);
               setRetryText(retryTextOf(payload));
               setRunning(true);
-              setTurnStartedAt(Date.now());
               rememberTier(tierId, undefined, { global: false });
               setThinking("");
               setTools([]);
@@ -787,9 +772,8 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
                 notifySubagentsChanged();
               }
               setTools((current) => {
-                const now = Date.now();
                 if (event.phase === "started") {
-                  return [...current, { key: event.toolKey, status: "started", input: event.input, startedAt: now }];
+                  return [...current, { key: event.toolKey, status: "started", input: event.input }];
                 }
                 const next = [...current];
                 let index = -1;
@@ -804,8 +788,6 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
                   status: "completed" as const,
                   input: index >= 0 ? next[index]?.input : event.input,
                   output: event.output,
-                  startedAt: index >= 0 ? next[index]?.startedAt : undefined,
-                  finishedAt: now,
                 };
                 if (index >= 0) {
                   next[index] = completed;
@@ -844,7 +826,6 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
               setStreaming("");
               setThinking("");
               setRunning(false);
-              setTurnStartedAt(null);
               if (threadIdRef.current) {
                 await refreshMessages(threadIdRef.current);
               }
@@ -882,11 +863,6 @@ export function ChatSession({ agentId, initialThreadId, shell, hrefForThread, vo
               }
             }}
           />
-          {greeting ? null : (
-            <p className="composer-hint" aria-hidden="true">
-              {t("chat.composer.enterToSend")}
-            </p>
-          )}
         </div>
       ) : error ? null : (
         <p className="mt-6 text-sm text-ink/50">{t("chat.starting")}</p>

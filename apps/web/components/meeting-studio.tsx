@@ -11,9 +11,9 @@ import { MeetingMinutesView } from "@/components/meeting-minutes-view";
 import { MeetingMore } from "@/components/meeting-more";
 import { MeetingOtherDeskClips, MeetingRecorderPanel } from "@/components/meeting-recorder";
 import { MeetingTranslateBar } from "@/components/meeting-translate-bar";
+import { ModeHeader } from "@/components/mode-header";
 import { NeedsKeyNote } from "@/components/needs-key-note";
 import { StudioEmptyDesk } from "@/components/studio-empty-desk";
-import { StudioAlert, StudioFrame } from "@/components/studio-frame";
 import { apiFetch } from "@/lib/api-client";
 import { meetingFfmpegNoteKey } from "@/lib/ffmpeg-notice-copy";
 import { isGatewayBlockedText } from "@/lib/gateway-blocked";
@@ -440,46 +440,51 @@ export function MeetingStudio() {
   );
 
   return (
-    <StudioFrame
-      mode="meeting"
-      headerVariant="mode"
-      width="stage"
-      title={t("meeting.title")}
-      outcome={t("meeting.subtitle")}
-      testId="meeting-studio"
-      alerts={
-        <>
-          {needsKey ? (
-            <NeedsKeyNote testId="meeting-needs-key" className="text-[length:var(--t-sm)] text-[var(--ink-2)]" />
-          ) : null}
-          {shown && !isGatewayBlockedText(shown) ? (
-            <StudioAlert tone="danger" testId="meeting-error">
-              {shown}
-              {mentionsSettings(shown) && !/settings/i.test(shown) ? (
-                <>
-                  {" "}
-                  {t("meeting.openSettingsLead")}{" "}
-                  <Link href="/settings" className="underline">
-                    {t("meeting.settings")}
-                  </Link>
-                  .
-                </>
-              ) : null}
-            </StudioAlert>
-          ) : null}
-          {blocked ? (
-            <StudioAlert tone="warn" role="status" testId="meeting-no-asr">
-              {t("meeting.noAsr")}
-            </StudioAlert>
-          ) : null}
-          {ffmpegNoteKey ? (
-            <StudioAlert tone="info" role="status" testId="meeting-no-ffmpeg">
-              {t(ffmpegNoteKey, { productName })}
-            </StudioAlert>
-          ) : null}
-        </>
-      }
+    <main
+      data-mode="meeting"
+      className="mx-auto flex min-h-full max-w-[var(--content-stage)] flex-col px-6 py-10 text-[var(--text)]"
+      data-testid="meeting-studio"
     >
+      <ModeHeader icon="meeting" title={t("meeting.title")} outcome={t("meeting.subtitle")} />
+
+      {needsKey ? <NeedsKeyNote testId="meeting-needs-key" className="mt-6 text-sm text-[var(--text-2)]" /> : null}
+      {shown && !isGatewayBlockedText(shown) ? (
+        <div
+          className="mt-6 rounded-lg border border-[var(--line)] px-4 py-3 text-sm text-[var(--danger)]"
+          role="alert"
+          data-testid="meeting-error"
+        >
+          {shown}
+          {mentionsSettings(shown) && !/settings/i.test(shown) ? (
+            <>
+              {" "}
+              {t("meeting.openSettingsLead")}{" "}
+              <Link href="/settings" className="underline">
+                {t("meeting.settings")}
+              </Link>
+              .
+            </>
+          ) : null}
+        </div>
+      ) : null}
+
+      {blocked ? (
+        <p
+          className="mt-4 rounded-lg border border-[var(--line)] px-4 py-3 text-sm text-[var(--text-2)]"
+          data-testid="meeting-no-asr"
+        >
+          {t("meeting.noAsr")}
+        </p>
+      ) : null}
+      {ffmpegNoteKey ? (
+        <p
+          className="mt-4 rounded-lg border border-[var(--line)] px-4 py-3 text-sm text-[var(--text-2)]"
+          data-testid="meeting-no-ffmpeg"
+        >
+          {t(ffmpegNoteKey, { productName })}
+        </p>
+      ) : null}
+
       <MeetingOtherDeskClips
         items={otherDeskClips.map((entry) => ({ key: rescuedKey(entry), title: entry.target.title }))}
         onSave={(key) => {
@@ -658,6 +663,6 @@ export function MeetingStudio() {
       </div>
 
       {selected || job.busy || job.progress.phases.length > 0 ? null : <StudioEmptyDesk mode="meeting" />}
-    </StudioFrame>
+    </main>
   );
 }

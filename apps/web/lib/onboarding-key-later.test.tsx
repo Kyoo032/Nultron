@@ -50,10 +50,8 @@ describe("onboarding on the hosted build", () => {
     const later = /<button[^>]*data-testid="onboarding-later"[^>]*>/.exec(markup)?.[0] ?? "";
     const submit = /<button[^>]*data-testid="onboarding-continue"[^>]*>/.exec(markup)?.[0] ?? "";
 
-    expect(later).toContain('data-ui="button"');
-    expect(later).not.toContain('data-variant="primary"');
-    expect(submit).toContain('data-ui="button"');
-    expect(submit).toContain('data-variant="primary"');
+    expect(later).not.toContain("btn-primary");
+    expect(submit).toContain("btn-primary");
   });
 
   it("still offers it when the key was rejected, and still shows why", () => {

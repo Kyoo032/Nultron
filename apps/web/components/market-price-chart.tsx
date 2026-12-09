@@ -22,7 +22,7 @@ type Props = {
 };
 
 const RANGE_BUTTON =
-  "min-h-6 rounded-md border border-[var(--line)] px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50 text-[var(--text-2)] hover:bg-[var(--accent-soft)] aria-pressed:select-row aria-pressed:border-[var(--accent)] aria-pressed:bg-[var(--accent)] aria-pressed:text-[var(--on-accent)]";
+  "min-h-6 rounded-md border border-[var(--line)] px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50 text-[var(--text-2)] hover:bg-[var(--accent-soft)] aria-pressed:select-row aria-pressed:border-[var(--accent)] aria-pressed:bg-[var(--accent)] aria-pressed:text-[var(--surface)]";
 
 /** Close, SMA50, and SMA200 over 1M to 2Y, with the range switch above the plot. */
 export function MarketPriceChart({ history, fallback = null, symbol, testId }: Props) {

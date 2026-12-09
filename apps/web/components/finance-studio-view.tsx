@@ -8,12 +8,11 @@ import type { JobProgress } from "@agentforge/core/jobs";
 import { Confetti } from "@/components/confetti";
 import { FinanceExportMenu } from "@/components/finance-export-menu";
 import { JobProgressList } from "@/components/job-progress";
+import { ModeHeader } from "@/components/mode-header";
 import { ModeIllustration } from "@/components/mode-illustration";
 import { isGatewayBlockedText } from "@/lib/gateway-blocked";
 import { NeedsKeyNote } from "@/components/needs-key-note";
 import { SettingsLinkHint } from "@/components/settings-link-hint";
-import { StudioAlert, StudioFrame } from "@/components/studio-frame";
-import { Button } from "@/components/ui";
 import { WorkingStatus } from "@/components/working-status";
 import { FinanceStepTrail } from "@/components/finance-steps/finance-guide";
 import { FinancePhaseStrip } from "@/components/finance-steps/finance-phase-strip";
@@ -118,15 +117,17 @@ export function FinanceStudioView({
       ? t("finance.guide.resultLead")
       : t("finance.guide.numbersLead");
   return (
-    <StudioFrame
-      mode="finance"
-      headerVariant="mode"
-      width="stage"
-      title={t("finance.title")}
-      outcome={outcome}
-      outcomeTestId={showChooser ? "finance-guide-lead" : "expected-inputs"}
-      testId="finance-studio"
+    <main
+      data-mode="finance"
+      className="mx-auto w-full max-w-[var(--content-stage)] px-6 pb-10 pt-8 text-[var(--text)]"
+      data-testid="finance-studio"
     >
+      <ModeHeader
+        icon="finance"
+        title={t("finance.title")}
+        outcome={outcome}
+        outcomeTestId={showChooser ? "finance-guide-lead" : "expected-inputs"}
+      />
       {showChooser ? (
         chooser
       ) : (
@@ -169,7 +170,7 @@ export function FinanceStudioView({
           step={step}
         />
       )}
-    </StudioFrame>
+    </main>
   );
 }
 
@@ -236,24 +237,22 @@ function TaskPath(props: Omit<FinanceStudioViewProps, "showChooser" | "chooser">
         </div>
         <Link
           href={financeBasePath(pathname)}
-          className="text-xs font-medium text-[var(--accent-ink)]"
+          className="text-xs font-medium text-[var(--accent)]"
           data-testid="finance-guide-change"
         >
           {t("finance.guide.change")}
         </Link>
       </div>
       {error && !isGatewayBlockedText(error) ? (
-        <div className="mb-4">
-          <StudioAlert tone="danger" testId="finance-error">
-            {error}
-            {needsHint && !/settings/i.test(error) ? (
-              <>
-                {" "}
-                <SettingsLinkHint i18nKey="finance.openSettings" />
-              </>
-            ) : null}
-          </StudioAlert>
-        </div>
+        <p className="mb-4 text-sm text-[var(--danger)]" role="alert" data-testid="finance-error">
+          {error}
+          {needsHint && !/settings/i.test(error) ? (
+            <>
+              {" "}
+              <SettingsLinkHint i18nKey="finance.openSettings" />
+            </>
+          ) : null}
+        </p>
       ) : null}
       {/* A refused call shows this note even when the shared gate flag has cleared: the sentence is the error. */}
       {needsKey || isGatewayBlockedText(error) ? (
@@ -351,9 +350,11 @@ function TaskPath(props: Omit<FinanceStudioViewProps, "showChooser" | "chooser">
               workspaceId={workspaceId}
             />
           ) : null}
-          <details className="studio-details mt-4" data-testid="finance-advanced">
-            <summary className="studio-details-summary">{t("finance.guide.more")}</summary>
-            <div className="studio-details-body">
+          <details className="mt-4 rounded-lg border border-[var(--line)] px-3 py-2" data-testid="finance-advanced">
+            <summary className="cursor-pointer select-none text-xs font-medium text-[var(--text-2)]">
+              {t("finance.guide.more")}
+            </summary>
+            <div className="mt-3 space-y-3">
               <FinancePromptFields
                 prompt={prompt}
                 onPrompt={onPrompt}
@@ -363,21 +364,23 @@ function TaskPath(props: Omit<FinanceStudioViewProps, "showChooser" | "chooser">
                 locked={locked}
               />
               <details className="mb-5 rounded-lg border border-[var(--line)] px-3 py-2" data-testid="finance-how">
-                <summary className="studio-details-summary">{t("finance.howItWorks")}</summary>
-                <p className="mt-2 mb-3 max-w-[68ch] text-[length:var(--t-xs)] text-[var(--ink-3)]">
+                <summary className="cursor-pointer select-none text-xs font-medium text-[var(--text-2)]">
+                  {t("finance.howItWorks")}
+                </summary>
+                <p className="mt-2 mb-3 max-w-[var(--content-narrow)] text-xs text-[var(--text-3)]">
                   {t("finance.howItWorksBody", { productName })}
                 </p>
                 <FinancePhaseStrip phases={phases} />
               </details>
               {result ? (
-                <Button
+                <button
                   type="submit"
-                  variant="secondary"
+                  className="btn"
                   disabled={locked || !ready || needsKey}
                   data-testid="finance-generate"
                 >
                   {running ? <WorkingStatus label={generateLabel} /> : generateLabel}
-                </Button>
+                </button>
               ) : null}
             </div>
           </details>
@@ -437,29 +440,30 @@ function Primary({
     );
   } else if (ready) {
     action = (
-      <Button type="submit" variant="primary" disabled={locked || needsKey} data-testid="finance-generate">
+      <button type="submit" className="btn btn-primary" disabled={locked || needsKey} data-testid="finance-generate">
         {running ? <WorkingStatus label={generateLabel} /> : generateLabel}
-      </Button>
+      </button>
     );
   } else {
     action = (
-      <Button
-        variant="primary"
+      <button
+        type="button"
+        className="btn btn-primary"
         disabled={locked || reading || !canRead || needsKey}
         onClick={onRead}
         data-testid={task === "ratios" ? "finance-ratios-parse" : "finance-parse"}
       >
         {reading ? <WorkingStatus label={t("finance.parsing")} /> : t("finance.parse")}
-      </Button>
+      </button>
     );
   }
   return (
     <div className="mt-4 flex flex-wrap items-center gap-2" data-testid="finance-primary">
       {action}
       {running ? (
-        <Button variant="secondary" onClick={onCancel} data-testid="finance-cancel">
+        <button type="button" className="btn" onClick={onCancel} data-testid="finance-cancel">
           {t("finance.cancel")}
-        </Button>
+        </button>
       ) : null}
     </div>
   );

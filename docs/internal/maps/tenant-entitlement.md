@@ -145,7 +145,7 @@ byte-for-byte the Personal tier, so `matchTier` named it: `tierId: "personal"`, 
 "Personal / Active", and `/pricing` replacing the Personal call to action with "This is your plan"
 for tenants nobody had sold anything to. `matchTier` itself is unchanged and still pure — it is a
 lookup on two columns and cannot tell where they came from, which is exactly why the caller must
-(`packages/core/src/plans/catalog.ts:120-127`). A hand-set cap still matches nothing and is still
+(`packages/core/src/plans/catalog.ts:148-183`). A hand-set cap still matches nothing and is still
 `null`, and the plan panel renders `account-plan-none` ("no plan on this account yet", plus the
 link to `/pricing`) for either kind of `null`.
 

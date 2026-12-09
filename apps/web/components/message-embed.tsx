@@ -56,13 +56,13 @@ export function MessageEmbed({ kind, title, detail, href, src, alt, body }: Prop
       ) : null}
       {body && longBody ? (
         <details className="mt-1">
-          <summary className="cursor-pointer text-xs text-[var(--accent-ink)]">{t("chat.embed.preview")}</summary>
+          <summary className="cursor-pointer text-xs text-[var(--accent)]">{t("chat.embed.preview")}</summary>
           <span className="mt-1 block whitespace-pre-wrap text-xs text-[var(--text-2)] [overflow-wrap:anywhere]">
             {body}
           </span>
         </details>
       ) : null}
-      {href ? <span className="mt-1 block text-xs text-[var(--accent-ink)]">{t("chat.embed.open")}</span> : null}
+      {href ? <span className="mt-1 block text-xs text-[var(--accent)]">{t("chat.embed.open")}</span> : null}
     </>
   );
   if (href) {

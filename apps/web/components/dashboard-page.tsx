@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ComponentType } from "react";
+import { useState, type ComponentType } from "react";
 import { Navigate, useLocation, useParams } from "react-router-dom";
 import type { ProductMode } from "@agentforge/core/product-modes";
 import { DataStudio } from "@/components/data-studio";
@@ -13,17 +13,17 @@ import { ImagesStudio } from "@/components/images-studio";
 import { LegalStudio } from "@/components/legal-studio";
 import { MarketStudio } from "@/components/market-studio";
 import { MeetingStudio } from "@/components/meeting-studio";
+import { ModeHeader } from "@/components/mode-header";
 import { ModeIcon } from "@/components/mode-icons";
 import { MusicStudio } from "@/components/music-studio";
 import { PresentationsStudio } from "@/components/presentations-studio";
 import { ResearchStudio } from "@/components/research-studio";
-import { Badge, IconTile, PageHeader } from "@/components/ui";
 import { VideosStudio } from "@/components/videos-studio";
 import { BOOT_DESK_KEY, nextDeskKey, type DeskKey } from "@/lib/desk-pane-key";
 import { t } from "@/lib/i18n";
 import { Link } from "@/lib/nav";
 import { useWorkspaceScope } from "@/lib/workspace-scope";
-import "@/components/studio.css";
+import "./dashboard-page.css";
 
 export type DashboardStudioId = Exclude<ProductMode, "chat">;
 export type DashboardSectionId = "creative" | "analysis";
@@ -116,20 +116,6 @@ function DashboardStudioBar({
   activeStudio: DashboardStudioId;
   lastUrls?: DashboardStudioUrlMap;
 }) {
-  const switcherRef = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    void activeStudio;
-    const box = switcherRef.current;
-    const activeEl = box?.querySelector<HTMLElement>('[aria-current="page"]');
-    if (box && activeEl && typeof box.scrollTo === "function") {
-      box.scrollTo({
-        left: Math.max(0, activeEl.offsetLeft - (box.clientWidth - activeEl.offsetWidth) / 2),
-        behavior: "smooth",
-      });
-    }
-  }, [activeStudio]);
-
   return (
     <header className="dash-studio-bar" data-testid="dashboard-studio-bar">
       <Link href="/dashboard" className="dash-back" data-testid="dashboard-back">
@@ -150,7 +136,6 @@ function DashboardStudioBar({
       </Link>
       <span className="dash-bar-sep" aria-hidden="true" />
       <nav
-        ref={switcherRef}
         className="dash-switcher"
         aria-label={t("agents.dashboard.switcherAria")}
         data-testid="dashboard-switcher"
@@ -273,15 +258,13 @@ export function DashboardPage({ studio: studioProp }: { studio?: string } = {}) 
   }
 
   return (
-    <main className="dash-page" data-ui="studio-frame" data-mode="dashboard" data-testid="dashboard-page">
-      <PageHeader
+    <main className="dash-page" data-mode="dashboard" data-testid="dashboard-page">
+      <ModeHeader
+        icon="dashboard"
         title={t("agents.dashboard.title")}
-        description={<span data-testid="dashboard-lede">{t("agents.dashboard.lede")}</span>}
-        actions={
-          <Link href="/" data-ui="button" data-variant="primary">
-            {t("agents.page.openChat")}
-          </Link>
-        }
+        shapes={false}
+        outcome={t("agents.dashboard.lede")}
+        outcomeTestId="dashboard-lede"
       />
       {DASHBOARD_SECTIONS.map((sectionId) => {
         const headingId = `dash-section-${sectionId}`;
@@ -293,30 +276,22 @@ export function DashboardPage({ studio: studioProp }: { studio?: string } = {}) 
             aria-labelledby={headingId}
             data-testid={`dashboard-section-${sectionId}`}
           >
-            <div className="dash-section-head">
-              <h2 className="dash-section-title" id={headingId}>
-                {t(`agents.dashboard.sections.${sectionId}`)}
-              </h2>
-              <Badge tone="neutral" size="sm">
-                {items.length}
-              </Badge>
-            </div>
+            <h2 className="dash-section-title" id={headingId}>
+              {t(`agents.dashboard.sections.${sectionId}`)}
+            </h2>
             <ul className="dash-grid">
               {items.map((entry) => (
                 <li key={entry.id}>
                   <Link
                     href={dashboardStudioHref(entry.id)}
-                    data-ui="card"
-                    data-interactive=""
-                    data-padded=""
                     className="dash-card"
                     data-mode={entry.id}
                     data-testid={`dashboard-card-${entry.id}`}
                   >
                     <div className="dash-card-head">
-                      <IconTile size="md">
-                        <ModeIcon name={entry.id} size={18} strokeWidth={1.85} />
-                      </IconTile>
+                      <span className="dash-tile" aria-hidden="true">
+                        <ModeIcon name={entry.id} size={20} strokeWidth={2} />
+                      </span>
                       <span className="dash-card-title">{t(`agents.dashboard.studios.${entry.id}`)}</span>
                     </div>
                     <p className="dash-card-desc">{t(`agents.tagline.${entry.id}`)}</p>

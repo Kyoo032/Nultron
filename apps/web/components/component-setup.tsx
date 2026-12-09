@@ -1,7 +1,6 @@
 "use client";
 
 import { NultronMascot } from "@/components/nultron/nultron-mascot";
-import { Button } from "@/components/ui";
 import type { SetupStage } from "@/lib/components-client";
 import { t } from "@/lib/i18n";
 import { useBuddyTakesStatus } from "@/lib/desk-buddy-store";
@@ -19,10 +18,10 @@ const GLYPH: Readonly<Record<SetupStage["state"], string>> = Object.freeze({
 });
 
 const TONE: Readonly<Record<SetupStage["state"], string>> = Object.freeze({
-  pending: "text-[var(--ink-3)]",
-  running: "text-[var(--accent-ink)]",
-  succeeded: "text-[var(--ok)]",
-  skipped: "text-[var(--ink-3)]",
+  pending: "text-[var(--text-3)]",
+  running: "text-[var(--accent)]",
+  succeeded: "text-[var(--text-2)]",
+  skipped: "text-[var(--text-3)]",
   failed: "text-[var(--danger)]",
 });
 
@@ -64,7 +63,7 @@ export function ComponentSetupPanel({ view }: { view: ComponentSetupView }) {
 
   return (
     <div
-      className="px-3.5 py-3 text-label text-[var(--ink-2)]"
+      className="px-4 py-3 text-xs text-[var(--text-2)]"
       data-testid="component-setup"
       role="status"
       aria-live="polite"
@@ -74,7 +73,7 @@ export function ComponentSetupPanel({ view }: { view: ComponentSetupView }) {
           <NultronMascot state={face} busy={setup.status === "running"} decorative next={SETUP_NEXT} />
         ) : null}
         <div className="min-w-0 flex-1">
-          <p className="text-control font-semibold text-[var(--ink)]">{t("onboarding.components.title", { productName })}</p>
+          <p className="text-sm font-medium text-[var(--text)]">{t("onboarding.components.title", { productName })}</p>
           <p className="mt-1">
             {t("onboarding.components.description")}
             {component.bytes > 0 ? ` ${t("onboarding.components.size", { mb: megabytes(component.bytes) })}` : ""}
@@ -82,9 +81,7 @@ export function ComponentSetupPanel({ view }: { view: ComponentSetupView }) {
         </div>
       </div>
       <div
-        className="mt-2.5"
-        data-ui="progress"
-        data-tone={failed ? "danger" : undefined}
+        className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[var(--line)]"
         data-testid="component-setup-progress"
         role="progressbar"
         aria-label={t("onboarding.components.title", { productName })}
@@ -92,16 +89,19 @@ export function ComponentSetupPanel({ view }: { view: ComponentSetupView }) {
         aria-valuemax={100}
         aria-valuenow={setup.percent}
       >
-        <i style={{ width: `${setup.percent}%` }} />
+        <div
+          className={`h-full ${failed ? "bg-[var(--danger)]" : "bg-[var(--accent)]"}`}
+          style={{ width: `${setup.percent}%` }}
+        />
       </div>
-      <p className="mt-1.5 font-mono text-label tabular-nums text-[var(--ink-3)]">
+      <p className="mt-1 text-[var(--text-3)]">
         {t("onboarding.components.progress", {
           done: steps,
           total: setup.stages.length,
           percent: setup.percent,
         })}
       </p>
-      <ol className="mt-2 space-y-1">
+      <ol className="mt-2 space-y-0.5">
         {setup.stages.map((stage) => (
           <li
             key={stage.id}
@@ -112,28 +112,31 @@ export function ComponentSetupPanel({ view }: { view: ComponentSetupView }) {
             <span aria-hidden="true" className={TONE[stage.state]}>
               {GLYPH[stage.state]}
             </span>
-            <span className={stage.state === "running" ? "font-medium text-[var(--ink)]" : undefined}>
+            <span className={stage.state === "running" ? "text-[var(--text)]" : undefined}>
               {t(`onboarding.components.steps.${stage.id}`)}
             </span>
-            {duration(stage) ? (
-              <span className="font-mono text-label tabular-nums text-[var(--ink-3)]">{duration(stage)}</span>
-            ) : null}
+            {duration(stage) ? <span className="text-[var(--text-3)]">{duration(stage)}</span> : null}
           </li>
         ))}
       </ol>
       {alreadyRunning ? <p className="mt-2">{t("onboarding.components.alreadyRunning")}</p> : null}
       {finished ? (
-        <p className="mt-2 font-medium text-[var(--ok)]" data-testid="component-setup-done">
+        <p className="mt-2 text-[var(--text-2)]" data-testid="component-setup-done">
           {t("onboarding.components.done")}
         </p>
       ) : null}
       {failed ? (
-        <div className="mt-2.5 space-y-1.5" data-testid="component-setup-error">
-          <p className="font-medium text-[var(--danger)]">{t(`onboarding.components.errors.${setup.errorCode ?? "unknown"}`)}</p>
-          <p className="text-[var(--ink-3)]">{t("onboarding.components.worksWithout", { productName })}</p>
-          <Button type="button" variant="secondary" size="sm" onClick={retry} data-testid="component-setup-retry">
+        <div className="mt-2 space-y-1" data-testid="component-setup-error">
+          <p className="text-[var(--danger)]">{t(`onboarding.components.errors.${setup.errorCode ?? "unknown"}`)}</p>
+          <p className="text-[var(--text-3)]">{t("onboarding.components.worksWithout", { productName })}</p>
+          <button
+            type="button"
+            className="btn btn-secondary px-2 py-0.5 text-xs"
+            onClick={retry}
+            data-testid="component-setup-retry"
+          >
             {t("onboarding.components.retry")}
-          </Button>
+          </button>
         </div>
       ) : null}
     </div>

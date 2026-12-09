@@ -8,12 +8,11 @@ import { DataGrid } from "@/components/data-grid";
 import { DatasetProfile } from "@/components/dataset-profile";
 import { EnhancePromptButton } from "@/components/enhance-prompt-button";
 import { JobProgressList } from "@/components/job-progress";
+import { ModeHeader } from "@/components/mode-header";
 import { ModelSelect } from "@/components/model-select";
 import { isGatewayBlockedText } from "@/lib/gateway-blocked";
 import { NeedsKeyNote } from "@/components/needs-key-note";
 import { StudioEmptyDesk } from "@/components/studio-empty-desk";
-import { StudioAlert, StudioDisclosure, StudioFrame } from "@/components/studio-frame";
-import { Button } from "@/components/ui";
 import { WorkingStatus } from "@/components/working-status";
 import {
   DATASET_ACCEPT,
@@ -184,34 +183,39 @@ export function DataStudio() {
   }
 
   return (
-    <StudioFrame
-      mode="data"
-      headerVariant="mode"
-      title={t("data.title")}
-      outcome={t("data.expectedInputs")}
-      testId="data-studio"
-      alerts={
-        error && !isGatewayBlockedText(error) ? (
-          <StudioAlert tone="danger" testId="data-error">
-            {error}
-            {needsSettingsHint(error) && !/settings/i.test(error) ? (
-              <>
-                {" "}
-                <SettingsLinkHint i18nKey="data.openSettings" />
-              </>
-            ) : null}
-          </StudioAlert>
-        ) : null
-      }
+    <main
+      data-mode="data"
+      className="w-full px-6 pb-10 pt-4 text-[var(--text)]"
+      data-testid="data-studio"
     >
+      <div className="mb-5">
+        <ModeHeader icon="data" title={t("data.title")} outcome={t("data.expectedInputs")} />
+      </div>
       {/* Where the profile and the SQL trace come from. Not needed to get started. */}
-      <StudioDisclosure summary={t("data.howItWorks")} testId="data-how">
-        <p className="max-w-[68ch] text-[length:var(--t-xs)] text-[var(--ink-3)]">
+      <details className="mb-5 rounded-lg border border-[var(--line)] px-3 py-2" data-testid="data-how">
+        <summary className="cursor-pointer select-none text-xs font-medium text-[var(--text-2)]">
+          {t("data.howItWorks")}
+        </summary>
+        <p className="mt-2 max-w-[var(--content-narrow)] text-xs text-[var(--text-3)]">
           {t("data.howItWorksBody", { productName })}
         </p>
-      </StudioDisclosure>
+      </details>
+      {error && !isGatewayBlockedText(error) ? (
+        <p className="mb-4 text-sm text-[var(--danger)]" role="alert" data-testid="data-error">
+          {error}
+          {needsSettingsHint(error) && !/settings/i.test(error) ? (
+            <>
+              {" "}
+              <SettingsLinkHint i18nKey="data.openSettings" />
+            </>
+          ) : null}
+        </p>
+      ) : null}
       <div className="grid items-start gap-5 lg:[grid-template-columns:380px_minmax(0,1fr)]">
-        <section className="studio-panel space-y-3" data-testid="data-source">
+        <section
+          className="space-y-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4"
+          data-testid="data-source"
+        >
           <div className="flex flex-wrap items-center gap-2">
             <input
               ref={fileInput}
@@ -221,14 +225,15 @@ export function DataStudio() {
               onChange={(event) => void onUpload(event)}
               data-testid="data-file-input"
             />
-            <Button
-              variant="primary"
+            <button
+              type="button"
+              className="btn btn-primary"
               onClick={() => fileInput.current?.click()}
               disabled={busy}
               data-testid="data-upload"
             >
               {loading === "upload" ? <WorkingStatus label={t("data.reading")} /> : t("data.upload")}
-            </Button>
+            </button>
             {saved.length > 0 ? (
               <select
                 className="input"
@@ -248,8 +253,11 @@ export function DataStudio() {
             ) : null}
           </div>
           {/* The optional second way in. The primary input — the upload above — stays open. */}
-          <StudioDisclosure summary={t("data.pasteOptional")} testId="data-paste">
-            <div>
+          <details className="rounded-lg border border-[var(--line)] px-3 py-2" data-testid="data-paste">
+            <summary className="cursor-pointer select-none text-xs font-medium text-[var(--text-2)]">
+              {t("data.pasteOptional")}
+            </summary>
+            <div className="mt-2">
               <label htmlFor="data-csv" className="panel-label">
                 {t("data.pasteLabel")}
               </label>
@@ -258,30 +266,28 @@ export function DataStudio() {
                 rows={6}
                 value={pasted}
                 onChange={(event) => setPasted(event.target.value)}
-                data-ui="textarea"
-                className="mt-2 font-mono text-[length:var(--t-xs)]"
+                className="input mt-2 font-mono text-xs"
                 placeholder={t("data.pastePlaceholder")}
                 disabled={busy}
                 data-testid="data-csv"
               />
-              <Button
-                variant="secondary"
-                size="sm"
-                className="mt-2"
+              <button
+                type="button"
+                className="btn mt-2"
                 onClick={() => void onUsePasted()}
                 disabled={busy || !pasted.trim()}
                 data-testid="data-use-pasted"
               >
                 {loading === "paste" ? t("data.reading") : t("data.usePasted")}
-              </Button>
+              </button>
             </div>
-          </StudioDisclosure>
+          </details>
           {dataset ? (
             <div className="space-y-2" data-testid="data-dataset">
-              <p className="text-[length:var(--t-sm)] font-semibold text-[var(--ink)]" data-testid="data-dataset-name">
+              <p className="text-sm font-medium text-[var(--text)]" data-testid="data-dataset-name">
                 {dataset.name}
               </p>
-              <p className="text-[length:var(--t-xs)] text-[var(--ink-3)]">
+              <p className="text-xs text-[var(--text-3)]">
                 {t("data.datasetMeta", {
                   rows: dataset.rows,
                   cols: dataset.cols,
@@ -291,7 +297,7 @@ export function DataStudio() {
               <DatasetProfile profile={dataset.profile} testId="data-profile" />
               <button
                 type="button"
-                className="text-[length:var(--t-xs)] font-semibold text-[var(--accent-ink)] underline-offset-2 hover:underline"
+                className="text-xs text-[var(--text-2)] underline-offset-2 hover:underline"
                 onClick={() => setShowPreview((value) => !value)}
                 data-testid="data-preview-toggle"
               >
@@ -332,9 +338,7 @@ export function DataStudio() {
               <button
                 key={starter.id}
                 type="button"
-                data-ui="card"
-                data-interactive=""
-                className="enter-rise px-4 py-3 text-left text-[length:var(--t-sm)] font-medium text-[var(--ink)]"
+                className="card-live enter-rise p-3 text-left text-[var(--text)]"
                 style={{ "--i": index } as CSSProperties}
                 data-testid="data-starter"
                 onClick={() => setPrompt(labeled(`data.starters.${starter.id}.prompt`, starter.prompt))}
@@ -347,42 +351,11 @@ export function DataStudio() {
         </div>
       </div>
       <form
-        className="studio-composer"
+        className="mt-5 rounded-xl border border-[var(--line)] bg-transparent p-4"
         onSubmit={(event) => void onGenerate(event)}
         data-testid="data-studio-prompt-bar"
       >
-        <div className="studio-composer-body">
-          <div className={PROMPT_ROW}>
-            <input
-              value={prompt}
-              onChange={(event) => setPrompt(event.target.value)}
-              data-ui="input"
-              className="min-w-0 flex-1"
-              placeholder={dataset ? t("data.promptWithTable") : t("data.promptNoTable")}
-              disabled={busy}
-              data-testid="data-prompt"
-            />
-            <div className={PROMPT_ACTIONS}>
-              {job.busy ? (
-                <Button variant="secondary" onClick={job.cancel} data-testid="data-cancel">
-                  {t("data.cancel")}
-                </Button>
-              ) : null}
-              <Button
-                type="submit"
-                variant="primary"
-                disabled={busy || !prompt.trim() || needsKey}
-                data-testid="data-generate"
-              >
-                {job.busy ? <WorkingStatus label={t("data.working")} /> : t("data.analyze")}
-              </Button>
-            </div>
-          </div>
-          {needsKey ? (
-            <NeedsKeyNote testId="data-needs-key" className="text-[length:var(--t-xs)] text-[var(--ink-3)]" />
-          ) : null}
-        </div>
-        <div className="studio-composer-bar">
+        <div className="mb-2 flex flex-wrap items-center gap-2">
           <EnhancePromptButton
             text={prompt}
             surface="data"
@@ -400,13 +373,39 @@ export function DataStudio() {
             className="select-field min-w-0 max-w-md flex-1 basis-48"
           />
           {history.length > 0 ? (
-            <span className="text-[length:var(--t-xs)] text-[var(--ink-3)]" data-testid="data-history">
+            <span className="text-xs text-[var(--text-3)]" data-testid="data-history">
               {t("data.followUp", { n: history.length + 1 })}
             </span>
           ) : null}
         </div>
+        <div className={PROMPT_ROW}>
+          <input
+            value={prompt}
+            onChange={(event) => setPrompt(event.target.value)}
+            className="input min-w-0 flex-1"
+            placeholder={dataset ? t("data.promptWithTable") : t("data.promptNoTable")}
+            disabled={busy}
+            data-testid="data-prompt"
+          />
+          <div className={PROMPT_ACTIONS}>
+            {job.busy ? (
+              <button type="button" className="btn" onClick={job.cancel} data-testid="data-cancel">
+                {t("data.cancel")}
+              </button>
+            ) : null}
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={busy || !prompt.trim() || needsKey}
+              data-testid="data-generate"
+            >
+              {job.busy ? <WorkingStatus label={t("data.working")} /> : t("data.analyze")}
+            </button>
+          </div>
+        </div>
+        {needsKey ? <NeedsKeyNote testId="data-needs-key" className="mt-2 text-xs text-[var(--text-3)]" /> : null}
       </form>
       {dataset || shown || busy || job.progress.phases.length > 0 ? null : <StudioEmptyDesk mode="data" />}
-    </StudioFrame>
+    </main>
   );
 }

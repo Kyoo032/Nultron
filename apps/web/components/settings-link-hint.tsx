@@ -22,11 +22,7 @@ export function SettingsLinkHint({
   return (
     <>
       {text.slice(0, idx)}
-      <Link
-        href="/settings"
-        className="font-medium text-[var(--accent-ink)] underline underline-offset-2 hover:text-[var(--accent)]"
-        data-testid={testId}
-      >
+      <Link href="/settings" className="underline" data-testid={testId}>
         {label}
       </Link>
       {text.slice(idx + MARKER.length)}
