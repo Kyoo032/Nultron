@@ -377,7 +377,20 @@ export function tokenizeSql(sqlText: string, dialect?: SqlDialect): SqlToken[] {
  * Throw `sql_read_only` on anything but a single SELECT (or WITH…SELECT); return the text the
  * caller may send. `dialect` only relaxes what one server reads unambiguously (Postgres `#`).
  */
-export function assertReadOnlySelect(sqlText: string, dialect?: SqlDialect): string {
+export interface ReadOnlySelectOptions {
+  /**
+   * Token indexes the table scanner consumed as a table alias. Postgres reads
+   * `FROM orders AS crosstab(order_id)` as an alias declaration with a column list, so an
+   * identifier here must not be mistaken for a call to a blocked function.
+   */
+  aliasIndexes?: ReadonlySet<number>;
+}
+
+export function assertReadOnlySelect(
+  sqlText: string,
+  dialect?: SqlDialect,
+  options: ReadOnlySelectOptions = {},
+): string {
   const trimmed = sqlText.trim();
   if (!trimmed) {
     throw REFUSED("Empty query");
@@ -400,6 +413,10 @@ export function assertReadOnlySelect(sqlText: string, dialect?: SqlDialect): str
   // Schema qualification (`pg_catalog."set_config"(...)`) tokenizes to the same identifier-plus-
   // paren shape, and whitespace is not a token, so `"set_config" (…)` is caught too.
   for (let t = 0; t < tokens.length - 1; t += 1) {
+    if (options.aliasIndexes?.has(t)) {
+      // A table alias with a column list (`AS crosstab(order_id)`), not a function call.
+      continue;
+    }
     const token = tokens[t]!;
     const next = tokens[t + 1]!;
     if (

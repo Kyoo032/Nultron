@@ -341,7 +341,10 @@ function closesFromClause(tokens: SqlToken[], i: number, consumedAliases: Set<nu
  * FROM/JOIN is considered on its own lexical merits. A shape this scan cannot read — a
  * parenthesized join, a table function, an index hint — is refused, never skipped.
  */
-export function tableReferences(tokens: SqlToken[], dialect: SqlDialect): string[][] {
+export function tableScan(
+  tokens: SqlToken[],
+  dialect: SqlDialect,
+): { refs: string[][]; consumedAliases: Set<number> } {
   const refs: string[][] = [];
   const specialFromParens: boolean[] = [];
   const inFromDepth: boolean[] = [false];
@@ -395,11 +398,32 @@ export function tableReferences(tokens: SqlToken[], dialect: SqlDialect): string
     inFromDepth[top] = true;
     scanTableList(tokens, dialect, i + 1, refs, consumedAliases, consumedCommas);
   }
-  return refs;
+  return { refs, consumedAliases };
+}
+
+/** Every table the statement reads, as name parts. */
+export function tableReferences(tokens: SqlToken[], dialect: SqlDialect): string[][] {
+  return tableScan(tokens, dialect).refs;
+}
+
+/**
+ * Tokenize once, run the FROM/JOIN table scan, then the read-only guard — handing the guard the
+ * alias token indexes the scan recognised so `FROM orders AS crosstab(order_id)` is read as an
+ * alias declaration, not a call to the blocked `crosstab` relation reader.
+ */
+export function guardedSelect(
+  sqlText: string,
+  dialect: SqlDialect,
+): { checked: string; refs: string[][] } {
+  const trimmed = sqlText.trim();
+  const tokens = tokenizeSql(trimmed, dialect);
+  const { refs, consumedAliases } = tableScan(tokens, dialect);
+  const checked = assertReadOnlySelect(trimmed, dialect, { aliasIndexes: consumedAliases });
+  return { checked, refs };
 }
 
 function checkedSelect(row: DataSourceRow, sqlText: string, dialect: SqlDialect): string {
-  const checked = assertReadOnlySelect(sqlText, dialect);
+  const { checked, refs } = guardedSelect(sqlText, dialect);
   // Entries are catalog names, compared exactly: folding them would erase a mixed-case
   // Postgres table (`"OrderItems"`), while query references fold as the server reads them.
   const allowed = new Set(openTableAllowlist(row).map((t) => t.trim()));
@@ -411,7 +435,7 @@ function checkedSelect(row: DataSourceRow, sqlText: string, dialect: SqlDialect)
   // the qualifier is the source's own namespace (the configured MySQL database, Postgres
   // `public`) — `otherdb.orders` is a different table from the allowlisted `orders` (SR-231).
   const home = dialect === "mysql" ? mysqlConfig(row).database : "public";
-  for (const parts of tableReferences(tokenizeSql(checked, dialect), dialect)) {
+  for (const parts of refs) {
     const full = parts.join(".");
     const bare = parts.at(-1) ?? "";
     const ok =

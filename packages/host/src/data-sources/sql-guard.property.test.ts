@@ -28,7 +28,7 @@ import {
   tokenizeSql,
   type SqlDialect,
 } from "./sql-guard";
-import { tableReferences } from "./sql-query";
+import { guardedSelect, tableReferences } from "./sql-query";
 import {
   dataSourceSealingKey,
   deleteSourceCredentials,
@@ -113,6 +113,25 @@ function expectReadOnlyRefusal(sqlText: string): void {
   expect(error, sqlText).toBeInstanceOf(ApiError);
   expect((error as ApiError).code, sqlText).toBe("sql_read_only");
 }
+
+describe("guardedSelect alias-vs-call disambiguation", () => {
+  it("reads a blocked name used as a table alias with a column list as an alias, not a call", () => {
+    const sql = "SELECT crosstab.order_id FROM orders AS crosstab(order_id)";
+    const { refs } = guardedSelect(sql, "postgres");
+    expect(refs).toEqual([["orders"]]);
+  });
+
+  it("still refuses a blocked name called as a function, schema-qualified or bare", () => {
+    for (const sql of [
+      "SELECT crosstab('SELECT 1')",
+      "SELECT crosstab ('SELECT 1')",
+      "SELECT pg_catalog.crosstab('SELECT 1')",
+      'SELECT "crosstab"(\'SELECT 1\')',
+    ]) {
+      expectReadOnlyRefusal(sql);
+    }
+  });
+});
 
 describe("seeded SQL table-reference properties", () => {
   it("finds forbidden relations inside nested parenthesized compound queries", () => {
