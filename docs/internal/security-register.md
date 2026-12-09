@@ -8717,4 +8717,14 @@ What goes wrong if ignored: a holder of a pre-rotation login grant could obtain 
 
 Gate: `pnpm --filter @agentforge/portal test` green; full `pnpm ci:local` on the branch.
 
+### SR-294 {#sr-294}
+
+**Edit export download treated a client-controlled job output as a server filesystem path (Devin Security `sfind-ca114ac3dfdb4562b7333d6efe673930`).** High. Status: fixed on `devin/1796787660-edit-export-traversal` (`nultron-enterprise`); not deployed.
+
+Evidence: an `add_asset` op accepted any non-empty id, a `matchLook` ffmpeg job copied the clip's asset id into `outputAssetIdsJson`, and `GET /api/v1/edit/projects/:projectId/export/:jobId/file` passed the first output of any succeeded job to `rangedFileResult`. An asset id spelled `/etc/hostname` or `/data/agentforge.sqlite` therefore became an arbitrary server-file download across the hosted tenant boundary.
+
+Fix: `packages/core/src/edit/document.ts:160-164` now limits asset ids to `[A-Za-z0-9_-]+`; `packages/host/src/edit/jobs.ts:263-265,345-357` makes `matchLook` produce no file output and completes a zero-output ffmpeg op by restoring pending target clips rather than inventing or copying an asset; and `packages/host/src/handlers/edit.ts:623-653` serves only succeeded `render` jobs whose canonical output exists inside the same tenant and project's edit scratch directory, with every other job kind or path answering the same 404.
+
+Gate: `packages/core/src/edit/ops.test.ts`; `packages/host/src/edit/job-completion.test.ts`; `packages/host/src/edit/export-file-route.test.ts` (`/etc/hostname` refusal for render and non-render outputs, foreign-project scratch refusal, and valid render 200/206/416 behavior); `packages/host/src/edit/jobs-route.test.ts`; host and core `tsc --noEmit`.
+
 

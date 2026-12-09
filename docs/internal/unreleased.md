@@ -1,5 +1,12 @@
 # Unreleased changes (web / OPC desk)
 
+### Edit export containment and asset-id validation (SR-294, target `nultron-enterprise`)
+
+Lanes: enterprise, tester
+
+- Edit asset ids are now safe tokens only, `matchLook` no longer copies a client-controlled asset id into job outputs, and zero-output ffmpeg jobs restore pending clips without inventing an asset.
+- The export file route serves only successful render outputs after canonical tenant-and-project scratch containment validation; `/etc/hostname`, non-render outputs, and another project's scratch output answer 404 while valid render downloads keep 200/206/416 behavior.
+
 ### Nultron v3 Direction C ("Brand line") UI/UX overhaul (Phases 1–7, target `nultron-enterprise`)
 
 Lanes: enterprise, tester

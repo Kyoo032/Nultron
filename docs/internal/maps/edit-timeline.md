@@ -2,6 +2,8 @@
 
 Product: both · Instance: main :3000
 
+Last verified: 2026-12-09 on `devin/1796787660-edit-export-traversal` for SR-294 export containment and asset ids: `assetSchema` accepts only `[A-Za-z0-9_-]+` asset ids, `matchLook` returns no file output, and `GET …/export/:jobId/file` serves only a succeeded `render` output after canonical same-tenant/same-project scratch containment. Read against the code; `ops.test.ts`, `job-completion.test.ts`, `jobs-route.test.ts` and `export-file-route.test.ts` are green, including `/etc/hostname` 404 and valid render 200/206; not driven in a browser. The rest of the page was not re-read.
+
 Last verified: 2026-12-01 on `fix/audit-e2e-hardening-2026-12-01` (Edit pricing parity, `rootRef` shortcut scoping, cost confirmation, localized starters & FFmpeg notice): `packages/host/src/edit/start-generate.ts` extracts `resolveEditGenerationParams` shared with `packages/host/src/handlers/edit.ts` so model/seconds/resolution/count are resolved once before spend-guard estimation and confirmation (tier routing cannot override the confirmed picker model); `apps/web/components/edit-studio.tsx` scopes `isInHiddenPane` to per-instance `rootRef.current` instead of global `document.querySelector`; `apps/web/components/edit-generate-tab.tsx` resets cost confirmation via `activeCostConfirm` on every cost-affecting change; `edit-empty-state.tsx` and `ffmpeg-setup-notice.tsx` localize starters and unavailable-FFmpeg copy with zero manual install commands. Earlier: 2026-11-11 on `models/key-availability` for § 11's model routing and for the Edit agent's generate defaults (`routeModel`, `packages/host/src/edit/start-generate.ts:77-89`; `defaultEditGenerateModel`, `packages/host/src/edit/model-route.ts`, read by `agent-run.ts:398` and `harness-run.ts:214`). Read against the code; `model-route.test.ts` (6 of 6), `video-harness.test.ts`, `chat-media-resolver.test.ts` and `tool-json-schemas.test.ts` are green and `tsc --noEmit` is clean for host; not driven in a browser. The rest of the page was not re-read.
 
 Last verified: 2026-11-06 on `fix/redactor-gaps` (before merge) for the `projects.ts` row of Where things live only (`mapJob` masks a job's `error` on read). Read against the code; `job-error-legacy-row.test.ts` and `job-error-screen.test.ts` are green; not driven in a browser. Nothing else on the page was re-read.
@@ -164,6 +166,8 @@ Everything that changes a project goes through `appendOps` (`packages/host/src/e
 3. `applyOp(doc, applyable)` folds it into the in-memory doc (`:311`). **If the op is invalid the
    whole append throws**; `applyOp` is where `clip id already exists` / `asset id already exists` /
    `split atFrame must be strictly inside the clip` come from (`packages/core/src/edit/ops.ts:342-551`).
+   An asset id must be a safe `[A-Za-z0-9_-]+` token (`packages/core/src/edit/document.ts:160-164`), so a
+   caller cannot use the document's asset key namespace to carry a filesystem path.
 4. If `actor.startsWith("agent:")`, `doc.review.lastAgentSeq = seq` (`ops.ts:313-315`) — **this is the
    entire review gate**.
 5. Insert the `edit_ops` row; snapshot every `SNAPSHOT_EVERY` ops (`:317-340`).
@@ -493,8 +497,8 @@ from `GET /api/v1/videos`) (`edit-studio.tsx:129-163`), and it disables `edit-ge
 `handlePostEditExport` (`packages/host/src/handlers/edit.ts:522-540`) checks the review gate, then enqueues
 a `render` job and answers **202** with the job row. The renderer stores the job id and watches the job
 list that arrives over the event stream; `edit-export-progress` shows while it is live and
-`edit-export-download` appears on `succeeded`, which then pulls `GET …/export/:jobId/file` (answers 200, 206 for a `Range` and 416 past the end, through `rangedFileResult` in `packages/host/src/file-bytes.ts`; the mime and the `export.<ext>` name come from the file the job wrote) and triggers a
-browser download (`onDownloadExport`, `edit-studio.tsx:597-626`). On the packaged app `apiFetch` has
+`edit-export-download` appears on `succeeded`, which then pulls `GET …/export/:jobId/file` and triggers a
+browser download (`onDownloadExport`, `edit-studio.tsx:597-626`). The route serves only a succeeded `render` job, canonicalizes the first output through the edit path guard, and requires it inside the same tenant and project's scratch directory before `rangedFileResult` (`packages/host/src/file-bytes.ts`) answers 200, 206 for a `Range` or 416 past the end; anything else is the same 404 as an unfinished export. The mime and the `export.<ext>` name come from the file the job wrote. On the packaged app `apiFetch` has
 already written the bytes through the native save dialog, so `onDownloadExport` returns there
 (`:608`) instead of opening a second dialog for the browser download (2026-09-23; Documents and
 Presentations had the same double dialog and the same fix).
@@ -733,7 +737,9 @@ paths (`:97-108`) before resolving — then checks the `denied` roots before the
 stops the local tenant reaching `media/tenants/<other>/…`. `render` and `frameAt` run every input and
 output through it (`recipes.ts:233`, `:236`, `:267`, `:270`). `[Inferred]` ffmpeg takes paths from a document that an agent can
 write, so the allow-list is the line between "the agent edits the owner's timeline" and "the agent
-names any file on the disk". **Confidence: high.** The allow-list names which *files* ffmpeg may open. A
-second lock, added 2026-10-06 (SR-135), keeps an input from naming an *address*: `runFfmpeg` puts
+names any file on the disk". **Confidence: high.** The allow-list names which *files* ffmpeg may open. The
+export download is narrower still: after SR-294 it is not an ffmpeg input at all, only a succeeded render's
+canonical output inside the same tenant and project's scratch directory. A second lock, added 2026-10-06
+(SR-135), keeps an input from naming an *address*: `runFfmpeg` puts
 `-protocol_whitelist file,crypto,data` before every input (`run.ts:174`), and a playlist or script upload
 is refused at the probe, since such a file names other files or addresses of its own.

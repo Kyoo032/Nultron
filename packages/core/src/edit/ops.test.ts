@@ -136,6 +136,10 @@ describe("applyOp catalog", () => {
     const removed = applyOp(extra, { type: "remove_asset", payload: { assetId: "orphan" } });
     expect(removed.assets.orphan).toBeUndefined();
   });
+
+  it("rejects an asset id that is not a safe token", () => {
+    expect(() => withAsset(baseDoc(), videoAsset("/etc/hostname"))).toThrow(/safe token/);
+  });
 });
 
 describe("op guards", () => {

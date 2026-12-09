@@ -157,9 +157,11 @@ const relativeStoragePath = z
     message: "storagePath must be relative to mediaRoot()",
   });
 
+const assetIdSchema = z.string().regex(/^[A-Za-z0-9_-]+$/, "asset id must be a safe token");
+
 export const assetSchema = z
   .object({
-    id: z.string().min(1),
+    id: assetIdSchema,
     mediaId: z.string().min(1).optional(),
     kind: z.enum(ASSET_KINDS),
     storagePath: relativeStoragePath,
