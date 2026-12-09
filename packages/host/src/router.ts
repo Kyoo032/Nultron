@@ -1,4 +1,4 @@
-import { ApiError, isServerMode } from "@agentforge/core";
+import { ApiError, isServerMode, keyFingerprintOrNull } from "@agentforge/core";
 // Phase 4: installs the hosted tenant-state backend as an import side effect. It lives here, on the
 // one module every request goes through, rather than under `settings-store.ts`, because importing
 // `@agentforge/db` opens the database and `settings-store.ts` is reached from unit tests that have
@@ -32,6 +32,7 @@ import { sessionLocale } from "./locale-boot";
 import { withLogContext } from "./log";
 import { withRequestLocale } from "./run-context";
 import { withAssignedGatewayEndpoint } from "./gateway-endpoint-scope";
+import { resolveStoredAssignedGatewayKey } from "./settings-store";
 import { withRequestSession } from "./tenant-scope";
 import { clearedWorkspaceCookie } from "./workspace";
 import { API_KEY_FORBIDDEN_ROUTES, isApiKeyActor, roleDenied, routeGate } from "./role-policy";
@@ -781,8 +782,18 @@ async function gate(
     // as that endpoint's — so an endpoint rewritten in sqlite gets neither.
     // Bind the key to the endpoint this request uses: a rotation between the two reads never
     // pairs the session's (older) endpoint with the row's newer key.
-    const gatewayEndpointKey = session.gatewayEndpoint
+    const portalGatewayKey = session.gatewayEndpoint
       ? await store.readEndpointKey(session.id, session.gatewayEndpoint)
+      : null;
+    const gatewayPortalKeyFingerprint = session.gatewayEndpoint
+      ? keyFingerprintOrNull(portalGatewayKey ?? undefined)
+      : null;
+    const gatewayEndpointKey = session.gatewayEndpoint
+      ? resolveStoredAssignedGatewayKey(
+          { tenantId: session.tenantId, userId: session.userId },
+          session.gatewayEndpoint,
+          portalGatewayKey,
+        )
       : null;
     const verifiedAt = options.now ? options.now() : Date.now();
     return {
@@ -794,7 +805,7 @@ async function gate(
         userId: session.userId,
         createdAt: session.createdAt,
         verifiedAt,
-        ...(session.gatewayEndpoint ? { gatewayEndpoint: session.gatewayEndpoint, gatewayEndpointKey } : {}),
+        ...(session.gatewayEndpoint ? { gatewayEndpoint: session.gatewayEndpoint, gatewayEndpointKey, gatewayPortalKeyFingerprint } : {}),
       } as HostSession,
     };
   } catch (error) {
@@ -875,7 +886,7 @@ export async function dispatch(request: HostRequest, options: DispatchOptions = 
     // And the same scope carries the person's own language (Phase 4), so `localeForRun()` answers
     // in it in every mode rather than only in Chat. Read lazily, from the session's tenant and user
     // only; off server mode nothing is set and the boot locale stands (./run-context.ts).
-    const { tenantId, userId, gatewayEndpoint, gatewayEndpointKey } = session;
+    const { tenantId, userId, gatewayEndpoint, gatewayEndpointKey, gatewayPortalKeyFingerprint } = session;
     const result = await withLogContext({ tenantId, route: route.path }, () =>
       withRequestSession(session, () =>
         withAssignedGatewayEndpoint(
@@ -889,6 +900,7 @@ export async function dispatch(request: HostRequest, options: DispatchOptions = 
             ),
           // The issued key binds with its endpoint in one scope (DFIND-155).
           gatewayEndpointKey ?? null,
+          gatewayPortalKeyFingerprint ?? null,
         ),
       ),
     );

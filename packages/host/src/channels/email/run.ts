@@ -32,7 +32,7 @@ import { log } from "../../log";
 import { chatHistoryFromRows, prepareChatRun } from "../../runs";
 import { SERVER_BUSY, TOO_MANY_RUNS, admitRun } from "../../run-limits";
 import { withRunContext } from "../../run-context";
-import { currentAssignedGatewayEndpoint, withAssignedGatewayEndpoint } from "../../gateway-endpoint-scope";
+import { currentAssignedGatewayEndpoint, currentAssignedGatewayKey, withAssignedGatewayEndpoint } from "../../gateway-endpoint-scope";
 import { toolMediaModels } from "../../selectable-models";
 import {
   SPEND_QUOTA_EXCEEDED_CODE,
@@ -204,8 +204,10 @@ async function runEmailReplyInner(input: EmailRunInput): Promise<EmailRunResult>
         }
       };
       await withGenerativeGuardScope(tenant, "text", () =>
-        withAssignedGatewayEndpoint(tenant.gatewayEndpoint ?? currentAssignedGatewayEndpoint(), () =>
-          withToolRun({ runId, mode: prepared.agentPolicy ? prepared.agentPolicy.agent.id : "chat" }, () =>
+        withAssignedGatewayEndpoint(
+          tenant.gatewayEndpoint ?? currentAssignedGatewayEndpoint(),
+          () =>
+            withToolRun({ runId, mode: prepared.agentPolicy ? prepared.agentPolicy.agent.id : "chat" }, () =>
             withRunContext({ threadId: prepared.thread.id, agentId: prepared.thread.agentId, locale }, () =>
               runOutboundGuarded(outbound, () =>
                 withWorkerChannel({ emit: () => undefined, signal: run.signal }, () =>
@@ -232,6 +234,7 @@ async function runEmailReplyInner(input: EmailRunInput): Promise<EmailRunResult>
               ),
             ),
           ),
+          tenant.gatewayEndpoint != null ? (tenant.gatewayEndpointKey ?? null) : currentAssignedGatewayKey(),
         ),
       );
     })();

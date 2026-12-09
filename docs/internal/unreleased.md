@@ -1,5 +1,15 @@
 # Unreleased changes (web / OPC desk)
 
+### Hosted assigned-endpoint self-service gateway keys and formal key-isolation proof (SR-297, 2026-12-09, target `nultron-enterprise`)
+
+Lanes: enterprise, tester
+
+- **Self-service keys on assigned endpoints (Option 1a).** A hosted user whose account is assigned to a second gateway group (e.g. `pusat01`–`pusat05` on Pusat Token AI) can now paste, rotate, roll back, and clear their own gateway key in Onboarding/Settings. Keys live per `(userId, assignedEndpoint)` in sealed settings (`users[userId].endpointKeys`), never in org-shared `settings.openaiApiKey`, so coworkers on the same org and endpoint stay strictly isolated. A newer operator-issued Portal key supersedes a stale user record by fingerprint, clearing writes a tombstone so a stale Portal key never revives, and the first-key probe race fails closed with `403 reauth_required`.
+- **Probe fix.** Pre-save key probes, rollback probes, and live gate checks now always target the assigned endpoint (`gatewayEndpointFor`) and never redirect back to the pinned default gateway — a pasted Pusat key is no longer sent to the wrong gateway group for validation.
+- **Settings metadata.** Assigned-endpoint sessions report truthful `hasOpenai`, key fingerprints, previous-key availability, and rollback state in `GET /api/v1/settings`; the core resolver never counts org `settings.openaiApiKey` or env `OPENAI_API_KEY` as live on an assigned endpoint, and never borrows an assigned key as a direct Anthropic/Google/Volcengine key.
+- **Wiring.** The router, voice upgrade/ask paths, and the email channel bind the resolved per-user endpoint key (plus its non-secret portal fingerprint) into every `withAssignedGatewayEndpoint` scope.
+- **Formal proof.** New `verify-gateway-key-isolation` skill (`pnpm verify:gateway-key`): core key-isolation properties plus hosted invariants I1–I14 (multi-user/multi-endpoint fast-check cross-leak property, AST scan of every `withAssignedGatewayEndpoint` call site), with `--teeth` mutation proof (10/10 breaks caught), wired into `pnpm ci:local --formal` as `formal:gateway-key`.
+
 ### Portal password security, research reliability, and hosted meeting CPU controls (2026-12-08, target `nultron-enterprise`)
 
 Lanes: enterprise, tester
