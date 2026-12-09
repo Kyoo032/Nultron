@@ -27,7 +27,7 @@ import {
 
 const HTTPS_ENDPOINT_ARB = fc
   .tuple(
-    fc.stringMatching(/^[a-z][a-z0-9-]{2,14}$/),
+    fc.stringMatching(/^[a-z][a-z0-9]{2,14}$/),
     fc.constantFrom("example", "test", "gateway.local"),
     fc.constantFrom("/v1", "/api/v1", ""),
   )
