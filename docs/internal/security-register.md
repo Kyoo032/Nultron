@@ -8717,4 +8717,14 @@ What goes wrong if ignored: a holder of a pre-rotation login grant could obtain 
 
 Gate: `pnpm --filter @agentforge/portal test` green; full `pnpm ci:local` on the branch.
 
+### SR-294 {#sr-294}
+
+**The retired device-code sign-in surface stayed anonymously reachable and could phish a member's session plus operator-assigned gateway key (`sfind-f85927e02bee499c91e0d375c7711184`).** Medium. Status: fixed on `devin/1796787674-retire-device-auth` (PR pending, `nultron-enterprise`); not deployed.
+
+Evidence: `apps/portal/src/routes/tokens.ts` formerly registered `/auth/device/code` and `/auth/device/token` unconditionally, and `apps/portal/src/routes/activate.ts` registered `/activate*` plus `/auth/device/approve`. The desktop client was retired, no first-party caller uses the grant, and a successful poll inherited `mintSession`'s plaintext `gateway_key` field.
+
+Fix: `apps/portal/src/config.ts:70-73,453,471-474` adds `PORTAL_DEVICE_AUTH`, off by default and refused in production; `apps/portal/src/routes/tokens.ts:40-48` and `apps/portal/src/routes/activate.ts:81-85` leave the device token, approval and `/activate*` routes unregistered unless the legacy surface is explicitly enabled outside production. `apps/portal/src/testing/server.ts` opts integration tests into the legacy surface explicitly. `apps/portal/src/flows/device.ts:277-281,354` strips `gateway_key` from every legacy device-token body while leaving the confidential hosted `/auth/token` contract unchanged. `webapp-deploy/Caddyfile:316-317` and `webapp-deploy/k8s/base/caddy/Caddyfile:65-66` answer `/auth/device*` 404 before proxying. `webapp-deploy/portal.env.example` and the generated release template tell operators not to set the switch.
+
+Gate: `pnpm --filter @agentforge/portal exec vitest run src/config.test.ts src/routes/device-auth-disabled.test.ts src/routes/api.test.ts` (88 passed; production-config device creation, polling, approval and `/activate*` return 404, and a device poll for a member with an operator-assigned sealed key omits `gateway_key`); `pnpm --filter @agentforge/portal typecheck`; `node scripts/pilot-deploy.test.mjs`; full `pnpm ci:local` green in `.ci-local/2026-12-09T04-02-38-522Z/summary.md` (every required step passed; three advisory warnings for the existing dependency audit, missing starter media, and broad dev-to-main map/promotion notices).
+
 

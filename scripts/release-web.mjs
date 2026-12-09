@@ -314,7 +314,9 @@ export function portalEnvExample() {
   return `${envTemplate(
     `# Nultron Enterprise: the PORTAL side's environment. Loaded only by the portal, its prepare step and its
 # database, never by the app or the proxy. Copy to portal.env next to compose.yml and fill each one in.
-# Never commit portal.env. Passwords must be URL-safe (openssl rand -hex 24).`,
+# Never commit portal.env. Passwords must be URL-safe (openssl rand -hex 24).
+# Do not set PORTAL_DEVICE_AUTH: the retired device-code sign-in surface is refused in production and
+# blocked by the proxy.`,
     [
       [
         "PORTAL_SIGNING_KEY",

@@ -21,7 +21,7 @@ import { randomToken } from "../crypto";
 import type { PortalRuntime } from "./context";
 import { auditLoginDenied } from "./login";
 import type { PortalReason } from "./reasons";
-import { mintSession, type TokenResult } from "./token";
+import { mintSession, type MintedTokenResponseBody, type TokenResponseBody, type TokenResult } from "./token";
 
 /** `devices_install_id_chk`: 8-128 characters. */
 export const MIN_INSTALL_ID = 8;
@@ -269,6 +269,16 @@ export type PollResult =
   | TokenResult
   | { readonly ok: false; readonly reason: PortalReason; readonly retryAfter: number };
 
+/**
+ * The retired device flow is not a confidential client, so its token body never carries the
+ * operator-assigned gateway bearer key. `mintSession` rightly includes that key for the hosted
+ * app's confidential `/auth/token` exchange; a device poll receives everything else.
+ */
+function withoutGatewayKey(body: MintedTokenResponseBody): TokenResponseBody {
+  const { gateway_key: _dropped, ...withoutKey } = body;
+  return Object.freeze(withoutKey);
+}
+
 /** Thrown to roll the session back when a racing poll redeemed the code first. */
 class LostRedeemRace extends Error {}
 
@@ -341,7 +351,7 @@ export async function pollDeviceToken(runtime: PortalRuntime, input: PollInput):
       if (!redeemed) {
         throw new LostRedeemRace();
       }
-      return minted;
+      return { ok: true as const, body: withoutGatewayKey(minted.body) };
     });
   } catch (error) {
     if (error instanceof LostRedeemRace) {

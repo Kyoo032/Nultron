@@ -64,6 +64,19 @@ export type TokenResult =
   | { readonly ok: false; readonly reason: PortalReason };
 
 /**
+ * What `mintSession` emits before a caller chooses its audience. `gateway_key` is for the
+ * confidential hosted `/auth/token` contract only; a public or legacy device caller must receive
+ * the narrower `TokenResponseBody` instead.
+ */
+export interface MintedTokenResponseBody extends TokenResponseBody {
+  readonly gateway_key: string | null;
+}
+
+export type MintedTokenResult =
+  | { readonly ok: true; readonly body: MintedTokenResponseBody }
+  | { readonly ok: false; readonly reason: PortalReason };
+
+/**
  * "`scope` is coarse and is set from `tenant_config.feature_flags` at issue time"
  * (`device-code-login.md`, Token design). Chat and models are what every tenant gets.
  */
@@ -207,7 +220,7 @@ export async function mintSession(
   runtime: PortalRuntime,
   ops: PortalOps,
   input: MintSessionInput,
-): Promise<TokenResult> {
+): Promise<MintedTokenResult> {
   const config = await ops.tenantConfig.get(input.tenantId);
   const scope = scopeFor(config?.featureFlags);
   const { role, gatewayEndpoint, gatewayKey } = await userClaimsOf(ops, input.userId, runtime.keys.current);

@@ -18,11 +18,12 @@ six-digit code. There is no password anywhere, **unless the portal is started wi
 at all, a person signs in with a username (or the address on record) and a password an operator made for them
 with `pnpm portal:account`, and the rest of this section does not apply. See "Signing in with a password" below.
 
-It serves the whole login: the browser flow (`/authorize` and its form posts), the
-device-code flow (`/auth/device/code`, `/activate`, `/auth/device/approve`,
-`/auth/device/token`), `/auth/token` for both grants, `/auth/logout`, `/auth/session`,
-`/tenant/config`, `/.well-known/jwks.json` and `/healthz`. How each one behaves and which test
-pins it is in the map page,
+It serves the whole login: the browser flow (`/authorize` and its form posts), `/auth/token`
+for the authorization-code and refresh grants, `/auth/logout`, `/auth/session`, `/tenant/config`,
+`/.well-known/jwks.json` and `/healthz`. The retired device-code flow (`/auth/device/code`, `/activate`,
+`/auth/device/approve`, `/auth/device/token`) is still in the source for the wire-compatible integration
+suite, but it is off unless `PORTAL_DEVICE_AUTH=1`, refused in production, and blocked at Caddy. How each
+one behaves and which test pins it is in the map page,
 [`docs/internal/maps/portal-service.md`](../../docs/internal/maps/portal-service.md) — read that
 before changing anything here.
 
@@ -174,6 +175,7 @@ risks, is in `docs/internal/portal/device-code-login.md` ("Password sign-in") an
 | `PORTAL_PUBLIC_URL` | **in production** | `http://<host>:<port>` | The **origin** a browser reaches this portal on — https anywhere, http on loopback only, no path, no query, no credentials. It is the access token's `iss`, the device flow's `verification_uri`, and what decides whether the session cookie is `Secure`. A token minted with the wrong issuer verifies nowhere, so production refuses to start without it. |
 | `PORTAL_TRUST_PROXY` | no | off | `1` lets the portal believe `X-Forwarded-For`. Every rate-limit bucket is keyed on that address, so leave it off unless a proxy really is in front. Read through the same flag parser as every other flag: `ture` is a boot error, not a silent off. |
 | `PORTAL_SIGNIN_MODE` | no | `code` | `code` (the e-mailed one-time code) or `password` (a username and a password, made by `portal:account`). Exactly those words; anything else refuses to start. In `password` mode the SMTP settings below are not required and nothing is mailed. |
+| `PORTAL_DEVICE_AUTH` | no | off | Legacy/test escape hatch for the retired device-code surface. Production refuses to boot with it set, and the Caddy edge answers `/auth/device*` 404 regardless. |
 | `PORTAL_SMTP_HOST` / `_PORT` / `_USER` / `_PASS` / `_FROM` | host required in production, **unless** `PORTAL_SIGNIN_MODE=password` | Mailpit on `127.0.0.1:1025` | Production refuses to start on the sandbox default. See the TLS rule below. |
 | `PORTAL_SMTP_SECURE` | no | off | `1` for implicit TLS from the first byte (port 465). Leave it off for STARTTLS on 587 — which is then **required**, not optional. |
 | `PORTAL_DEV_OUTBOX` | no | off | Development switch; refused in production. |

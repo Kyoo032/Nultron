@@ -1,5 +1,7 @@
 # Map — webapp-deploy: the hosted deployment stack
 
+Last verified: 2026-12-09 on `devin/1796787674-retire-device-auth` (SR-294): both portal reverse-proxy configurations answer `@retired_device_auth path /auth/device*` with 404 before `reverse_proxy`, closing the retired unauthenticated device-code surface at the edge even if an upstream route registration regresses. `webapp-deploy/portal.env.example` and the release template explicitly say not to set `PORTAL_DEVICE_AUTH`; `scripts/pilot-deploy.test.mjs` pins both the edge rule and the absence of the switch from compose.
+
 Last verified: 2026-12-08 on `fix/login-and-tester2`: the existing `apps/portal` Docker copy/allowlist already carries `apps/portal/assets/portal.js`, so no deploy artifact change was needed for the password-toggle script; `webapp-deploy/portal.env.example` continues to select password sign-in with optional-by-default TOTP (`PORTAL_TOTP_REQUIRED=off`).
 
 Product: both · Instance: hosted servers, not :3000
@@ -162,8 +164,10 @@ the response headers). It is imported by both the `(access_log)` snippet (stdout
 `log default` (stderr), where the error line for a failed upstream request, with the request's full URI, is
 written (SR-72; driven against real Caddy with a forced upstream error, 2026-10-01). The app's site has a
 `@billing_webhook path /api/v1/billing/webhook*` that answers `404` before `reverse_proxy` until a payment
-provider is bound (SR-03, owner decision 2026-10-01), and a second site, `{$PORTAL_DOMAIN}`, proxies to
-`portal:4000` with transport and identity headers only (the portal sets its own CSP).
+provider is bound (SR-03, owner decision 2026-10-01). A second site, `{$PORTAL_DOMAIN}`, answers
+`@retired_device_auth path /auth/device*` with 404 before proxying (SR-294: the desktop client that used the
+device-code grant is retired), then proxies to `portal:4000` with transport and identity headers only (the portal
+sets its own CSP). `k8s/base/caddy/Caddyfile` carries the same device block before its portal proxy.
 `k8s/base/caddy/security.caddy` carries a copy of the filter list and `scripts/pilot-deploy.test.mjs` fails if
 the two drift.
 
@@ -215,7 +219,7 @@ a plaintext archive; `restore.sh` is destructive and prompts unless given `--yes
 | `webapp-deploy/portal.Dockerfile`, `portal.Dockerfile.dockerignore`, `portal-entry.sh` | *(pilot)* Multi-stage `--prod` portal image (`node dist/main.mjs`, no `tsx`/dev dependencies), its allowlist context, and the DSN wrapper baked into it |
 | `webapp-deploy/compose.yml` | `app`, `proxy`, `portal`, `portal-db`, `portal-prepare`; hardening, limits, published ports, named volumes, and the `portal-db` secret-stripping entrypoint. `scripts/release-web.mjs` `composeFile()` generates the released twin; `scripts/pilot-deploy.test.mjs` compares them |
 | `webapp-deploy/compose.local.yml`, `pilot-local.mjs` | *(pilot)* The local rehearsal: loopback ports, a throwaway CA, Mailpit with implicit TLS, `up` / `drive` / `down` |
-| `webapp-deploy/Caddyfile` | TLS for two names, the security header block, two filtered JSON log streams, the billing block, two `reverse_proxy`s, and a text-only `encode` match on both sites (no `text/event-stream`, `video/*` or `audio/*`; `packages/host/src/caddy-encode.test.ts` pins it) |
+| `webapp-deploy/Caddyfile` | TLS for two names, the security header block, two filtered JSON log streams, the billing block, the retired `/auth/device*` portal block, two `reverse_proxy`s, and a text-only `encode` match on both sites (no `text/event-stream`, `video/*` or `audio/*`; `packages/host/src/caddy-encode.test.ts` pins it) |
 | `webapp-deploy/.env.example`, `portal.env.example` | The app's env (every var the host reads) and the portal's (signing key, database passwords, Tencent SES login, and OIDC SSO as commented empty variables only) |
 | `webapp-deploy/DEPLOY-LOG.md` | date / sha / env / who / notes. Mirrors the log in `../web-pivot-2026-09-18.md`, which is the one of record |
 | `webapp-deploy/scripts/_common.sh` | Shared helpers. Sourced, not run |

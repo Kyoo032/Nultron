@@ -132,9 +132,9 @@ is `src/accounts/`; the command refuses to run unless the portal is in password 
 
 **Where it lives.** `src/flows/password-sign-in.ts` holds the steps (identify, verify, change; a second
 factor goes between verify and change); `src/routes/password-flow.ts` is the two posts, shared by
-`/authorize/*` and `/activate/*`; `src/store/postgres/credentials.ts` is the table and the lock;
-`src/password/` is scrypt and the policy; `src/security/password-attempts.ts` is the in-process record of
-which sources have attempted whom.
+`/authorize/*` and, only while the legacy device surface is explicitly enabled for tests, `/activate/*`;
+`src/store/postgres/credentials.ts` is the table and the lock; `src/password/` is scrypt and the policy;
+`src/security/password-attempts.ts` is the in-process record of which sources have attempted whom.
 
 **Rules that are easy to break.**
 
@@ -184,7 +184,10 @@ objects (`src/routes/index.ts`) rather than a rewrite of `src/server.ts`.
 
 Read [`docs/internal/maps/portal-service.md`](../../docs/internal/maps/portal-service.md) before
 changing any of it — it carries the wire contract, every security control with the test that pins
-it, and the gotchas. The shape in one paragraph: **routes are thin** (`src/routes/**`: parse,
+it, and the gotchas. The retired device-code surface (`/activate*`, `/auth/device/*`) is off by default,
+refused in production, and blocked by Caddy; integration tests opt in through
+`startTestPortal({ config: { deviceAuth: true } })`. Do not register it for a production caller without
+Rizky's explicit decision. The shape in one paragraph: **routes are thin** (`src/routes/**`: parse,
 limit, check CSRF, call a flow, render), **flows hold the decisions** (`src/flows/**`), **guards
 live in one place each** (`src/security/**`), and every user-facing string is a key in
 `locales/{en,id}/portal.json` — including the reason-code table, which the JSON error bodies and

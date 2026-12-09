@@ -1,7 +1,7 @@
 /**
- * The JSON endpoints the app and the host call: `/auth/token`, `/auth/device/code`,
- * `/auth/device/token`, `/auth/logout`, `/auth/session`, `/tenant/config`,
- * `/.well-known/jwks.json`.
+ * The JSON endpoints the app and the host call: `/auth/token`, `/auth/logout`, `/auth/session`,
+ * `/tenant/config`, `/.well-known/jwks.json`. The retired `/auth/device/code` and
+ * `/auth/device/token` pair is registered only for a test that explicitly enables it outside production.
  *
  * Every refusal on `/auth/token` and `/auth/logout` goes through `tokenError`, which narrows the
  * reason to the vocabulary `packages/host/src/auth/session.ts` understands. Everything else uses
@@ -37,10 +37,15 @@ const MAX_SLUG = 64;
 const DEVICE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function tokenRoutes(runtime: PortalRuntime): readonly PortalRoute[] {
+  const deviceRoutes: readonly PortalRoute[] = runtime.config.deviceAuth
+    ? [
+        { method: "POST", path: "/auth/device/code", handle: (request) => postDeviceCode(runtime, request) },
+        { method: "POST", path: "/auth/device/token", handle: (request) => postDeviceToken(runtime, request) },
+      ]
+    : [];
   return [
     { method: "POST", path: "/auth/token", handle: (request) => postToken(runtime, request) },
-    { method: "POST", path: "/auth/device/code", handle: (request) => postDeviceCode(runtime, request) },
-    { method: "POST", path: "/auth/device/token", handle: (request) => postDeviceToken(runtime, request) },
+    ...deviceRoutes,
     { method: "POST", path: "/auth/logout", handle: (request) => postLogout(runtime, request) },
     { method: "GET", path: "/auth/session", handle: (request) => getSession(runtime, request) },
     { method: "GET", path: "/tenant/config", handle: (request) => getTenantConfig(runtime, request) },

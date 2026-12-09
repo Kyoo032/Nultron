@@ -38,7 +38,7 @@ const NO_SEATS_EN = "No seats left in your organisation.";
 const NO_SEATS_ID = "Semua seat di organisasi Anda sudah terpakai.";
 
 beforeAll(async () => {
-  portal = await startTestPortal({ trustProxy: true, clock });
+  portal = await startTestPortal({ trustProxy: true, clock, config: { deviceAuth: true } });
   fixture = await setupPilot(portal);
   // A one-seat org, and the owner holds the seat: a live session inside the 30-day window.
   await portal.store.store.tx(fixture.tenant.id, async (ops) => {

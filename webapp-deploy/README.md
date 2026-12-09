@@ -40,7 +40,7 @@ webapp-deploy/
 ├─ compose.yml                app + proxy + portal + portal-db + portal-prepare, read-only roots, caps dropped, limits
 ├─ compose.local.yml          LOCAL REHEARSAL ONLY: loopback ports, a throwaway CA, Mailpit
 ├─ pilot-local.mjs            drives that rehearsal: up, drive (headless sign-in), down
-├─ Caddyfile                  TLS for two names, CSP + security headers, filtered logs, the billing block
+├─ Caddyfile                  TLS for two names, CSP + security headers, filtered logs, the billing and retired-device blocks
 ├─ .env.example               the APP's env: every var the host reads, with one line each
 ├─ portal.env.example         the PORTAL's env: signing key, database passwords, sign-in mode (password by default), Tencent SES login (code mode only)
 ├─ DEPLOY-LOG.md              date | sha | env | who | notes
@@ -413,6 +413,10 @@ then open `https://<NULTRON_DOMAIN>`, press sign in, enter the first owner's use
   and with `%XX` decoded. `AGENTFORGE_BILLING_WEBHOOK_SECRET` must still be set (the host refuses to boot in
   production without it): make it a random value, tell nobody, and put an owner and a rotation date on it. When a
   provider is chosen, the rule comes out and the header secret is replaced by a signature check.
+- **The retired device-code surface is blocked at the edge (SR-294).** `@retired_device_auth path /auth/device*`
+  answers 404 on the portal site before proxying, and the Kubernetes rehearsal carries the same rule. The portal
+  itself also leaves those routes unregistered in production; do not set `PORTAL_DEVICE_AUTH` in `portal.env` —
+  production refuses to boot with it.
 - **Rotating `PORTAL_SIGNING_KEY` signs everyone out (SR-24).** The portal publishes only the key held by its
   own process, so the old public key leaves the JWKS the moment the container restarts. Treat the key as
   set-once and tell the testers before changing it.

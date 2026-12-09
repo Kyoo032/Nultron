@@ -308,6 +308,14 @@ http://{$NULTRON_DOMAIN}, http://{$PORTAL_DOMAIN} {
 
 	import access_log
 
+	# The desktop client that used device-code sign-in is retired. Production answers 404 at
+	# the edge as well as in the portal, so the unauthenticated phishing surface cannot be
+	# re-exposed by an upstream misconfiguration. The matcher ends in `*` to catch the exact
+	# paths, trailing slashes, and lookalike suffixes; Caddy path matching is case-insensitive
+	# and decodes %XX before comparing.
+	@retired_device_auth path /auth/device*
+	respond @retired_device_auth 404
+
 	# One portal process (SR-29: its rate-limit windows live in memory, so a second replica
 	# would double every ceiling). PORTAL_TRUST_PROXY=1 on the portal makes it believe the
 	# X-Forwarded-For this Caddy writes; it is the same one-hop rule as for the app (SR-18),

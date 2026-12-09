@@ -13,7 +13,7 @@
  *
  * # THE BROWSER LOGIN WIRE CONTRACT (Phase 9, frozen 2026-09-21)
  *
- * The doc's client half is the Electron device-code flow (`/auth/device/code` → `/activate` →
+ * The doc's client half is the retired Electron device-code flow (`/auth/device/code` → `/activate` →
  * `/auth/device/approve` → `/auth/device/token`) and it says at the top that the hosted web app
  * "needs a browser-session variant of this flow" — open decision 2 in web-pivot-2026-09-18.md.
  * Phase 9 settles that variant. **The portal implements the other side of exactly this and nothing
@@ -38,12 +38,13 @@
  *        { "grant_type": "authorization_code", "code": "<code>", "redirect_uri": "<the same one>",
  *          "client_id": "<id>", "client_secret": "<secret>" }
  *
- *    The answer is the same token body `/auth/device/token` returns, read by `toTokens` below.
+ *    The answer is the token body read by `toTokens` below. The retired device poll returns the
+ *    same fields except `gateway_key`, and production does not register that device surface (SR-294).
  *
  * 3. **Refresh and logout are unchanged**, and so are the response and error bodies: `toTokens`
  *    and `mapPortalError` are exactly what they were before Phase 9 — plus one field. Since
- *    2026-10-01 every token body (both grants of `/auth/token`, and `/auth/device/token`) carries
- *    `role`: `owner` | `admin` | `member`, read from the member's row at each mint and refresh, so a
+ *    2026-10-01 every token body (both grants of `/auth/token`, and the retired `/auth/device/token`)
+ *    carries `role`: `owner` | `admin` | `member`, read from the member's row at each mint and refresh, so a
  *    changed role arrives with the next token. `toTokens` reads that body field, never the JWT's own
  *    claim, and anything else — absent, another string, another type — is `role: null`, which is
  *    no rights (SR-65).

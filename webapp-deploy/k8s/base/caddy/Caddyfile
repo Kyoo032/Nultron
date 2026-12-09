@@ -60,6 +60,11 @@ http://{$NULTRON_DOMAIN}, http://{$PORTAL_DOMAIN} {
 	import access_log
 	import portal_headers
 
+	# The desktop client that used device-code sign-in is retired. Keep the unauthenticated
+	# phishing surface closed at the edge as well as in the portal.
+	@retired_device_auth path /auth/device*
+	respond @retired_device_auth 404
+
 	# The portal Service, one replica. PORTAL_TRUST_PROXY=1 on the portal makes it believe the
 	# X-Forwarded-For this Caddy writes; it is the same one-hop rule as for the app.
 	reverse_proxy nultron-portal:4000 {
