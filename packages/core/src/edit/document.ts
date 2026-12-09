@@ -157,7 +157,12 @@ const relativeStoragePath = z
     message: "storagePath must be relative to mediaRoot()",
   });
 
-const assetIdSchema = z.string().regex(/^[A-Za-z0-9_-]+$/, "asset id must be a safe token");
+// Historical projects may already hold asset ids that predate the safe-token rule (`intro.v1`,
+// for example). Replay reads those ops back verbatim, so the document schema stays permissive;
+// the token rule is enforced on incoming writes through `assetWriteSchema`.
+const assetIdSchema = z.string().min(1);
+
+const safeAssetIdSchema = z.string().regex(/^[A-Za-z0-9_-]+$/, "asset id must be a safe token");
 
 export const assetSchema = z
   .object({
@@ -181,6 +186,9 @@ export const assetSchema = z
   .strict();
 
 export type Asset = z.infer<typeof assetSchema>;
+
+/** Asset as accepted from a writer: the id must be a safe path token. Replay uses `assetSchema`. */
+export const assetWriteSchema = assetSchema.extend({ id: safeAssetIdSchema });
 
 export const ingredientSchema = z
   .object({

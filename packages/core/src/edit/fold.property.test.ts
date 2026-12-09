@@ -111,3 +111,14 @@ describe("foldOps G-04", () => {
     );
   });
 });
+
+describe("legacy asset ids on replay", () => {
+  it("opens a saved project whose add_asset predates the safe-token rule", () => {
+    const base = emptyProject({ id: "p1", workspaceId: "ws1", name: "Legacy", aspect: "16:9", fps: 30 });
+    const legacy: Asset = { id: "intro.v1", kind: "video", storagePath: "media/a.mp4", durationFrames: 600 };
+    const ops: EditOp[] = [envelope(1, { type: "add_asset", payload: { asset: legacy } })];
+    const folded = foldOps(base, ops);
+    expect(Object.keys(folded.assets)).toEqual(["intro.v1"]);
+    expect(() => validateDoc(folded)).not.toThrow();
+  });
+});
