@@ -10,6 +10,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomToken } from "../crypto";
+import { sealGatewayKey } from "../gateway-key";
 import { HOST_AUTH_REASONS } from "../flows/reasons";
 import { keyFromSeed } from "../jwt/keys";
 import { verifyAccessToken } from "../jwt/sign";
@@ -73,7 +74,7 @@ function exchange(code: string, overrides: Record<string, string> = {}) {
 }
 
 beforeAll(async () => {
-  portal = await startTestPortal();
+  portal = await startTestPortal({ config: { deviceAuth: true } });
   fixture = await seedFixture(portal.store.store, { slug: "apitenant", email: "owner@apitenant.test" });
   clientSecret = randomToken();
   await portal.store.store.tx(fixture.tenant.id, (ops) =>
@@ -449,8 +450,25 @@ describe("the device-code flow", () => {
     expect(pending.status).toBe(400);
     expect(pending.json<{ reason: string }>().reason).toBe("authorization_pending");
 
-    // The browser half: sign in at /activate, then approve.
-    const email = await freshEmail();
+    // The browser half: sign in at /activate, then approve. This member has an operator-assigned
+    // endpoint key, which the confidential `/auth/token` client receives but a device poll must not.
+    const endpoint = "https://device-gw.nultron.example/v1";
+    const email = `devicekey${++userSeq}@nultron.test`;
+    const user = await portal.store.store.tx(fixture.tenant.id, (ops) =>
+      ops.users.create({
+        tenantId: fixture.tenant.id,
+        orgId: fixture.org.id,
+        email,
+        status: "active",
+        role: "member",
+        gatewayEndpoint: endpoint,
+      }),
+    );
+    const sealed = sealGatewayKey("device-flow-test-key", portal.runtime.keys.current, {
+      userId: user.id,
+      gatewayEndpoint: endpoint,
+    });
+    await portal.store.store.tx(fixture.tenant.id, (ops) => ops.users.setGatewayEndpoint(user.id, endpoint, sealed));
     const agent = createAgent(portal.origin);
     const page = await agent.get(`/activate?code=${started.user_code}`);
     const sent = await agent.postForm("/activate/email", {
@@ -484,6 +502,31 @@ describe("the device-code flow", () => {
     const body = tokens.json<Record<string, unknown>>();
     expect(body.tenant_id).toBe(fixture.tenant.id);
     expect(typeof body.device_id).toBe("string");
+    expect(body.gateway_endpoint).toBe(endpoint);
+    expect(body).not.toHaveProperty("gateway_key");
+
+    // The legacy device session is a public client for its whole token lifecycle: an
+    // unauthenticated refresh carries the endpoint but never its bearer key.
+    const publicRefresh = await createAgent(portal.origin).postJson("/auth/token", {
+      grant_type: "refresh_token",
+      refresh_token: body.refresh_token,
+      device_id: body.device_id,
+    });
+    expect(publicRefresh.status).toBe(200);
+    const publicBody = publicRefresh.json<Record<string, unknown>>();
+    expect(publicBody.gateway_endpoint).toBe(endpoint);
+    expect(publicBody).not.toHaveProperty("gateway_key");
+
+    // The hosted app's confidential client still receives the key on the same chain.
+    const confidentialRefresh = await createAgent(portal.origin).postJson("/auth/token", {
+      grant_type: "refresh_token",
+      refresh_token: publicBody.refresh_token,
+      device_id: body.device_id,
+      client_id: CLIENT_ID,
+      client_secret: clientSecret,
+    });
+    expect(confidentialRefresh.status).toBe(200);
+    expect(confidentialRefresh.json<Record<string, unknown>>().gateway_key).toBe("device-flow-test-key");
 
     // Single use: a second poll on a redeemed code is invalid_grant, not a second session.
     const replay = await createAgent(portal.origin).postJson("/auth/device/token", {
@@ -812,7 +855,7 @@ describe("the per-IP limit behind a proxy", () => {
   let proxiedFixture: Fixture;
 
   beforeAll(async () => {
-    proxied = await startTestPortal({ trustProxy: true });
+    proxied = await startTestPortal({ trustProxy: true, config: { deviceAuth: true } });
     proxiedFixture = await seedFixture(proxied.store.store, { slug: "proxytenant", email: "o@proxytenant.test" });
   }, 180_000);
 

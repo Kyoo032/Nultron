@@ -43,7 +43,7 @@ let portal: PortalHarness;
 let fixture: Fixture;
 
 beforeAll(async () => {
-  portal = await startTestPortal({ trustProxy: true, clock });
+  portal = await startTestPortal({ trustProxy: true, clock, config: { deviceAuth: true } });
   fixture = await setupPilot(portal);
 }, 180_000);
 

@@ -8,6 +8,13 @@
 Status: design, not implemented. Backend team implements the portal side; client team wires the app side.
 Companion doc: `docs/internal/portal/schema.md` (tables, RLS, DB functions). Names here match that contract.
 
+> **Nultron implementation note (SR-300, 2026-12-09).** Nultron's Electron client is retired, so this
+> device-grant surface is not active in the hosted production portal. `apps/portal` keeps the flow only
+> behind `PORTAL_DEVICE_AUTH=1` outside production for legacy integration coverage; production refuses that
+> switch, both Caddy edges answer `/auth/device*` 404, and a legacy device-token or unauthenticated
+> refresh body never contains `gateway_key`. Treat the device sections below as the historical backend
+> contract, not as routes a Nultron production deployment exposes.
+
 Portal origin in this doc: `https://api.tokotokenai.com` (gateway `/v1` lives on the same origin).
 
 ## Goals and non-goals

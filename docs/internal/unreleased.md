@@ -39,6 +39,13 @@ Lanes: enterprise, tester
 
 - Blocked Postgres `ts_rewrite` and tablefunc `crosstab`/`crosstab2`/`crosstab3`/`crosstab4`/`connectby` as external SQL connector function calls because they execute SQL text or resolve relation names outside the table allowlist. Added deterministic and seeded property coverage for direct, quoted, schema-qualified and whitespace-separated spellings; same-named columns and table aliases with column lists remain readable.
 
+### Retire the anonymous device-code sign-in surface (SR-300, target `nultron-enterprise`)
+
+Lanes: enterprise
+
+- `/auth/device/code`, `/auth/device/token`, `/auth/device/approve`, and every `/activate*` route are unregistered unless `PORTAL_DEVICE_AUTH=1` outside production; production refuses to boot with the switch, and both Caddy portal edges answer `/auth/device*` 404 before proxying. Legacy device integration tests opt in explicitly.
+- Device-token and unauthenticated refresh responses never contain `gateway_key`, while the confidential hosted `/auth/token` authorization-code and refresh contracts are unchanged.
+
 ### Nultron v3 Direction C ("Brand line") UI/UX overhaul (Phases 1–7, target `nultron-enterprise`)
 
 Lanes: enterprise, tester

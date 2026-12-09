@@ -91,9 +91,16 @@ describe("loadConfig", () => {
       PORTAL_SMTP_HOST: "smtp.example.com",
       PORTAL_DEV_OUTBOX: "1",
       PORTAL_ALLOW_MANUAL_OTP: "1",
+      PORTAL_DEVICE_AUTH: "1",
     });
     expect(problems.some((p) => p.includes("PORTAL_DEV_OUTBOX"))).toBe(true);
     expect(problems.some((p) => p.includes("PORTAL_ALLOW_MANUAL_OTP"))).toBe(true);
+    expect(problems.some((p) => p.includes("PORTAL_DEVICE_AUTH"))).toBe(true);
+  });
+
+  it("keeps the retired device-code surface off unless explicitly enabled outside production", () => {
+    expect(loadConfig({ ...BASE }).deviceAuth).toBe(false);
+    expect(loadConfig({ ...BASE, PORTAL_DEVICE_AUTH: "1" }).deviceAuth).toBe(true);
   });
 
   it("accepts a complete production environment", () => {
@@ -114,6 +121,7 @@ describe("loadConfig", () => {
     expect(config.smtp.host).toBe("smtp.example.com");
     expect(config.smtp.port).toBe(587);
     expect(config.allowManualOtp).toBe(false);
+    expect(config.deviceAuth).toBe(false);
     expect(config.databaseUrl).toBe(BASE.PORTAL_DATABASE_URL);
     expect(config.migrateDatabaseUrl).toBe(
       "postgres://portal_owner:owner@db.internal:5432/tokotoken_portal?sslmode=require",

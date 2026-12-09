@@ -197,10 +197,10 @@ test("start order: database healthy, then prepare completes, then the portal; th
   }
 });
 
-test("the portal runs as production with one trusted proxy hop, and no manual-OTP or dev-outbox switch exists (SR-10)", () => {
+test("the portal runs as production with one trusted proxy hop, and no manual-OTP, dev-outbox or device-auth switch exists (SR-10, SR-300)", () => {
   for (const compose of [SOURCE_COMPOSE, BUNDLE_COMPOSE]) {
     const code = withoutComments(compose);
-    assert.doesNotMatch(code, /PORTAL_ALLOW_MANUAL_OTP|PORTAL_DEV_OUTBOX/);
+    assert.doesNotMatch(code, /PORTAL_ALLOW_MANUAL_OTP|PORTAL_DEV_OUTBOX|PORTAL_DEVICE_AUTH/);
     for (const name of ["portal", "portal-prepare"]) {
       const env = (compose === SOURCE_COMPOSE ? SOURCE : BUNDLE)[name].environment.join("\n");
       assert.match(env, /NODE_ENV: production/, `${name} must run as production`);
@@ -312,6 +312,19 @@ test("the billing webhook rule is the same in the Caddyfile and the Kubernetes c
     assert.ok(
       code.indexOf("respond @billing_webhook 404") < code.indexOf("reverse_proxy 127.0.0.1:3000"),
       "the 404 must be answered before the app is proxied to",
+    );
+  }
+});
+
+test("the retired device-auth surface is blocked at both Caddy edges", () => {
+  for (const text of [CADDYFILE, read("webapp-deploy", "k8s", "base", "caddy", "Caddyfile")]) {
+    const code = withoutComments(text);
+    assert.match(code, /^\t@retired_device_auth path \/auth\/device\*$/m);
+    assert.match(code, /^\trespond @retired_device_auth 404$/m);
+    const portalProxy = code.includes("reverse_proxy portal:4000") ? "reverse_proxy portal:4000" : "reverse_proxy nultron-portal:4000";
+    assert.ok(
+      code.indexOf("respond @retired_device_auth 404") < code.indexOf(portalProxy),
+      "the 404 must be answered before the portal is proxied to",
     );
   }
 });

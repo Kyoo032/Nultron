@@ -69,6 +69,8 @@ export function testConfig(overrides: Partial<PortalConfig> = {}): PortalConfig 
   return Object.freeze({
     production: false,
     signInMode: "code",
+    // Mirrors the shipped default. Legacy device suites opt in explicitly with deviceAuth: true.
+    deviceAuth: false,
     host: "127.0.0.1",
     port: 0,
     dataDir: "/tmp/portal-test",
