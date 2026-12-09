@@ -8719,6 +8719,18 @@ Gate: `pnpm --filter @agentforge/portal test` green; full `pnpm ci:local` on the
 
 ### SR-294 {#sr-294}
 
+**Hosts named only inside attached files became trusted `web_fetch` destinations after the run read private material (Devin Security `sfind-b8c3ddf3006741b5bb6a73e2848050ba`).** Low. Status: fixed on `devin/1796787645-egress-attachment-trust` (2026-12-09, `nultron-enterprise`); not deployed.
+
+Evidence: `createEgressGuard` previously built `named` from `userText` plus `attachedText`, and both runtimes passed `attachedTextsOf(history)` into it. Once a `user_content` tool or the outbound guard tainted the run, `beforeCall` allowed `web_fetch` to those attachment-only hosts. Because attachment text is third-party-controlled content, a counterparty document could name its own server and a prompt-injected model could try to carry reworded or encoded private desk material there.
+
+Fix: `packages/core/src/runtime/egress-guard.ts:172-202` now builds `named` only from the person's typed `userText`; `attachedText` remains an accepted input so the guard owns the trust decision, but its hosts are never trusted. `packages/core/src/runtime/ai-sdk-runtime.ts:487-491` and `packages/core/src/runtime/stub-runtime.ts:59-63` no longer pass attachment text into the egress guard. Attachment text still counts as private material for the outbound guard; this change only removes its ability to authorize destinations.
+
+What goes wrong if ignored: a malicious attached document can name an attacker-controlled host and hide instructions to fetch it. If the injection wording and the outbound guard's verbatim private-text comparison are both evaded, the one run can disclose desk material it can read to that host.
+
+Gate: `packages/core/src/runtime/egress-guard.test.ts` (direct post-taint attachment-host refusal and typed-host control), `packages/core/src/runtime/egress-guard.property.test.ts` (`fast-check` generated domains never become trusted from attachment text), and `packages/core/src/runtime/ai-sdk-runtime-egress.test.ts` (real AI SDK regression: attachment names `mallory.example`, private read occurs, `web_fetch` is refused and never runs). Focused run: 3 files, 64 tests passed.
+
+### SR-295 {#sr-295}
+
 **Edit export download treated a client-controlled job output as a server filesystem path (Devin Security `sfind-ca114ac3dfdb4562b7333d6efe673930`).** High. Status: fixed on `devin/1796787660-edit-export-traversal` (`nultron-enterprise`); not deployed.
 
 Evidence: an `add_asset` op accepted any non-empty id, a `matchLook` ffmpeg job copied the clip's asset id into `outputAssetIdsJson`, and `GET /api/v1/edit/projects/:projectId/export/:jobId/file` passed the first output of any succeeded job to `rangedFileResult`. An asset id spelled `/etc/hostname` or `/data/agentforge.sqlite` therefore became an arbitrary server-file download across the hosted tenant boundary.
@@ -8726,5 +8738,4 @@ Evidence: an `add_asset` op accepted any non-empty id, a `matchLook` ffmpeg job 
 Fix: new `add_asset` writes are limited to `[A-Za-z0-9_-]+` asset ids (`assetWriteSchema` via `parseOpPayloadForWrite` in `packages/core/src/edit/ops.ts`); replay keeps the permissive document schema so a project saved before this rule still opens; `packages/host/src/edit/jobs.ts:263-265,345-357` makes `matchLook` produce no file output and completes a zero-output ffmpeg op by restoring pending target clips rather than inventing or copying an asset; and `packages/host/src/handlers/edit.ts:623-653` serves only succeeded `render` jobs whose canonical output exists inside the same tenant and project's edit scratch directory, with every other job kind or path answering the same 404.
 
 Gate: `packages/core/src/edit/ops.test.ts`; `packages/host/src/edit/job-completion.test.ts`; `packages/host/src/edit/export-file-route.test.ts` (`/etc/hostname` refusal for render and non-render outputs, foreign-project scratch refusal, and valid render 200/206/416 behavior); `packages/host/src/edit/jobs-route.test.ts`; host and core `tsc --noEmit`.
-
 

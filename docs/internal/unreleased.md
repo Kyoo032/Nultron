@@ -1,11 +1,17 @@
 # Unreleased changes (web / OPC desk)
 
-### Edit export containment and asset-id validation (SR-294, target `nultron-enterprise`)
+### Edit export containment and asset-id validation (SR-295, target `nultron-enterprise`)
 
 Lanes: enterprise, tester
 
 - New edit asset ids are limited to safe tokens at the write boundary (replay of older projects still opens), `matchLook` no longer copies a client-controlled asset id into job outputs, and zero-output ffmpeg jobs restore pending clips without inventing an asset.
 - The export file route serves only successful render outputs after canonical tenant-and-project scratch containment validation; `/etc/hostname`, non-render outputs, and another project's scratch output answer 404 while valid render downloads keep 200/206/416 behavior.
+
+### Egress attachment trust boundary (SR-294, 2026-12-09, target `nultron-enterprise`)
+
+Lanes: enterprise, tester
+
+- The live and stub runtimes no longer treat hosts named only inside attached files as person-approved `web_fetch` destinations after a run is tainted. Attachment text remains private material for the outbound guard, but only typed user text or same-run search results can authorize post-taint fetches. Regression coverage includes direct unit tests, a `fast-check` trust-boundary property test, and a real AI SDK run proving the attachment-named host is refused without executing.
 
 ### Nultron v3 Direction C ("Brand line") UI/UX overhaul (Phases 1–7, target `nultron-enterprise`)
 

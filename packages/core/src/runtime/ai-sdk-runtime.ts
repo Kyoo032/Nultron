@@ -11,7 +11,7 @@ import { getDisabledTools, getSecret } from "../tools/secret-scope";
 import { mapStreamPart } from "./stream-parts";
 import { buildAiTools, type AiToolSet } from "./ai-tools";
 import { createStepTracker } from "./step-tracker";
-import { attachedTextsOf, createEgressGuard, userTextOf } from "./egress-guard";
+import { createEgressGuard, userTextOf } from "./egress-guard";
 import { createMediaPermission, type PaidMediaTool } from "./media-permission";
 import { currentOutboundGuard } from "../security/outbound-guard";
 import { createToolBudget, resolveMaxSteps } from "./tool-budget";
@@ -486,7 +486,6 @@ export class AiSdkRuntime implements AgentRuntime {
     // Same lifetime as the budget: a private read in one attempt still limits the fetches of the next.
     const egressGuard = createEgressGuard({
       userText: input.egress?.userText ?? userTextOf(input.history),
-      attachedText: input.egress ? undefined : attachedTextsOf(input.history),
       outbound: currentOutboundGuard(),
       tainted: input.egress?.tainted,
     });

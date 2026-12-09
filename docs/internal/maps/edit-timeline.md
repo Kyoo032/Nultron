@@ -2,7 +2,7 @@
 
 Product: both · Instance: main :3000
 
-Last verified: 2026-12-09 on `devin/1796787660-edit-export-traversal` for SR-294 export containment and asset ids: `assetSchema` accepts only `[A-Za-z0-9_-]+` asset ids, `matchLook` returns no file output, and `GET …/export/:jobId/file` serves only a succeeded `render` output after canonical same-tenant/same-project scratch containment. Read against the code; `ops.test.ts`, `job-completion.test.ts`, `jobs-route.test.ts` and `export-file-route.test.ts` are green, including `/etc/hostname` 404 and valid render 200/206; not driven in a browser. The rest of the page was not re-read.
+Last verified: 2026-12-09 on `devin/1796787660-edit-export-traversal` for SR-295 export containment and asset ids: new writes accept only `[A-Za-z0-9_-]+` asset ids while legacy replay remains readable, `matchLook` returns no file output, and `GET …/export/:jobId/file` serves only a succeeded `render` output after canonical same-tenant/same-project scratch containment. Read against the code; `ops.test.ts`, `job-completion.test.ts`, `jobs-route.test.ts` and `export-file-route.test.ts` are green, including `/etc/hostname` 404 and valid render 200/206; not driven in a browser. The rest of the page was not re-read.
 
 Last verified: 2026-12-01 on `fix/audit-e2e-hardening-2026-12-01` (Edit pricing parity, `rootRef` shortcut scoping, cost confirmation, localized starters & FFmpeg notice): `packages/host/src/edit/start-generate.ts` extracts `resolveEditGenerationParams` shared with `packages/host/src/handlers/edit.ts` so model/seconds/resolution/count are resolved once before spend-guard estimation and confirmation (tier routing cannot override the confirmed picker model); `apps/web/components/edit-studio.tsx` scopes `isInHiddenPane` to per-instance `rootRef.current` instead of global `document.querySelector`; `apps/web/components/edit-generate-tab.tsx` resets cost confirmation via `activeCostConfirm` on every cost-affecting change; `edit-empty-state.tsx` and `ffmpeg-setup-notice.tsx` localize starters and unavailable-FFmpeg copy with zero manual install commands. Earlier: 2026-11-11 on `models/key-availability` for § 11's model routing and for the Edit agent's generate defaults (`routeModel`, `packages/host/src/edit/start-generate.ts:77-89`; `defaultEditGenerateModel`, `packages/host/src/edit/model-route.ts`, read by `agent-run.ts:398` and `harness-run.ts:214`). Read against the code; `model-route.test.ts` (6 of 6), `video-harness.test.ts`, `chat-media-resolver.test.ts` and `tool-json-schemas.test.ts` are green and `tsc --noEmit` is clean for host; not driven in a browser. The rest of the page was not re-read.
 
@@ -166,8 +166,9 @@ Everything that changes a project goes through `appendOps` (`packages/host/src/e
 3. `applyOp(doc, applyable)` folds it into the in-memory doc (`:311`). **If the op is invalid the
    whole append throws**; `applyOp` is where `clip id already exists` / `asset id already exists` /
    `split atFrame must be strictly inside the clip` come from (`packages/core/src/edit/ops.ts:342-551`).
-   An asset id must be a safe `[A-Za-z0-9_-]+` token (`packages/core/src/edit/document.ts:160-164`), so a
-   caller cannot use the document's asset key namespace to carry a filesystem path.
+   A new asset id must be a safe `[A-Za-z0-9_-]+` token (`parseOpPayloadForWrite` in
+   `packages/core/src/edit/ops.ts`), so a caller cannot use the document's asset key namespace to carry a
+   filesystem path; replay remains permissive so a project saved before the rule still opens.
 4. If `actor.startsWith("agent:")`, `doc.review.lastAgentSeq = seq` (`ops.ts:313-315`) — **this is the
    entire review gate**.
 5. Insert the `edit_ops` row; snapshot every `SNAPSHOT_EVERY` ops (`:317-340`).
@@ -738,7 +739,7 @@ stops the local tenant reaching `media/tenants/<other>/…`. `render` and `frame
 output through it (`recipes.ts:233`, `:236`, `:267`, `:270`). `[Inferred]` ffmpeg takes paths from a document that an agent can
 write, so the allow-list is the line between "the agent edits the owner's timeline" and "the agent
 names any file on the disk". **Confidence: high.** The allow-list names which *files* ffmpeg may open. The
-export download is narrower still: after SR-294 it is not an ffmpeg input at all, only a succeeded render's
+export download is narrower still: after SR-295 it is not an ffmpeg input at all, only a succeeded render's
 canonical output inside the same tenant and project's scratch directory. A second lock, added 2026-10-06
 (SR-135), keeps an input from naming an *address*: `runFfmpeg` puts
 `-protocol_whitelist file,crypto,data` before every input (`run.ts:174`), and a playlist or script upload
