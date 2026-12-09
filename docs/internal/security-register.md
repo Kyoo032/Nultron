@@ -8719,6 +8719,18 @@ Gate: `pnpm --filter @agentforge/portal test` green; full `pnpm ci:local` on the
 
 ### SR-294 {#sr-294}
 
+**Hosts named only inside attached files became trusted `web_fetch` destinations after the run read private material (Devin Security `sfind-b8c3ddf3006741b5bb6a73e2848050ba`).** Low. Status: fixed on `devin/1796787645-egress-attachment-trust` (2026-12-09, `nultron-enterprise`); not deployed.
+
+Evidence: `createEgressGuard` previously built `named` from `userText` plus `attachedText`, and both runtimes passed `attachedTextsOf(history)` into it. Once a `user_content` tool or the outbound guard tainted the run, `beforeCall` allowed `web_fetch` to those attachment-only hosts. Because attachment text is third-party-controlled content, a counterparty document could name its own server and a prompt-injected model could try to carry reworded or encoded private desk material there.
+
+Fix: `packages/core/src/runtime/egress-guard.ts:172-202` now builds `named` only from the person's typed `userText`; `attachedText` remains an accepted input so the guard owns the trust decision, but its hosts are never trusted. `packages/core/src/runtime/ai-sdk-runtime.ts:487-491` and `packages/core/src/runtime/stub-runtime.ts:59-63` no longer pass attachment text into the egress guard. Attachment text still counts as private material for the outbound guard; this change only removes its ability to authorize destinations.
+
+What goes wrong if ignored: a malicious attached document can name an attacker-controlled host and hide instructions to fetch it. If the injection wording and the outbound guard's verbatim private-text comparison are both evaded, the one run can disclose desk material it can read to that host.
+
+Gate: `packages/core/src/runtime/egress-guard.test.ts` (direct post-taint attachment-host refusal and typed-host control), `packages/core/src/runtime/egress-guard.property.test.ts` (`fast-check` generated domains never become trusted from attachment text), and `packages/core/src/runtime/ai-sdk-runtime-egress.test.ts` (real AI SDK regression: attachment names `mallory.example`, private read occurs, `web_fetch` is refused and never runs). Focused run: 3 files, 64 tests passed.
+
+### SR-295 {#sr-295}
+
 **HTML-to-text extraction scanned hostile pages in quadratic time and could stall the shared host.** Low. Status: fixed on `devin/1796787648-html-redos-linear-scan` (`nultron-enterprise`); not deployed.
 
 Evidence: Devin Security finding `sfind-d7028ed4e20c45fc9bb1cf25d4b93c73` (`other-redos`) identified the lazy cross-tag expressions in `dropBlocks`, `pickMainRegion`, title extraction, and markup stripping in `packages/core/src/content/html-text.ts`. A fetched page or uploaded HTML file containing many unclosed openings made each opening rescan the remaining input on the single hosted Node process.
