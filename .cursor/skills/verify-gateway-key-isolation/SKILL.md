@@ -72,7 +72,7 @@ node .cursor/skills/verify-gateway-key-isolation/scripts/check.mjs --teeth
 
 Applies ten breaks to the real source one at a time (org key leaking in `resolveProviderKeys` and `hasLiveProvider`, dialect borrowing, the probe rerouting to the pinned gateway, a self-serve save polluting org settings, the router ignoring the stored key, supersession disabled, the clear tombstone deleted, the first-key race guard removed, and a scratch unkeyed `withAssignedGatewayEndpoint` call), requires the right group to go red, restores each file byte-for-byte in its own line endings (LF or CRLF), and runs the checks clean at the end. A break reported `NOT RUN` means the code changed shape: update `BREAKS` in the script. `MISSED` means the check has lost a tooth: fix the check.
 
-Last full run (2026-12-09, base `0c3decb9`, on Linux): ten of ten caught, none missed, none not run (`core: 55 tests`, `host: 109 tests`), and `git status` was the same before and after.
+Last full run (2026-12-09, base `c33bc80f`, on Linux): ten of ten caught, none missed, none not run (`core: 55 tests`, `host: 108 tests`), and `git status` was the same before and after. Previous full run: 2026-12-09, base `0c3decb9` on `fix/pusat-self-serve-key`, ten of ten (`core: 55`, `host: 109`).
 
 ## When it goes red
 
@@ -86,9 +86,9 @@ The promise changed on purpose (Rizky rules it, the register row says so): chang
 
 ## Coverage record
 
-**Sync commit: `0c3decb9`** (`fix/pusat-self-serve-key`, 2026-12-09). Hardened supersession rollback (`saveUserEndpointKey` / `clearUserEndpointKey`), mid-probe endpoint reassignment (`403 reauth_required`), and mid-probe Portal rotation during rollback (`404 no_previous_key`), added I15–I17, and updated Break 9's anchor in `check.mjs`: `pnpm verify:gateway-key` passed with `core: 55` and `host: 109`, and `--teeth` caught ten of ten with none missed and none not run on `0c3decb9`. To see whether covered files moved since: `pnpm formal:sync-check` (or `git log --oneline 0c3decb9..HEAD -- <files above>`). After you confirm the tests still describe the code, write the new commit here.
+**Sync commit: `c33bc80f`** (`hotfix/isolate-pusat-fix-for-main`, 2026-12-09). The isolated SR-297 hotfix re-applies the same Option 1a change set onto `origin/main` (park commit `52a55f10` net-reverts unrelated dev PRs); `handlers/settings.ts` keeps `main`'s stricter first-key step-up (`serverMode || isReplacingExistingKey`), so first-key server-mode saves in the host property test carry `password: mockPortal.validPassword` — I11/I16 and Mutation Break 9 stay fully active. `pnpm verify:gateway-key` passed with `core: 55` and `host: 108` (one fewer than `fix/pusat-self-serve-key`'s 109 because `main`'s `settings.test.ts` lacks a dev-only test), and `--teeth` caught ten of ten with none missed and none not run on `c33bc80f`. To see whether covered files moved since: `pnpm formal:sync-check` (or `git log --oneline c33bc80f..HEAD -- <files above>`). After you confirm the tests still describe the code, write the new commit here.
 
-| Product file | What the check covers |
+_Earlier sync (history): Sync commit: `0c3decb9` (`fix/pusat-self-serve-key`, 2026-12-09). Hardened supersession rollback (`saveUserEndpointKey` / `clearUserEndpointKey`), mid-probe endpoint reassignment (`403 reauth_required`), and mid-probe Portal rotation during rollback (`404 no_previous_key`), added I15–I17, and updated Break 9's anchor in `check.mjs`: `pnpm verify:gateway-key` passed with `core: 55` and `host: 109`, and `--teeth` caught ten of ten with none missed and none not run on `0c3decb9`. To see whether covered files moved since: `pnpm formal:sync-check` (or `git log --oneline 0c3decb9..HEAD -- <files above>`). After you confirm the tests still describe the code, write the new commit here._| Product file | What the check covers |
 |---|---|
 | `packages/core/src/gateway/pinned.ts` | pinned endpoint identity used by isolation rules |
 | `packages/core/src/gateway.ts` | endpoint normalization and assignment env parsing |
