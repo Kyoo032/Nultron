@@ -1,10 +1,16 @@
 # Unreleased changes (web / OPC desk)
 
-### External data-source SQL executor allowlist fix (2026-12-09, target `nultron-enterprise`)
+### Egress attachment trust boundary (SR-294, 2026-12-09, target `nultron-enterprise`)
 
 Lanes: enterprise, tester
 
-- Blocked Postgres `ts_rewrite` and tablefunc `crosstab`/`crosstab2`/`crosstab3`/`crosstab4`/`connectby` as external SQL connector function calls because they execute SQL text or resolve relation names outside the table allowlist. Added deterministic and seeded property coverage for direct, quoted, schema-qualified and whitespace-separated spellings; same-named columns remain readable.
+- The live and stub runtimes no longer treat hosts named only inside attached files as person-approved `web_fetch` destinations after a run is tainted. Attachment text remains private material for the outbound guard, but only typed user text or same-run search results can authorize post-taint fetches. Regression coverage includes direct unit tests, a `fast-check` trust-boundary property test, and a real AI SDK run proving the attachment-named host is refused without executing.
+
+### External data-source SQL executor allowlist fix (SR-295, 2026-12-09, target `nultron-enterprise`)
+
+Lanes: enterprise, tester
+
+- Blocked Postgres `ts_rewrite` and tablefunc `crosstab`/`crosstab2`/`crosstab3`/`crosstab4`/`connectby` as external SQL connector function calls because they execute SQL text or resolve relation names outside the table allowlist. Added deterministic and seeded property coverage for direct, quoted, schema-qualified and whitespace-separated spellings; same-named columns and table aliases with column lists remain readable.
 
 ### Nultron v3 Direction C ("Brand line") UI/UX overhaul (Phases 1–7, target `nultron-enterprise`)
 

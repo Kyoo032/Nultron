@@ -135,8 +135,8 @@ const BRAND = {
 /** v3 roles the desk did not have before: they carry the v3 value now. */
 const LIGHT_ROLES = {
   "--card": "#ffffff",
-  "--wash": "#e2e9f3",
-  "--line-strong": "#aebcd0",
+  "--wash": "#e1e9f4",
+  "--line-strong": "#8fa4c1",
   "--ink": "#0a0f1c",
   "--ink-2": "#202a3d",
   "--ink-3": "#414e66",
@@ -154,7 +154,7 @@ const LIGHT_ROLES = {
   "--info": "#0a6a86",
   "--info-soft": "#dff5fb",
   "--info-fill": "var(--sky)",
-  "--skel": "#e3eaf4",
+  "--skel": "#e0e8f3",
   "--skel-hi": "#f1f5fb",
 } as const;
 
@@ -186,10 +186,10 @@ const DARK_ROLES = {
 const V3_PALETTE_TARGETS = {
   light: {
     "--font": '"Plus Jakarta Sans"',
-    "--bg": "#f4f6fa",
-    "--surface": "#eaf0f7",
-    "--surface-2": "#e2e9f3",
-    "--line": "#d0dae8",
+    "--bg": "#e9eff7",
+    "--surface": "#f1f5fb",
+    "--surface-2": "#e1e9f4",
+    "--line": "#c3d1e3",
     "--accent": "#1559ff",
     "--accent-hover": "#0f47e0",
     "--accent-soft": "#e6eeff",
@@ -197,7 +197,7 @@ const V3_PALETTE_TARGETS = {
     "--ok": "#0a7353",
     "--warn": "#8a5300",
     "--danger": "#b8321a",
-    "--rail": "#eaf0f7",
+    "--rail": "#f1f5fb",
     "--rail-text": "#0a0f1c",
     "--rail-accent": "#0a3bc4",
     "--mode-chat": "#1559ff",
@@ -278,7 +278,7 @@ const LEGACY_VALUES = {
   "--text": "#0a0f1c",
   "--text-2": "#202a3d",
   "--text-3": "#414e66",
-  "--surface-2": "#e2e9f3",
+  "--surface-2": "#e1e9f4",
 } as const;
 
 // --- Tokens ---------------------------------------------------------------------------------------

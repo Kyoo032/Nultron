@@ -8719,14 +8719,25 @@ Gate: `pnpm --filter @agentforge/portal test` green; full `pnpm ci:local` on the
 
 ### SR-294 {#sr-294}
 
+**Hosts named only inside attached files became trusted `web_fetch` destinations after the run read private material (Devin Security `sfind-b8c3ddf3006741b5bb6a73e2848050ba`).** Low. Status: fixed on `devin/1796787645-egress-attachment-trust` (2026-12-09, `nultron-enterprise`); not deployed.
+
+Evidence: `createEgressGuard` previously built `named` from `userText` plus `attachedText`, and both runtimes passed `attachedTextsOf(history)` into it. Once a `user_content` tool or the outbound guard tainted the run, `beforeCall` allowed `web_fetch` to those attachment-only hosts. Because attachment text is third-party-controlled content, a counterparty document could name its own server and a prompt-injected model could try to carry reworded or encoded private desk material there.
+
+Fix: `packages/core/src/runtime/egress-guard.ts:172-202` now builds `named` only from the person's typed `userText`; `attachedText` remains an accepted input so the guard owns the trust decision, but its hosts are never trusted. `packages/core/src/runtime/ai-sdk-runtime.ts:487-491` and `packages/core/src/runtime/stub-runtime.ts:59-63` no longer pass attachment text into the egress guard. Attachment text still counts as private material for the outbound guard; this change only removes its ability to authorize destinations.
+
+What goes wrong if ignored: a malicious attached document can name an attacker-controlled host and hide instructions to fetch it. If the injection wording and the outbound guard's verbatim private-text comparison are both evaded, the one run can disclose desk material it can read to that host.
+
+Gate: `packages/core/src/runtime/egress-guard.test.ts` (direct post-taint attachment-host refusal and typed-host control), `packages/core/src/runtime/egress-guard.property.test.ts` (`fast-check` generated domains never become trusted from attachment text), and `packages/core/src/runtime/ai-sdk-runtime-egress.test.ts` (real AI SDK regression: attachment names `mallory.example`, private read occurs, `web_fetch` is refused and never runs). Focused run: 3 files, 64 tests passed.
+
+### SR-295 {#sr-295}
+
 **Postgres `ts_rewrite` and tablefunc dynamic readers bypassed the external data-source table allowlist.** Medium. Status: fixed on `devin/1796787637-sqlguard` (`nultron-enterprise`); not deployed.
 
 Evidence: Devin Security finding `sfind-e986cd9e4c934fec8aa0a87d51a88031` showed that `FORBIDDEN_FUNCTIONS` named `query_to_xml` and `ts_stat` but omitted `ts_rewrite`; the inner SELECT remains a string literal, so `tableReferences` never saw the relation it read. Review of common SQL-text and relation-name executors also found tablefunc `crosstab`, predefined `crosstab2`/`crosstab3`/`crosstab4`, and `connectby` paths.
 
-Fix: `packages/host/src/data-sources/sql-guard.ts:84-109,236-242` exports `SQL_TEXT_OR_RELATION_EXECUTORS` and folds those names into `FORBIDDEN_FUNCTIONS`, so direct, quoted, schema-qualified, and whitespace-separated calls fail closed while same-named columns on allowlisted tables remain readable.
+Fix: `packages/host/src/data-sources/sql-guard.ts:84-109,236-242` exports `SQL_TEXT_OR_RELATION_EXECUTORS` and folds those names into `FORBIDDEN_FUNCTIONS`, so direct, quoted, schema-qualified, and whitespace-separated calls fail closed while same-named columns on allowlisted tables remain readable. `packages/host/src/data-sources/sql-query.ts:409-426` hands the FROM/JOIN scanner's consumed alias token indexes to the guard, so `FROM orders AS crosstab(order_id)` remains an alias declaration rather than a blocked call.
 
 What goes wrong if ignored: a member, or a prompt planted in content the agent reads, could use `query_data_source` to read tables in the connected organization's own Postgres database that its admin did not allowlist.
 
-Gate: `packages/host/src/data-sources/sql-guard.test.ts:65-95` covers direct, quoted, schema-qualified `ts_rewrite`/tablefunc spellings and the exact nested-SELECT `ts_rewrite` attack shape; `packages/host/src/data-sources/sql-guard.property.test.ts:239-267` iterates every exported executor across generated spellings. Targeted Vitest passed (37 tests, including `mysql.test.ts` regression coverage).
-
+Gate: `packages/host/src/data-sources/sql-guard.test.ts:65-95` covers direct, quoted, schema-qualified `ts_rewrite`/tablefunc spellings and the exact nested-SELECT `ts_rewrite` attack shape; `packages/host/src/data-sources/sql-guard.property.test.ts:117-134` pins alias-versus-call behavior and `:258-283` iterates every exported executor across generated spellings. Targeted Vitest passed (39 tests, including `mysql.test.ts` regression coverage).
 
