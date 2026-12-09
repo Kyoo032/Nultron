@@ -8731,6 +8731,18 @@ Gate: `packages/core/src/runtime/egress-guard.test.ts` (direct post-taint attach
 
 ### SR-295 {#sr-295}
 
+**Education's PNG page reader inflated uploaded IDAT data without an output-size cap.** Low. Status: fixed on `devin/1796787667-png-decompression-cap` (2026-12-09, `nultron-enterprise`); not deployed.
+
+Evidence: Devin Security finding `sfind-375897c1671e4d2398c461516ed71d93` (decompression bomb) found that `decodePng` checked only the declared dimensions before joining every IDAT chunk and calling `inflateSync` without `maxOutputLength` in `packages/university/src/education/page-face.ts`. A signed-in hosted user could reach the path through `POST /api/v1/education/book`; availability harm only, with no data exposure.
+
+Fix: `packages/university/src/education/page-face.ts:18-27` derives a compressed-input ceiling from zlib's `deflateBound` for the largest supported bitmap (4000×4000), `:154-159` rejects accumulated IDAT data above that ceiling before concatenation, and `:175-179` calls `inflateSync` with `maxOutputLength` set to the declared image's exact unfiltered scanline length `(width + 1) * height`. Oversized or otherwise invalid streams return the reader's existing local empty result.
+
+What goes wrong if ignored: one small crafted PNG within the upload body cap could expand toward gigabytes in the single hosted Node process, stalling it or causing an out-of-memory restart for every tenant on that host.
+
+Gate: `packages/university/src/education/page-face-security.property.test.ts` builds the finding's 1×1 PNG whose IDAT inflates to 200 MiB and asserts an empty result with bounded time and RSS growth; `packages/university/src/education/page-face.test.ts` keeps the valid round-trip green; full `pnpm ci:local` on the branch.
+
+### SR-296 {#sr-296}
+
 **Live Edit agent generation bypassed the per-turn cap, high-cost confirmation, and tenant spend reservations.** Medium. Status: fixed on `devin/1796787649-edit-agent-spend-caps` (`nultron-enterprise`); not deployed.
 
 Evidence: Devin Security finding `sfind-d4ab20a4127a4a09bda3f078623fd453` (`rate-limit-bypass`). `runEditAgent` created a per-turn `TurnBudget` but did not carry it in `EditToolContext`; `hostEditBackend.startGenerateJob` called the shared enqueue path directly, so live `generate_image` / `generate_video` calls were queued without `chargeTurnBudget`, the over-$1 confirmation, or `admitGenerativeSpend` held for the job lifetime.
