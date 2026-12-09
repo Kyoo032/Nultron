@@ -8741,4 +8741,15 @@ What goes wrong if ignored: one small crafted PNG within the upload body cap cou
 
 Gate: `packages/university/src/education/page-face-security.property.test.ts` builds the finding's 1×1 PNG whose IDAT inflates to 200 MiB and asserts an empty result with bounded time and RSS growth; `packages/university/src/education/page-face.test.ts` keeps the valid round-trip green; full `pnpm ci:local` on the branch.
 
+### SR-296 {#sr-296}
+
+**HTML-to-text extraction scanned hostile pages in quadratic time and could stall the shared host.** Low. Status: fixed on `devin/1796787648-html-redos-linear-scan` (`nultron-enterprise`); not deployed.
+
+Evidence: Devin Security finding `sfind-d7028ed4e20c45fc9bb1cf25d4b93c73` (`other-redos`) identified the lazy cross-tag expressions in `dropBlocks`, `pickMainRegion`, title extraction, and markup stripping in `packages/core/src/content/html-text.ts`. A fetched page or uploaded HTML file containing many unclosed openings made each opening rescan the remaining input on the single hosted Node process.
+
+Fix: `packages/core/src/content/html-text.ts:95-174,193-242,248-330` now scans forward once for opening and closing tag pairs, stops when no closing tag remains, strips tag-like markup with bounded `indexOf` scans, and recognizes block tags without a cross-input lazy regex. Unterminated openings therefore cost one bounded pass rather than one tail scan per opening, while ordinary extraction, empty-body fallback, malformed tag handling, and output caps are preserved.
+
+What goes wrong if ignored: a desk user, or a site a desk user asks Nultron to read, could make the shared application process scan on the order of openings × input length and stop serving other tenants for minutes per request.
+
+Gate: `packages/core/src/content/html-text.test.ts` includes the required 1.5 MB repeated-`<script ` regression under 200 ms; `packages/core/src/content/html-text.property.test.ts` compares the parser with the legacy extraction oracle on bounded hostile markup and checks deterministic capped output; targeted Vitest, `tsc`, and Biome pass.
 
