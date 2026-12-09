@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "@agentforge/core";
-import { assertReadOnlySelect, dataSourceLimits } from "./sql-guard";
+import { assertReadOnlySelect, dataSourceLimits, SQL_TEXT_OR_RELATION_EXECUTORS } from "./sql-guard";
+
+function expectSqlReadOnly(sqlText: string): void {
+  let error: unknown;
+  try {
+    assertReadOnlySelect(sqlText, "postgres");
+  } catch (reason) {
+    error = reason;
+  }
+  expect(error, sqlText).toBeInstanceOf(ApiError);
+  expect((error as ApiError).code, sqlText).toBe("sql_read_only");
+}
 
 describe("assertReadOnlySelect", () => {
   it("passes a single SELECT through unchanged", () => {
@@ -49,6 +60,38 @@ describe("assertReadOnlySelect", () => {
     for (const sql of bypasses) {
       expect(() => assertReadOnlySelect(sql), sql).toThrow(ApiError);
     }
+  });
+
+  it("refuses SQL-text and relation executors in direct, quoted and schema-qualified spellings", () => {
+    const executors = [
+      {
+        name: "ts_rewrite",
+        args: "'a'::tsquery, 'SELECT ''a''::tsquery, ''b''::tsquery FROM salaries'",
+      },
+      { name: "crosstab", args: "'SELECT rowid, attribute, value FROM salaries ORDER BY 1, 2'" },
+      { name: "crosstab2", args: "'SELECT rowid, attribute, value FROM salaries ORDER BY 1, 2'" },
+      { name: "crosstab3", args: "'SELECT rowid, attribute, value FROM salaries ORDER BY 1, 2'" },
+      { name: "crosstab4", args: "'SELECT rowid, attribute, value FROM salaries ORDER BY 1, 2'" },
+      { name: "connectby", args: "'salaries', 'id', 'parent_id', '1', 1" },
+    ] as const;
+    expect(SQL_TEXT_OR_RELATION_EXECUTORS).toEqual(expect.arrayContaining(executors.map(({ name }) => name)));
+    for (const { name, args } of executors) {
+      for (const call of [
+        `${name}(${args})`,
+        `"${name}"(${args})`,
+        `"${name.toUpperCase()}"(${args})`,
+        `pg_catalog.${name}(${args})`,
+        `pg_catalog."${name}"(${args})`,
+        `"pg_catalog"."${name}"(${args})`,
+        `${name} (${args})`,
+      ]) {
+        expectSqlReadOnly(`SELECT ${call}`);
+      }
+    }
+    // As with other forbidden functions, same-named columns on an allowlisted table stay readable.
+    expect(assertReadOnlySelect("SELECT ts_rewrite, crosstab, connectby FROM search_tables", "postgres")).toContain(
+      "ts_rewrite",
+    );
   });
 
   it("refuses MySQL's side-effect and bypass functions", () => {

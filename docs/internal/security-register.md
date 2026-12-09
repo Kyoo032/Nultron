@@ -8773,3 +8773,15 @@ Fix: new `add_asset` writes are limited to `[A-Za-z0-9_-]+` asset ids (`assetWri
 
 Gate: `packages/core/src/edit/ops.test.ts`; `packages/host/src/edit/job-completion.test.ts`; `packages/host/src/edit/export-file-route.test.ts` (`/etc/hostname` refusal for render and non-render outputs, foreign-project scratch refusal, and valid render 200/206/416 behavior); `packages/host/src/edit/jobs-route.test.ts`; host and core `tsc --noEmit`.
 
+### SR-299 {#sr-299}
+
+**Postgres `ts_rewrite` and tablefunc dynamic readers bypassed the external data-source table allowlist.** Medium. Status: fixed on `devin/1796787637-sqlguard` (`nultron-enterprise`); not deployed.
+
+Evidence: Devin Security finding `sfind-e986cd9e4c934fec8aa0a87d51a88031` showed that `FORBIDDEN_FUNCTIONS` named `query_to_xml` and `ts_stat` but omitted `ts_rewrite`; the inner SELECT remains a string literal, so `tableReferences` never saw the relation it read. Review of common SQL-text and relation-name executors also found tablefunc `crosstab`, predefined `crosstab2`/`crosstab3`/`crosstab4`, and `connectby` paths.
+
+Fix: `packages/host/src/data-sources/sql-guard.ts:84-109,236-242` exports `SQL_TEXT_OR_RELATION_EXECUTORS` and folds those names into `FORBIDDEN_FUNCTIONS`, so direct, quoted, schema-qualified, and whitespace-separated calls fail closed while same-named columns on allowlisted tables remain readable. `packages/host/src/data-sources/sql-query.ts:409-426` hands the FROM/JOIN scanner's consumed alias token indexes to the guard, so `FROM orders AS crosstab(order_id)` remains an alias declaration rather than a blocked call.
+
+What goes wrong if ignored: a member, or a prompt planted in content the agent reads, could use `query_data_source` to read tables in the connected organization's own Postgres database that its admin did not allowlist.
+
+Gate: `packages/host/src/data-sources/sql-guard.test.ts:65-95` covers direct, quoted, schema-qualified `ts_rewrite`/tablefunc spellings and the exact nested-SELECT `ts_rewrite` attack shape; `packages/host/src/data-sources/sql-guard.property.test.ts:117-134` pins alias-versus-call behavior and `:258-283` iterates every exported executor across generated spellings. Targeted Vitest passed (39 tests, including `mysql.test.ts` regression coverage).
+
