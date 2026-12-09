@@ -10,8 +10,8 @@ Lanes: enterprise, tester
 
 Lanes: enterprise, tester
 
-- Live, stub, and harness Edit agent generation now carries the run's `TurnBudget` through `EditToolContext` and admits every paid image/video job through one host seam before enqueueing. The seam resolves the exact model/count/seconds/resolution once, refuses unpriced or stale prices, stops over-turn-cap jobs, routes high-cost generation into a plan card instead of running it, charges the turn before the row exists, rolls back failed enqueue attempts, and holds the tenant daily/monthly spend reservation until job settlement. Storyboard image generation and animation through the shared `startJob` path get the same treatment.
-- Regression coverage includes repeated live-agent video calls, shared `startJob` generation calls, in-flight reservation release on job settlement, unknown pricing, an over-$1 generation, daily-cap refusal with no new `edit_jobs` row, and fast-check invariants for cap accounting and rollback.
+- Live, stub, and harness Edit agent generation now carries the run's `TurnBudget` through `EditToolContext` and admits every paid image/video job through one host seam before enqueueing. The seam resolves the exact model/count/seconds/resolution once, refuses unpriced or stale prices, stops over-turn-cap jobs, routes high-cost generation into a plan card instead of running it, charges the turn before the row exists, rolls back failed enqueue attempts, and holds the tenant daily/monthly spend reservation until job settlement. Storyboard image generation and animation through the shared `startJob` path get the same treatment, with unstarted placeholder clips removed and unstarted stills restored when admission refuses the turn.
+- Regression coverage includes repeated live-agent video calls, shared `startJob` generation calls, in-flight reservation release on job settlement, unknown pricing, an over-$1 generation, daily-cap refusal with no new `edit_jobs` row, storyboard/animation cleanup after refusal, and fast-check invariants for cap accounting and rollback.
 
 ### Nultron v3 Direction C ("Brand line") UI/UX overhaul (Phases 1–7, target `nultron-enterprise`)
 

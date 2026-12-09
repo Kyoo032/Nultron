@@ -204,4 +204,96 @@ describe("edit tools", () => {
     expect(result).toMatchObject({ success: true, job: { kind: "generate_image" } });
     expect(jobs[0]).toMatchObject({ kind: "generate_image", prompt: "a cat" });
   });
+
+  it("rolls back unstarted storyboard placeholders when generation is refused", async () => {
+    let calls = 0;
+    const { backend, applied } = fakeBackend({
+      startJob: async (_tenant, job) => {
+        calls += 1;
+        if (calls === 2) {
+          return editToolRefusal("turn_cap_exceeded", "This turn would exceed the spend cap");
+        }
+        return { job: { id: `job-${calls}`, ...job } };
+      },
+    });
+    setEditToolBackend(backend);
+
+    const result = await invokeTool(
+      tool("generate_storyboard"),
+      { scene: "one\ntwo\nthree\nfour", shots: 4, aspect: "16:9", tier: "standard" },
+      tenant,
+    );
+
+    expect(result).toMatchObject({
+      success: false,
+      refused: "turn_cap_exceeded",
+      rollbackApplied: true,
+      plan: { id: "plan-1" },
+    });
+    expect(result).toMatchObject({ clipIds: [expect.any(String)] });
+    expect((result as { clipIds: string[] }).clipIds).toHaveLength(1);
+    expect(calls).toBe(2);
+    expect(applied).toHaveLength(2);
+    expect(applied[1]?.map((op) => op.type)).toEqual(["delete_clip", "delete_clip", "delete_clip"]);
+  });
+
+  it("restores unstarted animate-storyboard stills when generation is refused", async () => {
+    const project = emptyProject({ id: "p1", workspaceId: "ws-1", name: "Demo", aspect: "16:9" });
+    project.assets["img-1"] = { id: "img-1", kind: "image", storagePath: "img-1.png" };
+    project.assets["img-2"] = { id: "img-2", kind: "image", storagePath: "img-2.png" };
+    project.assets["vid-1"] = { id: "vid-1", kind: "video", storagePath: "vid-1.mp4", durationFrames: 90 };
+    project.clips.push(
+      {
+        id: "still-1",
+        trackId: "v1",
+        timelineStartFrame: 0,
+        durationFrames: 90,
+        status: "ready",
+        source: { assetId: "img-1", inFrame: 0 },
+        lineage: { prompt: "first still" },
+      },
+      {
+        id: "still-2",
+        trackId: "v1",
+        timelineStartFrame: 90,
+        durationFrames: 90,
+        status: "ready",
+        source: { assetId: "img-2", inFrame: 0 },
+        lineage: { prompt: "second still" },
+      },
+      {
+        id: "video-1",
+        trackId: "v1",
+        timelineStartFrame: 180,
+        durationFrames: 90,
+        status: "ready",
+        source: { assetId: "vid-1", inFrame: 0 },
+      },
+    );
+    let calls = 0;
+    const { backend, applied } = fakeBackend({
+      getProject: async () => project,
+      startJob: async (_tenant, job) => {
+        calls += 1;
+        if (calls === 2) {
+          return editToolRefusal("spend_quota_exceeded", "daily cap reached");
+        }
+        return { job: { id: `job-${calls}`, ...job } };
+      },
+    });
+    setEditToolBackend(backend);
+
+    const result = await invokeTool(
+      tool("animate_storyboard"),
+      { clipIds: ["still-1", "still-2", "video-1"] },
+      tenant,
+    );
+
+    expect(result).toMatchObject({ success: false, refused: "spend_quota_exceeded", rollbackApplied: true });
+    expect(calls).toBe(2);
+    expect(applied[0]?.map((op) => (op.payload as { clipId: string }).clipId)).toEqual(["still-1", "still-2"]);
+    expect(applied[1]).toEqual([
+      { type: "set_clip_status", payload: { clipId: "still-2", status: "ready" } },
+    ]);
+  });
 });
