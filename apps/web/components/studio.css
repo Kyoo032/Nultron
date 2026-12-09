@@ -352,10 +352,10 @@
 .studio-composer {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--line);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--line-strong));
   border-radius: var(--r-lg);
   background: var(--card);
-  box-shadow: var(--e1);
+  box-shadow: var(--e2);
   transition:
     border-color var(--dur-2) var(--ease),
     box-shadow var(--dur-2) var(--ease);
@@ -374,6 +374,9 @@
   align-items: center;
   gap: var(--s2);
   padding: var(--s3) var(--s4);
+  border-bottom: 1px solid var(--line);
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+  background: color-mix(in srgb, var(--accent-soft) 70%, var(--card));
 }
 
 .studio-composer-body {
@@ -399,7 +402,7 @@
 .studio-composer-input::placeholder {
   color: var(--ink-3);
   opacity: 1;
-  font-weight: 450;
+  font-weight: 500;
 }
 
 .studio-composer-bar {
