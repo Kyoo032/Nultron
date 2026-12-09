@@ -417,7 +417,17 @@ export function guardedSelect(
 ): { checked: string; refs: string[][] } {
   const trimmed = sqlText.trim();
   const tokens = tokenizeSql(trimmed, dialect);
-  const { refs, consumedAliases } = tableScan(tokens, dialect);
+  let refs: string[][];
+  let consumedAliases: Set<number>;
+  try {
+    ({ refs, consumedAliases } = tableScan(tokens, dialect));
+  } catch (error) {
+    // Read-only precedence: if the table scan cannot read the shape because a blocked function
+    // is used as a row source, the caller must still see `sql_read_only`, not a table 403. Re-run
+    // the guard without alias exemptions; its refusal wins, otherwise the table error stands.
+    assertReadOnlySelect(trimmed, dialect);
+    throw error;
+  }
   const checked = assertReadOnlySelect(trimmed, dialect, { aliasIndexes: consumedAliases });
   return { checked, refs };
 }
