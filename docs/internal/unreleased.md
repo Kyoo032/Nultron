@@ -1,5 +1,11 @@
 # Unreleased changes (web / OPC desk)
 
+### Egress attachment trust boundary (SR-294, 2026-12-09, target `nultron-enterprise`)
+
+Lanes: enterprise, tester
+
+- The live and stub runtimes no longer treat hosts named only inside attached files as person-approved `web_fetch` destinations after a run is tainted. Attachment text remains private material for the outbound guard, but only typed user text or same-run search results can authorize post-taint fetches. Regression coverage includes direct unit tests, a `fast-check` trust-boundary property test, and a real AI SDK run proving the attachment-named host is refused without executing.
+
 ### Nultron v3 Direction C ("Brand line") UI/UX overhaul (Phases 1–7, target `nultron-enterprise`)
 
 Lanes: enterprise, tester
