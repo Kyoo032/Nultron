@@ -18,7 +18,12 @@ import {
   readTenantConfig,
   revokeSession,
 } from "../flows/session";
-import { authenticateClient, exchangeAuthorizationCode, exchangeRefreshToken } from "../flows/token";
+import {
+  authenticateClient,
+  exchangeAuthorizationCode,
+  exchangeRefreshToken,
+  withoutGatewayKey,
+} from "../flows/token";
 import { boundedField, stringField } from "../security/body";
 import type { PortalRequest, PortalResponse, PortalRoute } from "../server";
 import {
@@ -65,7 +70,8 @@ async function postToken(runtime: PortalRuntime, request: PortalRequest): Promis
   const clientSecret = boundedField(body.fields, "client_secret", MAX_TOKEN_FIELD);
 
   // A refresh from a confidential client is counted against the client. Every other request here
-  // is counted against the address, before anything is looked up.
+  // is counted against the address, before anything is looked up. A public refresh still rotates for
+  // the legacy device contract, but its answer is narrowed before it leaves this route.
   if (grantType === "refresh_token" && clientId && clientSecret) {
     return postConfidentialRefresh(runtime, context, body.fields, { clientId, clientSecret });
   }
@@ -92,7 +98,7 @@ async function postToken(runtime: PortalRuntime, request: PortalRequest): Promis
   }
 
   if (grantType === "refresh_token") {
-    return refresh(runtime, context, body.fields);
+    return refresh(runtime, context, body.fields, { confidentialClient: false });
   }
 
   return tokenError("invalid_request");
@@ -126,14 +132,15 @@ async function postConfidentialRefresh(
   if (!refusal.ok) {
     return tokenError("rate_limited", refusal.retryAfter);
   }
-  return refresh(runtime, context, fields);
+  return refresh(runtime, context, fields, { confidentialClient: true });
 }
 
-/** The refresh itself, once the caller's rate-limit bucket has been decided. */
+/** The refresh itself, once the caller's rate-limit bucket and audience have been decided. */
 async function refresh(
   runtime: PortalRuntime,
   context: RequestContext,
   fields: Readonly<Record<string, unknown>>,
+  audience: { readonly confidentialClient: boolean },
 ): Promise<PortalResponse> {
   const refreshToken = boundedField(fields, "refresh_token", MAX_TOKEN_FIELD);
   // Required, and shaped like a `devices.id`. `rotate_refresh_token` compares it with the
@@ -150,7 +157,10 @@ async function refresh(
     ip: context.ip,
     userAgent: context.userAgent,
   });
-  return result.ok ? jsonResponse(200, result.body) : tokenError(result.reason);
+  if (!result.ok) {
+    return tokenError(result.reason);
+  }
+  return jsonResponse(200, audience.confidentialClient ? result.body : withoutGatewayKey(result.body));
 }
 
 async function postDeviceCode(runtime: PortalRuntime, request: PortalRequest): Promise<PortalResponse> {

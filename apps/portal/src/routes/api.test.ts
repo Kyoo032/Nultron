@@ -505,6 +505,29 @@ describe("the device-code flow", () => {
     expect(body.gateway_endpoint).toBe(endpoint);
     expect(body).not.toHaveProperty("gateway_key");
 
+    // The legacy device session is a public client for its whole token lifecycle: an
+    // unauthenticated refresh carries the endpoint but never its bearer key.
+    const publicRefresh = await createAgent(portal.origin).postJson("/auth/token", {
+      grant_type: "refresh_token",
+      refresh_token: body.refresh_token,
+      device_id: body.device_id,
+    });
+    expect(publicRefresh.status).toBe(200);
+    const publicBody = publicRefresh.json<Record<string, unknown>>();
+    expect(publicBody.gateway_endpoint).toBe(endpoint);
+    expect(publicBody).not.toHaveProperty("gateway_key");
+
+    // The hosted app's confidential client still receives the key on the same chain.
+    const confidentialRefresh = await createAgent(portal.origin).postJson("/auth/token", {
+      grant_type: "refresh_token",
+      refresh_token: publicBody.refresh_token,
+      device_id: body.device_id,
+      client_id: CLIENT_ID,
+      client_secret: clientSecret,
+    });
+    expect(confidentialRefresh.status).toBe(200);
+    expect(confidentialRefresh.json<Record<string, unknown>>().gateway_key).toBe("device-flow-test-key");
+
     // Single use: a second poll on a redeemed code is invalid_grant, not a second session.
     const replay = await createAgent(portal.origin).postJson("/auth/device/token", {
       device_code: started.device_code,

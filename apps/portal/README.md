@@ -22,8 +22,9 @@ It serves the whole login: the browser flow (`/authorize` and its form posts), `
 for the authorization-code and refresh grants, `/auth/logout`, `/auth/session`, `/tenant/config`,
 `/.well-known/jwks.json` and `/healthz`. The retired device-code flow (`/auth/device/code`, `/activate`,
 `/auth/device/approve`, `/auth/device/token`) is still in the source for the wire-compatible integration
-suite, but it is off unless `PORTAL_DEVICE_AUTH=1`, refused in production, and blocked at Caddy. How each
-one behaves and which test pins it is in the map page,
+suite, but it is off unless `PORTAL_DEVICE_AUTH=1`, refused in production, and blocked at Caddy. When that
+legacy surface is enabled for tests, its token bodies and every unauthenticated refresh omit `gateway_key`.
+How each one behaves and which test pins it is in the map page,
 [`docs/internal/maps/portal-service.md`](../../docs/internal/maps/portal-service.md) — read that
 before changing anything here.
 

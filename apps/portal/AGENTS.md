@@ -186,8 +186,10 @@ Read [`docs/internal/maps/portal-service.md`](../../docs/internal/maps/portal-se
 changing any of it — it carries the wire contract, every security control with the test that pins
 it, and the gotchas. The retired device-code surface (`/activate*`, `/auth/device/*`) is off by default,
 refused in production, and blocked by Caddy; integration tests opt in through
-`startTestPortal({ config: { deviceAuth: true } })`. Do not register it for a production caller without
-Rizky's explicit decision. The shape in one paragraph: **routes are thin** (`src/routes/**`: parse,
+`startTestPortal({ config: { deviceAuth: true } })`. Legacy device-token and unauthenticated refresh bodies
+never carry `gateway_key`; that key is only for the hosted client's authenticated `/auth/token` exchange or
+refresh. Do not register the device surface for a production caller without Rizky's explicit decision.
+The shape in one paragraph: **routes are thin** (`src/routes/**`: parse,
 limit, check CSRF, call a flow, render), **flows hold the decisions** (`src/flows/**`), **guards
 live in one place each** (`src/security/**`), and every user-facing string is a key in
 `locales/{en,id}/portal.json` — including the reason-code table, which the JSON error bodies and

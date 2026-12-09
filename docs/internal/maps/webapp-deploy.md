@@ -1,6 +1,6 @@
 # Map — webapp-deploy: the hosted deployment stack
 
-Last verified: 2026-12-09 on `devin/1796787674-retire-device-auth` (SR-294): both portal reverse-proxy configurations answer `@retired_device_auth path /auth/device*` with 404 before `reverse_proxy`, closing the retired unauthenticated device-code surface at the edge even if an upstream route registration regresses. `webapp-deploy/portal.env.example` and the release template explicitly say not to set `PORTAL_DEVICE_AUTH`; `scripts/pilot-deploy.test.mjs` pins both the edge rule and the absence of the switch from compose.
+Last verified: 2026-12-09 on `devin/1796787674-retire-device-auth` (SR-294): both portal reverse-proxy configurations answer `@retired_device_auth path /auth/device*` with 404 before `reverse_proxy`, closing the retired unauthenticated device-code surface at the edge even if an upstream route registration regresses. `webapp-deploy/portal.env.example` explicitly says not to set `PORTAL_DEVICE_AUTH`; `scripts/pilot-deploy.test.mjs` pins both the edge rule and the absence of the switch from compose.
 
 Last verified: 2026-12-08 on `fix/login-and-tester2`: the existing `apps/portal` Docker copy/allowlist already carries `apps/portal/assets/portal.js`, so no deploy artifact change was needed for the password-toggle script; `webapp-deploy/portal.env.example` continues to select password sign-in with optional-by-default TOTP (`PORTAL_TOTP_REQUIRED=off`).
 

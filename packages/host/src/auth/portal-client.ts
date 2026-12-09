@@ -39,9 +39,11 @@
  *          "client_id": "<id>", "client_secret": "<secret>" }
  *
  *    The answer is the token body read by `toTokens` below. The retired device poll returns the
- *    same fields except `gateway_key`, and production does not register that device surface (SR-294).
+ *    same fields except `gateway_key`; an unauthenticated refresh is narrowed the same way, and
+ *    production does not register that device surface (SR-294).
  *
- * 3. **Refresh and logout are unchanged**, and so are the response and error bodies: `toTokens`
+ * 3. **Refresh and logout are unchanged for the confidential hosted client**, and so are its response
+ *    and error bodies: `toTokens`
  *    and `mapPortalError` are exactly what they were before Phase 9 — plus one field. Since
  *    2026-10-01 every token body (both grants of `/auth/token`, and the retired `/auth/device/token`)
  *    carries `role`: `owner` | `admin` | `member`, read from the member's row at each mint and refresh, so a

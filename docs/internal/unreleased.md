@@ -5,7 +5,7 @@
 Lanes: enterprise
 
 - `/auth/device/code`, `/auth/device/token`, `/auth/device/approve`, and every `/activate*` route are unregistered unless `PORTAL_DEVICE_AUTH=1` outside production; production refuses to boot with the switch, and both Caddy portal edges answer `/auth/device*` 404 before proxying. Legacy device integration tests opt in explicitly.
-- Device-token responses never contain `gateway_key`, while the confidential hosted `/auth/token` authorization-code and refresh contracts are unchanged.
+- Device-token and unauthenticated refresh responses never contain `gateway_key`, while the confidential hosted `/auth/token` authorization-code and refresh contracts are unchanged.
 
 ### Nultron v3 Direction C ("Brand line") UI/UX overhaul (Phases 1–7, target `nultron-enterprise`)
 

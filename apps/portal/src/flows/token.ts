@@ -77,6 +77,15 @@ export type MintedTokenResult =
   | { readonly ok: false; readonly reason: PortalReason };
 
 /**
+ * The narrowed token body for a caller that did not authenticate as the confidential hosted client.
+ * The operator-assigned gateway bearer key is never for a public or legacy device caller.
+ */
+export function withoutGatewayKey(body: MintedTokenResponseBody): TokenResponseBody {
+  const { gateway_key: _dropped, ...withoutKey } = body;
+  return Object.freeze(withoutKey);
+}
+
+/**
  * "`scope` is coarse and is set from `tenant_config.feature_flags` at issue time"
  * (`device-code-login.md`, Token design). Chat and models are what every tenant gets.
  */
@@ -104,7 +113,7 @@ export interface AuthorizationCodeGrant {
 export async function exchangeAuthorizationCode(
   runtime: PortalRuntime,
   grant: AuthorizationCodeGrant,
-): Promise<TokenResult> {
+): Promise<MintedTokenResult> {
   const tenantId = await runtime.store.resolve.byAuthCode(grant.code);
   if (!tenantId) {
     // Unknown code. No audit row: there is no tenant to write it against, and audit_log.tenant_id
@@ -367,7 +376,7 @@ export interface RefreshGrant {
 export async function exchangeRefreshToken(
   runtime: PortalRuntime,
   grant: RefreshGrant,
-): Promise<TokenResult> {
+): Promise<MintedTokenResult> {
   // Read 32 random bytes, keep the base64url form for the client, hand the hash to the function.
   const successor = randomToken();
   const rotated = await runtime.store.rotateRefreshToken({
