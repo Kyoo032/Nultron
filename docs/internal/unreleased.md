@@ -1,5 +1,11 @@
 # Unreleased changes (web / OPC desk)
 
+### Education PNG reader decompression cap (SR-294, target `nultron-enterprise`)
+
+Lanes: enterprise, tester
+
+- The Education book reader now rejects accumulated PNG IDAT input above zlib's deflate bound for the largest supported bitmap and caps zlib output at the declared image's exact scanline length, so a crafted small-dimension decompression bomb fails closed to the existing local empty result instead of allocating unbounded memory. Regression coverage builds a 1×1 PNG whose IDAT inflates to 200 MiB and asserts bounded time and RSS growth.
+
 ### Nultron v3 Direction C ("Brand line") UI/UX overhaul (Phases 1–7, target `nultron-enterprise`)
 
 Lanes: enterprise, tester
