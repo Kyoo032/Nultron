@@ -8729,7 +8729,7 @@ What goes wrong if ignored: a malicious attached document can name an attacker-c
 
 Gate: `packages/core/src/runtime/egress-guard.test.ts` (direct post-taint attachment-host refusal and typed-host control), `packages/core/src/runtime/egress-guard.property.test.ts` (`fast-check` generated domains never become trusted from attachment text), and `packages/core/src/runtime/ai-sdk-runtime-egress.test.ts` (real AI SDK regression: attachment names `mallory.example`, private read occurs, `web_fetch` is refused and never runs). Focused run: 3 files, 64 tests passed.
 
-### SR-295 {#sr-295}
+### SR-296 {#sr-295}
 
 **HTML-to-text extraction scanned hostile pages in quadratic time and could stall the shared host.** Low. Status: fixed on `devin/1796787648-html-redos-linear-scan` (`nultron-enterprise`); not deployed.
 

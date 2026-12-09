@@ -6,7 +6,7 @@ Lanes: enterprise, tester
 
 - The live and stub runtimes no longer treat hosts named only inside attached files as person-approved `web_fetch` destinations after a run is tainted. Attachment text remains private material for the outbound guard, but only typed user text or same-run search results can authorize post-taint fetches. Regression coverage includes direct unit tests, a `fast-check` trust-boundary property test, and a real AI SDK run proving the attachment-named host is refused without executing.
 
-### Close HTML extraction regex denial of service (SR-295, target `nultron-enterprise`)
+### Close HTML extraction regex denial of service (SR-296, target `nultron-enterprise`)
 
 Lanes: enterprise, tester
 
