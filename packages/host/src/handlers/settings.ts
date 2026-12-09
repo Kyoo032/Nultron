@@ -1,10 +1,8 @@
 import {
   ApiError,
   assignedGatewayEndpoint,
-  assignedGatewayKey,
   canAdminister,
   type GatewayGatePayload,
-  gatewayUrlOverride,
   getTool,
   guidePayload,
   hasLiveProvider,
@@ -13,8 +11,8 @@ import {
   isAppLocale,
   isPreviewGatewayEndpointMisconfigured,
   isServerMode,
+  keyFingerprintOrNull,
   maskSecrets,
-  pinnedGatewayBaseUrl,
   redactSecrets,
   reportAuditEvent,
   RESET_CONFIRM_WORD,
@@ -60,17 +58,31 @@ import { isApiKeyActor } from "../role-policy";
 import { modeDefaultsFor, refreshModelCache } from "../selectable-models";
 import {
   clearGatewayKeyEverywhere,
+  clearUserEndpointKey,
+  hasValidPreviousEndpointKey,
+  isUserEndpointRecordSuperseded,
   loadSettings,
+  loadUserEndpointKeyRecord,
   loadUserGuide,
   loadUserKeyLater,
   loadUserLocaleChoice,
   localDataDir,
+  resolveStoredAssignedGatewayKey,
+  rollbackUserEndpointKey,
   saveKeysToDesks,
   saveSettings,
+  saveUserEndpointKey,
   saveUserLocale,
   tenantFingerprintKey,
   wireKeyFingerprint,
 } from "../settings-store";
+import {
+  currentAssignedGatewayEndpoint,
+  currentAssignedGatewayKey,
+  currentAssignedPortalKeyFingerprint,
+  withAssignedGatewayEndpoint,
+} from "../gateway-endpoint-scope";
+import { hostSessionStore } from "../auth";
 import { getTenant } from "../tenant";
 // Phase 8: the hosted "Start over". Everything policy-shaped is checked in there, not here.
 import { resetTenant } from "../tenant-reset";
@@ -128,6 +140,58 @@ function emitSettingsFieldAudits(
   }
 }
 
+/**
+ * The operator-assigned endpoint this hosted request is bound to, or null when the request is not
+ * a signed-in hosted session on one. Reads the request scope first (the router binds it), falling
+ * back to the process-wide reader for callers already inside the scope.
+ */
+function hostedAssignedEndpoint(tenant: TenantContext, serverMode: boolean): string | null {
+  return serverMode && tenant.userId?.trim() ? (currentAssignedGatewayEndpoint() ?? assignedGatewayEndpoint()) : null;
+}
+
+/**
+ * The portal-issued bearer key this session carries for `assignedEndpoint`, straight from the
+ * session row, or `{ found: false }` when the row is gone or the endpoint no longer matches.
+ */
+async function currentPortalKeyForSession(
+  request: HostRequest,
+  assignedEndpoint: string,
+  serverMode: boolean,
+): Promise<{ found: boolean; reassigned: boolean; portalKey: string | null }> {
+  if (!serverMode || !request.session?.id) {
+    return { found: false, reassigned: false, portalKey: null };
+  }
+  try {
+    const store = hostSessionStore();
+    const row = await store.find(request.session.id);
+    if (row && row.gatewayEndpoint === assignedEndpoint) {
+      return { found: true, reassigned: false, portalKey: await store.readEndpointKey(request.session.id, assignedEndpoint) };
+    }
+    if (row && row.gatewayEndpoint !== assignedEndpoint) {
+      return { found: false, reassigned: true, portalKey: null };
+    }
+  } catch {
+    // A store that cannot answer is indistinguishable from a row that is gone: fail closed below.
+  }
+  return { found: false, reassigned: false, portalKey: null };
+}
+
+/**
+ * Non-secret fingerprint of the portal-issued key for the write path: the session row's own word
+ * when it has one, else the fingerprint the request scope already carries.
+ */
+async function currentPortalKeyFingerprintForSave(
+  request: HostRequest,
+  assignedEndpoint: string,
+  serverMode: boolean,
+): Promise<string | null> {
+  const sessionPortal = await currentPortalKeyForSession(request, assignedEndpoint, serverMode);
+  if (sessionPortal.found) {
+    return keyFingerprintOrNull(sessionPortal.portalKey ?? undefined);
+  }
+  return currentAssignedPortalKeyFingerprint();
+}
+
 async function settingsPayload(
   settings: ReturnType<typeof loadSettings>,
   tenant: Awaited<ReturnType<typeof getTenant>>,
@@ -160,11 +224,31 @@ async function settingsPayload(
   const modelAvailability = mayViewKeyMeta ? rawAvailability : { ...rawAvailability, unavailable: [] };
   const companyPolicyAllowlist = tenantPolicyModelAllowlist(tenant);
 
+  // On an assigned endpoint the org's stored openaiApiKey is not this person's key at all: what
+  // the card shows comes from the per-user endpoint record and the key bound in this request.
+  const assignedEndpoint = hostedAssignedEndpoint(tenant, serverMode);
+  const endpointActiveKey = assignedEndpoint ? (currentAssignedGatewayKey()?.trim() || undefined) : undefined;
+  const endpointRecord = assignedEndpoint ? loadUserEndpointKeyRecord(tenant, assignedEndpoint) : null;
+  const endpointPortalFp = assignedEndpoint ? currentAssignedPortalKeyFingerprint() : null;
+  const endpointSuperseded = isUserEndpointRecordSuperseded(endpointRecord, endpointPortalFp);
+  const endpointHasPrev = !endpointSuperseded && hasValidPreviousEndpointKey(endpointRecord);
+
   return {
     ...publicSecrets,
     ...(companyPolicyAllowlist !== null ? { modelAllowlist: [...companyPolicyAllowlist] } : {}),
-    openaiKeyFingerprint: mayViewKeyMeta ? openaiKeyFingerprint : null,
-    previousOpenaiKeyFingerprint: mayViewKeyMeta ? previousOpenaiKeyFingerprint : null,
+    ...(assignedEndpoint
+      ? {
+          hasOpenai: Boolean(endpointActiveKey),
+          openaiKeyFingerprint: mayViewKeyMeta ? wireKeyFingerprint(endpointActiveKey, tenant.organizationId) : null,
+          hasPreviousOpenaiKey: endpointHasPrev,
+          previousOpenaiKeyReplacedAt: endpointHasPrev ? (endpointRecord?.previousKeyReplacedAt ?? null) : null,
+          previousOpenaiKeyFingerprint:
+            mayViewKeyMeta && endpointHasPrev ? wireKeyFingerprint(endpointRecord?.previousApiKey, tenant.organizationId) : null,
+        }
+      : {
+          openaiKeyFingerprint: mayViewKeyMeta ? openaiKeyFingerprint : null,
+          previousOpenaiKeyFingerprint: mayViewKeyMeta ? previousOpenaiKeyFingerprint : null,
+        }),
     ...(serverMode ? {} : { hasToolKeys, toolBackends }),
     // Hosted only: a person who never chose a language is shown the one their browser asks for, so the
     // app and a model run agree (`./locale-boot.ts`). On a desk the header is never read.
@@ -363,9 +447,9 @@ function assertRecentPreviewAuth(request: HostRequest, tenant: TenantContext): v
 }
 
 /**
- * Endpoint to probe a candidate BYO gateway key against.
- * Respects DFIND-155 (PR #287): when an operator-assigned endpoint is bound with a portal-issued
- * key (or in server mode), a company BYO key must never be sent to that assigned endpoint.
+ * Endpoint to probe a candidate gateway key against. On an assigned endpoint this IS the assigned
+ * endpoint: a self-service key must prove itself where it will actually be used, and no key bytes
+ * ever cross to another host because the candidate is only ever sent here.
  */
 function resolveKeyProbeEndpoint(
   settings: ReturnType<typeof loadSettings>,
@@ -374,13 +458,6 @@ function resolveKeyProbeEndpoint(
 ): string | null {
   if (isPreviewGatewayEndpointMisconfigured()) {
     return null;
-  }
-  const assigned = assignedGatewayEndpoint();
-  if (assigned) {
-    if (serverMode || Boolean(assignedGatewayKey())) {
-      return gatewayUrlOverride() ?? pinnedGatewayBaseUrl();
-    }
-    return gatewayEndpointFor(settings, tenant);
   }
   return gatewayEndpointFor(settings, tenant);
 }
@@ -524,7 +601,10 @@ export async function handlePostSettings(request: HostRequest, deps: ServerModeD
 
     const candidateOpenaiKey = keyFieldValue(body.openaiApiKey);
     const settingsBefore = loadSettings(tenant);
-    const existingOpenaiKey = settingsBefore.openaiApiKey?.trim();
+    const assignedEndpoint = hostedAssignedEndpoint(tenant, serverMode);
+    const existingOpenaiKey = assignedEndpoint
+      ? (currentAssignedGatewayKey()?.trim() || undefined)
+      : settingsBefore.openaiApiKey?.trim();
     const isReplacingExistingKey = candidateOpenaiKey !== undefined && Boolean(existingOpenaiKey);
 
     // Replacing a key also requires explicit confirmation.
@@ -596,10 +676,96 @@ export async function handlePostSettings(request: HostRequest, deps: ServerModeD
       presentationGenModel: readOptionalString(body.presentationGenModel),
     };
 
+    // The first-key waiver above was decided from `settingsBefore`, before the gateway probe
+    // (seconds of network time). If another request stored a key meanwhile, this request is a
+    // replacement after all and never proved itself: refuse instead of silently swapping it.
+    if (candidateOpenaiKey !== undefined && serverMode && !isReplacingExistingKey) {
+      if (assignedEndpoint) {
+        const sessionPortal = await currentPortalKeyForSession(request, assignedEndpoint, serverMode);
+        if (sessionPortal.reassigned || Boolean(resolveStoredAssignedGatewayKey(tenant, assignedEndpoint, sessionPortal.found ? sessionPortal.portalKey : null))) {
+          throw new ApiError(
+            REAUTH_REQUIRED_CODE,
+            "Enter a fresh verification credential to confirm this action.",
+            403,
+          );
+        }
+      } else if (Boolean(loadSettings(tenant).openaiApiKey?.trim())) {
+        throw new ApiError(
+          REAUTH_REQUIRED_CODE,
+          "Enter a fresh verification credential to confirm this action.",
+          403,
+        );
+      }
+    }
+
     const auditedFields = [
       ...(body.locale !== undefined ? ["locale"] : []),
       ...Object.keys(patch).filter((field) => (patch as Record<string, unknown>)[field] !== undefined),
     ];
+
+    if (assignedEndpoint && candidateOpenaiKey !== undefined) {
+      // Assigned-endpoint self-service: the key belongs to the person and the endpoint, never to
+      // the org's settings slice — `openaiApiKey` is written nowhere in `saveSettings` or the mirror.
+      const portalFp = await currentPortalKeyFingerprintForSave(request, assignedEndpoint, serverMode);
+      saveUserEndpointKey(tenant, assignedEndpoint, candidateOpenaiKey, {
+        previousActiveKey: existingOpenaiKey,
+        portalKeyFingerprint: portalFp,
+      });
+      const otherPatch: SecretPatch = { ...patch, openaiApiKey: undefined };
+      const hasOtherFields = Object.values(otherPatch).some((value) => value !== undefined);
+      const saved = hasOtherFields ? saveSettings(otherPatch, tenant) : settingsBefore;
+      if (auditedFields.length > 0) {
+        emitSettingsFieldAudits(
+          tenant,
+          auditedFields,
+          { ...settingsBefore, openaiApiKey: existingOpenaiKey ?? undefined } as unknown as Record<string, unknown>,
+          { ...saved, openaiApiKey: candidateOpenaiKey } as unknown as Record<string, unknown>,
+          body.locale !== undefined ? { before: localeBefore, after: body.locale } : undefined,
+        );
+      }
+      const hasNonOpenaiProviderKey =
+        otherPatch.googleApiKey !== undefined || otherPatch.anthropicApiKey !== undefined || otherPatch.volcengineApiKey !== undefined;
+      if (requestsKeyWrite(body, serverMode) && hasNonOpenaiProviderKey) {
+        await mirrorKeysToCompanyDesks(otherPatch, tenant);
+      }
+      await notifyGatewayKeyChange({
+        tenant,
+        action: isReplacingExistingKey ? "replaced" : "set",
+        beforeFp: wireKeyFingerprint(existingOpenaiKey, tenant.organizationId),
+        afterFp: wireKeyFingerprint(candidateOpenaiKey, tenant.organizationId),
+      });
+
+      clearThisKeyCache();
+      resetEmbedCircuit();
+      resetModelReliabilityState();
+      const activeTenant: TenantContext = { ...tenant, gatewayEndpoint: assignedEndpoint, gatewayEndpointKey: candidateOpenaiKey };
+      const outcome = await withAssignedGatewayEndpoint(assignedEndpoint, async () => {
+        await revokeKnowledgeGatewayModel(activeTenant);
+        try {
+          await refreshModelCache(saved, { scope: activeTenant });
+        } catch {
+          // Airplane mode: key stays on disk; probe happens on generate.
+        }
+        let gateRefreshFailed = false;
+        let freshGate: GatewayGatePayload | null = null;
+        try {
+          freshGate = await refreshGatewayGateAfterSave(body, saved, activeTenant, probeResult ?? undefined);
+        } catch (error) {
+          gateRefreshFailed = true;
+          const detail = error instanceof Error ? error.message : String(error);
+          console.warn(`gateway verdict refresh failed after save: ${redactSecrets(detail)}`);
+        }
+        const payload = await settingsPayload(saved, activeTenant, serverMode, request.headers["accept-language"]);
+        return { payload, freshGate, gateRefreshFailed };
+      }, candidateOpenaiKey, portalFp);
+      const ignoredFields = unknownSettingsFields(body);
+      return jsonOk({
+        ...outcome.payload,
+        gateway: gateVerdictFor(outcome.payload.gateway, outcome.freshGate, outcome.gateRefreshFailed),
+        ...(ignoredFields.length > 0 ? { ignoredFields } : {}),
+      });
+    }
+
     const saved = saveSettings(patch, tenant);
     if (auditedFields.length > 0) {
       emitSettingsFieldAudits(
@@ -648,9 +814,7 @@ export async function handlePostSettings(request: HostRequest, deps: ServerModeD
     let gateRefreshFailed = false;
     let freshGate: GatewayGatePayload | null = null;
     try {
-      const canReuseProbe = Boolean(
-        probeResult && (!assignedGatewayEndpoint() || (!serverMode && !assignedGatewayKey())),
-      );
+      const canReuseProbe = Boolean(probeResult);
       freshGate = await refreshGatewayGateAfterSave(
         body,
         saved,
@@ -858,6 +1022,135 @@ export async function handleGatewayRollback(request: HostRequest, deps: ServerMo
       assertMayChangeCompanyKey(tenant);
     }
 
+    const assignedEndpoint = hostedAssignedEndpoint(tenant, serverMode);
+    if (assignedEndpoint) {
+      const denyNoPrevious = (): never => {
+        reportAuditEvent({
+          tenantId: tenant.tenantId,
+          orgId: tenant.organizationId,
+          event: "gateway.key_rollback",
+          actorKind: "user",
+          actorId: tenant.userId ?? null,
+          targetKind: "settings",
+          targetId: "openaiApiKey",
+          outcome: "denied",
+          rule: "no_previous_key",
+        });
+        throw new ApiError(
+          "no_previous_key",
+          "No previous gateway key is available to restore (keys are retained for 7 days).",
+          404,
+        );
+      };
+      let portalFp = await currentPortalKeyFingerprintForSave(request, assignedEndpoint, serverMode);
+      let record = loadUserEndpointKeyRecord(tenant, assignedEndpoint);
+      if (!record || isUserEndpointRecordSuperseded(record, portalFp) || !hasValidPreviousEndpointKey(record)) {
+        denyNoPrevious();
+      }
+
+      // SEC-02: restoring a retained gateway key is a credential swap and requires fresh auth.
+      await requireActionProof(request, tenant, serverMode, "gateway_key_change", deps.verifyStepUp);
+
+      portalFp = await currentPortalKeyFingerprintForSave(request, assignedEndpoint, serverMode);
+      record = loadUserEndpointKeyRecord(tenant, assignedEndpoint);
+      if (!record || isUserEndpointRecordSuperseded(record, portalFp) || !hasValidPreviousEndpointKey(record)) {
+        denyNoPrevious();
+      }
+
+      const settingsBefore = loadSettings(tenant);
+      const previousKey = record!.previousApiKey!.trim();
+      const currentKey = currentAssignedGatewayKey()?.trim() || record!.apiKey?.trim();
+      const probeResult = await probeCandidateGatewayKey(previousKey, settingsBefore, tenant, serverMode);
+      if (probeResult && probeResult.status !== "ok") {
+        reportAuditEvent({
+          tenantId: tenant.tenantId,
+          orgId: tenant.organizationId,
+          event: "gateway.key_rollback",
+          actorKind: "user",
+          actorId: tenant.userId ?? null,
+          targetKind: "settings",
+          targetId: "openaiApiKey",
+          outcome: "denied",
+          rule: "pre_save_probe_failed",
+        });
+        const failedGateway: GatewayGatePayload = {
+          status: probeResult.status,
+          allowed: false,
+          grace: false,
+          endpoint: assignedEndpoint,
+          endpointLocked: true,
+          checkedAt: probeResult.checkedAt,
+          lastOkAt: null,
+          ...(probeResult.message ? { message: probeResult.message } : {}),
+        };
+        const code = probeResult.status === "invalid_key" ? "gateway_key_invalid" : "gateway_unreachable";
+        const message =
+          probeResult.status === "invalid_key"
+            ? "The gateway rejected the previous key. Your current key was not changed."
+            : "Could not reach the gateway to verify the previous key. Your current key was not changed.";
+        return jsonOk({ error: { code, message }, gateway: failedGateway }, 422);
+      }
+
+      portalFp = await currentPortalKeyFingerprintForSave(request, assignedEndpoint, serverMode);
+      const rolled = rollbackUserEndpointKey(tenant, assignedEndpoint, {
+        currentActiveKey: currentKey,
+        portalKeyFingerprint: portalFp,
+      });
+      if (!rolled) {
+        denyNoPrevious();
+      }
+
+      reportAuditEvent({
+        tenantId: tenant.tenantId,
+        orgId: tenant.organizationId,
+        event: "gateway.key_rollback",
+        actorKind: "user",
+        actorId: tenant.userId ?? null,
+        targetKind: "settings",
+        targetId: "openaiApiKey",
+        outcome: "ok",
+        refHash: `${auditDigest(currentKey ?? null)}/${auditDigest(previousKey)}`,
+      });
+
+      await notifyGatewayKeyChange({
+        tenant,
+        action: "rolled_back",
+        beforeFp: wireKeyFingerprint(currentKey, tenant.organizationId),
+        afterFp: wireKeyFingerprint(previousKey, tenant.organizationId),
+      });
+
+      clearThisKeyCache();
+      resetEmbedCircuit();
+      resetModelReliabilityState();
+      const activeTenant: TenantContext = { ...tenant, gatewayEndpoint: assignedEndpoint, gatewayEndpointKey: rolled!.restoredKey };
+      const outcome = await withAssignedGatewayEndpoint(assignedEndpoint, async () => {
+        await revokeKnowledgeGatewayModel(activeTenant);
+        try {
+          await refreshModelCache(settingsBefore, { scope: activeTenant });
+        } catch {
+          // Airplane mode: probe happens on generate.
+        }
+        let gateRefreshFailed = false;
+        let freshGate: GatewayGatePayload | null = null;
+        try {
+          freshGate = await runGatewayCheck(settingsBefore, {
+            tenant: activeTenant,
+            ...(probeResult ? { prechecked: probeResult } : {}),
+          });
+        } catch (error) {
+          gateRefreshFailed = true;
+          const detail = error instanceof Error ? error.message : String(error);
+          console.warn(`gateway verdict refresh failed after rollback: ${redactSecrets(detail)}`);
+        }
+        const payload = await settingsPayload(settingsBefore, activeTenant, serverMode, request.headers["accept-language"]);
+        return { payload, freshGate, gateRefreshFailed };
+      }, rolled!.restoredKey, portalFp);
+      return jsonOk({
+        ...outcome.payload,
+        gateway: gateVerdictFor(outcome.payload.gateway, outcome.freshGate, outcome.gateRefreshFailed),
+      });
+    }
+
     const settingsBefore = loadSettings(tenant);
     if (!hasValidPreviousOpenaiKey(settingsBefore)) {
       reportAuditEvent({
@@ -959,9 +1252,7 @@ export async function handleGatewayRollback(request: HostRequest, deps: ServerMo
     let gateRefreshFailed = false;
     let freshGate: GatewayGatePayload | null = null;
     try {
-      const canReuseProbe = Boolean(
-        probeResult && (!assignedGatewayEndpoint() || (!serverMode && !assignedGatewayKey())),
-      );
+      const canReuseProbe = Boolean(probeResult);
       freshGate = await runGatewayCheck(saved, {
         tenant,
         ...(canReuseProbe && probeResult ? { prechecked: probeResult } : {}),
@@ -1054,7 +1345,54 @@ const RESET_DISABLED_CODE = "reset_disabled";
 const RESET_DISABLED_MESSAGE =
   "Starting over is not available on the hosted service. Delete the desks, threads or files you no longer want instead.";
 
-async function resetGatewayKey(tenant: TenantContext, serverMode: boolean): Promise<HostResult> {
+async function resetGatewayKey(request: HostRequest, tenant: TenantContext, serverMode: boolean): Promise<HostResult> {
+  const assignedEndpoint = hostedAssignedEndpoint(tenant, serverMode);
+  if (assignedEndpoint) {
+    // Assigned endpoint: only the person's own endpoint record is cleared. The org's stored
+    // `openaiApiKey` is somebody else's key and is never touched here.
+    const currentKey = currentAssignedGatewayKey()?.trim();
+    const beforeFp = wireKeyFingerprint(currentKey, tenant.organizationId);
+    const portalFp = await currentPortalKeyFingerprintForSave(request, assignedEndpoint, serverMode);
+    clearGateState(tenant);
+    clearUserEndpointKey(tenant, assignedEndpoint, { previousActiveKey: currentKey, portalKeyFingerprint: portalFp });
+    clearThisKeyCache();
+    resetEmbedCircuit();
+    resetModelReliabilityState();
+    reportAuditEvent({
+      tenantId: tenant.tenantId,
+      orgId: tenant.organizationId,
+      event: "settings.reset",
+      actorKind: "user",
+      actorId: tenant.userId ?? null,
+      targetKind: "settings",
+      targetId: "key",
+      outcome: "ok",
+    });
+    if (beforeFp) {
+      await notifyGatewayKeyChange({
+        tenant,
+        action: "cleared",
+        beforeFp,
+        afterFp: null,
+      });
+    }
+    const gateway = withAssignedGatewayEndpoint(
+      assignedEndpoint,
+      () =>
+        reportGatewayGate(loadSettings(tenant), {
+          tenant: { ...tenant, gatewayEndpoint: assignedEndpoint, gatewayEndpointKey: null },
+        }),
+      null,
+      portalFp,
+    );
+    return jsonOk({
+      ok: true,
+      scope: "key",
+      relaunch: false,
+      resetPending: hasPendingDataReset(localDataDir()),
+      gateway,
+    });
+  }
   const beforeFp = wireKeyFingerprint(loadSettings(tenant).openaiApiKey, tenant.organizationId);
   if (serverMode) {
     const desks = await listLocalWorkspaces(db, tenant.organizationId);
@@ -1190,7 +1528,7 @@ export async function handleResetApp(request: HostRequest, deps: ResetDeps = {})
         );
       }
       await requireActionProof(request, tenant, serverMode, "gateway_key_delete", deps.verifyStepUp);
-      return await resetGatewayKey(tenant, serverMode);
+      return await resetGatewayKey(request, tenant, serverMode);
     }
     if (scope === "all") {
       return resetEverything(request, tenant, readOptionalString(body.confirm), serverMode);
