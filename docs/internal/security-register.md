@@ -8763,3 +8763,13 @@ Fix: `readDocx` now inflates each needed XML part through JSZip's chunked `inter
 
 Gate: `packages/core/src/docx/read.test.ts` builds a valid deflated archive whose headers declare 1 KB while `word/document.xml` inflates to 500 MB, asserts refusal below the 200 MB RSS growth bound, and keeps the archive itself below 2 MB; `packages/core/src/docx/read-inflation.property.test.ts` covers exact-cap acceptance and every smaller generated cap; `packages/host/src/knowledge-extract.test.ts` proves the lying-header upload maps to `docx_too_large`; `packages/core/src/docx/zip-limits.test.ts` and `packages/host/src/legal/docx-caps.test.ts` remain green.
 
+### SR-298 {#sr-298}
+
+**Edit export download treated a client-controlled job output as a server filesystem path (Devin Security `sfind-ca114ac3dfdb4562b7333d6efe673930`).** High. Status: fixed on `devin/1796787660-edit-export-traversal` (`nultron-enterprise`); not deployed.
+
+Evidence: an `add_asset` op accepted any non-empty id, a `matchLook` ffmpeg job copied the clip's asset id into `outputAssetIdsJson`, and `GET /api/v1/edit/projects/:projectId/export/:jobId/file` passed the first output of any succeeded job to `rangedFileResult`. An asset id spelled `/etc/hostname` or `/data/agentforge.sqlite` therefore became an arbitrary server-file download across the hosted tenant boundary.
+
+Fix: new `add_asset` writes are limited to `[A-Za-z0-9_-]+` asset ids (`assetWriteSchema` via `parseOpPayloadForWrite` in `packages/core/src/edit/ops.ts`); replay keeps the permissive document schema so a project saved before this rule still opens; `packages/host/src/edit/jobs.ts:263-265,345-357` makes `matchLook` produce no file output and completes a zero-output ffmpeg op by restoring pending target clips rather than inventing or copying an asset; and `packages/host/src/handlers/edit.ts:623-653` serves only succeeded `render` jobs whose canonical output exists inside the same tenant and project's edit scratch directory, with every other job kind or path answering the same 404.
+
+Gate: `packages/core/src/edit/ops.test.ts`; `packages/host/src/edit/job-completion.test.ts`; `packages/host/src/edit/export-file-route.test.ts` (`/etc/hostname` refusal for render and non-render outputs, foreign-project scratch refusal, and valid render 200/206/416 behavior); `packages/host/src/edit/jobs-route.test.ts`; host and core `tsc --noEmit`.
+

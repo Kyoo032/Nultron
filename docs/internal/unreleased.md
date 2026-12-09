@@ -6,6 +6,13 @@ Lanes: enterprise, tester
 
 - The Education book reader now rejects accumulated PNG IDAT input above zlib's deflate bound for the largest supported bitmap and caps zlib output at the declared image's exact scanline length, so a crafted small-dimension decompression bomb fails closed to the existing local empty result instead of allocating unbounded memory. Regression coverage builds a 1×1 PNG whose IDAT inflates to 200 MiB and asserts bounded time and RSS growth.
 
+### Edit export containment and asset-id validation (SR-298, target `nultron-enterprise`)
+
+Lanes: enterprise, tester
+
+- New edit asset ids are limited to safe tokens at the write boundary (replay of older projects still opens), `matchLook` no longer copies a client-controlled asset id into job outputs, and zero-output ffmpeg jobs restore pending clips without inventing an asset.
+- The export file route serves only successful render outputs after canonical tenant-and-project scratch containment validation; `/etc/hostname`, non-render outputs, and another project's scratch output answer 404 while valid render downloads keep 200/206/416 behavior.
+
 ### Egress attachment trust boundary (SR-294, 2026-12-09, target `nultron-enterprise`)
 
 Lanes: enterprise, tester
