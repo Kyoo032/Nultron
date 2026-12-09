@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { FormattedText } from "@/components/formatted-text";
+import { Button } from "@/components/ui";
 import { toolLabel } from "@/lib/harness-copy";
 import { t } from "@/lib/i18n";
 import { Link } from "@/lib/nav";
@@ -39,7 +40,8 @@ export function DelegateCard({ model, defaultOpen = false }: CardProps) {
 
   return (
     <section
-      className="min-w-0 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-3 shadow-elev-1"
+      className="chat-result-card min-w-0 p-4"
+      data-ui="card"
       data-testid="chat-delegate-card"
       data-agent={model.agent}
       data-thread-id={model.threadId}
@@ -48,43 +50,45 @@ export function DelegateCard({ model, defaultOpen = false }: CardProps) {
     >
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-2">
         <div className="min-w-0 flex-1 basis-48">
-          <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-[var(--text-3)]">
+          <p className="text-[var(--t-xs)] font-semibold uppercase tracking-[0.08em] text-[var(--ink-3)]">
             {t("agents.delegate.asked", { agent })}
           </p>
           {model.headline ? (
             <h4
-              className="mt-0.5 break-words text-sm font-semibold text-[var(--text)] [overflow-wrap:anywhere]"
+              className="mt-1 break-words text-[var(--t-md)] font-semibold text-[var(--ink)] [overflow-wrap:anywhere]"
               data-testid="chat-delegate-task"
             >
               {model.headline}
             </h4>
           ) : null}
           {model.failure !== null ? (
-            <p className="mt-0.5 text-xs text-[var(--danger)]" data-testid="chat-delegate-failure" data-reason={model.failure}>
+            <p className="mt-1 text-[var(--t-xs)] text-[var(--danger)]" data-testid="chat-delegate-failure" data-reason={model.failure}>
               {t(`agents.delegate.failed.${model.failure}`)}
             </p>
           ) : model.toolsUsed.length > 0 ? (
-            <p className="mt-0.5 min-w-0 text-xs text-[var(--text-2)] [overflow-wrap:anywhere]" data-testid="chat-delegate-tools">
+            <p className="mt-1 min-w-0 text-[var(--t-xs)] text-[var(--ink-2)] [overflow-wrap:anywhere]" data-testid="chat-delegate-tools">
               {toolsLine(model.toolsUsed)}
             </p>
           ) : null}
         </div>
         <div className="flex flex-wrap gap-2">
           {hasAnswer ? (
-            <button
-              type="button"
-              className="btn btn-secondary"
+            <Button
+              variant="secondary"
+              size="sm"
               onClick={() => setOpen((value) => !value)}
               aria-expanded={open}
               aria-label={t(open ? "agents.delegate.hideAria" : "agents.delegate.showAria", { agent })}
               data-testid="chat-delegate-toggle"
             >
               {open ? t("agents.delegate.hide") : t("agents.delegate.show")}
-            </button>
+            </Button>
           ) : null}
           <Link
             href={href}
-            className="btn btn-secondary"
+            data-ui="button"
+            data-variant="secondary"
+            data-size="sm"
             aria-label={t("agents.delegate.openAria", { agent })}
             data-testid="chat-delegate-open"
           >
@@ -102,7 +106,7 @@ export function DelegateCard({ model, defaultOpen = false }: CardProps) {
         >
           <FormattedText text={model.summary} className="text-sm" testId="chat-delegate-text" />
           {model.truncated ? (
-            <p className="mt-2 text-xs text-[var(--text-3)]" data-testid="chat-delegate-truncated">
+            <p className="mt-2 text-[var(--t-xs)] text-[var(--ink-3)]" data-testid="chat-delegate-truncated">
               {t("agents.delegate.truncated")}
             </p>
           ) : null}

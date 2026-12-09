@@ -6,8 +6,9 @@ import { EditAgentPanel } from "@/components/edit-agent-panel";
 import { EditEmptyState } from "@/components/edit-empty-state";
 import { EditGenerateTab } from "@/components/edit-generate-tab";
 import { FfmpegSetupNotice } from "@/components/ffmpeg-setup-notice";
-import { ModeHeader } from "@/components/mode-header";
 import { MascotSlot } from "@/components/mascot-slot";
+import { StudioAlert, StudioFrame } from "@/components/studio-frame";
+import { Badge, Button } from "@/components/ui";
 import { WorkingStatus } from "@/components/working-status";
 import { imageClipAt } from "@/lib/edit-preview-media";
 import { EditRecipesPanel } from "@/components/edit-recipes-panel";
@@ -692,71 +693,72 @@ export function EditStudio() {
   }, [exportJob?.status, exportJobId]);
 
   return (
-    <main
+    <StudioFrame
+      mode="edit"
+      headerVariant="mode"
+      width="full"
       ref={rootRef}
-      data-mode="edit"
-      className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-app text-[var(--text)]"
-      data-testid="edit-studio"
+      title={project?.name ?? t("edit.title")}
+      outcome={t("edit.expectedInputs")}
+      testId="edit-studio"
+      className="bg-app"
+      actions={
+        <>
+          <select
+            className="select-field"
+            value={tier}
+            onChange={(event) => setTier(event.target.value)}
+            data-testid="edit-tier"
+          >
+            <option value="draft">{t("edit.tier.draft")}</option>
+            <option value="standard">{t("edit.tier.standard")}</option>
+            <option value="cinematic">{t("edit.tier.cinematic")}</option>
+          </select>
+          <Badge tone={jobsLive.length > 0 ? "accent" : "neutral"} live={jobsLive.length > 0} data-testid="edit-jobs">
+            {t("edit.jobs", { count: jobsLive.length > 0 ? `~${jobsLive.length}` : "0" })}
+          </Badge>
+          <Badge tone="neutral">{t("edit.turnMeter", { spent: formatUsd(spent), cap: formatUsd(spendCap) })}</Badge>
+          <Button variant="ghost" size="sm" data-testid="edit-parity-check">
+            {t("edit.parity")}
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            data-testid="edit-export"
+            disabled={!project || !reviewOpen || exporting}
+            onClick={() => void onExport()}
+          >
+            {exporting ? <WorkingStatus label={t("edit.export")} /> : t("edit.export")}
+          </Button>
+        </>
+      }
+      alerts={
+        <>
+          {doctor ? <FfmpegSetupNotice doctor={doctor} onDoctor={setDoctor} /> : null}
+          {exporting || exportBusy ? (
+            <p className="flex items-center gap-2 px-4 py-1.5 text-[length:var(--t-xs)] text-[var(--ink-2)]" data-testid="edit-export-progress">
+              <MascotSlot mode="edit" placement="beside" busy decorative />
+              <WorkingStatus label={t("edit.exporting")} />
+            </p>
+          ) : null}
+          {exportReady ? (
+            <button
+              type="button"
+              className="px-4 py-1 text-left text-[length:var(--t-xs)] font-semibold text-[var(--accent-ink)] underline"
+              data-testid="edit-export-download"
+              onClick={() => void onDownloadExport()}
+            >
+              {t("edit.downloadExport")}
+            </button>
+          ) : null}
+          {error && !isGatewayBlockedText(error) ? (
+            <div className="px-4 py-2">
+              <StudioAlert tone="danger">{error}</StudioAlert>
+            </div>
+          ) : null}
+        </>
+      }
     >
-      {doctor ? <FfmpegSetupNotice doctor={doctor} onDoctor={setDoctor} /> : null}
-      <div className="shrink-0 border-b border-[var(--line)] px-4 py-3">
-        <ModeHeader
-          icon="edit"
-          title={project?.name ?? t("edit.title")}
-          outcome={t("edit.expectedInputs")}
-          actions={
-            <>
-              <select
-                className="select-field"
-                value={tier}
-                onChange={(event) => setTier(event.target.value)}
-                data-testid="edit-tier"
-              >
-                <option value="draft">{t("edit.tier.draft")}</option>
-                <option value="standard">{t("edit.tier.standard")}</option>
-                <option value="cinematic">{t("edit.tier.cinematic")}</option>
-              </select>
-              <span className="chip" data-testid="edit-jobs">
-                {t("edit.jobs", { count: jobsLive.length > 0 ? `~${jobsLive.length}` : "0" })}
-              </span>
-              <span className="chip">{t("edit.turnMeter", { spent: formatUsd(spent), cap: formatUsd(spendCap) })}</span>
-              <button type="button" className="btn btn-ghost px-2 py-1 text-xs" data-testid="edit-parity-check">
-                {t("edit.parity")}
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary rounded-pill px-4"
-                data-testid="edit-export"
-                disabled={!project || !reviewOpen || exporting}
-                onClick={() => void onExport()}
-              >
-                {exporting ? <WorkingStatus label={t("edit.export")} /> : t("edit.export")}
-              </button>
-            </>
-          }
-        />
-      </div>
-      {exporting || exportBusy ? (
-        <p className="flex items-center gap-2 px-4" data-testid="edit-export-progress">
-          <MascotSlot mode="edit" placement="beside" busy decorative />
-          <WorkingStatus label={t("edit.exporting")} />
-        </p>
-      ) : null}
-      {exportReady ? (
-        <button
-          type="button"
-          className="px-4 text-left text-xs underline"
-          data-testid="edit-export-download"
-          onClick={() => void onDownloadExport()}
-        >
-          {t("edit.downloadExport")}
-        </button>
-      ) : null}
-      {error && !isGatewayBlockedText(error) ? (
-        <p className="px-4 py-1 text-xs text-red-700" role="alert">
-          {error}
-        </p>
-      ) : null}
 
       {!project ? (
         <EditEmptyState
@@ -892,7 +894,7 @@ export function EditStudio() {
           />
         </div>
       )}
-    </main>
+    </StudioFrame>
   );
 }
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Badge, Button, Card, CardBody, CardHead, Field, Input } from "@/components/ui";
 import { t } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 
@@ -75,110 +76,107 @@ export function UsersRolesPage() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-[var(--content)] flex-col gap-6 px-6 py-6" data-testid="users-roles-page">
-      <section className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-5">
-        <h2 className="font-heading text-base font-semibold text-[var(--text)]">
-          {t("settings.usersRoles.rolesTitle")}
-        </h2>
-        <p className="mt-1 text-sm text-[var(--text-3)]">{t("settings.usersRoles.rolesBlurb")}</p>
-        <ul className="mt-4 flex flex-col gap-3">
-          {ROLES.map((role) => (
-            <li key={role} className="flex flex-col gap-0.5" data-testid={`role-row-${role}`}>
-              <span className="text-sm font-semibold text-[var(--text)]">
-                {t(`settings.usersRoles.role.${role}.name`)}
-                {ownRole === role ? (
-                  <span className="ml-2 rounded-full border border-[var(--line)] px-2 py-0.5 text-xs font-medium text-[var(--text-3)]">
-                    {t("settings.usersRoles.you")}
+    <div className="mx-auto flex w-full max-w-[var(--read-max)] flex-col gap-5 px-6 py-7" data-testid="users-roles-page">
+      <Card as="section">
+        <CardHead
+          level={2}
+          title={t("settings.usersRoles.rolesTitle")}
+          sub={t("settings.usersRoles.rolesBlurb")}
+        />
+        <CardBody>
+          <ul className="divide-y divide-[var(--line)]">
+            {ROLES.map((role) => (
+              <li
+                key={role}
+                className="flex flex-col gap-1 py-3 first:pt-0 last:pb-0"
+                data-testid={`role-row-${role}`}
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-control font-semibold text-[var(--ink)]">
+                    {t(`settings.usersRoles.role.${role}.name`)}
                   </span>
-                ) : null}
-              </span>
-              <span className="text-sm text-[var(--text-3)]">{t(`settings.usersRoles.role.${role}.blurb`)}</span>
-            </li>
-          ))}
-        </ul>
-      </section>
+                  {ownRole === role ? (
+                    <Badge tone="accent" size="sm">
+                      {t("settings.usersRoles.you")}
+                    </Badge>
+                  ) : null}
+                </div>
+                <span className="text-label text-[var(--ink-2)]">{t(`settings.usersRoles.role.${role}.blurb`)}</span>
+              </li>
+            ))}
+          </ul>
+        </CardBody>
+      </Card>
 
-      <section className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-5">
-        <h2 className="font-heading text-base font-semibold text-[var(--text)]">
-          {t("settings.usersRoles.inviteTitle")}
-        </h2>
-        <p className="mt-1 text-sm text-[var(--text-3)]">
-          {t(passwordMode ? "settings.usersRoles.inviteBlurbPassword" : "settings.usersRoles.inviteBlurb")}
-        </p>
-
-        <div className="mt-4 flex flex-col gap-3">
-          <div className="flex flex-wrap gap-3">
+      <Card as="section">
+        <CardHead
+          level={2}
+          title={t("settings.usersRoles.inviteTitle")}
+          sub={t(passwordMode ? "settings.usersRoles.inviteBlurbPassword" : "settings.usersRoles.inviteBlurb")}
+        />
+        <CardBody className="space-y-4">
+          <div className="grid gap-3.5 sm:grid-cols-2">
             {passwordMode ? (
-              <label className="flex flex-col gap-1 text-sm">
-                <span className="font-medium text-[var(--text)]">{t("settings.usersRoles.usernameLabel")}</span>
-                <input
+              <Field label={t("settings.usersRoles.usernameLabel")}>
+                <Input
                   type="text"
                   value={username}
                   onChange={(event) => setUsername(event.target.value)}
                   placeholder={t("settings.usersRoles.usernamePlaceholder")}
-                  className="w-48 rounded-lg border border-[var(--line)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
                   data-testid="invite-auditor-username"
                 />
-              </label>
+              </Field>
             ) : null}
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="font-medium text-[var(--text)]">{t("settings.usersRoles.emailLabel")}</span>
-              <input
+            <Field label={t("settings.usersRoles.emailLabel")}>
+              <Input
                 type="email"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
                 placeholder={t("settings.usersRoles.emailPlaceholder")}
-                className="rounded-lg border border-[var(--line)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
                 data-testid="invite-auditor-email"
               />
-            </label>
-          </div>
-          <div className="flex flex-wrap gap-3">
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="font-medium text-[var(--text)]">{t("settings.usersRoles.tenantLabel")}</span>
-              <input
+            </Field>
+            <Field label={t("settings.usersRoles.tenantLabel")}>
+              <Input
                 type="text"
                 value={tenant}
                 onChange={(event) => setTenant(event.target.value)}
                 placeholder="nultron"
-                className="w-40 rounded-lg border border-[var(--line)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
                 data-testid="invite-auditor-tenant"
               />
-            </label>
+            </Field>
             {passwordMode ? null : (
-              <label className="flex flex-col gap-1 text-sm">
-                <span className="font-medium text-[var(--text)]">{t("settings.usersRoles.ttlLabel")}</span>
-                <input
+              <Field label={t("settings.usersRoles.ttlLabel")}>
+                <Input
                   type="number"
                   min={1}
                   max={30}
                   value={ttlDays}
                   onChange={(event) => setTtlDays(event.target.value)}
-                  className="w-24 rounded-lg border border-[var(--line)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
                   data-testid="invite-auditor-ttl"
                 />
-              </label>
+              </Field>
             )}
           </div>
-        </div>
 
-        {command ? (
-          <div className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--bg)] p-3">
-            <p className="mb-2 text-xs font-medium text-[var(--text-3)]">{t("settings.usersRoles.commandHint")}</p>
-            <code className="block break-all font-mono text-xs text-[var(--text)]" data-testid="invite-auditor-command">
-              {command}
-            </code>
-            <button
-              type="button"
-              onClick={copyCommand}
-              className="mt-3 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-sm font-medium text-[var(--accent-contrast,var(--bg))]"
-              data-testid="invite-auditor-copy"
-            >
-              {copied ? t("settings.usersRoles.copied") : t("settings.usersRoles.copy")}
-            </button>
-          </div>
-        ) : null}
-      </section>
+          {command ? (
+            <div className="rounded-control border border-[var(--line)] bg-[var(--surface)] p-4">
+              <p className="mb-2 text-label font-semibold text-[var(--ink-3)]">{t("settings.usersRoles.commandHint")}</p>
+              <code
+                className="block break-all rounded-chip border border-[var(--line)] bg-[var(--card)] p-3 font-mono text-label text-[var(--ink)]"
+                data-testid="invite-auditor-command"
+              >
+                {command}
+              </code>
+              <div className="mt-3">
+                <Button type="button" variant="primary" size="sm" onClick={copyCommand} data-testid="invite-auditor-copy">
+                  {copied ? t("settings.usersRoles.copied") : t("settings.usersRoles.copy")}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+        </CardBody>
+      </Card>
     </div>
   );
 }

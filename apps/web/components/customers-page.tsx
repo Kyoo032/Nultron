@@ -25,7 +25,7 @@ import {
 import { POLL_INTERVAL_MS, startOfLocalDay } from "@/lib/customers-format";
 import { t } from "@/lib/i18n";
 import { ConnectCard, ConversationList, ThreadPane, TodayStrip } from "@/components/customers-parts";
-import { ModeHeader } from "@/components/mode-header";
+import { Badge, PageHeader } from "@/components/ui";
 
 const NO_NUMBER: WhatsAppConnection = {
   connected: false,
@@ -193,54 +193,36 @@ export function CustomersPage() {
 
   return (
     <main
-      className="mx-auto w-full max-w-[var(--content-stage)] px-6 py-8 text-[var(--text)]"
+      className="mx-auto w-full max-w-[1400px] px-6 py-8 text-[var(--ink)]"
       data-testid="customers-page"
       data-mode="customers"
     >
-      <div className="mb-6">
-        <ModeHeader
-          icon="customers"
-          title={t("customers.title")}
-          outcomeTestId="customers-intro"
-          outcome={t("customers.intro")}
-        />
-      </div>
+      <PageHeader
+        title={t("customers.title")}
+        description={<span data-testid="customers-intro">{t("customers.intro")}</span>}
+        actions={
+          <Badge tone={connection.connected ? "ok" : "neutral"} live={connection.connected}>
+            {connection.connected ? t("customers.connect.statusConnected") : t("customers.connect.statusDisconnected")}
+          </Badge>
+        }
+      />
 
       {loadError ? (
-        <p className="mb-4 text-sm text-red-700" data-testid="customers-load-error">
+        <div
+          role="alert"
+          className="mb-4 rounded-card border border-[var(--danger)]/30 bg-[var(--danger-soft)] px-4 py-3 text-control text-[var(--danger)]"
+          data-testid="customers-load-error"
+        >
           {loadError}
-        </p>
+        </div>
       ) : null}
 
-      <div className="mb-4">
+      <div className="mb-5">
         <TodayStrip summary={summary} />
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-[340px_1fr]">
-        <div className="flex min-w-0 flex-col gap-4">
-          <ConnectCard
-            connection={connection}
-            busy={busy}
-            error={connectError}
-            onConnect={(phoneNumberId, accessToken) =>
-              void act(
-                "connect",
-                async () => {
-                  setConnection(await connectWhatsApp(phoneNumberId, accessToken));
-                },
-                "customers.errors.connect",
-              )
-            }
-            onDisconnect={() =>
-              void act(
-                "connect",
-                async () => {
-                  setConnection(await disconnectWhatsApp());
-                },
-                "customers.errors.disconnect",
-              )
-            }
-          />
+      <div className="grid items-start gap-5 lg:grid-cols-[380px_minmax(0,1fr)]">
+        <div className="min-w-0">
           <ConversationList
             conversations={conversations}
             selectedId={selectedId}
@@ -304,6 +286,32 @@ export function CustomersPage() {
             }}
           />
         </div>
+      </div>
+
+      <div className="mt-6">
+        <ConnectCard
+          connection={connection}
+          busy={busy}
+          error={connectError}
+          onConnect={(phoneNumberId, accessToken) =>
+            void act(
+              "connect",
+              async () => {
+                setConnection(await connectWhatsApp(phoneNumberId, accessToken));
+              },
+              "customers.errors.connect",
+            )
+          }
+          onDisconnect={() =>
+            void act(
+              "connect",
+              async () => {
+                setConnection(await disconnectWhatsApp());
+              },
+              "customers.errors.disconnect",
+            )
+          }
+        />
       </div>
     </main>
   );

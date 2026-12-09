@@ -17,8 +17,9 @@ import { subscribeModeHandoff } from "@/lib/mode-handoff";
 import { Confetti } from "@/components/confetti";
 import { EnhancePromptButton } from "@/components/enhance-prompt-button";
 import { ExampleGallery } from "@/components/example-gallery";
-import { ModeHeader } from "@/components/mode-header";
 import { JobProgressList } from "@/components/job-progress";
+import { StudioAlert, StudioDisclosure, StudioFrame } from "@/components/studio-frame";
+import { Button, Chip } from "@/components/ui";
 import { useJobStream } from "@/lib/use-job-stream";
 import { ModelSelect } from "@/components/model-select";
 import { isGatewayBlockedText } from "@/lib/gateway-blocked";
@@ -369,8 +370,10 @@ export function PresentationsStudio() {
   const hasDeck = showingOpenSlide ? openDeck !== null : outline !== null;
 
   const lengthChips = (
-    <div className="flex flex-wrap items-center gap-1" data-testid="presentations-open-slide-pages">
-      <span className="mr-1 text-xs text-[var(--text-3)]">{t("presentation.openSlidePages")}</span>
+    <div className="flex flex-wrap items-center gap-1.5" data-testid="presentations-open-slide-pages">
+      <span className="mr-1 text-[length:var(--t-xs)] font-medium text-[var(--ink-3)]">
+        {t("presentation.openSlidePages")}
+      </span>
       {(
         [
           ["short", "presentation.openSlidePagesShort"],
@@ -378,24 +381,24 @@ export function PresentationsStudio() {
           ["deep", "presentation.openSlidePagesDeep"],
         ] as const
       ).map(([value, key]) => (
-        <button
+        <Chip
           key={value}
-          type="button"
           disabled={busy !== null}
-          aria-pressed={pageCount === value}
+          pressed={pageCount === value}
           data-testid={`presentations-length-${value}`}
-          className={`btn h-8 rounded-full px-3 text-xs ${pageCount === value ? "btn-primary" : "btn-ghost"}`}
           onClick={() => setPageCount(value)}
         >
           {t(key)}
-        </button>
+        </Chip>
       ))}
     </div>
   );
 
   const styleChips = (
-    <div className="flex flex-wrap items-center gap-1" data-testid="presentations-open-slide-density">
-      <span className="mr-1 text-xs text-[var(--text-3)]">{t("presentation.openSlideDensity")}</span>
+    <div className="flex flex-wrap items-center gap-1.5" data-testid="presentations-open-slide-density">
+      <span className="mr-1 text-[length:var(--t-xs)] font-medium text-[var(--ink-3)]">
+        {t("presentation.openSlideDensity")}
+      </span>
       {(
         [
           ["minimal", "presentation.openSlideDensityMinimal"],
@@ -403,17 +406,15 @@ export function PresentationsStudio() {
           ["standard", "presentation.openSlideDensityStandard"],
         ] as const
       ).map(([value, key]) => (
-        <button
+        <Chip
           key={value}
-          type="button"
           disabled={busy !== null}
-          aria-pressed={density === value}
+          pressed={density === value}
           data-testid={`presentations-style-${value}`}
-          className={`btn h-8 rounded-full px-3 text-xs ${density === value ? "btn-primary" : "btn-ghost"}`}
           onClick={() => setDensity(value)}
         >
           {t(key)}
-        </button>
+        </Chip>
       ))}
     </div>
   );
@@ -423,7 +424,8 @@ export function PresentationsStudio() {
       value={prompt}
       onChange={(event) => setPrompt(event.target.value)}
       rows={hasDeck ? 2 : 3}
-      className="text-field min-h-24 w-full resize-none text-base outline-none placeholder:text-[var(--text-3)]"
+      data-ui="textarea"
+      className="min-h-24 w-full resize-none"
       placeholder={t("presentation.promptPlaceholder")}
       disabled={busy !== null}
       data-testid="presentations-prompt"
@@ -432,93 +434,87 @@ export function PresentationsStudio() {
   );
 
   return (
-    <main
-      data-mode="presentations"
-      className="flex min-h-full w-full flex-col px-6 py-4 text-[var(--text)]"
-      data-testid="presentations-studio"
+    <StudioFrame
+      mode="presentations"
+      headerVariant="mode"
+      title={t("presentation.title")}
+      outcome={t("presentation.expectedInputs")}
+      testId="presentations-studio"
+      actions={
+        hasDeck ? (
+          <Button
+            variant="primary"
+            onClick={() => void onDownload()}
+            disabled={busy !== null}
+            data-testid="presentations-download"
+          >
+            {busy === "download" ? <WorkingStatus label={t("presentation.building")} /> : t("presentation.download")}
+          </Button>
+        ) : null
+      }
+      alerts={
+        shownError && !isGatewayBlockedText(shownError) ? (
+          <StudioAlert tone="danger" testId="presentations-error">
+            {shownError}
+            {/gateway|api key|settings|runtime_stub|live gateway/i.test(shownError) && !/settings/i.test(shownError) ? (
+              <>
+                {" "}
+                <Link href="/settings" className="underline">
+                  {t("presentation.openSettings")}
+                </Link>
+                .
+              </>
+            ) : null}
+          </StudioAlert>
+        ) : null
+      }
     >
-      <ModeHeader
-        icon="presentations"
-        title={t("presentation.title")}
-        outcome={t("presentation.expectedInputs")}
-        actions={
-          hasDeck ? (
-            <button
-              type="button"
-              onClick={() => void onDownload()}
-              disabled={busy !== null}
-              className="btn btn-primary rounded-pill px-4"
-              data-testid="presentations-download"
-            >
-              {busy === "download" ? <WorkingStatus label={t("presentation.building")} /> : t("presentation.download")}
-            </button>
-          ) : null
-        }
-      />
-
-      {shownError && !isGatewayBlockedText(shownError) ? (
-        <div
-          className="mt-6 rounded-lg border border-[var(--line)] px-4 py-3 text-sm text-[var(--danger)]"
-          role="alert"
-          data-testid="presentations-error"
-        >
-          {shownError}
-          {/gateway|api key|settings|runtime_stub|live gateway/i.test(shownError) && !/settings/i.test(shownError) ? (
-            <>
-              {" "}
-              <Link href="/settings" className="underline">
-                {t("presentation.openSettings")}
-              </Link>
-              .
-            </>
-          ) : null}
-        </div>
-      ) : null}
-
       <ExampleGallery mode="presentations" onSelect={(entry) => setPrompt(entry.prompt)} />
 
       <form
-        className={hasDeck ? "mt-4" : "mt-6 space-y-3 rounded-xl border border-[var(--line)] bg-transparent p-3"}
+        className={hasDeck ? "space-y-3" : "studio-composer"}
         onSubmit={(event) => void onGenerate(event)}
         // A file made in Chat since this pane mounted shows up the next time the form is used.
         onFocusCapture={() => setDeskRefresh((count) => count + 1)}
         data-testid="presentations-studio-prompt-bar"
       >
-        {hasDeck ? null : (
-          <div className="space-y-3" data-testid="presentations-open-slide-choices">
-            <label className="block text-base font-medium text-[var(--text)]">
-              {t("presentation.ask")}
-              <span className="mt-2 block font-normal">{topicField}</span>
-            </label>
-            {lengthChips}
-            {styleChips}
-          </div>
-        )}
-        <div className="flex flex-col items-start gap-3">
-          {needsKey ? <NeedsKeyNote testId="presentations-needs-key" /> : null}
+        <div className={hasDeck ? "space-y-3" : "studio-composer-body"}>
           {hasDeck ? null : (
-            <button
-              type="submit"
-              className="btn btn-primary h-10 shrink-0 rounded-pill px-5"
-              disabled={busy !== null || job.busy || !prompt.trim() || needsKey}
-              data-testid="presentations-generate"
-            >
-              {busy === "generate" || job.busy ? (
-                <WorkingStatus label={t("presentation.generating")} />
-              ) : (
-                t("presentation.generate")
-              )}
-            </button>
+            <div className="space-y-3" data-testid="presentations-open-slide-choices">
+              <label className="block text-[length:var(--t-sm)] font-semibold text-[var(--ink)]">
+                {t("presentation.ask")}
+                <span className="mt-2 block font-normal">{topicField}</span>
+              </label>
+              {lengthChips}
+              {styleChips}
+            </div>
           )}
-          <details className="w-full min-w-0" data-testid="presentations-more-details">
-            <summary className="cursor-pointer text-sm text-[var(--text-3)]" data-testid="presentations-more">
-              {t("presentation.more")}
-            </summary>
-            <div className="mt-3 space-y-3">
+          <div className="flex flex-col items-start gap-3">
+            {needsKey ? <NeedsKeyNote testId="presentations-needs-key" /> : null}
+            {hasDeck ? null : (
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={busy !== null || job.busy || !prompt.trim() || needsKey}
+                data-testid="presentations-generate"
+              >
+                {busy === "generate" || job.busy ? (
+                  <WorkingStatus label={t("presentation.generating")} />
+                ) : (
+                  t("presentation.generate")
+                )}
+              </Button>
+            )}
+            <StudioDisclosure
+              className="w-full min-w-0"
+              testId="presentations-more-details"
+              summary={t("presentation.more")}
+              summaryTestId="presentations-more"
+            >
               {hasDeck ? (
-                <label className="block text-sm text-[var(--text-2)]">
+                <label className="block text-[length:var(--t-sm)] font-semibold text-[var(--ink-2)]">
                   {t("presentation.ask")}
-                  <span className="mt-1 block">{topicField}</span>
+                  <span className="mt-1.5 block font-normal">{topicField}</span>
                 </label>
               ) : null}
               {hasDeck ? (
@@ -527,7 +523,7 @@ export function PresentationsStudio() {
                   {styleChips}
                 </div>
               ) : null}
-              <label className="flex flex-col gap-1 text-xs text-[var(--text-2)]">
+              <label className="flex flex-col gap-1 text-[length:var(--t-xs)] font-medium text-[var(--ink-2)]">
                 {t("presentation.engineLabel")}
                 <select
                   className="select-field w-full"
@@ -542,7 +538,7 @@ export function PresentationsStudio() {
                 </select>
               </label>
               {engine === "nultron" ? (
-                <label className="flex flex-col gap-1 text-xs text-[var(--text-2)]">
+                <label className="flex flex-col gap-1 text-[length:var(--t-xs)] font-medium text-[var(--ink-2)]">
                   {t("presentation.slideCount.label")}
                   <input
                     type="text"
@@ -557,14 +553,14 @@ export function PresentationsStudio() {
                     onChange={(event) => setSlideCountText(event.target.value.replace(/\D/g, ""))}
                   />
                   <span
-                    className={slideCount.invalid ? "text-[var(--danger)]" : "text-[var(--text-3)]"}
+                    className={slideCount.invalid ? "text-[var(--danger)]" : "text-[var(--ink-3)]"}
                     data-testid="presentations-slide-count-hint"
                   >
                     {t("presentation.slideCount.hint", { min: MIN_SLIDE_COUNT, max: MAX_SLIDE_COUNT })}
                   </span>
                 </label>
               ) : null}
-              <label className="flex flex-col gap-1 text-xs text-[var(--text-2)]">
+              <label className="flex flex-col gap-1 text-[length:var(--t-xs)] font-medium text-[var(--ink-2)]">
                 {t("presentation.openSlideMotion")}
                 <select
                   className="select-field w-full"
@@ -612,10 +608,10 @@ export function PresentationsStudio() {
               />
               <div className="flex flex-wrap gap-2">
                 {presentationStarters(getLocale()).map((starter) => (
-                  <button
+                  <Button
                     key={starter.id}
-                    type="button"
-                    className="btn btn-ghost h-8 rounded-lg px-3 text-xs"
+                    variant="secondary"
+                    size="sm"
                     onClick={() => {
                       showStarter(starter.outline);
                       setError(null);
@@ -623,23 +619,25 @@ export function PresentationsStudio() {
                     data-testid="presentations-starter"
                   >
                     {starter.label}
-                  </button>
+                  </Button>
                 ))}
               </div>
               {decks.length > 0 ? (
                 <div data-testid="presentations-deck-list">
-                  <p className="text-xs font-medium text-[var(--text-2)]">{t("presentation.savedDecks")}</p>
+                  <p className="text-[length:var(--t-xs)] font-semibold text-[var(--ink-2)]">
+                    {t("presentation.savedDecks")}
+                  </p>
                   <div className="mt-2 flex flex-wrap gap-2">
                     {decks.map((deck) => (
-                      <button
+                      <Button
                         key={deck.id}
-                        type="button"
-                        className="btn btn-ghost h-8 rounded-lg px-3 text-xs"
+                        variant="secondary"
+                        size="sm"
                         data-testid="presentations-deck-open"
                         onClick={() => void openSavedOutline(deck.id)}
                       >
                         {deck.title}
-                      </button>
+                      </Button>
                     ))}
                   </div>
                 </div>
@@ -648,58 +646,59 @@ export function PresentationsStudio() {
                 <div data-testid="presentations-open-slide-deck-list">
                   <div className="mt-2 flex flex-wrap gap-2">
                     {openDecks.map((deck) => (
-                      <button
+                      <Button
                         key={deck.id}
-                        type="button"
-                        className="btn btn-ghost h-8 rounded-lg px-3 text-xs"
+                        variant="secondary"
+                        size="sm"
                         data-testid="presentations-open-slide-deck-open"
                         onClick={() => void openSavedOpenSlide(deck.id)}
                       >
                         {deck.title}
-                      </button>
+                      </Button>
                     ))}
                   </div>
                 </div>
               ) : null}
               {hasDeck ? (
-                <button
-                  type="button"
+                <Button
+                  variant="secondary"
+                  size="sm"
                   onClick={() => void onSave()}
                   disabled={busy !== null}
-                  className="btn btn-ghost h-8 rounded-lg px-3 text-xs"
                   data-testid="presentations-save-deck"
                 >
                   {busy === "save" ? t("presentation.savingDeck") : t("presentation.saveDeck")}
-                </button>
+                </Button>
               ) : null}
               {savedNote ? (
-                <p className="text-sm text-[var(--text-2)]" data-testid="presentations-deck-saved">
+                <p className="text-[length:var(--t-sm)] text-[var(--ink-2)]" data-testid="presentations-deck-saved">
                   {t("presentation.deckSaved")}
                 </p>
               ) : null}
-              <p className="text-xs text-[var(--text-3)]" data-testid="presentations-download-note">
+              <p className="text-[length:var(--t-xs)] text-[var(--ink-3)]" data-testid="presentations-download-note">
                 {showingOpenSlide ? t("presentation.openSlideDownloadNote") : t("presentation.downloadNote")}
               </p>
               {hasDeck ? (
-                <button
+                <Button
                   type="submit"
-                  className="btn btn-ghost h-8 rounded-lg px-3 text-xs"
+                  variant="secondary"
+                  size="sm"
                   disabled={busy !== null || job.busy || !prompt.trim() || needsKey}
                   data-testid="presentations-generate"
                 >
                   {busy === "generate" || job.busy ? t("presentation.generating") : t("presentation.generate")}
-                </button>
+                </Button>
               ) : null}
               <div ref={setToolsHost} />
-            </div>
-          </details>
+            </StudioDisclosure>
+          </div>
+          {busy === "generate" || job.busy ? (
+            <JobProgressList progress={job.progress} busy mode="presentations" testId="presentations-progress" />
+          ) : null}
         </div>
-        {busy === "generate" || job.busy ? (
-          <JobProgressList progress={job.progress} busy mode="presentations" testId="presentations-progress" />
-        ) : null}
       </form>
 
-      <div className="mt-8">
+      <div className="pt-2">
         {showingOpenSlide && openDeck ? (
           <div className="enter-rise relative">
             {landed > 0 ? <Confetti key={landed} /> : null}
@@ -735,6 +734,6 @@ export function PresentationsStudio() {
           <StudioEmptyDesk mode="presentations" flush />
         )}
       </div>
-    </main>
+    </StudioFrame>
   );
 }

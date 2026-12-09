@@ -23,7 +23,6 @@ function source(relative: string): string {
 
 const block = source("components/rail-finance-tasks.tsx");
 const market = source("components/rail-market-specialists.tsx");
-const appRail = source("components/app-rail.tsx");
 const studio = source("components/finance-studio.tsx");
 const view = source("components/finance-studio-view.tsx");
 const prefs = source("lib/rail-prefs.ts");
@@ -81,28 +80,6 @@ describe("rail finance tasks block", () => {
     // A hidden row would be less honest than a row that says "coming soon".
     expect(block).toContain("FINANCE_TASKS.map");
     expect(block).not.toContain("availableFinanceTasks");
-  });
-});
-
-describe("app rail finance block", () => {
-  it("hangs the tasks off the Finance row inside one h-8 row", () => {
-    expect(appRail).toContain('<div key={mode.href} className="shrink-0" data-testid="rail-finance-mode">');
-    // The chevron rides in the row's own `trailing` slot, so the current-row card spans it.
-    expect(/<RailItem\s+\{\.\.\.itemProps\}\s+trailing=\{\s*<RailFinanceTasksToggle/.test(appRail)).toBe(true);
-    expect(appRail).not.toContain('<div className="flex h-8 items-center gap-0.5">');
-    expect(appRail).toContain("{financeTasks.open ? <RailFinanceTasks /> : null}");
-    expect(appRail).toContain("enabled={financeTasks.enabled}");
-  });
-
-  it("renders nothing extra while the rail is collapsed", () => {
-    expect(appRail).toContain(
-      'if (collapsed || (mode.id !== "market" && mode.id !== "finance" && mode.id !== "education")) {',
-    );
-    expect(appRail).toContain("      return item;");
-  });
-
-  it("keeps the branch out of the rail itself, the way Market does", () => {
-    expect(appRail.includes("border-l border-[var(--line)]")).toBe(false);
   });
 });
 

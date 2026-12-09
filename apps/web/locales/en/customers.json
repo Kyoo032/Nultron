@@ -29,7 +29,9 @@
     "copy": "Copy",
     "copied": "Copied",
     "notReady": "This server does not have its Meta app secret and verify token yet, so Meta cannot deliver messages to it. Ask whoever runs the server to set them.",
-    "sandbox": "This app is pointed at a local test server, not at WhatsApp."
+    "sandbox": "This app is pointed at a local test server, not at WhatsApp.",
+    "statusConnected": "WhatsApp connected",
+    "statusDisconnected": "WhatsApp not connected"
   },
   "filters": {
     "all": "All",
@@ -38,6 +40,7 @@
     "closed": "Done"
   },
   "list": {
+    "title": "Inbox",
     "search": "Search by name or number",
     "empty": "No conversations yet. Messages your customers send to the connected number appear here.",
     "emptyFiltered": "Nothing matches that.",

@@ -37,7 +37,7 @@ export function DeskDeleteNote() {
     return null;
   }
   return (
-    <p className="mt-3 text-sm text-[var(--text-3)]" data-testid="workspaces-delete-restricted">
+    <p className="mt-3 text-control text-[var(--ink-3)]" data-testid="workspaces-delete-restricted">
       {t("workspaces.deleteRestricted")}
     </p>
   );

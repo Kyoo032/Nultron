@@ -2,12 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Link } from "@/lib/nav";
-import { useRouter } from "@/lib/nav";
-import { apiFetch } from "@/lib/api-client";
-import { notifyThreadsChanged } from "@/lib/threads-events";
 import { BrandMark } from "@/components/brand-mark";
+import { apiFetch } from "@/lib/api-client";
 import { t } from "@/lib/i18n";
+import { Link, useRouter } from "@/lib/nav";
+import { notifyThreadsChanged } from "@/lib/threads-events";
 
 type Workspace = { id: string; name: string; slug: string };
 
@@ -48,10 +47,10 @@ export function WorkspaceSwitcher({ workspaceName, compact = false, logoSrc = ""
       }
       const rect = el.getBoundingClientRect();
       if (compact) {
-        setMenuPos({ top: rect.top, left: rect.right + 6, width: 192 });
+        setMenuPos({ top: rect.top, left: rect.right + 6, width: 208 });
         return;
       }
-      setMenuPos({ top: rect.bottom + 4, left: rect.left, width: Math.max(rect.width, 180) });
+      setMenuPos({ top: rect.bottom + 4, left: rect.left, width: Math.max(rect.width, 196) });
     }
     place();
     function onPointerDown(event: PointerEvent) {
@@ -91,20 +90,19 @@ export function WorkspaceSwitcher({ workspaceName, compact = false, logoSrc = ""
   }
 
   /*
-   * The trigger sits on the rail, which is dark chrome in both themes, so it reads from
-   * `--rail-*`. The dropdown itself is portalled to `document.body` — it floats over the
-   * paper desk, not the rail, so its own colours stay on the paper tokens.
+   * The trigger sits on the rail (`--rail-*`), while the portalled dropdown floats over the page on
+   * v3 card tokens (`--card`, `--ink`, `--wash`, `--e3`).
    */
   const triggerClass = compact
-    ? "wash flex h-8 w-8 items-center justify-center rounded-md text-sm font-medium text-[var(--rail-text)] hover:bg-[var(--rail-hover)]"
-    : "wash flex w-full items-center gap-1 truncate rounded-md py-0 text-left text-xs text-[var(--rail-text-3)] hover:text-[var(--rail-text)]";
+    ? "wash flex h-8 w-8 items-center justify-center rounded-control text-control font-medium text-[var(--rail-text)] hover:bg-[var(--rail-hover)]"
+    : "wash flex w-full items-center gap-1 truncate rounded-control py-0 text-left text-label text-[var(--rail-text-3)] hover:text-[var(--rail-text)]";
 
   const menu =
     open && menuPos
       ? createPortal(
           <div
             ref={menuRef}
-            className="raise fixed z-[80] rounded-xl border border-[var(--line)] bg-[var(--surface)] p-1 shadow-elev-2"
+            className="raise fixed z-[80] rounded-card border border-[var(--line)] bg-[var(--card)] p-1.5 shadow-[var(--e3)]"
             role="listbox"
             style={{ top: menuPos.top, left: menuPos.left, width: menuPos.width }}
           >
@@ -114,21 +112,27 @@ export function WorkspaceSwitcher({ workspaceName, compact = false, logoSrc = ""
                 type="button"
                 role="option"
                 aria-selected={workspace.id === currentId}
-                className="wash block w-full truncate rounded-md px-2 py-1.5 text-left text-sm text-[var(--text)] hover:bg-[var(--accent-soft)]"
+                data-ui="menu-item"
                 onClick={() => void openWorkspace(workspace.id)}
                 data-testid="open-workspace"
               >
-                {workspace.name}
-                {workspace.id === currentId ? ` · ${t("workspaces.currentSuffix")}` : ""}
+                <span data-ui="menu-item-text">
+                  <span data-ui="menu-item-title">
+                    {workspace.name}
+                    {workspace.id === currentId ? ` · ${t("workspaces.currentSuffix")}` : ""}
+                  </span>
+                </span>
               </button>
             ))}
+            <div data-ui="menu-sep" role="separator" />
             <Link
               href="/workspaces"
-              className="wash mt-1 block rounded-md px-2 py-1.5 text-sm text-[var(--accent)] hover:bg-[var(--accent-soft)]"
+              data-ui="menu-item"
+              className="text-[var(--accent-ink)]"
               data-testid="workspace-new-link"
               onClick={() => setOpen(false)}
             >
-              {t("workspaces.newWorkspace")}
+              <span data-ui="menu-item-title">{t("workspaces.newWorkspace")}</span>
             </Link>
           </div>,
           document.body,
@@ -154,9 +158,9 @@ export function WorkspaceSwitcher({ workspaceName, compact = false, logoSrc = ""
           if (el) {
             const rect = el.getBoundingClientRect();
             if (compact) {
-              setMenuPos({ top: rect.top, left: rect.right + 6, width: 192 });
+              setMenuPos({ top: rect.top, left: rect.right + 6, width: 208 });
             } else {
-              setMenuPos({ top: rect.bottom + 4, left: rect.left, width: Math.max(rect.width, 180) });
+              setMenuPos({ top: rect.bottom + 4, left: rect.left, width: Math.max(rect.width, 196) });
             }
           }
           setOpen(true);

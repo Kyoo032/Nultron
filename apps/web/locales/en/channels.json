@@ -10,7 +10,13 @@
     "connect": "Connect bot",
     "connected": "Connected as @{username}",
     "disconnect": "Disconnect",
-    "sandbox": "This app is pointed at a local test server, not at Telegram."
+    "sandbox": "This app is pointed at a local test server, not at Telegram.",
+    "liveCount": "{count} live"
+  },
+  "whatsapp": {
+    "label": "WhatsApp Business",
+    "intro": "Connect the WhatsApp Business number your customers write to on the Customers page.",
+    "open": "Open WhatsApp setup"
   },
   "list": {
     "label": "Channels on this desk",
@@ -19,7 +25,14 @@
     "add": "Add",
     "remove": "Remove",
     "hint": "Add the bot to the group or channel first. Up to {max} channels on a desk.",
-    "empty": "No channels yet."
+    "empty": "No channels yet.",
+    "columns": {
+      "channel": "Channel",
+      "kind": "Kind",
+      "status": "Status"
+    },
+    "statusLive": "Live",
+    "statusNeedsBot": "Needs bot"
   },
   "conversation": {
     "none": "Pick a channel to see its conversation.",

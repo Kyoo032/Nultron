@@ -244,7 +244,7 @@ DOM testids that prove it:
 
 | testid | Source |
 |---|---|
-| `mode-documents` | `apps/web/components/app-rail.tsx:321` (built from the template `mode-${mode.href.slice(1)}` in the job-modes `map`) |
+| `agent-va-documents` / `dashboard-pill-documents` | `apps/web/components/agent-rail.tsx:832` (folded Agents disclosure, replacing retired `AppRail`'s `mode-documents`) and `apps/web/components/dashboard-page.tsx:151` |
 | `documents-studio` | `apps/web/components/documents-studio.tsx:242` |
 | `documents-check`, `documents-download` | `documents-studio.tsx:256`, `:265` |
 | `documents-error` | `documents-studio.tsx:278` |

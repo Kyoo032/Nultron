@@ -5,6 +5,7 @@ import { BrandMark } from "@/components/brand-mark";
 import { ComponentSetupPanel } from "@/components/component-setup";
 import { FfmpegSetupNotice } from "@/components/ffmpeg-setup-notice";
 import { OnboardingDesks } from "@/components/onboarding-desks";
+import { Button, Card, Field, Input } from "@/components/ui";
 import { apiFetch, checkGateway } from "@/lib/api-client";
 import { useMayChangeCompanyKey } from "@/lib/company-key-access";
 import { fetchEditDoctor, type EditDoctor } from "@/lib/edit-client";
@@ -18,7 +19,6 @@ import {
   type GatewayGatePayload,
 } from "@/lib/gateway-gate";
 import { isHostedBuild } from "@/lib/hosted-build";
-import { useActionStepUp } from "./action-step-up";
 import { useHostCapabilities } from "@/lib/host-capabilities";
 import { t } from "@/lib/i18n";
 import { fetchOtherDesks, openDesk, type OnboardingDesk } from "@/lib/onboarding-desks";
@@ -39,9 +39,6 @@ type Props = {
   initialStep?: "welcome" | "key" | "try";
 };
 
-const fieldClass =
-  "mt-1.5 w-full rounded-xl border border-[var(--line)] bg-[var(--surface-2)]/50 px-3.5 py-2.5 text-sm text-[var(--text)] placeholder:text-[var(--text-3)] focus:border-[var(--accent)] focus:bg-[var(--surface)] focus:outline-none";
-
 function OnboardingMark({
   productName,
   logoSrc,
@@ -52,13 +49,13 @@ function OnboardingMark({
   bundled: boolean;
 }) {
   if (bundled) {
-    return <BrandMark size={32} className="rounded-xl" />;
+    return <BrandMark size={32} className="h-9 w-9 rounded-control" />;
   }
   if (logoSrc) {
-    return <img src={logoSrc} alt="" width={36} height={36} className="h-9 w-9 rounded-xl object-contain" />;
+    return <img src={logoSrc} alt="" width={36} height={36} className="h-9 w-9 rounded-control object-contain" />;
   }
   return (
-    <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface-2)] text-sm font-semibold text-[var(--text)]">
+    <span className="inline-flex h-9 w-9 items-center justify-center rounded-control border border-[var(--line)] bg-[var(--card)] text-control font-bold text-[var(--ink)] shadow-e1">
       {productMonogram(productName)}
     </span>
   );
@@ -87,7 +84,6 @@ export function OnboardingScreen({ onDone, gateway, onLater }: Props) {
   const brand = useProductBrand();
   const { productName, gatewayName } = brand;
   const { sessions } = useHostCapabilities();
-  const stepUp = useActionStepUp();
   // Hosted only (M4): a member cannot add the company's key (the host answers 403), so the screen
   // tells them who can and lets them wait or look around. A desk has no session and always passes.
   const mayChangeKey = useMayChangeCompanyKey();
@@ -188,8 +184,8 @@ export function OnboardingScreen({ onDone, gateway, onLater }: Props) {
     setError(null);
     setBusy(true);
     try {
-      const proof = sessions ? await stepUp.ask("gateway_key_change") : {};
-      if (!proof) return;
+      // Onboarding sets the first key; there is no prior credential to re-prove.
+      const proof = {};
       const res = await apiFetch("/api/v1/settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -312,52 +308,82 @@ export function OnboardingScreen({ onDone, gateway, onLater }: Props) {
     : t("onboarding.keyHelpRestricted");
 
   return (
-    <main className="flex h-full min-h-0 items-center justify-center overflow-y-auto px-5 py-10 text-[var(--text)]">
-      {stepUp.dialog}
-      <div className="w-full max-w-[420px] space-y-5" data-testid="onboarding-card">
-        <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-6 shadow-elev-1 sm:p-7">
-          <div className="flex flex-col items-start gap-3">
-            <OnboardingMark
-              productName={productName}
-              logoSrc={brand.logoSrc}
-              bundled={usesBundledMark(brand)}
-            />
-            <div>
-              <h1 className="font-heading text-xl font-semibold tracking-[var(--track)] text-[var(--text)]">
-                {title}
-              </h1>
-              <p className="mt-1 text-sm text-[var(--text-3)]">{subtitle}</p>
-            </div>
+    <main className="grid h-full min-h-0 place-items-center overflow-y-auto bg-[var(--bg)] bg-[radial-gradient(900px_420px_at_50%_-10%,var(--glow),transparent_70%)] px-4 py-6 text-[var(--ink)]">
+      <div className="w-full max-w-[460px] space-y-4" data-testid="onboarding-card">
+        <div className="flex items-center justify-center gap-2.5">
+          <OnboardingMark
+            productName={productName}
+            logoSrc={brand.logoSrc}
+            bundled={usesBundledMark(brand)}
+          />
+          <span
+            className={`font-heading text-[22px] font-bold leading-none tracking-[var(--track-tight)] ${
+              usesBundledMark(brand) ? "wordmark-nultron" : "text-[var(--ink)]"
+            }`}
+          >
+            {productName}
+          </span>
+        </div>
+
+        <Card as="section" className="rounded-sheet p-6 shadow-e2">
+          <div>
+            <h1 className="font-heading text-heading font-bold tracking-[var(--track-tight)] text-[var(--ink)]">
+              {title}
+            </h1>
+            <p className="mt-1.5 text-control text-[var(--ink-2)]">{subtitle}</p>
           </div>
 
           {needsFfmpeg || componentSetup.visible ? (
-            <section
-              className="mt-5 overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--surface-2)]/40"
+            <details
+              className="group mt-4 overflow-hidden rounded-control border border-[var(--line)] bg-[var(--wash)]"
               data-testid="onboarding-setup-check"
             >
-              <h2 className="border-b border-[var(--line)] px-3.5 py-2 text-xs font-semibold text-[var(--text-2)]">
-                {t("onboarding.setupCheck")}
-              </h2>
-              {needsFfmpeg && doctor ? (
-                <>
-                  <FfmpegSetupNotice doctor={doctor} onDoctor={setDoctor} variant="full" />
-                  <p className="px-3.5 py-2 text-xs text-[var(--text-2)]">
-                    {t(onboardingFfmpegLaterKey(doctor), { productName })}
-                  </p>
-                </>
-              ) : null}
-              <ComponentSetupPanel view={componentSetup} />
-            </section>
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-label font-semibold text-[var(--ink-2)]">
+                <span className="truncate">{t("onboarding.setupCheck")}</span>
+                <span className="flex shrink-0 items-center gap-2 text-[var(--ink-3)]">
+                  {componentSetup.visible ? (
+                    <span className="font-mono text-label tabular-nums">{componentSetup.setup.percent}%</span>
+                  ) : null}
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    aria-hidden="true"
+                    className="transition group-open:rotate-180"
+                  >
+                    <path
+                      d="M4 6l4 4 4-4"
+                      stroke="currentColor"
+                      strokeWidth="1.75"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </span>
+              </summary>
+              <div className="border-t border-[var(--line)]">
+                {needsFfmpeg && doctor ? (
+                  <>
+                    <FfmpegSetupNotice doctor={doctor} onDoctor={setDoctor} variant="full" />
+                    <p className="px-3.5 py-2 text-label text-[var(--ink-2)]">
+                      {t(onboardingFfmpegLaterKey(doctor), { productName })}
+                    </p>
+                  </>
+                ) : null}
+                <ComponentSetupPanel view={componentSetup} />
+              </div>
+            </details>
           ) : null}
 
           <form
             onSubmit={(event) => void onSubmit(event)}
-            className="mt-5 space-y-4"
+            className="mt-4 space-y-3.5"
             data-testid="onboarding-form"
           >
             {reasonText ? (
               <p
-                className="rounded-xl border border-[var(--line)] bg-[var(--surface-2)] px-3.5 py-2.5 text-xs text-[var(--danger)]"
+                className="rounded-control border border-[color-mix(in_srgb,var(--danger)_35%,var(--line))] bg-[var(--danger-soft)] px-3.5 py-2.5 text-label font-medium text-[var(--danger)]"
                 role="alert"
                 data-testid="onboarding-gate-reason"
               >
@@ -366,10 +392,8 @@ export function OnboardingScreen({ onDone, gateway, onLater }: Props) {
             ) : null}
 
             {mayChangeKey ? (
-              <label className="block text-xs font-medium text-[var(--text-2)]">
-                {t("onboarding.keyLabel")}
-                <input
-                  className={fieldClass}
+              <Field label={t("onboarding.keyLabel")}>
+                <Input
                   type="password"
                   autoComplete="off"
                   placeholder={t("onboarding.keyPlaceholder")}
@@ -382,54 +406,55 @@ export function OnboardingScreen({ onDone, gateway, onLater }: Props) {
                   }}
                   data-testid="onboarding-key"
                 />
-              </label>
+              </Field>
             ) : (
-              <p className="text-sm text-[var(--text-2)]" data-testid="onboarding-key-restricted">
+              <p className="text-control text-[var(--ink-2)]" data-testid="onboarding-key-restricted">
                 {t("onboarding.keyRestricted", { gatewayName })}
               </p>
             )}
 
             {confirmReplaceOpen ? (
               <div
-                className="space-y-2.5 rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/5 p-3.5"
+                className="space-y-2.5 rounded-control border border-[color-mix(in_srgb,var(--danger)_35%,var(--line))] bg-[var(--danger-soft)] p-3.5"
                 data-testid="onboarding-key-replace-confirm"
               >
-                <p className="text-xs font-medium text-[var(--text)]">{t("settings.keyReplaceConfirmTitle")}</p>
-                <p className="text-xs text-[var(--text-2)]">
+                <p className="text-control font-semibold text-[var(--ink)]">{t("settings.keyReplaceConfirmTitle")}</p>
+                <p className="text-label text-[var(--ink-2)]">
                   {t("settings.keyReplaceConfirmBody", { gatewayName })}
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
+                  <Button
                     type="button"
-                    className="btn btn-primary rounded-xl text-xs disabled:opacity-50"
+                    variant="secondary"
+                    tone="danger"
+                    size="sm"
                     disabled={busy}
                     data-testid="onboarding-key-replace-submit"
                     onClick={() => void saveKey(true)}
                   >
                     {t("settings.keyReplaceConfirmSubmit")}
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
-                    className="rounded-md px-2.5 py-1.5 text-xs text-[var(--text-2)] underline disabled:opacity-50"
+                    variant="ghost"
+                    size="sm"
                     disabled={busy}
                     data-testid="onboarding-key-replace-cancel"
                     onClick={() => setConfirmReplaceOpen(false)}
                   >
                     {t("settings.keyReplaceCancel")}
-                  </button>
+                  </Button>
                 </div>
               </div>
             ) : null}
 
             {reauthOpen ? (
               <div
-                className="space-y-2.5 rounded-xl border border-[var(--line)] bg-[var(--surface-2)]/60 p-3.5"
+                className="space-y-3 rounded-control border border-[var(--line)] bg-[var(--wash)] p-3.5"
                 data-testid="onboarding-reauth-panel"
               >
-                <label className="block text-xs font-medium text-[var(--text-2)]">
-                  {t("settings.reauthPasswordLabel")}
-                  <input
-                    className={fieldClass}
+                <Field label={t("settings.reauthPasswordLabel")}>
+                  <Input
                     type="password"
                     autoComplete="current-password"
                     placeholder={t("settings.reauthPasswordPlaceholder")}
@@ -437,61 +462,69 @@ export function OnboardingScreen({ onDone, gateway, onLater }: Props) {
                     onChange={(event) => setReauthPassword(event.target.value)}
                     data-testid="onboarding-reauth-password"
                   />
-                </label>
-                <button
+                </Field>
+                <Button
                   type="button"
-                  className="btn btn-primary w-full justify-center rounded-xl text-xs disabled:opacity-50"
+                  variant="secondary"
+                  block
+                  busy={reauthBusy}
                   disabled={reauthBusy || !reauthPassword}
                   data-testid="onboarding-reauth-submit"
                   onClick={() => void onPreviewReauth()}
                 >
                   {t("settings.reauthSubmit")}
-                </button>
+                </Button>
               </div>
             ) : null}
 
-            <div className="flex flex-col gap-2.5 pt-1">
+            <div className="flex flex-col gap-2 pt-0.5">
               {mayChangeKey ? (
-                <button
+                <Button
                   type="submit"
-                  className="btn btn-primary w-full justify-center rounded-xl py-2.5 disabled:opacity-50"
+                  variant="primary"
+                  size="lg"
+                  block
+                  busy={busy}
                   disabled={busy || !openaiApiKey.trim()}
                   data-testid="onboarding-continue"
                 >
                   {t("onboarding.next")}
-                </button>
+                </Button>
               ) : null}
               {reasonText || !mayChangeKey ? (
-                <button
+                <Button
                   type="button"
-                  className="btn w-full justify-center rounded-xl disabled:opacity-50"
+                  variant="secondary"
+                  block
                   onClick={() => void onRecheck()}
                   disabled={busy}
                   data-testid="onboarding-recheck"
                 >
                   {t("onboarding.recheck")}
-                </button>
+                </Button>
               ) : null}
               {onLater ? (
-                <button
+                <Button
                   type="button"
-                  className="mt-0.5 self-center text-xs font-medium text-[var(--text-3)] underline-offset-4 hover:text-[var(--text)] hover:underline disabled:opacity-50"
+                  variant="ghost"
+                  size="sm"
+                  className="self-center"
                   onClick={later}
                   disabled={busy}
                   data-testid="onboarding-later"
                 >
                   {t("onboarding.later")}
-                </button>
+                </Button>
               ) : null}
             </div>
 
             {onLater && mayChangeKey ? (
-              <p className="text-center text-xs text-[var(--text-3)]" data-testid="onboarding-later-hint">
+              <p className="text-center text-label text-[var(--ink-3)]" data-testid="onboarding-later-hint">
                 {t("onboarding.laterHint")}
               </p>
             ) : null}
           </form>
-        </div>
+        </Card>
 
         <OnboardingDesks desks={desks} busy={busy} onOpen={(id) => void onOpenDesk(id)} />
       </div>

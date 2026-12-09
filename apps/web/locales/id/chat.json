@@ -72,7 +72,15 @@
     "mascotHello": "Sapa"
   },
   "header": {
-    "menu": "Detail obrolan"
+    "menu": "Detail obrolan",
+    "live": "Aktif"
+  },
+  "details": {
+    "contextPercent": "{percent}% terpakai",
+    "noSources": "Belum ada sumber yang diambil",
+    "teamSessions": "Sesi tim agen",
+    "noTeamSessions": "Belum ada sesi delegasi di obrolan ini",
+    "close": "Tutup detail obrolan"
   },
   "account": {
     "label": "Akun"
@@ -83,6 +91,8 @@
     "thinkingPrefix": "Berpikir",
     "attach": "Lampirkan",
     "send": "Kirim",
+    "stop": "Hentikan jawaban",
+    "enterToSend": "Enter untuk kirim",
     "sending": "Mengirim…",
     "thinking": "Berpikir",
     "imageCaption": "Apa yang ada di gambar ini?",
@@ -107,6 +117,12 @@
   "turn": {
     "thinking": "Berpikir",
     "thinkingPlaceholder": "Berpikir…",
+    "stepOne": "1 langkah",
+    "stepsCount": "{n} langkah",
+    "elapsedSeconds": "{seconds} dtk",
+    "thoughtFor": "Berpikir selama {seconds} dtk",
+    "copy": "Salin jawaban",
+    "copied": "Disalin",
     "continue": "Lanjutkan",
     "retry": "Coba lagi"
   },

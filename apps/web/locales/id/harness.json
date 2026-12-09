@@ -188,6 +188,7 @@
     "contextUsage": "Konteks dan pemakaian",
     "ownHarness": "Harness {name}",
     "runsInChat": "Berjalan di obrolan ini, lengkap dengan pemeriksaannya.",
-    "runsInStudio": "Berjalan di Dasbor {name}. Buka dasbor ini jika Anda menginginkan kontrol tambahan untuk menyesuaikan prompt dan menjalankan pemeriksaan khusus."
+    "runsInStudio": "Berjalan di Dasbor {name}. Buka dasbor ini jika Anda menginginkan kontrol tambahan untuk menyesuaikan prompt dan menjalankan pemeriksaan khusus.",
+    "technicalToggle": "Alat, batas & detail harness"
   }
 }

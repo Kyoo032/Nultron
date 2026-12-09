@@ -33,16 +33,16 @@ function TextBlock({ text, testId, heading, tone, wrap }: BlockProps) {
   const cut = text.length > CODE_SHOWN_MAX_CHARS;
   return (
     <div className="mt-1.5 min-w-0">
-      <p className="text-[11px] text-[var(--text-3)]">{heading}</p>
+      <p className="text-[var(--t-xs)] text-[var(--text-3)]">{heading}</p>
       <pre
-        className={`mt-0.5 max-h-48 overflow-auto rounded-lg bg-[var(--surface-2)] p-2 font-mono text-[11px] leading-relaxed ${
+        className={`mt-0.5 max-h-48 overflow-auto rounded-[var(--r-xs)] bg-[var(--surface-2)] p-2 font-mono text-[var(--t-xs)] leading-relaxed ${
           tone === "muted" ? "text-[var(--text-3)]" : "text-[var(--text-2)]"
         } ${wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-pre"}`}
         data-testid={testId}
       >
         {cut ? text.slice(0, CODE_SHOWN_MAX_CHARS) : text}
       </pre>
-      {cut ? <p className="mt-0.5 text-[11px] text-[var(--text-3)]">{t("chat.tools.code.cut")}</p> : null}
+      {cut ? <p className="mt-0.5 text-[var(--t-xs)] text-[var(--text-3)]">{t("chat.tools.code.cut")}</p> : null}
     </div>
   );
 }
@@ -67,7 +67,7 @@ export function CodeToolRow({ tool }: { tool: RowTool }) {
         <RowLabel text={label} />
         {language ? (
           <span
-            className="inline-flex shrink-0 items-center rounded-md border border-[var(--line)] bg-[var(--surface-2)] px-1.5 text-[11px] leading-4 text-[var(--text-2)]"
+            className="inline-flex shrink-0 items-center rounded-[var(--r-xs)] border border-[var(--line)] bg-[var(--wash)] px-2 text-[var(--t-xs)] leading-5 text-[var(--text-2)]"
             data-testid="tool-row-code-language"
           >
             {language}

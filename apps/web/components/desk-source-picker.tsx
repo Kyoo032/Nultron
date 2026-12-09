@@ -190,7 +190,10 @@ export function DeskSourcePicker({ selected, onChange, disabled = false, pastedC
   const full = selected.length >= MAX_DESK_SOURCE_FILES;
 
   return (
-    <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2" data-testid="desk-sources">
+    <div
+      className="rounded-[var(--r-md)] border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5"
+      data-testid="desk-sources"
+    >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <button
           type="button"

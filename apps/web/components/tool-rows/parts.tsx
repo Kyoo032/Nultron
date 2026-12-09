@@ -19,7 +19,7 @@ export type RowTool = {
 export const ROW_HEAD = "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1";
 
 const CHIP =
-  "inline-flex min-h-[1.5rem] min-w-0 max-w-full items-center rounded-full border border-[var(--line)] bg-[var(--surface-2)] px-2 py-0.5 text-[11px] leading-4 text-[var(--accent)] no-underline hover:border-[var(--accent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]";
+  "inline-flex min-h-[1.625rem] min-w-0 max-w-full items-center rounded-full border border-[var(--line)] bg-[var(--wash)] px-2.5 py-0.5 text-[var(--t-xs)] leading-5 text-[var(--accent-ink)] no-underline hover:border-[var(--accent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]";
 
 /**
  * The sentence of a row. It is one line: a long path or query is cut with an ellipsis and the

@@ -1,4 +1,7 @@
-import type { ReactNode } from "react";
+"use client";
+
+import { useEffect, useRef, type ReactNode } from "react";
+import { useLocation } from "react-router-dom";
 
 /**
  * Pages that pin their own chrome (composer, timeline) and scroll an inner
@@ -34,8 +37,24 @@ type Props = {
  * containing block for fixed menus, which then clip.
  */
 export function DeskPane({ fill = false, children }: Props) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const { pathname } = useLocation();
+
+  useEffect(() => {
+    void pathname;
+    const el = scrollRef.current;
+    if (el) {
+      el.scrollTop = 0;
+    }
+  }, [pathname]);
+
   return (
-    <div className={deskPaneClass(fill)}>
+    <div
+      ref={scrollRef}
+      data-desk-pane={fill ? "fill" : "scroll"}
+      className={deskPaneClass(fill)}
+      style={fill ? undefined : { overflowAnchor: "none" }}
+    >
       <div className={deskPaneInnerClass(fill)}>{children}</div>
     </div>
   );

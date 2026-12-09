@@ -128,14 +128,14 @@ export function ChatContextChip({ usedTokens, contextLength, parts }: Props) {
     <>
       <div className="mb-3 flex items-baseline gap-3">
         <span className="panel-label">{t("chat.context.window")}</span>
-        <span className="ml-auto shrink-0 text-sm font-medium tabular-nums">
+        <span className="ml-auto shrink-0 font-mono text-sm font-semibold tabular-nums">
           {window_ != null
-            ? `${formatContextLength(used)} / ${formatContextLength(window_)}`
+            ? `${Math.round(fraction * 100)}% (${formatContextLength(used)} / ${formatContextLength(window_)})`
             : t("chat.context.used", { n: formatContextLength(used) })}
         </span>
       </div>
-      <div className="mb-3.5 flex h-2 overflow-hidden bg-[color-mix(in_srgb,var(--text)_12%,transparent)]">
-        <span className="h-full bg-accent" style={{ width: `${(window_ ? fraction * 100 : 100).toFixed(1)}%` }} />
+      <div className="mb-3.5 flex h-2 overflow-hidden rounded-full bg-[color-mix(in_srgb,var(--text)_12%,transparent)]">
+        <span className="h-full rounded-full bg-accent" style={{ width: `${(window_ ? fraction * 100 : 100).toFixed(1)}%` }} />
       </div>
       <div className="flex flex-col">
         {rows.map((row) => (
@@ -157,7 +157,7 @@ export function ChatContextChip({ usedTokens, contextLength, parts }: Props) {
         </div>
       </div>
       {window_ && fraction >= CONTEXT_NEAR_FULL ? (
-        <p className="mt-3 text-xs text-[var(--accent)]">{t("chat.context.approaching")}</p>
+        <p className="mt-3 text-xs text-[var(--accent-ink)]">{t("chat.context.approaching")}</p>
       ) : (
         <p className={`mt-3 text-xs ${MUTED}`}>{t("chat.context.estimate")}</p>
       )}

@@ -96,7 +96,7 @@ export function AutoDrop({
 }
 
 const CONFIDENCE_CLASS: Readonly<Record<string, string>> = {
-  high: "border-[var(--accent)] text-[var(--accent)]",
+  high: "border-[var(--accent)] text-[var(--accent-ink)]",
   low: "border-[var(--line)] text-[var(--text-3)]",
 };
 
