@@ -93,5 +93,7 @@
   "runLimit": {
     "tooManyRuns": "Terlalu banyak proses Anda yang berjalan bersamaan. Tunggu salah satunya selesai, lalu coba lagi.",
     "serverBusy": "Layanan sedang sibuk. Tunggu sebentar, lalu coba lagi."
-  }
+  },
+  "showPassword": "Tampilkan kata sandi",
+  "hidePassword": "Sembunyikan kata sandi"
 }

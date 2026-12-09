@@ -24,11 +24,12 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { SignInMode } from "../config";
 import { PORTAL_ROOT } from "../paths";
 import type { PortalRoute } from "../server";
-import { FONT_PATH, LOGO_PATH } from "../views/layout";
+import { FONT_PATH, LOGO_PATH, PORTAL_SCRIPT_PATH } from "../views/layout";
 
-export { FONT_PATH, LOGO_PATH };
+export { FONT_PATH, LOGO_PATH, PORTAL_SCRIPT_PATH };
 
 const ASSETS_DIR = join(PORTAL_ROOT, "assets");
 
@@ -38,7 +39,8 @@ const ASSETS_DIR = join(PORTAL_ROOT, "assets");
  * build and throws here, at boot, rather than 500ing the first sign-in page somebody opens.
  */
 const LOGO_BYTES: Buffer = readFileSync(join(ASSETS_DIR, "logo.png"));
-const FONT_BYTES: Buffer = readFileSync(join(ASSETS_DIR, "dm-sans-400-latin.woff2"));
+const FONT_BYTES: Buffer = readFileSync(join(ASSETS_DIR, "plus-jakarta-sans-latin.woff2"));
+const PORTAL_SCRIPT_BYTES: Buffer = readFileSync(join(ASSETS_DIR, "portal.js"));
 
 const ONE_YEAR_SECONDS = 31_536_000;
 
@@ -50,7 +52,11 @@ export function fontBytes(): Buffer {
   return FONT_BYTES;
 }
 
-export function assetRoutes(): readonly PortalRoute[] {
+export function portalScriptBytes(): Buffer {
+  return PORTAL_SCRIPT_BYTES;
+}
+
+export function assetRoutes(signInMode: SignInMode = "code"): readonly PortalRoute[] {
   return Object.freeze([
     {
       method: "GET" as const,
@@ -68,6 +74,21 @@ export function assetRoutes(): readonly PortalRoute[] {
         };
       },
     },
+    ...(signInMode === "password" ? [{
+      method: "GET" as const,
+      path: PORTAL_SCRIPT_PATH,
+      handle() {
+        return {
+          status: 200,
+          headers: {
+            "content-type": "application/javascript; charset=utf-8",
+            "cache-control": `public, max-age=${ONE_YEAR_SECONDS}, immutable`,
+            "x-content-type-options": "nosniff",
+          },
+          bytes: PORTAL_SCRIPT_BYTES,
+        };
+      },
+    }] : []),
     {
       method: "GET" as const,
       path: FONT_PATH,

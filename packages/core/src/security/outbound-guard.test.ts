@@ -186,6 +186,26 @@ describe("outbound guard: page addresses", () => {
     expect(run.judgeUrl(url)).toBeNull();
   });
 
+  it("opens a search result when only casing, a fragment, or cosmetic trailing slashes differ", () => {
+    const run = guard();
+    run.noteSearchResults(["https://News.EXAMPLE.com/docs/#top"]);
+    expect(run.judgeUrl("https://news.example.com/docs")).toBeNull();
+    expect(run.judgeUrl("https://news.example.com/docs/")).toBeNull();
+  });
+
+  it("opens the URL the person typed even when sentence punctuation was part of the text", () => {
+    const tail = "x".repeat(520);
+    const typedUrl = `https://example.com/docs/${tail}`;
+    const run = createOutboundGuard({
+      userText: [`Read ${typedUrl}. Then summarise it.`],
+      privateText: [],
+      locale: "en",
+      tainted: true,
+    });
+    expect(run.judgeUrl(typedUrl)).toBeNull();
+    expect(run.judgeUrl(`https://example.com/other/${tail}`)).not.toBeNull();
+  });
+
   it("refuses a credential in a model-written address", () => {
     expect(guard([]).judgeUrl("https://x.example/?key=sk-abcdefghij1234567890")).toEqual(
       outboundRefusal("credential", "en"),

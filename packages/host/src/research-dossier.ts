@@ -44,6 +44,12 @@ export type ResearchCaps = {
 /** Same floor `parseExtraction` uses. A shorter string is not a passage a finding may cite. */
 const PASSAGE_MIN = 20;
 
+/** A verbatim passage is evidence, not a whole page; long unpunctuated scrapes are clipped on a word. */
+export const PASSAGE_MAX = 1_200;
+
+/** Ceiling for the source evidence included in a synthesis or citation-repair prompt. */
+export const SYNTHESIS_SOURCES_MAX_CHARS = 36_000;
+
 /** A claim shorter than that floor is not searched. */
 const CLAIM_MIN = PASSAGE_MIN;
 
@@ -225,6 +231,16 @@ export function dedupeCandidates(perQuery: Array<{ query: string; hits: SearchHi
   return out;
 }
 
+function clipAtWord(text: string, maxChars: number, minChars = 1): string {
+  if (text.length <= maxChars) {
+    return text;
+  }
+  const window = text.slice(0, maxChars + 1);
+  const boundary = window.lastIndexOf(" ");
+  const end = boundary >= minChars ? boundary : maxChars;
+  return window.slice(0, end).trimEnd();
+}
+
 /** Whitespace, case, and typography (curly quotes, dashes, ellipsis) do not count as edits. */
 function squash(text: string): string {
   return text
@@ -242,6 +258,7 @@ export function parseExtraction(raw: string, pageText: string, cap = RESEARCH_CA
   const parsed = parseJson(raw, "source extraction") as { passages?: unknown; notes?: unknown };
   const haystack = squash(pageText);
   const passages = cleanList(parsed.passages, cap * 2)
+    .map((passage) => clipAtWord(passage, PASSAGE_MAX, PASSAGE_MIN))
     .filter((passage) => passage.length >= PASSAGE_MIN && haystack.includes(squash(passage)))
     .slice(0, cap);
   const notes = typeof parsed.notes === "string" ? parsed.notes.trim() : "";
@@ -583,10 +600,7 @@ function citeRepairPrompt(
   backed: ReadonlySet<string>,
   findings: readonly DossierFinding[],
 ): string {
-  const blocks = sources
-    .filter((source) => backed.has(source.id))
-    .map((source) => sourcePromptBlock(source))
-    .join("\n\n");
+  const blocks = boundedSourceBlocks(sources.filter((source) => backed.has(source.id)));
   const draft = findings.map((finding) => `- ${finding.heading}: ${finding.body}`).join("\n");
   return `Question:\n${question}\n\nPassage-backed sources:\n${blocks}\n\nDraft findings to repair:\n${draft}`;
 }
@@ -616,6 +630,47 @@ function sourcePromptBlock(source: DossierSource): string {
     `  Status: ${source.status}${source.notes ? ` — ${source.notes}` : ""}`,
     passages || "  (no passages)",
   ].join("\n");
+}
+
+/**
+ * Every source keeps its id, metadata, and first passage when possible; additional passages are added
+ * round-robin only while the whole evidence section fits. This preserves the model's citation universe
+ * without letting ten multi-passage sources overflow the gateway request.
+ */
+export function boundedSourceBlocks(
+  sources: readonly DossierSource[],
+  maxChars = SYNTHESIS_SOURCES_MAX_CHARS,
+): string {
+  const selected = sources.map((source) => ({
+    source,
+    passages: source.passages.slice(0, source.passages.length > 0 ? 1 : 0),
+  }));
+  const render = (entries: typeof selected) =>
+    entries.map((entry) => sourcePromptBlock({ ...entry.source, passages: entry.passages })).join("\n\n");
+  let blocks = render(selected);
+  if (blocks.length > maxChars) {
+    return clipAtWord(blocks, maxChars);
+  }
+  let added = true;
+  while (added) {
+    added = false;
+    for (let index = 0; index < selected.length; index += 1) {
+      const entry = selected[index];
+      if (!entry || entry.passages.length >= entry.source.passages.length) {
+        continue;
+      }
+      const trial = selected.map((item, at) =>
+        at === index ? { ...item, passages: entry.source.passages.slice(0, item.passages.length + 1) } : item,
+      );
+      const text = render(trial);
+      if (text.length <= maxChars) {
+        selected.splice(0, selected.length, ...trial);
+        blocks = text;
+        added = true;
+      }
+    }
+  }
+  return blocks;
 }
 
 async function mapWithConcurrency<T, R>(
@@ -892,7 +947,7 @@ export async function runResearchDossier(input: DossierRunInput, deps: DossierDe
   const synthesisPrompt = [
     `Question:\n${question}`,
     `Comparison (already decided in code; do not change a verdict or add a row):\n${comparisonPromptBlock(comparison)}`,
-    `Sources:\n${sources.map(sourcePromptBlock).join("\n\n")}`,
+    `Sources:\n${boundedSourceBlocks(sources)}`,
   ].join("\n\n");
   const checked = await synthesizeChecked(
     synthesisPrompt,

@@ -22,7 +22,7 @@ import { qrMatrixToSvg } from "../security/qr";
 import { formatSetupKey } from "../security/totp";
 import { html, raw, type SafeHtml } from "./escape";
 import type { PortalLocale, Translate } from "./i18n";
-import { page } from "./layout";
+import { page, PORTAL_SCRIPT_PATH } from "./layout";
 
 export interface ScreenBase {
   readonly locale: PortalLocale;
@@ -38,6 +38,11 @@ function hiddenFields(fields: Readonly<Record<string, string>>): SafeHtml {
 
 function errorLine(message: string | undefined): SafeHtml | string {
   return message ? html`<p class="bad">${message}</p>` : "";
+}
+
+/** Password-mode errors are asserted to assistive technology; the code-mode helper above is untouched. */
+function passwordErrorLine(message: string | undefined): SafeHtml | string {
+  return message ? html`<p class="bad" role="alert">${message}</p>` : "";
 }
 
 function noticeLine(message: string | undefined): SafeHtml | string {
@@ -100,9 +105,11 @@ export function signInPage(screen: SignInScreen): string {
 ${errorLine(screen.error)}
 <form method="post" action="${screen.action}">
 ${hiddenFields({ ...screen.hidden, csrf_token: screen.csrfToken })}
+<div class="field">
 <label for="email">${t("signIn.emailLabel")}</label>
 <input id="email" name="email" type="email" autocomplete="email" inputmode="email" required
  autofocus maxlength="254" value="${screen.email ?? ""}">
+</div>
 <button type="submit">${t("signIn.submit")}</button>
 </form>${ssoSection(screen)}`,
   });
@@ -142,8 +149,48 @@ ${sso.map((link) => html`<a class="sso" href="${link.href}">${ssoIcon(link.provi
 // Password sign-in (PORTAL_SIGNIN_MODE=password): in place of the e-mail step and its second steps
 // ---------------------------------------------------------------------------
 
-/** A second and third field need air between them, which the shared one-field layout never did. */
-const MULTI_FIELD_STYLE = "label:not(:first-of-type){margin-top:1rem}p.hint{font-size:.85rem;margin:.5rem 0 0}.mfa-setup{border:1px solid var(--line);border-radius:8px;padding:1rem;margin:1rem 0}.mfa-steps{margin:.5rem 0 1rem;padding-left:1.4rem}.mfa-steps li{margin:.35rem 0}.qr{display:inline-block;padding:.5rem;background:#fff;border-radius:6px}.qr svg{display:block}.manual-key{display:block;margin:.75rem 0 0;font-size:1.05rem;letter-spacing:.08em}.recovery-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.4rem .8rem;padding:0;list-style:none}.recovery-grid li{margin:0}";
+/**
+ * What the password screens add to the shared sheet: the hint line, the credential row, and the
+ * authenticator setup / recovery-code panes. Code-mode screens never carry it (their bytes are pinned by
+ * `routes/code-mode-unchanged.test.ts`).
+ *
+ * On a desktop (>= 640px) the two-factor screens widen to `main.wide` and lay out as two columns -- QR and
+ * setup key beside the steps, code field and button; recovery codes beside the code field and button --
+ * so a 1280x800 window shows the whole step without scrolling. Under 640px everything is one column with
+ * 44px controls.
+ */
+const MULTI_FIELD_STYLE = [
+  "p.hint{margin:0;font-size:13px;line-height:20px;color:var(--ink-3)}",
+  ".fields-row{display:grid;gap:12px;min-width:0}",
+  ".mfa-grid{display:grid;gap:16px 24px;align-items:start;margin-top:4px}",
+  ".mfa-pane{display:grid;gap:10px;align-content:start;min-width:0}",
+  ".mfa-qr-pane{justify-items:center;text-align:center;padding:14px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--wash)}",
+  ".qr{display:inline-block;padding:8px;background:#fff;border-radius:var(--r-sm);line-height:0}",
+  ".qr svg{display:block;width:152px;height:152px}",
+  ".key-label{margin:0;font-size:13px;line-height:20px;color:var(--ink-3)}",
+  ".manual-key{display:block;margin:0;font-family:var(--mono);font-size:15px;line-height:22px;letter-spacing:.06em;color:var(--ink);-webkit-user-select:all;user-select:all;overflow-wrap:anywhere}",
+  ".mfa-note{margin:0;font-size:14px;line-height:20px;color:var(--ink-2)}",
+  ".mfa-steps{display:grid;gap:8px;margin:0;padding:0;list-style:none;counter-reset:mfa-step}",
+  ".mfa-steps li{counter-increment:mfa-step;display:grid;grid-template-columns:24px minmax(0,1fr);gap:10px;align-items:start;font-size:14px;line-height:20px;color:var(--ink-2)}",
+  ".mfa-steps li::before{content:counter(mfa-step);display:grid;place-items:center;width:24px;height:24px;margin-top:-2px;border-radius:999px;background:var(--accent-soft);color:var(--accent-ink);font-size:13px;font-weight:700;line-height:1}",
+  ".mfa-codes-pane .warn{margin:0}",
+  ".recovery-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:2px 16px;margin:0;padding:8px 12px;list-style:none;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--wash)}",
+  ".recovery-grid li{margin:0}",
+  ".recovery-grid code{font-family:var(--mono);font-size:13px;line-height:22px;color:var(--ink);-webkit-user-select:all;user-select:all}",
+  ".pw-wrap{position:relative;display:flex;align-items:center}",
+  ".pw-wrap input{padding-right:42px}",
+  ".pw-toggle{position:absolute;right:6px;width:32px;height:32px;min-height:32px;margin:0;padding:0;border:none;border-radius:var(--r-xs);background:transparent;color:var(--ink-3);box-shadow:none}",
+  ".pw-toggle:hover{color:var(--ink);background:var(--wash)}",
+  ".pw-toggle:active:not(:disabled){transform:none}",
+  ".pw-toggle svg{width:18px;height:18px;display:block}",
+  ".pw-toggle [hidden]{display:none}",
+  "@media (min-width:640px){main.wide .fields-row{grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}.mfa-grid{grid-template-columns:15rem minmax(0,1fr)}.mfa-grid.mfa-codes{grid-template-columns:fit-content(31rem) minmax(11rem,1fr)}.recovery-grid{grid-template-columns:repeat(2,max-content)}}",
+].join("");
+
+/** The two factor states whose body is a two-column grid on a desktop, so the card widens to fit it. */
+function wideFactor(factor: FactorResult | undefined): boolean {
+  return factor?.kind === "factor_setup" || factor?.kind === "factor_enrolled";
+}
 
 export interface PasswordSignInScreen extends ScreenBase {
   /** `POST .../password`. */
@@ -153,6 +200,7 @@ export interface PasswordSignInScreen extends ScreenBase {
   /** Re-shown after a refusal so a typo costs one field, not two. The password never is. */
   readonly identifier?: string;
   readonly error?: string;
+  readonly invalidField?: "identifier" | "password";
   readonly factor?: FactorResult;
   readonly factorAction?: "enroll" | "disable";
   /** Short-lived sealed token carrying a verified password step into the second-factor prompt. */
@@ -166,45 +214,90 @@ function hiddenFactorAction(action?: "enroll" | "disable"): SafeHtml | "" {
 }
 
 function factorCodeField(t: ScreenBase["t"], required: boolean, autofocus = false, hintKey = "mfa.codeHint"): SafeHtml {
-  return html`<label for="factor_code">${t("mfa.code")}</label>
+  return html`<div class="field">
+<label for="factor_code">${t("mfa.code")}</label>
 <input id="factor_code" name="factor_code" type="text" autocomplete="one-time-code" maxlength="40"${required ? raw(" required") : raw("")}${autofocus ? raw(" autofocus") : raw("")}>
-<p class="hint">${t(hintKey)}</p>`;
+<p class="hint">${t(hintKey)}</p>
+</div>`;
 }
 
-function factorFields(t: ScreenBase["t"], factor: FactorResult | undefined, action?: "enroll" | "disable") {
-  if (!factor && !action) {
-    return "";
-  }
+/**
+ * The second-factor part of a password form, followed by its submit button. The button rides in here
+ * because on the two wide states it belongs in the right-hand pane, next to the code it submits.
+ */
+function factorFieldsAndSubmit(
+  t: ScreenBase["t"],
+  factor: FactorResult | undefined,
+  action: "enroll" | "disable" | undefined,
+  submit: SafeHtml,
+): SafeHtml {
   if (factor?.kind === "factor_setup") {
     const qrBlock = factor.qrModules.length > 0
       ? html`<div class="qr">${raw(qrMatrixToSvg(factor.qrModules, { label: t("mfa.qrLabel") }))}</div>`
       : "";
-    return html`<section class="mfa-setup">
-<p>${t("mfa.setup")}</p>
+    return html`<section class="mfa-setup mfa-grid">
+<div class="mfa-pane mfa-qr-pane">
+${qrBlock}
+<p class="key-label">${t("mfa.manualKeyLabel")}</p>
+<code class="manual-key">${formatSetupKey(factor.setupKey)}</code>
+</div>
+<div class="mfa-pane">
+<p class="mfa-note">${t("mfa.setup")}</p>
 <ol class="mfa-steps">
 <li>${t("mfa.setupStep1")}</li>
 <li>${t("mfa.setupStep2")}</li>
 <li>${t("mfa.setupStep3")}</li>
 </ol>
-${qrBlock}
-<p><span>${t("mfa.manualKeyLabel")}</span><br><code class="manual-key">${formatSetupKey(factor.setupKey)}</code></p>
 <input type="hidden" name="factor_action" value="enroll">
 ${factorCodeField(t, true, false, "mfa.setupCodeHint")}
+${submit}
+</div>
 </section>`;
   }
   if (factor?.kind === "factor_enrolled") {
-    return html`<p class="warn">${t("mfa.recovery")}</p><ul class="recovery-grid">${factor.recoveryCodes.map((value) => html`<li><code>${value}</code></li>`)}</ul>
-${factorCodeField(t, true)}`;
+    return html`<section class="mfa-grid mfa-codes">
+<div class="mfa-pane mfa-codes-pane">
+<p class="warn">${t("mfa.recovery")}</p><ul class="recovery-grid">${factor.recoveryCodes.map((value) => html`<li><code>${value}</code></li>`)}</ul>
+</div>
+<div class="mfa-pane">
+${factorCodeField(t, true)}
+${submit}
+</div>
+</section>`;
+  }
+  if (!factor && !action) {
+    return submit;
   }
   const required = factor?.kind === "factor_required" || factor?.kind === "factor_invalid";
-  return html`${hiddenFactorAction(action)}${factorCodeField(t, required)}`;
+  return html`${hiddenFactorAction(action)}${factorCodeField(t, required)}
+${submit}`;
 }
 
 
+const EYE_SHOW = raw(`<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-pw-icon="show"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>`);
+const EYE_HIDE = raw(`<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-pw-icon="hide" hidden><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17.3 17.3 0 0 1-2.16 3.19"/><path d="M6.61 6.61A17.7 17.7 0 0 0 2 12s3.5 7 10 7a10.5 10.5 0 0 0 3.8-.72"/><path d="m2 2 20 20"/></svg>`);
+
+function passwordInput(
+  t: ScreenBase["t"],
+  input: {
+    readonly id: string;
+    readonly name: string;
+    readonly autocomplete: "current-password" | "new-password";
+    readonly autofocus?: boolean;
+    readonly invalid?: boolean;
+    readonly minLength?: number;
+  },
+): SafeHtml {
+  return html`<div class="pw-wrap">
+<input id="${input.id}" name="${input.name}" type="password" autocomplete="${input.autocomplete}" required${input.autofocus ? raw(" autofocus") : raw("")}${input.invalid ? raw(' aria-invalid="true"') : raw("")}${input.minLength === undefined ? raw("") : raw(` minlength="${input.minLength}"`)} maxlength="800">
+<button type="button" class="pw-toggle" data-pw-toggle aria-controls="${input.id}" aria-pressed="false" aria-label="${t("password.show")}" data-show-label="${t("password.show")}" data-hide-label="${t("password.hide")}">${EYE_SHOW}${EYE_HIDE}</button>
+</div>`;
+}
+
 /**
  * The one screen: a username (or the e-mail address on record) and a password. There is no "send me a
- * code" and no "use a different e-mail": a refusal re-renders this page with one sentence, which is
- * the same sentence whatever the reason. The password field is never given a `value`.
+ * code" and no "use a different e-mail": a refusal re-renders this page with the sentence for the
+ * field that failed (identifier, password, lock or disabled account). The password field is never given a `value`.
  */
 export function passwordSignInPage(screen: PasswordSignInScreen): string {
   const { t } = screen;
@@ -230,26 +323,32 @@ ${hiddenFields({ ...carried, restart: "1" })}
 </form>`,
     });
   }
-  const focusPassword = Boolean(screen.factor && screen.identifier);
+  const focusPassword = screen.invalidField === "password" || Boolean(screen.factor && screen.identifier);
   return page({
     locale: screen.locale,
     product: t("product"),
     title: t("password.title"),
     footer: t("footer.note"),
     extraStyle: MULTI_FIELD_STYLE,
+    wide: wideFactor(screen.factor),
+    scriptSrc: PORTAL_SCRIPT_PATH,
     body: html`<h1>${t("password.title")}</h1>
 <p class="lead">${t("password.intro")}</p>
-${errorLine(screen.error)}
+${passwordErrorLine(screen.error)}
 <form method="post" action="${screen.action}">
 ${hiddenFields({ ...screen.hidden, csrf_token: screen.csrfToken })}
+<div class="fields-row">
+<div class="field">
 <label for="identifier">${t("password.identifierLabel")}</label>
 <input id="identifier" name="identifier" type="text" autocomplete="username" autocapitalize="none"
- spellcheck="false" required${focusPassword ? raw("") : raw(" autofocus")} maxlength="254" value="${screen.identifier ?? ""}">
+ spellcheck="false" required${focusPassword ? raw("") : raw(" autofocus")}${screen.invalidField === "identifier" ? raw(' aria-invalid="true"') : raw("")} maxlength="254" value="${screen.identifier ?? ""}">
+</div>
+<div class="field">
 <label for="password">${t("password.passwordLabel")}</label>
-<input id="password" name="password" type="password" autocomplete="current-password" required${focusPassword ? raw(" autofocus") : raw("")}
- maxlength="200">
-${factorFields(t, screen.factor, screen.factorAction)}
-<button type="submit">${t("password.submit")}</button>
+${passwordInput(t, { id: "password", name: "password", autocomplete: "current-password", autofocus: focusPassword, invalid: screen.invalidField === "password" })}
+</div>
+</div>
+${factorFieldsAndSubmit(t, screen.factor, screen.factorAction, html`<button type="submit">${t("password.submit")}</button>`)}
 </form>${ssoSection(screen)}`,
   });
 }
@@ -263,6 +362,7 @@ export interface ChangePasswordScreen extends ScreenBase {
   readonly identifier: string;
   readonly minLength: number;
   readonly error?: string;
+  readonly invalidField?: "current_password";
   readonly factor?: FactorResult;
   readonly factorAction?: "enroll";
 }
@@ -279,23 +379,29 @@ export function changePasswordPage(screen: ChangePasswordScreen): string {
     title: t("change.title"),
     footer: t("footer.note"),
     extraStyle: MULTI_FIELD_STYLE,
+    wide: wideFactor(screen.factor),
+    scriptSrc: PORTAL_SCRIPT_PATH,
     body: html`<h1>${t("change.title")}</h1>
 <p class="lead">${t("change.lead")}</p>
-${errorLine(screen.error)}
+${passwordErrorLine(screen.error)}
 <form method="post" action="${screen.action}">
 ${hiddenFields({ ...screen.hidden, csrf_token: screen.csrfToken, identifier: screen.identifier })}
+<div class="fields-row">
+<div class="field">
 <label for="current_password">${t("change.currentLabel")}</label>
-<input id="current_password" name="current_password" type="password" autocomplete="current-password"
- required autofocus maxlength="200">
+${passwordInput(t, { id: "current_password", name: "current_password", autocomplete: "current-password", autofocus: true, invalid: screen.invalidField === "current_password" })}
+</div>
+<div class="field">
 <label for="new_password">${t("change.newLabel")}</label>
-<input id="new_password" name="new_password" type="password" autocomplete="new-password" required
- minlength="${screen.minLength}" maxlength="200">
+${passwordInput(t, { id: "new_password", name: "new_password", autocomplete: "new-password", minLength: screen.minLength })}
+</div>
+<div class="field">
 <label for="confirm_password">${t("change.confirmLabel")}</label>
-<input id="confirm_password" name="confirm_password" type="password" autocomplete="new-password" required
- minlength="${screen.minLength}" maxlength="200">
+${passwordInput(t, { id: "confirm_password", name: "confirm_password", autocomplete: "new-password", minLength: screen.minLength })}
+</div>
+</div>
 <p class="hint">${t("change.hint", { min: screen.minLength })}</p>
-${factorFields(t, screen.factor, screen.factorAction)}
-<button type="submit">${t("change.submit")}</button>
+${factorFieldsAndSubmit(t, screen.factor, screen.factorAction, html`<button type="submit">${t("change.submit")}</button>`)}
 </form>`,
   });
 }
@@ -319,14 +425,16 @@ interface FollowUp {
 
 function followUpForms(follow: FollowUp): SafeHtml {
   const carried = { ...follow.hidden, csrf_token: follow.csrfToken };
-  return html`<form method="post" action="${follow.resendAction}">
+  return html`<div class="actions-row">
+<form method="post" action="${follow.resendAction}">
 ${hiddenFields({ ...carried, email: follow.email, ...(follow.resendField ?? {}) })}
 <button class="secondary" type="submit">${follow.resendLabel}</button>
 </form>
 <form method="post" action="${follow.restartAction}">
 ${hiddenFields({ ...carried, restart: "1" })}
 <button class="secondary" type="submit">${follow.restartLabel}</button>
-</form>`;
+</form>
+</div>`;
 }
 
 export interface EnterCodeScreen extends ScreenBase {
@@ -362,9 +470,11 @@ ${noticeLine(screen.notice)}
 ${errorLine(screen.error)}
 <form method="post" action="${screen.action}">
 ${hiddenFields({ ...screen.hidden, csrf_token: screen.csrfToken, email: screen.email })}
+<div class="field">
 <label for="code">${t("sent.codeLabel")}</label>
 <input id="code" name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
  autocomplete="one-time-code" required autofocus>
+</div>
 <button type="submit">${t("sent.submit")}</button>
 </form>
 ${followUpForms({
@@ -410,9 +520,11 @@ ${noticeLine(screen.notice)}
 ${errorLine(screen.error)}
 <form method="post" action="${screen.action}">
 ${hiddenFields({ ...screen.hidden, csrf_token: screen.csrfToken, email: screen.email })}
+<div class="field">
 <label for="invite_code">${t("invite.label")}</label>
 <input id="invite_code" name="invite_code" type="text" autocomplete="off" autocapitalize="characters"
  spellcheck="false" required autofocus maxlength="64">
+</div>
 <button type="submit">${t("invite.submit")}</button>
 </form>
 ${followUpForms({
@@ -478,9 +590,11 @@ export function userCodePage(screen: UserCodeScreen): string {
 <p class="lead">${t("approve.codeIntro")}</p>
 ${errorLine(screen.error)}
 <form method="get" action="${screen.action}">
+<div class="field">
 <label for="user_code">${t("approve.codeLabel")}</label>
 <input id="user_code" name="code" type="text" maxlength="9" autocomplete="off"
  spellcheck="false" required autofocus value="${screen.userCode ?? ""}">
+</div>
 <button type="submit">${t("approve.codeSubmit")}</button>
 </form>`,
   });
@@ -512,6 +626,7 @@ export function approvePage(screen: ApproveScreen): string {
 ${screen.deviceLabel ? html`<dt>${t("approve.device")}</dt><dd>${screen.deviceLabel}</dd>` : ""}
 </dl>
 <p class="warn">${t("approve.warning")}</p>
+<div class="actions-row">
 <form method="post" action="${screen.action}">
 ${hiddenFields({ csrf_token: screen.csrfToken, user_code: screen.userCode, decision: "approve" })}
 <button type="submit">${t("approve.approve")}</button>
@@ -519,7 +634,8 @@ ${hiddenFields({ csrf_token: screen.csrfToken, user_code: screen.userCode, decis
 <form method="post" action="${screen.action}">
 ${hiddenFields({ csrf_token: screen.csrfToken, user_code: screen.userCode, decision: "deny" })}
 <button class="secondary" type="submit">${t("approve.deny")}</button>
-</form>`,
+</form>
+</div>`,
   });
 }
 

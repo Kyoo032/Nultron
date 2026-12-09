@@ -118,7 +118,8 @@ export function deviceCodesOps(client: PoolClient, clock: Clock): PortalOps["dev
                 user_id = $4,
                 device_id = $5,
                 approved_at = now(),
-                approved_ip = $6
+                approved_ip = $6,
+                password_epoch = coalesce((SELECT password_epoch FROM user_credentials WHERE user_id = $4), 0)
           WHERE id = $1
           RETURNING *`,
         [row.id, input.tenantId, input.orgId, input.userId, input.deviceId, input.approvedIp ?? null],

@@ -1,5 +1,7 @@
 # Map: Research dossier
 
+Last verified: 2026-12-08 on `fix/login-and-tester2`: the dossier worker returns up to 25 unique HTTPS `sourceUrls`, notes them into the outbound guard, and the egress guard treats those hosts like search results. URL permission comparison normalizes case, fragments, sentence punctuation and cosmetic trailing slashes; `web_fetch` uses a contactable UA, 15-second budget, IPv4-first pinned DNS with `autoSelectFamily`, and PDF sources are extracted only through the host-local `extractFile` pipeline (no hosted OCR). Verbatim passages are clipped at 1,200 characters on word boundaries and synthesis evidence is bounded at 36,000 characters. Tests: `workers/research-dossier-tool.test.ts`, `research-generate.test.ts`, `research-dossier.test.ts`, core outbound/egress/safe-fetch/web-fetch/request-constraints suites.
+
 Product: both · Instance: main :3000
 
 Last verified: 2026-10-13 at 433778dc (branch `fix/safe-web-search`, before merge, with the review fixes) for the outbound-guard row of Failure modes and the two "does not need a second key" Gotchas only.
@@ -133,7 +135,7 @@ Back in `generateResearchNotes`: `throwIfJobAborted` again (`:183`), so **a canc
 | Missing / empty `prompt` | `readPrompt`, `:42-51` | `job.error {code:"invalid_request", status:400}` (HTTP 200 on the stream route) |
 | Search backend returned `success:false` | `hitsFromSearch`, `:61-74` | `job.error {code:"tool_failed", status:503}` |
 | No HTTPS candidates at all | `packages/host/src/research-dossier.ts:676-678` | `job.error {code:"tool_failed", status:502}` |
-| Pages were found but none kept a verbatim passage | `passageBackedIds`, `packages/host/src/research-dossier.ts:877-880` | `job.error {code:"invalid_research", status:502}`, message `errorNoPassage` in the desk locale |
+| Pages were found but none kept a verbatim passage | `passageBackedIds`, `packages/host/src/research-dossier.ts:523-538`; thrown at `packages/host/src/research-dossier.ts:933-936` | `job.error {code:"invalid_research", status:502}`, message `errorNoPassage` in the desk locale |
 | A claim has no kept passage | `buildComparison`, `packages/host/src/research-dossier.ts:378-412` | **not a failed run**. That claim is omitted from `comparison`. The reading still drafts from whatever passages were kept |
 | A finding cites a missing id or a source with no kept passage | `findingCitesResolve` then one repair, `:731-746`, then `groundFindings` `:748-751` | **not a failed run** when a passage-backed cite remains. The bad cite is removed. A finding left with no cite becomes an open question |
 | The reading quotes words that are not a kept passage | `stripInventedQuotes`, `:377-387` and `:724-729` | **not a failed run**. The quotation is removed. A quote that is a span of a kept passage stays |

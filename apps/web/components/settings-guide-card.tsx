@@ -1,3 +1,4 @@
+import { Button, Card } from "@/components/ui";
 import { replayGuide } from "@/lib/guide-store";
 import { t } from "@/lib/i18n";
 
@@ -12,17 +13,21 @@ import { t } from "@/lib/i18n";
  */
 export function SettingsGuideCard() {
   return (
-    <section
-      className="mt-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4"
+    <Card
+      as="section"
+      padded
+      className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3"
       data-testid="settings-guide"
     >
       <div className="min-w-0 flex-1 basis-56">
-        <h2 className="font-medium text-[var(--text)]">{t("guide.replay.title")}</h2>
-        <p className="mt-1 text-xs text-[var(--text-3)]">{t("guide.replay.body")}</p>
+        <h2 className="font-heading text-body font-bold tracking-[var(--track-snug)] text-[var(--ink)]">
+          {t("guide.replay.title")}
+        </h2>
+        <p className="mt-1 text-label text-[var(--ink-3)]">{t("guide.replay.body")}</p>
       </div>
-      <button type="button" className="btn" data-testid="settings-guide-replay" onClick={() => replayGuide()}>
+      <Button type="button" variant="secondary" data-testid="settings-guide-replay" onClick={() => replayGuide()}>
         {t("guide.replay.button")}
-      </button>
-    </section>
+      </Button>
+    </Card>
   );
 }

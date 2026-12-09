@@ -138,9 +138,11 @@ which sources have attempted whom.
 
 **Rules that are easy to break.**
 
-- **One refusal, one cost.** An unknown username, a wrong password, a locked account and a disabled person
-  get the same sentence and exactly one scrypt derivation. A new refusal that is cheaper or says something
-  different is an oracle.
+- **Distinct feedback, one cost.** By owner decision (2026-12-08, SR-165) an unknown username, a wrong
+  password, a locked account and a disabled person may receive distinct, localized refusal reasons so the
+  caller knows which situation they are in. Every path still runs exactly one scrypt derivation (a dummy where
+  there is nothing to compare), is counted before verification, and stays behind the same source, account,
+  lockout and derivation-permit limits. A new path that is cheaper or bypasses those limits is not allowed.
 - **An attempt is counted before the password is compared**, in one transaction that holds the row, and the
   hash goes only to a caller that won an increment. Five attempts lock the account for fifteen minutes; while
   it is locked, a source that has not itself attempted that person in the window may take up to three more,
@@ -160,9 +162,10 @@ which sources have attempted whom.
 - **The audit rows an outsider can cause name the system as the actor and the person as the target.** None
   is written for an unknown username or for an attempt that was not counted, so the table cannot be grown
   without bound. Never put a password, a hash or a typed identifier in a row, a log line or a URL.
-- **Not built, on purpose:** a second factor (no column, no placeholder), self-service reset, a list of
-  breached passwords, a place to see an initial password again. The operator sees initial passwords; that is
-  a recorded residual, not an oversight.
+- **Not built, on purpose:** self-service reset, a list of breached passwords, and a place to see an initial
+  password again. The operator sees initial passwords; that is a recorded residual, not an oversight. TOTP
+  now exists as an optional-by-default second factor (SR-287), and an authenticated member may voluntarily
+  change their own password through `POST /auth/password/change`; neither is a reset path.
 
 ## Lanes
 

@@ -4,6 +4,7 @@ import { applyExactEdit, matchFileLineEndings } from "./edit-text";
 import { checkGlob } from "./glob";
 import { cutText, MAX_FILE_BYTES, MAX_READ_LINES } from "./lines";
 import { formatNumberedLines } from "./numbered-lines";
+import { isRunUntrusted, noteCreatedDeskPath, wasCreatedInRun } from "../../security/spotlight";
 import { parseDeskPath } from "./path";
 import { isFileRefusal } from "./refusals";
 import { searchByRegex } from "./search-regex";
@@ -118,9 +119,17 @@ export const writeFileTool = defineTool({
     if (sizeRefusal) {
       return sizeRefusal;
     }
-    return withRoot(tenant, rootKind, async ({ root, author }) =>
-      writeResult(root.kind, await root.write(parsed, content, author)),
-    );
+    return withRoot(tenant, rootKind, async ({ root, author }) => {
+      const createOnly = isRunUntrusted() && root.kind === "desk" && !wasCreatedInRun(parsed);
+      const outcome = await root.write(parsed, content, author, createOnly ? { createOnly: true } : undefined);
+      // The store reports `created` strictly when it confirmed, under the desk lock, that no live
+      // file existed at this path -- whether or not the run was untrusted yet. A no-op rewrite of a
+      // pre-existing file never carries it, so it cannot masquerade as a creation.
+      if (root.kind === "desk" && outcome.status === "saved" && outcome.created === true) {
+        noteCreatedDeskPath(parsed);
+      }
+      return writeResult(root.kind, outcome);
+    });
   },
 });
 

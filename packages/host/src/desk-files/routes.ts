@@ -167,7 +167,10 @@ export async function handlePostFile(request: HostRequest): Promise<HostResult> 
       throw new ApiError("invalid_request", "content must be text", 400);
     }
     const { root, author } = await deskRootFor(request);
-    return jsonOk(await root.write(path, body.content, author));
+    const outcome = await root.write(path, body.content, author);
+    return jsonOk(
+      outcome.status === "saved" ? { status: outcome.status, path: outcome.path, version: outcome.version } : outcome,
+    );
   } catch (error) {
     return fail(error);
   }

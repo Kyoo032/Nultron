@@ -45,11 +45,11 @@ export const PASSWORD_GRACE_ATTEMPTS = 3;
 /** The credential's non-secret columns, aliased so a join with `users` has no ambiguous names. */
 const JOINED_COLUMNS = `c.user_id AS c_user_id, c.tenant_id AS c_tenant_id, c.username AS c_username, c.hash_algo AS c_hash_algo,
   c.must_change AS c_must_change, c.failed_attempts AS c_failed_attempts, c.locked_until AS c_locked_until,
-  c.password_changed_at AS c_password_changed_at, c.last_sign_in_at AS c_last_sign_in_at,
+  c.password_changed_at AS c_password_changed_at, c.password_epoch AS c_password_epoch, c.last_sign_in_at AS c_last_sign_in_at,
   c.created_at AS c_created_at, c.updated_at AS c_updated_at`;
 
 const OWN_COLUMNS = `user_id, tenant_id, username, hash_algo, must_change, failed_attempts, locked_until,
-  password_changed_at, last_sign_in_at, created_at, updated_at`;
+  password_changed_at, password_epoch, last_sign_in_at, created_at, updated_at`;
 
 function first(rows: Row[]): Row | null {
   return rows.length > 0 ? rows[0] : null;
@@ -104,8 +104,9 @@ export function credentialsOps(client: PoolClient): PortalOps["credentials"] {
       return row ? toCredential(row) : null;
     },
 
-    async findByUserId(userId) {
-      const { rows } = await client.query<Row>(`SELECT ${OWN_COLUMNS} FROM user_credentials WHERE user_id = $1`, [
+    async findByUserId(userId, options) {
+      const lock = options?.lock === "share" ? " FOR SHARE" : "";
+      const { rows } = await client.query<Row>(`SELECT ${OWN_COLUMNS} FROM user_credentials WHERE user_id = $1${lock}`, [
         userId,
       ]);
       const row = first(rows);
@@ -246,7 +247,8 @@ export function credentialsOps(client: PoolClient): PortalOps["credentials"] {
                 scrypt_n = $4::integer, scrypt_r = $5::integer, scrypt_p = $6::integer,
                 must_change = $7::boolean,
                 failed_attempts = 0, grace_attempts = 0, locked_until = NULL,
-                password_changed_at = $8::timestamptz, updated_at = $8::timestamptz
+                password_changed_at = $8::timestamptz, updated_at = $8::timestamptz,
+                password_epoch = password_epoch + 1
           WHERE user_id = $1 AND ($9::bytea IS NULL OR password_hash = $9::bytea)
           RETURNING user_id`,
         [

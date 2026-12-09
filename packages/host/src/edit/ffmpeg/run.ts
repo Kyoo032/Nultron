@@ -1,7 +1,8 @@
 import { execFile as execFileCb, type ExecFileException } from "node:child_process";
 import { unlink } from "node:fs/promises";
+import { setPriority } from "node:os";
 import { promisify } from "node:util";
-import { ApiError } from "@agentforge/core";
+import { ApiError, isServerMode } from "@agentforge/core";
 import { trackChild, type TrackableChild } from "../../child-processes";
 import { ffmpegLimiter, withLimit, type Limiter } from "../../concurrency";
 import { log } from "../../log";
@@ -36,6 +37,53 @@ export type RunFfmpegOptions = {
 
 // Re-exported so the existing `./ffmpeg/run` import path keeps working for callers and tests.
 export { minimalEnv };
+
+export const FFMPEG_THREADS_ENV = "AGENTFORGE_FFMPEG_THREADS";
+export const DEFAULT_HOSTED_FFMPEG_THREADS = 1;
+
+function hostedThreadCount(env: NodeJS.ProcessEnv): number {
+  const parsed = Number.parseInt(env[FFMPEG_THREADS_ENV] ?? "", 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_HOSTED_FFMPEG_THREADS;
+}
+
+/**
+ * Hosted ffmpeg gets a decode-thread cap at the front and an encode/filter-thread cap immediately
+ * before its output. A caller that already chose `-threads` is left exactly alone; ffprobe and desk
+ * ffmpeg keep their historical argv.
+ */
+export function withHostedThreads(
+  argv: readonly string[],
+  bin: "ffmpeg" | "ffprobe",
+  hosted = isServerMode(),
+  env: NodeJS.ProcessEnv = process.env,
+): string[] {
+  if (bin !== "ffmpeg" || !hosted || argv.includes("-threads")) {
+    return [...argv];
+  }
+  const threads = String(hostedThreadCount(env));
+  // `-threads` before an input caps that input's decoder and before the output caps the encoder;
+  // it does not reach the filter pools a multi-clip export builds, which `-filter_threads` and
+  // `-filter_complex_threads` cap as global options (they must precede the first input).
+  const pair = ["-threads", threads];
+  const global = ["-filter_threads", threads, "-filter_complex_threads", threads];
+  const capped: string[] = [...global];
+  let sawInput = false;
+  for (const arg of argv) {
+    if (arg === "-i") {
+      capped.push(...pair);
+      sawInput = true;
+    }
+    capped.push(arg);
+  }
+  if (!sawInput) {
+    return capped;
+  }
+  const output = capped[capped.length - 1];
+  if (output !== "-" && !output?.startsWith("-")) {
+    return [...capped.slice(0, -1), ...pair, output];
+  }
+  return capped;
+}
 
 let execFileImpl: ExecFileFn = defaultExecFile as ExecFileFn;
 /**
@@ -171,7 +219,8 @@ async function spawnFfmpeg(argv: string[], options: RunFfmpegOptions): Promise<{
   const binary = resolved.path ?? (options.bin === "ffprobe" ? "ffprobe" : "ffmpeg");
   // The one place every ffmpeg and ffprobe run passes, so the input whitelist (no addresses, no playlist
   // fetching) and the hosted run ceiling are set here and no recipe can leave them out. `input-safety.ts`.
-  const args = withProtocolWhitelist(argv, options.bin === "ffprobe" ? "ffprobe" : "ffmpeg");
+  const threaded = withHostedThreads(argv, options.bin === "ffprobe" ? "ffprobe" : "ffmpeg");
+  const args = withProtocolWhitelist(threaded, options.bin === "ffprobe" ? "ffprobe" : "ffmpeg");
   if (options.bin !== "ffprobe" && options.onProgress && !args.includes("-progress")) {
     args.push("-progress", "pipe:1", "-nostats");
   }
@@ -189,6 +238,11 @@ async function spawnFfmpeg(argv: string[], options: RunFfmpegOptions): Promise<{
     const child = (pending as { child?: TrackableChild }).child;
     if (child) {
       trackChild(child);
+      if (isServerMode() && typeof child.pid === "number") {
+        try {
+          setPriority(child.pid, 10);
+        } catch {}
+      }
     }
     const result = await pending;
     const stdout = typeof result.stdout === "string" ? result.stdout : result.stdout.toString("utf8");

@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-rail="expanded">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nultron · Data sources</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;750;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../system.css">
+  <script src="../shell.js"></script>
+  <script src="../mascot.js"></script>
+</head>
+<body data-page="data-sources">
+  <div class="app">
+    <main class="pane">
+      <div class="topbar">
+        <div class="topbar-title"><h1>Data sources</h1></div>
+        <button class="btn btn-secondary btn-sm"><svg class="i i-sm"><use href="#i-plus"/></svg>Add data source</button>
+      </div>
+
+      <div class="page">
+        <div class="page-wrap">
+          <header class="page-head">
+            <h1 class="h1">Data sources</h1>
+            <p class="page-desc">Tables and systems the Data and Finance studios query directly. Add a source once; every studio on this desk can use it within its scope.</p>
+          </header>
+
+          <div class="card table-wrap">
+            <table class="table">
+              <thead><tr><th>Source</th><th>Kind</th><th>Used by</th><th class="num">Rows</th><th>Last sync</th><th>Status</th><th></th></tr></thead>
+              <tbody>
+                <tr class="row-link"><td><span class="cell-main"><span class="icon-tile icon-tile-sm"><svg class="i i-sm"><use href="#i-table"/></svg></span><b>sales_2026.csv</b><span class="muted">per-outlet daily sales</span></span></td><td>CSV upload</td><td>Data, Dashboard</td><td class="num">11,204</td><td class="muted">2 h ago</td><td><span class="badge" data-tone="ok">Synced</span></td><td><button class="btn btn-ghost btn-sm">Open</button></td></tr>
+                <tr class="row-link"><td><span class="cell-main"><span class="icon-tile icon-tile-sm"><svg class="i i-sm"><use href="#i-database"/></svg></span><b>Postgres · kopisenja_prod</b><span class="muted">read replica · 6 tables in scope</span></span></td><td>Database</td><td>Finance</td><td class="num">48,912</td><td class="muted">12 min ago</td><td><span class="badge" data-tone="ok">Synced</span></td><td><button class="btn btn-ghost btn-sm">Open</button></td></tr>
+                <tr class="row-link"><td><span class="cell-main"><span class="icon-tile icon-tile-sm"><svg class="i i-sm"><use href="#i-knowledge"/></svg></span><b>Notion · Suppliers</b><span class="muted">database view</span></span></td><td>Notion</td><td>Research</td><td class="num">184</td><td class="muted">1 h ago</td><td><span class="badge" data-tone="ok">Synced</span></td><td><button class="btn btn-ghost btn-sm">Open</button></td></tr>
+                <tr class="row-link"><td><span class="cell-main"><span class="icon-tile icon-tile-sm"><svg class="i i-sm"><use href="#i-doc"/></svg></span><b>invoices_q4.xlsx</b><span class="muted">supplier invoices</span></span></td><td>Spreadsheet</td><td>Finance</td><td class="num">326</td><td class="muted">yesterday</td><td><span class="badge" data-tone="warn">Needs review</span></td><td><button class="btn btn-ghost btn-sm">Open</button></td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="grid grid-3" style="margin-top:var(--s5)">
+            <div class="card card-pad"><p class="label">Query safety</p><p class="t-sm soft" style="margin-top:var(--s2)">Read replicas only. Writes, DDL and credential reads are refused at the boundary.</p></div>
+            <div class="card card-pad"><p class="label">Row limits</p><p class="t-sm soft" style="margin-top:var(--s2)">A single query returns at most 5,000 rows; aggregations run inside the source.</p></div>
+            <div class="card card-pad"><p class="label">PII</p><p class="t-sm soft" style="margin-top:var(--s2)">Columns marked personal are masked before the model sees them, and the run says how many were hidden.</p></div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script>Nx.ready(function () {});</script>
+</body>
+</html>

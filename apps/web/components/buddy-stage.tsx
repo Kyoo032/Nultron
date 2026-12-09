@@ -3,6 +3,7 @@
 import { type CSSProperties, useEffect, useId, useRef, useState } from "react";
 import { useBuddyLean } from "@/components/desk-buddy";
 import { NultronMascot } from "@/components/nultron/nultron-mascot";
+import { warmMascot } from "@/components/nultron/nx-warm";
 import { BUDDY_NEXT, FULL_BODY_VISIBLE_RATIO, restingState, WAVE_MS } from "@/lib/desk-buddy-state";
 import { announceStage, tapBuddy, useBuddySnapshot } from "@/lib/desk-buddy-store";
 import { t } from "@/lib/i18n";
@@ -28,6 +29,7 @@ export function BuddyStage({ kind, mode, size }: { kind: BuddyStageKind; mode?: 
   const snapshot = useBuddySnapshot();
   const ambient = useAmbientReason();
   const [waving, setWaving] = useState(true);
+  const [hovered, setHovered] = useState(false);
   useBuddyLean(ref, true);
 
   useEffect(() => {
@@ -60,10 +62,11 @@ export function BuddyStage({ kind, mode, size }: { kind: BuddyStageKind; mode?: 
   const home: MascotState = mascotMode ? MASCOT_MODE_HOME[mascotMode] : "idle";
   const resting = restingState(ambient);
   let state: MascotState = snapshot.state ?? (resting === "sleep" ? "sleep" : home);
-  if (!snapshot.state && waving && resting !== "sleep") {
+  if (!snapshot.state && (waving || hovered) && resting !== "sleep") {
     state = "wave";
   }
   const busy = snapshot.state !== null && snapshot.busy;
+  const warmClips = () => warmMascot(BUDDY_NEXT, "full", { still: false });
 
   return (
     <div
@@ -80,6 +83,16 @@ export function BuddyStage({ kind, mode, size }: { kind: BuddyStageKind; mode?: 
         aria-label={t("common.buddy.tap")}
         title={t("common.buddy.tap")}
         data-testid={`buddy-stage-${kind}-tap`}
+        onPointerEnter={() => {
+          warmClips();
+          setHovered(true);
+        }}
+        onPointerLeave={() => setHovered(false)}
+        onFocus={() => {
+          warmClips();
+          setHovered(true);
+        }}
+        onBlur={() => setHovered(false)}
         onClick={() => tapBuddy()}
       >
         <NultronMascot

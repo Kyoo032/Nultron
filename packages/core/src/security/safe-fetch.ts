@@ -10,7 +10,7 @@ export const SAFE_FETCH_DEFAULT_MAX_BYTES = 1_500_000;
 export const SAFE_FETCH_DEFAULT_TIMEOUT_MS = 15_000;
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-const USER_AGENT = "Nultron/1.0 (local research reader)";
+const USER_AGENT = "NultronResearch/1.0 (+https://nultron-ai.xyz)";
 
 /** What `dns.lookup(host, { all: true })` hands back; narrowed to the one field this file reads. */
 export type ResolvedAddress = { readonly address: string };
@@ -147,10 +147,12 @@ function wantedFamily(family: unknown): 4 | 6 | null {
 }
 
 export function pinnedLookup(pinnedHost: string, addresses: readonly ResolvedAddress[]): LookupFunction {
-  const answers: readonly PinnedAnswer[] = addresses.map(({ address }) => ({
-    address,
-    family: isIP(address) === 4 ? 4 : 6,
-  }));
+  const answers: readonly PinnedAnswer[] = addresses
+    .map(({ address }): PinnedAnswer => ({
+      address,
+      family: isIP(address) === 4 ? 4 : 6,
+    }))
+    .sort((a, b) => a.family - b.family);
   return (hostname, options, callback) => {
     const family = wantedFamily(options.family);
     const matching =
@@ -182,6 +184,7 @@ export function pinnedAgent(hostname: string, addresses: readonly ResolvedAddres
   return new Agent({
     connect: {
       lookup: pinnedLookup(hostname, addresses),
+      autoSelectFamily: true,
       ...SAFE_FETCH_TLS_OPTIONS,
     },
   });

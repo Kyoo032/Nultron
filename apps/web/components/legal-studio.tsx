@@ -35,10 +35,11 @@ import { useJobModel } from "@/lib/use-job-model";
 import { modelPickBody, studioModelPick } from "@/lib/model-choice";
 import { useJobStream } from "@/lib/use-job-stream";
 import { t } from "@/lib/i18n";
-import { ModeHeader } from "@/components/mode-header";
 import { isGatewayBlockedText } from "@/lib/gateway-blocked";
 import { NeedsKeyNote } from "@/components/needs-key-note";
 import { SettingsLinkHint } from "@/components/settings-link-hint";
+import { StudioAlert, StudioFrame } from "@/components/studio-frame";
+import { Button } from "@/components/ui";
 import { LegalMatterMap } from "@/components/legal-matter-map";
 import { LegalMatterPanel } from "@/components/legal-matter-panel";
 import { LegalResultView } from "@/components/legal-result-view";
@@ -325,81 +326,80 @@ export function LegalStudio() {
 
   return (
     <div data-testid="legal-shell">
-      <main
-        data-mode="legal"
-        className="mx-auto w-full max-w-[var(--content-wide)] px-6 pb-10 pt-8 text-[var(--text)]"
-        data-testid="legal-studio"
-        data-screen={screen}
-      >
-        <div className="mb-5">
-          <ModeHeader
-            icon="legal"
-            title={t("legal.studio.title")}
-            outcome={t("legal.studio.lede")}
-            actions={
-              screen === "new" ? (
-                <>
-                  {matters.length > 0 ? (
-                    <select
-                      className="input w-auto"
-                      value=""
-                      onChange={(event) => event.target.value && void onOpen(event.target.value)}
-                      disabled={locked}
-                      aria-label={t("legal.studio.reopenAria")}
-                      data-testid="legal-reopen"
-                    >
-                      <option value="">{t("legal.studio.reopen")}</option>
-                      {matters.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.title}
-                        </option>
-                      ))}
-                    </select>
-                  ) : null}
-                  {matter ? (
-                    <button type="button" className="btn" onClick={onNewMatter} disabled={locked}>
-                      {t("legal.studio.newMatter")}
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => void onRun()}
-                    disabled={!ready || locked || needsKey}
-                    title={ready ? undefined : t("legal.studio.runHint")}
-                    data-testid="legal-run"
-                  >
-                    {busy === "save" ? (
-                      <>
-                        {t("legal.studio.saving")}
-                        <span className="pulse-dots" aria-hidden="true">
-                          <span />
-                          <span />
-                          <span />
-                        </span>
-                      </>
-                    ) : (
-                      t("legal.studio.run")
-                    )}
-                  </button>
-                </>
-              ) : null
-            }
-          />
-        </div>
-        {needsKey ? <NeedsKeyNote testId="legal-needs-key" className="mb-4 text-sm text-[var(--text-2)]" /> : null}
-        {error && !isGatewayBlockedText(error) ? (
-          <p className="mb-4 text-sm text-[var(--danger)]" role="alert" data-testid="legal-error">
-            {error}
-            {needsSettingsHint(error, job.error?.code, job.error?.status) && !/settings/i.test(error) ? (
-              <>
-                {" "}
-                <SettingsLinkHint i18nKey="legal.studio.openSettings" />
-              </>
+      <StudioFrame
+        mode="legal"
+        headerVariant="mode"
+        title={t("legal.studio.title")}
+        outcome={t("legal.studio.lede")}
+        testId="legal-studio"
+        dataScreen={screen}
+        actions={
+          screen === "new" ? (
+            <>
+              {matters.length > 0 ? (
+                <select
+                  className="select-field w-auto"
+                  value=""
+                  onChange={(event) => event.target.value && void onOpen(event.target.value)}
+                  disabled={locked}
+                  aria-label={t("legal.studio.reopenAria")}
+                  data-testid="legal-reopen"
+                >
+                  <option value="">{t("legal.studio.reopen")}</option>
+                  {matters.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.title}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+              {matter ? (
+                <Button variant="secondary" onClick={onNewMatter} disabled={locked}>
+                  {t("legal.studio.newMatter")}
+                </Button>
+              ) : null}
+              <Button
+                variant="primary"
+                onClick={() => void onRun()}
+                disabled={!ready || locked || needsKey}
+                title={ready ? undefined : t("legal.studio.runHint")}
+                data-testid="legal-run"
+              >
+                {busy === "save" ? (
+                  <>
+                    {t("legal.studio.saving")}
+                    <span className="pulse-dots" aria-hidden="true">
+                      <span />
+                      <span />
+                      <span />
+                    </span>
+                  </>
+                ) : (
+                  t("legal.studio.run")
+                )}
+              </Button>
+            </>
+          ) : null
+        }
+        alerts={
+          <>
+            {needsKey ? (
+              <NeedsKeyNote testId="legal-needs-key" className="text-[length:var(--t-sm)] text-[var(--ink-2)]" />
             ) : null}
-          </p>
-        ) : null}
-
+            {error && !isGatewayBlockedText(error) ? (
+              <StudioAlert tone="danger" testId="legal-error">
+                {error}
+                {needsSettingsHint(error, job.error?.code, job.error?.status) && !/settings/i.test(error) ? (
+                  <>
+                    {" "}
+                    <SettingsLinkHint i18nKey="legal.studio.openSettings" />
+                  </>
+                ) : null}
+              </StudioAlert>
+            ) : null}
+          </>
+        }
+      >
         {screen === "running" ? (
           <LegalRunView
             draft={draft}
@@ -457,7 +457,7 @@ export function LegalStudio() {
             />
           </div>
         ) : null}
-      </main>
+      </StudioFrame>
     </div>
   );
 }

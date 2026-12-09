@@ -27,7 +27,7 @@ What this page is *not*: transcription (nothing here reads audio) and text-to-sp
 
 ### 1. Getting there
 
-`music` is a `PRODUCT_MODES` entry (`packages/core/src/agents/product-modes.ts:15`), which is the single list that drives the rail, the route table and the workspace `productModes` set. The rail renders it as `mode-music` through the same `mode-${href.slice(1)}` rule every mode uses (`apps/web/components/app-rail.tsx:312-325`, `testId` at `:321`; the icon is drawn by `RailItem` at `:90` and its name type is `ModeIconName`, `apps/web/components/mode-icons.tsx:3`).
+`music` is a `PRODUCT_MODES` entry (`packages/core/src/agents/product-modes.ts:15`), which drives the route table and the workspace `productModes` set. `AgentRail` renders it as `agent-va-music` (`apps/web/components/agent-rail.tsx:832`, replacing retired `AppRail`'s `mode-music`, icon via `ModeIconName` in `apps/web/components/mode-icons.tsx:3`), and the Dashboard studio hub links to `/dashboard/music`.
 
 `/music` is declared in the router with `element={null}` (`apps/web/src/App.tsx:161`) because the actual component is mounted by the keep-alive layer: `WORK_MODE_COMPONENTS` maps `/music` → `MusicStudio` (`apps/web/components/work-mode-keep-alive.tsx:27`). So the G-3 rule applies here exactly as it does to Images and Videos — after visiting `/music` and then leaving it, `music-studio` is still in the DOM. Assert `isVisible()`, never `count()`.
 
