@@ -53,7 +53,7 @@ Within these bounds, and no further:
 - **I13**: an AST scan proves every production `withAssignedGatewayEndpoint` call binds its paired key, and `resolveKeyProbeEndpoint` never reroutes to the pinned base URL.
 - **I14**: fast-check randomized multi-user/multi-endpoint state sequences never cross-leak keys between endpoints or users.
 - **Core properties**: org `settings.openaiApiKey` and env `OPENAI_API_KEY` never resolve onto an assigned endpoint in server mode; an assigned key is never borrowed for Anthropic/Google/Volcengine dialects.
-- **The check can fail.** `--teeth` applies ten mutation breaks to the real product code (org-key leak in `resolveProviderKeys` and `hasLiveProvider`, dialect borrowing, probe rerouting to the pinned gateway, self-serve key written into org settings, the router ignoring the stored self-serve key, supersession and clearing disabled, the first-key race guard removed, and a scratch unkeyed `withAssignedGatewayEndpoint` call) and every one must turn a check red. Each file is restored byte-for-byte (CRLF/LF preserved) even on interrupt.
+- **The check can fail.** `--teeth` (see below) applies ten mutation breaks to the real product code (org-key leak in `resolveProviderKeys` and `hasLiveProvider`, dialect borrowing, probe rerouting to the pinned gateway, self-serve key written into org settings, the router ignoring the stored self-serve key, supersession and clearing disabled, the first-key race guard removed, and a scratch unkeyed `withAssignedGatewayEndpoint` call) and every one must turn a check red. Each file is restored byte-for-byte (CRLF/LF preserved) even on interrupt.
 
 ## What it does not cover
 
@@ -62,6 +62,16 @@ Within these bounds, and no further:
 - **Portal issuance itself** (`apps/portal` `account set-endpoint`): covered here only as a sealed session row, not as the CLI that writes it.
 - **Non-gateway providers' live behavior** beyond the dialect-borrowing rule.
 - **Why a record is superseded** beyond fingerprint inequality: key rotation ordering inside the portal is the portal's own concern.
+
+## Prove it can fail (`--teeth`)
+
+```
+node .cursor/skills/verify-gateway-key-isolation/scripts/check.mjs --teeth
+```
+
+Applies ten breaks to the real source one at a time (org key leaking in `resolveProviderKeys` and `hasLiveProvider`, dialect borrowing, the probe rerouting to the pinned gateway, a self-serve save polluting org settings, the router ignoring the stored key, supersession disabled, the clear tombstone deleted, the first-key race guard removed, and a scratch unkeyed `withAssignedGatewayEndpoint` call), requires the right group to go red, restores each file byte-for-byte in its own line endings (LF or CRLF), and runs the checks clean at the end. A break reported `NOT RUN` means the code changed shape: update `BREAKS` in the script. `MISSED` means the check has lost a tooth: fix the check.
+
+Last full run (2026-12-09, base `2ddec3a0`, on Linux): ten of ten caught, none missed, none not run (`core: 55 tests`, `host: 106 tests`), and `git status` was the same before and after.
 
 ## When it goes red
 
@@ -75,7 +85,7 @@ The promise changed on purpose (Rizky rules it, the register row says so): chang
 
 ## Coverage record
 
-**Sync commit: `e9838a44`**
+**Sync commit: `2ddec3a0`** (`fix/pusat-self-serve-key`, 2026-12-09). First full verification of this skill on the merged SR-297 tree: `pnpm verify:gateway-key` passed with `core: 55` and `host: 106`, and `--teeth` caught ten of ten with none missed and none not run on `2ddec3a0`. To see whether covered files moved since: `pnpm formal:sync-check` (or `git log --oneline 2ddec3a0..HEAD -- <files above>`). After you confirm the tests still describe the code, write the new commit here.
 
 | Product file | What the check covers |
 |---|---|
