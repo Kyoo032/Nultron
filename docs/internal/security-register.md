@@ -8719,6 +8719,18 @@ Gate: `pnpm --filter @agentforge/portal test` green; full `pnpm ci:local` on the
 
 ### SR-294 {#sr-294}
 
+**Hosts named only inside attached files became trusted `web_fetch` destinations after the run read private material (Devin Security `sfind-b8c3ddf3006741b5bb6a73e2848050ba`).** Low. Status: fixed on `devin/1796787645-egress-attachment-trust` (2026-12-09, `nultron-enterprise`); not deployed.
+
+Evidence: `createEgressGuard` previously built `named` from `userText` plus `attachedText`, and both runtimes passed `attachedTextsOf(history)` into it. Once a `user_content` tool or the outbound guard tainted the run, `beforeCall` allowed `web_fetch` to those attachment-only hosts. Because attachment text is third-party-controlled content, a counterparty document could name its own server and a prompt-injected model could try to carry reworded or encoded private desk material there.
+
+Fix: `packages/core/src/runtime/egress-guard.ts:172-202` now builds `named` only from the person's typed `userText`; `attachedText` remains an accepted input so the guard owns the trust decision, but its hosts are never trusted. `packages/core/src/runtime/ai-sdk-runtime.ts:487-491` and `packages/core/src/runtime/stub-runtime.ts:59-63` no longer pass attachment text into the egress guard. Attachment text still counts as private material for the outbound guard; this change only removes its ability to authorize destinations.
+
+What goes wrong if ignored: a malicious attached document can name an attacker-controlled host and hide instructions to fetch it. If the injection wording and the outbound guard's verbatim private-text comparison are both evaded, the one run can disclose desk material it can read to that host.
+
+Gate: `packages/core/src/runtime/egress-guard.test.ts` (direct post-taint attachment-host refusal and typed-host control), `packages/core/src/runtime/egress-guard.property.test.ts` (`fast-check` generated domains never become trusted from attachment text), and `packages/core/src/runtime/ai-sdk-runtime-egress.test.ts` (real AI SDK regression: attachment names `mallory.example`, private read occurs, `web_fetch` is refused and never runs). Focused run: 3 files, 64 tests passed.
+
+### SR-295 {#sr-295}
+
 **Live Edit agent generation bypassed the per-turn cap, high-cost confirmation, and tenant spend reservations.** Medium. Status: fixed on `devin/1796787649-edit-agent-spend-caps` (`nultron-enterprise`); not deployed.
 
 Evidence: Devin Security finding `sfind-d4ab20a4127a4a09bda3f078623fd453` (`rate-limit-bypass`). `runEditAgent` created a per-turn `TurnBudget` but did not carry it in `EditToolContext`; `hostEditBackend.startGenerateJob` called the shared enqueue path directly, so live `generate_image` / `generate_video` calls were queued without `chargeTurnBudget`, the over-$1 confirmation, or `admitGenerativeSpend` held for the job lifetime.
@@ -8728,5 +8740,4 @@ Fix: `packages/host/src/edit/context.ts:5-10` carries the run budget and `packag
 What goes wrong if ignored: a desk member, or hostile project text the agent follows, can queue dozens of paid generations in one turn while the owner-only turn cap, operator daily/monthly caps, and high-cost confirmation never engage.
 
 Gate: `packages/host/src/edit/agent-spend.property.test.ts` (repeated live-agent `generate_video` calls stop at the turn cap with only the admitted rows; an in-flight job reserves tenant spend and releases that reservation on settlement; unpriced and over-$1 jobs become plan cards with no `edit_jobs` row; daily-cap refusal is `spend_quota_exceeded` with no row; the shared `startJob` generation seam is capped) and `packages/host/src/edit/agent-turn-budget.property.test.ts` (cap and rollback invariants), plus the Edit regression suite.
-
 
