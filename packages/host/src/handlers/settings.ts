@@ -157,20 +157,23 @@ async function currentPortalKeyForSession(
   request: HostRequest,
   assignedEndpoint: string,
   serverMode: boolean,
-): Promise<{ found: boolean; portalKey: string | null }> {
+): Promise<{ found: boolean; reassigned: boolean; portalKey: string | null }> {
   if (!serverMode || !request.session?.id) {
-    return { found: false, portalKey: null };
+    return { found: false, reassigned: false, portalKey: null };
   }
   try {
     const store = hostSessionStore();
     const row = await store.find(request.session.id);
     if (row && row.gatewayEndpoint === assignedEndpoint) {
-      return { found: true, portalKey: await store.readEndpointKey(request.session.id, assignedEndpoint) };
+      return { found: true, reassigned: false, portalKey: await store.readEndpointKey(request.session.id, assignedEndpoint) };
+    }
+    if (row && row.gatewayEndpoint !== assignedEndpoint) {
+      return { found: false, reassigned: true, portalKey: null };
     }
   } catch {
     // A store that cannot answer is indistinguishable from a row that is gone: fail closed below.
   }
-  return { found: false, portalKey: null };
+  return { found: false, reassigned: false, portalKey: null };
 }
 
 /**
@@ -682,7 +685,7 @@ export async function handlePostSettings(request: HostRequest, deps: ServerModeD
     if (candidateOpenaiKey !== undefined && serverMode && !isReplacingExistingKey) {
       if (assignedEndpoint) {
         const sessionPortal = await currentPortalKeyForSession(request, assignedEndpoint, serverMode);
-        if (resolveStoredAssignedGatewayKey(tenant, assignedEndpoint, sessionPortal.found ? sessionPortal.portalKey : null)) {
+        if (sessionPortal.reassigned || Boolean(resolveStoredAssignedGatewayKey(tenant, assignedEndpoint, sessionPortal.found ? sessionPortal.portalKey : null))) {
           throw new ApiError(
             REAUTH_REQUIRED_CODE,
             "Enter a fresh verification credential to confirm this action.",
@@ -1091,6 +1094,7 @@ export async function handleGatewayRollback(request: HostRequest, deps: ServerMo
         return jsonOk({ error: { code, message }, gateway: failedGateway }, 422);
       }
 
+      portalFp = await currentPortalKeyFingerprintForSave(request, assignedEndpoint, serverMode);
       const rolled = rollbackUserEndpointKey(tenant, assignedEndpoint, {
         currentActiveKey: currentKey,
         portalKeyFingerprint: portalFp,

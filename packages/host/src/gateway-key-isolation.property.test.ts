@@ -724,6 +724,258 @@ describe("hosted assigned-endpoint self-service gateway key invariants (SR-297 /
     });
   });
 
+  it("I15: after portal rotation, saving or clearing never resurrects fp1-era keys into the rollback slot", async () => {
+    // Regression for the supersession hardening in saveUserEndpointKey / clearUserEndpointKey:
+    // once the operator rotates the portal key (fp1 -> fp2), the fp1-era record is superseded and
+    // neither a save nor a clear may carry its stale apiKey/previousApiKey forward.
+
+    // --- save variant ---
+    await mintHostedSession({
+      tenantId: TENANT_ID,
+      orgId: ORG_PUSAT_MIGRATED,
+      userId: "usr_harden_save",
+      role: "owner",
+      gatewayEndpoint: assignedGwA.baseUrl,
+      gatewayKey: PUSAT_PORTAL_KEY_1,
+    });
+    const rotated = await api("usr_harden_save", "POST", "/api/v1/settings", {
+      openaiApiKey: PUSAT_SELF_KEY_2,
+      confirmKeyReplace: true,
+      password: mockPortal.validPassword,
+    });
+    expect(rotated.status).toBe(200);
+    expect(rotated.body.hasPreviousOpenaiKey).toBe(true);
+
+    // Operator rotates the portal key fp1 -> fp2 on the same endpoint; the next portal refresh
+    // propagates it into the session (the same path I10 drives).
+    for (const state of mockPortal.usersByRefresh.values()) {
+      if (state.userId === "usr_harden_save") {
+        state.gatewayKey = PUSAT_PORTAL_KEY_2;
+      }
+    }
+    clockMs += authModule.PORTAL_CHECK_INTERVAL_MS + 10_000;
+    const propagated = await api("usr_harden_save", "POST", "/api/v1/settings/gateway/check");
+    expect(propagated.status).toBe(200);
+
+    // The user re-saves the now-active portal key itself. The fp1-era previousApiKey must NOT survive.
+    const resave = await api("usr_harden_save", "POST", "/api/v1/settings", {
+      openaiApiKey: PUSAT_PORTAL_KEY_2,
+      confirmKeyReplace: true,
+      password: mockPortal.validPassword,
+    });
+    expect(resave.status).toBe(200);
+    expect(resave.body.hasPreviousOpenaiKey).toBe(false);
+    const saveRecord = settingsStoreModule.loadUserEndpointKeyRecord(
+      { tenantId: TENANT_ID, userId: "usr_harden_save" },
+      assignedGwA.baseUrl,
+    );
+    expect(saveRecord?.previousApiKey).toBeUndefined();
+    const rollbackAfterSave = await api("usr_harden_save", "POST", "/api/v1/settings/gateway/rollback", {
+      password: mockPortal.validPassword,
+    });
+    expect(rollbackAfterSave.status).toBe(404);
+
+    // --- clear variant ---
+    await mintHostedSession({
+      tenantId: TENANT_ID,
+      orgId: ORG_PUSAT_MIGRATED,
+      userId: "usr_harden_clear",
+      role: "owner",
+      gatewayEndpoint: assignedGwA.baseUrl,
+      gatewayKey: PUSAT_PORTAL_KEY_1,
+    });
+    const rotatedClear = await api("usr_harden_clear", "POST", "/api/v1/settings", {
+      openaiApiKey: PUSAT_SELF_KEY_2,
+      confirmKeyReplace: true,
+      password: mockPortal.validPassword,
+    });
+    expect(rotatedClear.status).toBe(200);
+    expect(rotatedClear.body.hasPreviousOpenaiKey).toBe(true);
+
+    for (const state of mockPortal.usersByRefresh.values()) {
+      if (state.userId === "usr_harden_clear") {
+        state.gatewayKey = PUSAT_PORTAL_KEY_2;
+      }
+    }
+    clockMs += authModule.PORTAL_CHECK_INTERVAL_MS + 10_000;
+    const propagatedClear = await api("usr_harden_clear", "POST", "/api/v1/settings/gateway/check");
+    expect(propagatedClear.status).toBe(200);
+
+    const cleared = await api("usr_harden_clear", "POST", "/api/v1/settings/reset", {
+      scope: "key",
+      confirmKeyReplace: true,
+      password: mockPortal.validPassword,
+    });
+    expect(cleared.status).toBe(200);
+    const clearRecord = settingsStoreModule.loadUserEndpointKeyRecord(
+      { tenantId: TENANT_ID, userId: "usr_harden_clear" },
+      assignedGwA.baseUrl,
+    );
+    // The fp1-era keys (the operator's retired PORTAL_KEY_1 and the user's own pre-rotation
+    // SELF_KEY_2) never land in the rollback slot; at most the currently active fp2 portal key
+    // is retained, exactly as the hardening specifies.
+    expect(clearRecord?.previousApiKey).not.toBe(PUSAT_PORTAL_KEY_1);
+    expect(clearRecord?.previousApiKey).not.toBe(PUSAT_SELF_KEY_2);
+    const rollbackAfterClear = await api("usr_harden_clear", "POST", "/api/v1/settings/gateway/rollback", {
+      password: mockPortal.validPassword,
+    });
+    if (rollbackAfterClear.status === 200) {
+      // A rollback may only ever restore the current fp2 portal key, never an fp1-era key.
+      const afterRollback = await api("usr_harden_clear", "GET", "/api/v1/settings");
+      expect(JSON.stringify(afterRollback.body)).not.toContain("sk-pusat-portal-issued-key-0001");
+      const restored = settingsStoreModule.loadUserEndpointKeyRecord(
+        { tenantId: TENANT_ID, userId: "usr_harden_clear" },
+        assignedGwA.baseUrl,
+      );
+      expect(restored?.apiKey).toBe(PUSAT_PORTAL_KEY_2);
+    } else {
+      expect(rollbackAfterClear.status).toBe(404);
+    }
+  });
+
+  it("I16: mid-probe endpoint reassignment during a first-key save fails closed with 403 reauth_required", async () => {
+    let releaseProbe!: () => void;
+    let probeEntered!: () => void;
+    const enteredPromise = new Promise<void>((resolve) => {
+      probeEntered = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      releaseProbe = resolve;
+    });
+    let probeCount = 0;
+    const slowServer = createServer(async (req, res) => {
+      probeCount += 1;
+      if (req.url === "/v1/models" && probeCount === 1) {
+        probeEntered();
+        await gate;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ data: [{ id: "reassign-model", object: "model" }] }));
+    });
+    await new Promise<void>((resolve) => slowServer.listen(0, "127.0.0.1", () => resolve()));
+    const slowEndpoint = `http://127.0.0.1:${(slowServer.address() as AddressInfo).port}/v1`;
+
+    try {
+      await mintHostedSession({
+        tenantId: TENANT_ID,
+        orgId: ORG_PUSAT_FRESH,
+        userId: "usr_pusat_reassigned",
+        role: "owner",
+        gatewayEndpoint: slowEndpoint,
+        gatewayKey: null,
+      });
+
+      const req1 = api("usr_pusat_reassigned", "POST", "/api/v1/settings", {
+        openaiApiKey: PUSAT_SELF_KEY_1,
+      });
+      await Promise.race([
+        enteredPromise,
+        req1.then((early) => {
+          throw new Error(`Expected first-key probe to reach slowServer, got early HTTP ${early.status}`);
+        }),
+      ]);
+
+      // Operator reassigns the session to a different endpoint while the probe is in flight.
+      const store = authModule.hostSessionStore();
+      const sessionId = sessionsByUser.get("usr_pusat_reassigned")!;
+      const sealed = await store.readRefreshSealed(sessionId);
+      clockMs += 1_000;
+      await store.recordRotation(sessionId, clockMs, sealed, assignedGwB.baseUrl, null);
+
+      releaseProbe();
+      const res1 = await req1;
+      expect(res1.status).toBe(403);
+      expect((res1.body.error as { code?: string })?.code).toBe("reauth_required");
+
+      // No key may be written for the old endpoint.
+      const record = settingsStoreModule.loadUserEndpointKeyRecord(
+        { tenantId: TENANT_ID, userId: "usr_pusat_reassigned" },
+        slowEndpoint,
+      );
+      expect(record).toBeNull();
+    } finally {
+      await new Promise<void>((resolve) => slowServer.close(() => resolve()));
+    }
+  });
+
+  it("I17: mid-probe portal key rotation during rollback fails closed with 404 no_previous_key", async () => {
+    // The rollback probe of the previous key is held in flight while the operator rotates the
+    // portal key fp1 -> fp2; the post-probe fingerprint re-read must supersede the record so the
+    // rollback never restores an fp1-era key over the new portal key.
+    let releaseProbe!: () => void;
+    let probeEntered!: () => void;
+    let holdProbe = false;
+    const enteredPromise = new Promise<void>((resolve) => {
+      probeEntered = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      releaseProbe = resolve;
+    });
+    const slowServer = createServer(async (req, res) => {
+      if (req.url === "/v1/models" && holdProbe) {
+        probeEntered();
+        await gate;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ data: [{ id: "rollback-race-model", object: "model" }] }));
+    });
+    await new Promise<void>((resolve) => slowServer.listen(0, "127.0.0.1", () => resolve()));
+    const slowEndpoint = `http://127.0.0.1:${(slowServer.address() as AddressInfo).port}/v1`;
+
+    try {
+      await mintHostedSession({
+        tenantId: TENANT_ID,
+        orgId: ORG_PUSAT_MIGRATED,
+        userId: "usr_rollback_race",
+        role: "owner",
+        gatewayEndpoint: slowEndpoint,
+        gatewayKey: PUSAT_PORTAL_KEY_1,
+      });
+      const rotated = await api("usr_rollback_race", "POST", "/api/v1/settings", {
+        openaiApiKey: PUSAT_SELF_KEY_2,
+        confirmKeyReplace: true,
+        password: mockPortal.validPassword,
+      });
+      expect(rotated.status).toBe(200);
+      expect(rotated.body.hasPreviousOpenaiKey).toBe(true);
+      const fpSelfKey = rotated.body.openaiKeyFingerprint;
+
+      holdProbe = true;
+      const req1 = api("usr_rollback_race", "POST", "/api/v1/settings/gateway/rollback", {
+        password: mockPortal.validPassword,
+      });
+      await Promise.race([
+        enteredPromise,
+        req1.then((early) => {
+          throw new Error(`Expected rollback probe to reach slowServer, got early HTTP ${early.status}`);
+        }),
+      ]);
+
+      // Operator rotates the portal key on the same endpoint while the rollback probe is in flight.
+      const store = authModule.hostSessionStore();
+      const sessionId = sessionsByUser.get("usr_rollback_race")!;
+      const sealed = await store.readRefreshSealed(sessionId);
+      clockMs += 1_000;
+      await store.recordRotation(sessionId, clockMs, sealed, slowEndpoint, PUSAT_PORTAL_KEY_2);
+
+      releaseProbe();
+      const res1 = await req1;
+      expect(res1.status).toBe(404);
+      expect((res1.body.error as { code?: string })?.code).toBe("no_previous_key");
+
+      // The rollback never rewrote the record: the fp1-era previous key is not restored over the
+      // new portal key, and the user's own key stays exactly what the save wrote.
+      const record = settingsStoreModule.loadUserEndpointKeyRecord(
+        { tenantId: TENANT_ID, userId: "usr_rollback_race" },
+        slowEndpoint,
+      );
+      expect(record?.apiKey).toBe(PUSAT_SELF_KEY_2);
+      expect(fpSelfKey).toBe(rotated.body.openaiKeyFingerprint);
+    } finally {
+      await new Promise<void>((resolve) => slowServer.close(() => resolve()));
+    }
+  });
+
   it("I13: AST scan proves every production withAssignedGatewayEndpoint call binds its paired key and resolveKeyProbeEndpoint never reroutes to pinnedGatewayBaseUrl", () => {
     const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
     const hostSrc = join(repoRoot, "packages", "host", "src");

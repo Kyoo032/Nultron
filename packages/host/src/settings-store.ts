@@ -1049,19 +1049,20 @@ export function saveUserEndpointKey(
   const file = loadSettingsFile(tenantId);
   const existing = file.users?.[userId]?.endpointKeys?.[normalized];
   const now = options?.now ?? Date.now();
-  const prevActive = options?.previousActiveKey?.trim() || existing?.apiKey?.trim() || "";
-  let prev: { previousApiKey: string; previousKeyReplacedAt: number } | Record<string, never>;
-  if (prevActive && prevActive !== trimmed) {
-    prev = { previousApiKey: prevActive, previousKeyReplacedAt: now };
-  } else if (hasValidPreviousEndpointKey(existing, now)) {
-    prev = { previousApiKey: existing!.previousApiKey!.trim(), previousKeyReplacedAt: existing!.previousKeyReplacedAt! };
-  } else {
-    prev = {};
-  }
   const portalFp =
     options?.portalKeyFingerprint !== undefined
       ? (options.portalKeyFingerprint?.trim() || undefined)
       : existing?.portalKeyFingerprint;
+  const superseded = isUserEndpointRecordSuperseded(existing, portalFp);
+  const prevActive = options?.previousActiveKey?.trim() || (superseded ? "" : existing?.apiKey?.trim()) || "";
+  let prev: { previousApiKey: string; previousKeyReplacedAt: number } | Record<string, never>;
+  if (prevActive && prevActive !== trimmed) {
+    prev = { previousApiKey: prevActive, previousKeyReplacedAt: now };
+  } else if (!superseded && hasValidPreviousEndpointKey(existing, now)) {
+    prev = { previousApiKey: existing!.previousApiKey!.trim(), previousKeyReplacedAt: existing!.previousKeyReplacedAt! };
+  } else {
+    prev = {};
+  }
   const record: UserEndpointKeyRecord = {
     apiKey: trimmed,
     ...prev,
@@ -1131,10 +1132,11 @@ export function clearUserEndpointKey(
     options?.portalKeyFingerprint !== undefined
       ? (options.portalKeyFingerprint?.trim() || null)
       : (existing?.portalKeyFingerprint ?? null);
-  const prevActive = options?.previousActiveKey?.trim() || existing?.apiKey?.trim() || "";
+  const superseded = isUserEndpointRecordSuperseded(existing, portalFp);
+  const prevActive = options?.previousActiveKey?.trim() || (superseded ? "" : existing?.apiKey?.trim()) || "";
   const prev = prevActive
     ? { previousApiKey: prevActive, previousKeyReplacedAt: now }
-    : hasValidPreviousEndpointKey(existing, now)
+    : !superseded && hasValidPreviousEndpointKey(existing, now)
       ? { previousApiKey: existing!.previousApiKey!.trim(), previousKeyReplacedAt: existing!.previousKeyReplacedAt! }
       : {};
   let record: UserEndpointKeyRecord | null;

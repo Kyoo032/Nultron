@@ -97,7 +97,7 @@ const BREAKS = [
     id: "host-first-key-race-unprotected",
     proves: "the first-key probe race on a hosted assigned endpoint fails closed with 403 reauth_required",
     file: "packages/host/src/handlers/settings.ts",
-    find: "        if (resolveStoredAssignedGatewayKey(tenant, assignedEndpoint, sessionPortal.found ? sessionPortal.portalKey : null)) {",
+    find: "        if (sessionPortal.reassigned || Boolean(resolveStoredAssignedGatewayKey(tenant, assignedEndpoint, sessionPortal.found ? sessionPortal.portalKey : null))) {",
     replace: "        if (false) {",
     catchers: ["host"],
   },
