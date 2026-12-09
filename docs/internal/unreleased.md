@@ -1,5 +1,12 @@
 # Unreleased changes (web / OPC desk)
 
+### Measured DOCX inflation cap for lying zip headers (SR-294, target `nultron-enterprise`)
+
+Lanes: enterprise, tester
+
+- `readDocx` now streams each needed XML part through JSZip `internalStream`, counts actual inflated bytes across the parts it reads, and aborts with `DocxInflatedSizeError` as soon as the total passes `DOCX_MAX_INFLATED_BYTES`; the zip directory's declared-size scan remains only the cheap first gate. Knowledge and Legal uploads pass their configured cap through and keep the owner-facing `docx_too_large` refusal.
+- Regression coverage builds a valid deflated archive whose headers declare 1 KB while `word/document.xml` inflates to 500 MB, proves refusal without full inflation, adds exact-boundary `fast-check` coverage in `packages/core/src/docx/read-inflation.property.test.ts`, and proves the host maps the lying-header archive to `docx_too_large`.
+
 ### Nultron v3 Direction C ("Brand line") UI/UX overhaul (Phases 1–7, target `nultron-enterprise`)
 
 Lanes: enterprise, tester
