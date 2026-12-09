@@ -24,7 +24,6 @@ import {
 } from "@agentforge/core";
 import { localeForRun } from "../run-context";
 import { log } from "../log";
-import { chargeTurnBudget, estimateEditJobUsd, type TurnBudget } from "./budget";
 import { encodeEditSse } from "./events";
 import { defaultEditGenerateModel } from "./model-route";
 import { foldProject } from "./ops";
@@ -51,6 +50,9 @@ function pushTool(push: Push, output: unknown): void {
   }
   if ("job" in record) {
     push(encodeEditSse({ type: "edit.job", job: record.job }));
+  }
+  if ("plan" in record) {
+    push(encodeEditSse({ type: "edit.plan", card: record.plan }));
   }
 }
 
@@ -100,7 +102,12 @@ function spendRefusal(output: unknown): boolean {
     return false;
   }
   const refused = (output as { refused?: string }).refused;
-  return refused === "turn_cap_exceeded" || refused === "price_unknown";
+  return (
+    refused === "turn_cap_exceeded" ||
+    refused === "price_unknown" ||
+    refused === "cost_confirmation_required" ||
+    refused === "spend_quota_exceeded"
+  );
 }
 
 function errorDetail(error: unknown): string {
@@ -215,24 +222,10 @@ async function placeMadeShot(input: RunInput): Promise<void> {
   const toolKey = shot.kind === "image" ? "generate_image" : "generate_video";
   const model = defaultEditGenerateModel(input.tenant, shot.kind);
   const seconds = shot.kind === "video" ? 4 : undefined;
-  const estimate = estimateEditJobUsd(model, { seconds, count: 1 });
-  const charged = chargeTurnBudget(input.budget, estimate);
   const prompt = withOutputLanguage(shot.prompt, "edit", localeForRun());
   const args: Record<string, unknown> = { prompt, model, tier: "standard" };
   if (seconds !== undefined) {
     args.seconds = seconds;
-  }
-  if (!charged.ok) {
-    const output = await invoke(input, "propose_plan", {
-      steps: [{ tool: toolKey, args, estimateUsd: estimate ?? undefined }],
-      totalUsd: estimate ?? 0,
-    });
-    const plan = screenToolCompleted("propose_plan", output).output;
-    if (plan && typeof plan === "object" && "card" in plan) {
-      input.push(encodeEditSse({ type: "edit.plan", card: (plan as { card: unknown }).card }));
-    }
-    say(input.push, "placeMadeShotBlocked");
-    return;
   }
   let output = await invoke(input, toolKey, args);
   if (!jobAccepted(output) && !spendRefusal(output)) {
@@ -284,7 +277,6 @@ type RunInput = {
   text: string;
   skill: EditHarnessSkill;
   stub: boolean;
-  budget: TurnBudget;
   doc: EditProject;
   push: Push;
   signal?: AbortSignal;

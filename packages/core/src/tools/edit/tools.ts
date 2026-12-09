@@ -7,7 +7,7 @@ import { imageToVideoForModel } from "../../models/video-capabilities";
 import type { TenantContext } from "../../tenancy/types";
 import { defineTool } from "../define-tool";
 import { requireEditToolBackend, type EditStartGenerateJobInput } from "./backend";
-import { editToolRefusal } from "./refusals";
+import { editToolRefusal, type EditToolRefusal } from "./refusals";
 import {
   animateStoryboardSchema,
   generateStoryboardSchema,
@@ -443,9 +443,43 @@ export const cancelJobTool = defineTool({
   },
 });
 
+const PLAN_SPEND_REFUSALS = new Set(["price_unknown", "turn_cap_exceeded", "cost_confirmation_required"]);
+
+function generationPlanArgs(input: EditStartGenerateJobInput): Record<string, unknown> {
+  const { kind: _kind, toolKey: _toolKey, ...args } = input;
+  return Object.fromEntries(Object.entries(args).filter(([, value]) => value !== undefined));
+}
+
+async function spendRefusalWithPlan(
+  tenant: TenantContext,
+  result: EditToolRefusal,
+  tool: string,
+  args: Record<string, unknown>,
+): Promise<EditToolRefusal> {
+  if (!PLAN_SPEND_REFUSALS.has(result.refused)) {
+    return result;
+  }
+  const estimateUsd = typeof result.estimateUsd === "number" ? result.estimateUsd : undefined;
+  const plan = await requireEditToolBackend().proposePlan(tenant, {
+    steps: [
+      {
+        tool,
+        args,
+        ...(estimateUsd !== undefined ? { estimateUsd } : {}),
+      },
+    ],
+    totalUsd: estimateUsd ?? 0,
+  });
+  return { ...result, plan: plan.card };
+}
+
 async function runGenerateTool(tenant: TenantContext, input: EditStartGenerateJobInput) {
   try {
-    const result = await requireEditToolBackend().startGenerateJob(tenant, input);
+    const backend = requireEditToolBackend();
+    const result = await backend.startGenerateJob(tenant, input);
+    if ("refused" in result) {
+      return spendRefusalWithPlan(tenant, result, input.toolKey ?? input.kind, generationPlanArgs(input));
+    }
     return { success: true, ...result };
   } catch (error) {
     if (error instanceof OutboundRefusedError) {
@@ -461,7 +495,7 @@ async function runGenerateTool(tenant: TenantContext, input: EditStartGenerateJo
 export const generateImageTool = defineTool({
   key: "generate_image",
   name: "Generate image",
-  description: "Refused with `turn_cap_exceeded` or `price_unknown`; then propose a plan.",
+  description: "Paid generation. `price_unknown`, `turn_cap_exceeded`, and `cost_confirmation_required` refusals already propose a plan; never retry them in the same turn.",
   schema: z
     .object({
       prompt: z.string().min(1).max(2000),
@@ -503,7 +537,7 @@ export const generateImageTool = defineTool({
 export const generateVideoTool = defineTool({
   key: "generate_video",
   name: "Generate video",
-  description: "Refuses a still when the routed model has `imageToVideo: false`.",
+  description: "Paid generation. Spend refusals already propose a plan when the owner can approve one; never retry them in the same turn. Refuses a still when the routed model has `imageToVideo: false`.",
   schema: z
     .object({
       prompt: z.string().min(1).max(2000),
@@ -664,10 +698,12 @@ export const generateStoryboardTool = defineTool({
     const applied = await backend.applyAgentOps(tenant, ops);
     const cardId = (applied.card as { id?: string }).id;
     const jobs = [];
-    for (let index = 0; index < clipIds.length; index += 1) {
-      const clipId = clipIds[index]!;
-      const prompt = prompts[index]!;
-      const job = await backend.startJob(tenant, {
+    for (const [index, prompt] of prompts.entries()) {
+      const clipId = clipIds[index];
+      if (!clipId) {
+        continue;
+      }
+      const started = await backend.startJob(tenant, {
         kind: "generate_image",
         request: {
           prompt,
@@ -680,7 +716,20 @@ export const generateStoryboardTool = defineTool({
         cardId,
         tier: args.tier,
       });
-      jobs.push(job.job);
+      if ("refused" in started) {
+        return {
+          ...applied,
+          ...(await spendRefusalWithPlan(tenant, started, "generate_storyboard", {
+            prompt,
+            aspect: args.aspect,
+            tier: args.tier,
+            ingredientIds: args.ingredientIds,
+          })),
+          clipIds,
+          jobs,
+        };
+      }
+      jobs.push(started.job);
     }
     return { success: true, ...applied, clipIds, jobs };
   },
@@ -712,7 +761,7 @@ export const animateStoryboardTool = defineTool({
       if (asset?.kind !== "image") {
         continue;
       }
-      const job = await backend.startJob(tenant, {
+      const started = await backend.startJob(tenant, {
         kind: "generate_video",
         request: {
           prompt: clip.lineage?.prompt ?? "Animate this still",
@@ -727,7 +776,19 @@ export const animateStoryboardTool = defineTool({
         cardId,
         tier,
       });
-      jobs.push(job.job);
+      if ("refused" in started) {
+        return {
+          ...(await spendRefusalWithPlan(tenant, started, "animate_storyboard", {
+            clipId,
+            prompt: clip.lineage?.prompt ?? "Animate this still",
+            aspect,
+            tier,
+            seconds: 4,
+          })),
+          jobs,
+        };
+      }
+      jobs.push(started.job);
     }
     if (jobs.length === 0) {
       return editToolRefusal("still_unsupported", "No ready still clips with image sources to animate");

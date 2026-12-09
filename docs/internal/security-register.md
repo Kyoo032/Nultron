@@ -8717,4 +8717,16 @@ What goes wrong if ignored: a holder of a pre-rotation login grant could obtain 
 
 Gate: `pnpm --filter @agentforge/portal test` green; full `pnpm ci:local` on the branch.
 
+### SR-294 {#sr-294}
+
+**Live Edit agent generation bypassed the per-turn cap, high-cost confirmation, and tenant spend reservations.** Medium. Status: fixed on `devin/1796787649-edit-agent-spend-caps` (`nultron-enterprise`); not deployed.
+
+Evidence: Devin Security finding `sfind-d4ab20a4127a4a09bda3f078623fd453` (`rate-limit-bypass`). `runEditAgent` created a per-turn `TurnBudget` but did not carry it in `EditToolContext`; `hostEditBackend.startGenerateJob` called the shared enqueue path directly, so live `generate_image` / `generate_video` calls were queued without `chargeTurnBudget`, the over-$1 confirmation, or `admitGenerativeSpend` held for the job lifetime.
+
+Fix: `packages/host/src/edit/context.ts:5-10` carries the run budget and `packages/host/src/edit/agent-run.ts:252` supplies it for live, stub, and harness tool calls. `admitAgentGeneration` (`packages/host/src/edit/backend.ts:117-181`) is now the shared agent generation admission seam for both `startGenerateJob` (`backend.ts:324-347`) and generation jobs entering through `startJob` (`backend.ts:296-323`): it resolves the exact model/count/seconds/resolution once, refuses an unpriced or stale price as `price_unknown`, refuses over-cap work as `turn_cap_exceeded`, refuses a job above the high-cost threshold as `cost_confirmation_required`, charges the turn budget before enqueueing, and holds the `admitGenerativeSpend` reservation until the job's `onSettled` callback. Pre-enqueue failures roll back both the charge and reservation. Core generation tools (`packages/core/src/tools/edit/tools.ts:446-483`) turn plan-worthy refusals into a `propose_plan` card instead of retrying; `generate_storyboard` and `animate_storyboard` are covered through the same `startJob` seam.
+
+What goes wrong if ignored: a desk member, or hostile project text the agent follows, can queue dozens of paid generations in one turn while the owner-only turn cap, operator daily/monthly caps, and high-cost confirmation never engage.
+
+Gate: `packages/host/src/edit/agent-spend.property.test.ts` (repeated live-agent `generate_video` calls stop at the turn cap with only the admitted rows; an in-flight job reserves tenant spend and releases that reservation on settlement; unpriced and over-$1 jobs become plan cards with no `edit_jobs` row; daily-cap refusal is `spend_quota_exceeded` with no row; the shared `startJob` generation seam is capped) and `packages/host/src/edit/agent-turn-budget.property.test.ts` (cap and rollback invariants), plus the Edit regression suite.
+
 

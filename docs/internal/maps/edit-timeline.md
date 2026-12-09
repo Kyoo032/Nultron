@@ -2,7 +2,7 @@
 
 Product: both · Instance: main :3000
 
-Last verified: 2026-12-01 on `fix/audit-e2e-hardening-2026-12-01` (Edit pricing parity, `rootRef` shortcut scoping, cost confirmation, localized starters & FFmpeg notice): `packages/host/src/edit/start-generate.ts` extracts `resolveEditGenerationParams` shared with `packages/host/src/handlers/edit.ts` so model/seconds/resolution/count are resolved once before spend-guard estimation and confirmation (tier routing cannot override the confirmed picker model); `apps/web/components/edit-studio.tsx` scopes `isInHiddenPane` to per-instance `rootRef.current` instead of global `document.querySelector`; `apps/web/components/edit-generate-tab.tsx` resets cost confirmation via `activeCostConfirm` on every cost-affecting change; `edit-empty-state.tsx` and `ffmpeg-setup-notice.tsx` localize starters and unavailable-FFmpeg copy with zero manual install commands. Earlier: 2026-11-11 on `models/key-availability` for § 11's model routing and for the Edit agent's generate defaults (`routeModel`, `packages/host/src/edit/start-generate.ts:77-89`; `defaultEditGenerateModel`, `packages/host/src/edit/model-route.ts`, read by `agent-run.ts:398` and `harness-run.ts:214`). Read against the code; `model-route.test.ts` (6 of 6), `video-harness.test.ts`, `chat-media-resolver.test.ts` and `tool-json-schemas.test.ts` are green and `tsc --noEmit` is clean for host; not driven in a browser. The rest of the page was not re-read.
+Last verified: 2026-12-09 on `devin/1796787649-edit-agent-spend-caps` (working tree atop `430e9e97`) for § 8 and § 11's agent generation admission only: `EditToolContext` carries `turnBudget`, `admitAgentGeneration` in `packages/host/src/edit/backend.ts` prices, caps, plans or admits generation before both `startGenerateJob` and generation `startJob` enqueue, and `agent-spend.property.test.ts` / `agent-turn-budget.property.test.ts` are green; not driven in a browser. Earlier: 2026-12-01 on `fix/audit-e2e-hardening-2026-12-01` (Edit pricing parity, `rootRef` shortcut scoping, cost confirmation, localized starters & FFmpeg notice): `packages/host/src/edit/start-generate.ts` extracts `resolveEditGenerationParams` shared with `packages/host/src/handlers/edit.ts` so model/seconds/resolution/count are resolved once before spend-guard estimation and confirmation (tier routing cannot override the confirmed picker model); `apps/web/components/edit-studio.tsx` scopes `isInHiddenPane` to per-instance `rootRef.current` instead of global `document.querySelector`; `apps/web/components/edit-generate-tab.tsx` resets cost confirmation via `activeCostConfirm` on every cost-affecting change; `edit-empty-state.tsx` and `ffmpeg-setup-notice.tsx` localize starters and unavailable-FFmpeg copy with zero manual install commands. Earlier: 2026-11-11 on `models/key-availability` for § 11's model routing and for the Edit agent's generate defaults (`routeModel`, `packages/host/src/edit/start-generate.ts:77-89`; `defaultEditGenerateModel`, `packages/host/src/edit/model-route.ts`, read by `agent-run.ts:398` and `harness-run.ts:214`). Read against the code; `model-route.test.ts` (6 of 6), `video-harness.test.ts`, `chat-media-resolver.test.ts` and `tool-json-schemas.test.ts` are green and `tsc --noEmit` is clean for host; not driven in a browser. The rest of the page was not re-read.
 
 Last verified: 2026-11-06 on `fix/redactor-gaps` (before merge) for the `projects.ts` row of Where things live only (`mapJob` masks a job's `error` on read). Read against the code; `job-error-legacy-row.test.ts` and `job-error-screen.test.ts` are green; not driven in a browser. Nothing else on the page was re-read.
 
@@ -343,45 +343,45 @@ is pinned byte for byte in `apps/web/lib/edit-hosted-needs-key.test.tsx`. A turn
 because the note already says it.
 
 `runEditAgent` (`packages/host/src/edit/agent-run.ts`) builds a per-turn budget from
-`settings.editTurnCapUsd` and picks a path:
+`settings.editTurnCapUsd`, carries it in the run's `EditToolContext` (`agent-run.ts:252`), and picks a path:
 
 - **Live** (a key is saved): `createRuntime(settings).execute(...)` with a compact project prompt
-  (`compactPrompt`, `packages/host/src/edit/agent-run.ts:157-169`) that tells the model a title card
-  is an `add_title` call in this turn. The version model is `editAgentModelId()` (`:172-178`), the
+  (`compactPrompt`, `packages/host/src/edit/agent-run.ts:146-159`) that tells the model a title card
+  is an `add_title` call in this turn. The version model is `editAgentModelId()` (`:161-168`), the
   refreshed chat default — never the literal `"edit"`. `bindings` is `editAgentBindings`
   (`packages/core/src/tools/edit/bindings.ts:5-13`), every `EDIT_TOOLS` key enabled. An empty binding
   list is what left the timeline blank: the runtime only exposes tools from bindings
   (`packages/core/src/runtime/ai-sdk-runtime.ts:430-444`), so a model with `bindings: []` can only
   talk. `onEvent` forwards `tool.completed` output that carries `ops` / `card` / `job` as
-  `edit.ops` / `edit.card` / `edit.job` (`pushToolFrames`, `agent-run.ts:200`, called at `:289` with the copy `screenEvent` returns at `:286`; the screen is `tool-screen.ts`).
-- **Harness** (a method-free sentence, live or stub): before either of those paths (`agent-run.ts:227-249`), `matchEditHarnessSkill` (`packages/core/src/edit/harness.ts`) picks one of five skills when the sentence is not already S1–S11, F1–F5, or a `generate image` / `generate video` line. The five are the Edit spec's skills: `editHarnessSpec` (`packages/core/src/harness/modes/edit.ts`) reads `EDIT_HARNESS_SKILLS`, declared beside the checks in `edit/harness.ts`, so `MODE_HARNESSES` lists them as `new` and the spec's `repairRounds` stays 0, because each retry below is inline and not a `runChecked` round. `runEditHarness` (`packages/host/src/edit/harness-run.ts`, called from `agent-run.ts`) runs only the phases that skill needs, and every tool call goes through its `invoke` (`harness-run.ts:61`), which first checks the request's abort signal: a cancelled turn makes no call, starts no job, and ends the stream without a `run.failed` (`runEditAgent`'s catch, `:287-292`), the same rule as the live path. Silence and scene probes call local ffmpeg when the clip has an asset and the runtime is live; the stub uses clip duration instead, and retries the probe once when the first pass is empty. Words are checked on the fold and retried once if they did not land. A made shot is charged against the turn cap (over cap proposes a plan and does not retry) and the prompt goes through `withOutputLanguage` on the `edit` surface. Handing back the file checks the review gate (closed stops, no retry) and queues `export` at `h264-1080p`, retrying the start once. Every mutation is still an append to the ops log. `invoke` sends the screened copy of each tool result (`screenToolCompleted`, `harness-run.ts:72-74`) and returns the raw one to the skill, whose checks read it. The made-shot plan card on a refused spend is read from the same copy (`placeMadeShot`, `harness-run.ts:227`). No new control on the Edit screen.
+  `edit.ops` / `edit.card` / `edit.job` (`pushToolFrames`, `agent-run.ts:195`, called at `:305`; the screen is `tool-screen.ts`).
+- **Harness** (a method-free sentence, live or stub): before either of those paths (`agent-run.ts:256-277`), `matchEditHarnessSkill` (`packages/core/src/edit/harness.ts`) picks one of five skills when the sentence is not already S1–S11, F1–F5, or a `generate image` / `generate video` line. The five are the Edit spec's skills: `editHarnessSpec` (`packages/core/src/harness/modes/edit.ts`) reads `EDIT_HARNESS_SKILLS`, declared beside the checks in `edit/harness.ts`, so `MODE_HARNESSES` lists them as `new` and the spec's `repairRounds` stays 0, because each retry below is inline and not a `runChecked` round. `runEditHarness` (`packages/host/src/edit/harness-run.ts`, called from `agent-run.ts`) runs only the phases that skill needs, and every tool call goes through its `invoke` (`harness-run.ts:61`), which first checks the request's abort signal: a cancelled turn makes no call, starts no job, and ends the stream without a `run.failed` (`runEditAgent`'s catch, `:316-322`), the same rule as the live path. Silence and scene probes call local ffmpeg when the clip has an asset and the runtime is live; the stub uses clip duration instead, and retries the probe once when the first pass is empty. Words are checked on the fold and retried once if they did not land. A made shot is admitted by the shared generation seam before it queues: over cap, unknown price and high-cost work become a plan and are not retried, while daily/monthly quota refusal is not retried either; the prompt goes through `withOutputLanguage` on the `edit` surface. Handing back the file checks the review gate (closed stops, no retry) and queues `export` at `h264-1080p`, retrying the start once. Every mutation is still an append to the ops log. `invoke` sends the screened copy of each tool result (`screenToolCompleted`, `harness-run.ts:77-79`) and returns the raw one to the skill, whose checks read it. A plan card on a refused spend is forwarded from the same copy (`pushTool`, `harness-run.ts:51-56`). No new control on the Edit screen.
 - **Stub** (no key — the state on this desk): `runStub` matches the text against
   `STUB_EDIT_SCENARIOS` (`packages/core/src/runtime/stub-edit-scenarios.ts`), then a title-card
   fallback (`extractTitleCardText`, same file) so "Add a title card that says Hello" is `add_title`
   with `{ text: "Hello" }`, then the Fill and Generate scenario tables, and drives the **real tools**
   with canned arguments. It is scripted input, not a scripted result.
 
-`runStub`'s shape, in order (`agent-run.ts:302`):
+`runStub`'s shape, in order (`agent-run.ts:331`):
 
 1. No match → `assistant.delta` with the scripted help copy, `run.completed`. No card.
 2. `__undo__` (S10) → scripted undo copy only. **No card, no ops** — the owner still has to press
    `edit-card-undo`.
-3. `run_recipe` (F3) → `edit.plan` frame carrying a plan card, read from the screened copy (`agent-run.ts:339-343`).
-4. S9 `clear_timeline` → invokes the tool, which refuses without `confirm: true`. No card either way. Its result goes out screened (`agent-run.ts:354`).
-5. A generation tool → estimate, `chargeTurnBudget`; over cap → a refusal (screened, `agent-run.ts:391`) plus an `edit.plan` card.
+3. `run_recipe` (F3) → `edit.plan` frame carrying a plan card, read from the screened copy (`agent-run.ts:356-360`).
+4. S9 `clear_timeline` → invokes the tool, which refuses without `confirm: true`. No card either way. Its result goes out screened (`agent-run.ts:371`).
+5. A generation tool → the shared admission seam estimates and charges the turn before enqueueing (`admitAgentGeneration`, `backend.ts:117`). Over cap, unknown price or high-cost work returns a screened refusal plus an `edit.plan` card; daily/monthly quota refusal returns `spend_quota_exceeded` without a plan. A successful call emits its job frame; a refusal emits no filler assistant generation line (`agent-run.ts:450-458`).
 6. Otherwise: fill in missing ids from the doc, emit `tool.started`, invoke the tool, and
    forward whatever it returned as `edit.ops` / `edit.card` / `edit.job` frames (`pushToolFrames`,
-   `packages/host/src/edit/agent-run.ts:203`). `add_title` no longer requires a full ASS style:
+   `packages/host/src/edit/agent-run.ts:195`). `add_title` no longer requires a full ASS style:
    `{ text }` lands a clip on `v1` at frame 0 for 90 frames (`packages/core/src/tools/edit/tools.ts:265-288`).
 
 The tool's writes go through `hostEditBackend.applyAgentOps`
-(`packages/host/src/edit/backend.ts:112-145`): insert the `edit_cards` row **first**, then `appendOps`
+(`packages/host/src/edit/backend.ts:251-288`): insert the `edit_cards` row **first**, then `appendOps`
 with `actor: "agent:<runId>"` and the card id, then stamp `clip.badge = {cardId}` on the touched clips
 and write a snapshot, then emit `card.updated`. The card's `verb` is mechanical — `verbFor`
 (`backend.ts:51-57`) is just `ops[0].type.replaceAll("_", " ")` with the first touched clip id as the
 object. That is why an S1 "Remove the silences" turn shows a card reading **`split clip · <clip id>`**
 and not "Remove 3 silences": `stubEditCardCopy` is only used for the `assistant.delta` line
-(`agent-run.ts:454-455`), never for the card.
+(`agent-run.ts:460-461`), never for the card.
 
 ### 9. Cards — Keep, Undo, Tweak, plan
 
@@ -438,12 +438,11 @@ nothing, and a key whose catalogue matches nothing falls to `DEFAULT_GATEWAY_IMA
 `DEFAULT_GATEWAY_VIDEO_MODEL`, never a per-token Grok id a prepaid key cannot run (`:88`). Seconds are
 snapped to the model's allow-list (`snapVideoSeconds`, `:216`), the resolution is settled the same way
 (`settledResolution`, `:40-46`, `:219`), and the price shown in `edit-estimate` is `estimateJobUsd`
-(`:220-224`), `price unknown` when the model has no row in the price table. The Edit agent's two
-generate paths that name no model — the stub turn's price (`agent-run.ts:398`) and the
-place-a-made-shot skill's tool call (`harness-run.ts:214`) — read `defaultEditGenerateModel`
-(`packages/host/src/edit/model-route.ts`): the first id the key lists (image by `IMAGE_PREF`, video by
+(`:220-224`), `price unknown` when the model has no row in the price table. The Edit agent's place-a-made-shot skill names `defaultEditGenerateModel`
+(`packages/host/src/edit/model-route.ts`, read at `harness-run.ts:223`): the first id the key lists (image by `IMAGE_PREF`, video by
 `VIDEO_PREF` over the probed, refusal-filtered list, the rule `defaultStudioVideoModel` uses), then
-the same two constants. A key whose only video id is Grok still gets Grok; the constant is only the
+the same two constants. Agent generation that names no model — including the stub scenarios — is routed inside
+`admitAgentGeneration` by the shared `resolveEditGenerationParams` before pricing. A key whose only video id is Grok still gets Grok; the constant is only the
 last resort.
 
 `edit-prompt-templates` (`apps/web/components/edit-prompt-templates.tsx:83`) renders only on the
@@ -474,8 +473,7 @@ reads the still through it and hands it to the submit seam as an argument
 (`jobs.ts:221-230`; the seam refuses a job handed no complete tenant, `packages/host/src/edit/wire-generate.ts:20-28`).
 A job with no recorded requester, or one the organization no longer has, fails without calling the
 gateway. Before 2026-09-23 the tenant came from the job's own stored request, which `POST …/jobs` wrote
-from a request body ([SR-67](../security-register.md#sr-67)). The agent's generate tools queue through
-the same seam, with the run's own user as the requester (`packages/host/src/edit/backend.ts:161-175`).
+from a request body ([SR-67](../security-register.md#sr-67)). The agent's generate tools queue through the same seam, with the run's own user as the requester, but only after `admitAgentGeneration` (`packages/host/src/edit/backend.ts:117`) has resolved and priced the exact job, enforced the run's turn cap and high-cost plan refusal, charged the budget before enqueueing, and registered the tenant spend reservation whose release fires when the job settles (`backend.ts:290-340`). Generation jobs that enter through the shared `startJob` tool path — storyboard frames and storyboard animation — pass the same admission before `enqueueEditJob`; the queued request carries the resolved model, seconds, resolution and count so the worker runs what was priced.
 `POST …/jobs` (`handlers/edit.ts:457-492`) validates the kind against the five the queue knows
 (`parseEditJobKind`, `jobs.ts:44`), refuses both generate kinds with a 400 that names `/generate` and
 `render` with one that names `/export` (`handlers/edit.ts:467`, `:473`), and gates `asr` (`:478-480`).

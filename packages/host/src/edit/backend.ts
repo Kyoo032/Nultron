@@ -1,4 +1,5 @@
 import { and, eq } from "drizzle-orm";
+import { editToolRefusal, type EditToolRefusal } from "@agentforge/core";
 import type {
   ApplyableOp,
   Clip,
@@ -11,10 +12,13 @@ import type {
   EditToolBackend,
 } from "@agentforge/core";
 import { db, editCards } from "@agentforge/db";
-import { requireEditToolContext } from "./context";
+import { admitGenerativeSpend, highCostConfirmThresholdUsd } from "../spend-guard";
+import { requireEditToolContext, type EditToolContext } from "./context";
 import { appendOps, foldProject, writeSnapshot } from "./ops";
 import { cancelEditJob, enqueueEditJob } from "./jobs";
-import { startGenerateJob } from "./start-generate";
+import { resolveEditGenerationParams, startGenerateJob, type ResolvedEditGeneration } from "./start-generate";
+import { resolveStillSource } from "./still-source";
+import { chargeTurnBudget, estimateEditJobUsd } from "./budget";
 import { reviewGateOpen } from "./review";
 import { resolveAsrCapability } from "./asr";
 import { assetAbsPath, probe as probeFile, sceneDetect, silenceDetect } from "./ffmpeg/recipes";
@@ -54,6 +58,136 @@ function verbFor(ops: ApplyableOp[]): { verb: string; object: string } {
     return { verb: "Edit", object: "timeline" };
   }
   return { verb: first.type.replaceAll("_", " "), object: touchingClipIds(ops)[0] ?? "timeline" };
+}
+
+function pricedRefusal(refusal: EditToolRefusal, estimateUsd: number | null): EditToolRefusal {
+  return estimateUsd === null ? refusal : { ...refusal, estimateUsd };
+}
+
+type AgentGenerationAdmission = {
+  resolved: ResolvedEditGeneration;
+  estimateUsd: number;
+  releaseSpend: () => void;
+  abandon: () => void;
+};
+
+function requestRecord(request: unknown): Record<string, unknown> {
+  return request && typeof request === "object" && !Array.isArray(request) ? (request as Record<string, unknown>) : {};
+}
+
+function requestString(request: Record<string, unknown>, key: string): string | undefined {
+  const value = request[key];
+  return typeof value === "string" && value.trim() ? value : undefined;
+}
+
+function requestNumber(request: Record<string, unknown>, key: string): number | undefined {
+  const value = request[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function generationInputFromStartJob(job: EditStartJobInput): EditStartGenerateJobInput | null {
+  if (job.kind !== "generate_image" && job.kind !== "generate_video") {
+    return null;
+  }
+  const request = requestRecord(job.request);
+  const tier = requestString(request, "tier") ?? job.tier;
+  return {
+    kind: job.kind,
+    prompt: requestString(request, "prompt") ?? "",
+    aspect: requestString(request, "aspect"),
+    tier: tier === "draft" || tier === "standard" || tier === "cinematic" ? tier : undefined,
+    model: requestString(request, "model"),
+    seconds: requestNumber(request, "seconds"),
+    resolution: requestString(request, "resolution"),
+    audio: typeof request.audio === "boolean" ? request.audio : undefined,
+    quality: requestString(request, "quality"),
+    imageResolution: requestString(request, "imageResolution"),
+    outputFormat: requestString(request, "outputFormat"),
+    imageUrl: requestString(request, "imageUrl"),
+    imageAssetId: requestString(request, "imageAssetId"),
+    count: requestNumber(request, "count"),
+    addSeconds: requestNumber(request, "addSeconds"),
+    toolKey: job.kind,
+    ingredientIds: Array.isArray(request.ingredientIds)
+      ? request.ingredientIds.filter((id): id is string => typeof id === "string")
+      : undefined,
+  };
+}
+
+async function admitAgentGeneration(
+  tenant: TenantContext,
+  ctx: EditToolContext,
+  job: EditStartGenerateJobInput,
+): Promise<EditToolRefusal | AgentGenerationAdmission> {
+  if (tenant.workspaceId !== ctx.tenant.workspaceId) {
+    throw new Error("edit_workspace_mismatch");
+  }
+  const budget = ctx.turnBudget;
+  if (!budget) {
+    return editToolRefusal("price_unknown", "Price is unknown; propose a plan");
+  }
+
+  const doc = await foldProject(ctx.projectId, tenant.workspaceId);
+  const still = job.kind === "generate_video" ? resolveStillSource(doc, job) : null;
+  const requireImageToVideo = job.kind === "generate_video" && still !== null && still !== "unresolvable";
+  const resolved = resolveEditGenerationParams(tenant, doc, job, requireImageToVideo);
+  const estimateUsd = estimateEditJobUsd(resolved.model, {
+    seconds: resolved.seconds,
+    count: resolved.count,
+    resolution: resolved.resolution,
+  });
+
+  const highCostThresholdUsd = highCostConfirmThresholdUsd();
+  if (estimateUsd !== null && highCostThresholdUsd !== null && estimateUsd > highCostThresholdUsd) {
+    return pricedRefusal(
+      editToolRefusal("cost_confirmation_required", "This generation needs owner approval; propose a plan"),
+      estimateUsd,
+    );
+  }
+
+  const charged = chargeTurnBudget(budget, estimateUsd);
+  if (!charged.ok) {
+    return pricedRefusal(charged.refusal, estimateUsd);
+  }
+  let spend: ReturnType<typeof admitGenerativeSpend>;
+  try {
+    spend = admitGenerativeSpend(tenant, { estimatedUsd: estimateUsd });
+  } catch (error) {
+    charged.release();
+    throw error;
+  }
+  if (!spend.allowed) {
+    charged.release();
+    return pricedRefusal(editToolRefusal("spend_quota_exceeded", spend.error.message), estimateUsd);
+  }
+
+  let spendReleased = false;
+  const releaseSpend = (): void => {
+    if (spendReleased) {
+      return;
+    }
+    spendReleased = true;
+    spend.release();
+  };
+  return {
+    resolved,
+    estimateUsd: charged.estimate,
+    releaseSpend,
+    abandon: () => {
+      releaseSpend();
+      charged.release();
+    },
+  };
+}
+
+function requestWithResolvedGeneration(request: unknown, admission: AgentGenerationAdmission): unknown {
+  const next: Record<string, unknown> = { ...requestRecord(request), model: admission.resolved.model };
+  if (admission.resolved.seconds !== undefined) {
+    next.seconds = admission.resolved.seconds;
+  }
+  next.resolution = admission.resolved.resolution;
+  next.count = admission.resolved.count;
+  return next;
 }
 
 export const hostEditBackend: EditToolBackend = {
@@ -161,22 +295,55 @@ export const hostEditBackend: EditToolBackend = {
   },
   async startJob(tenant, job: EditStartJobInput) {
     const ctx = requireEditToolContext();
-    const row = await enqueueEditJob(ctx.projectId, {
-      kind: job.kind,
-      // Tools put `tenant` in their requests; `enqueueEditJob` drops it. The requester is the run's
-      // own user, from the context the host set from the verified request.
-      request: job.request,
-      targetClipIds: job.targetClipIds ?? [],
-      cardId: job.cardId,
-      tier: job.tier,
-      requestedBy: ctx.tenant.userId,
-    });
-    void tenant;
-    return { job: row };
+    const generationInput = generationInputFromStartJob(job);
+    const admission = generationInput ? await admitAgentGeneration(tenant, ctx, generationInput) : null;
+    if (admission && "refused" in admission) {
+      return admission;
+    }
+    try {
+      const row = await enqueueEditJob(ctx.projectId, {
+        kind: job.kind,
+        // Tools put `tenant` in their requests; `enqueueEditJob` drops it. The requester is the run's
+        // own user, from the context the host set from the verified request.
+        request: admission ? requestWithResolvedGeneration(job.request, admission) : job.request,
+        targetClipIds: job.targetClipIds ?? [],
+        cardId: job.cardId,
+        model: admission?.resolved.model,
+        tier: job.tier,
+        estimateUsd: admission?.estimateUsd,
+        requestedBy: ctx.tenant.userId,
+        onSettled: admission?.releaseSpend,
+      });
+      void tenant;
+      return { job: row };
+    } catch (error) {
+      admission?.abandon();
+      throw error;
+    }
   },
   async startGenerateJob(tenant, job: EditStartGenerateJobInput) {
     const ctx = requireEditToolContext();
-    return startGenerateJob(tenant, ctx.projectId, job, { runId: ctx.runId });
+    const admission = await admitAgentGeneration(tenant, ctx, job);
+    if ("refused" in admission) {
+      return admission;
+    }
+
+    let enqueued = false;
+    try {
+      return await startGenerateJob(tenant, ctx.projectId, job, {
+        runId: ctx.runId,
+        resolved: admission.resolved,
+        onSettled: admission.releaseSpend,
+        onEnqueued: () => {
+          enqueued = true;
+        },
+      });
+    } catch (error) {
+      if (!enqueued) {
+        admission.abandon();
+      }
+      throw error;
+    }
   },
   async proposePlan(tenant, plan: EditPlanInput) {
     const ctx = requireEditToolContext();

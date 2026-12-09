@@ -27,7 +27,7 @@ export function createTurnBudget(input: { capUsd?: number; remainingUsd?: number
 export function chargeTurnBudget(
   budget: TurnBudget,
   estimate: number | null,
-): { ok: true; estimate: number } | { ok: false; refusal: EditToolRefusal } {
+): { ok: true; estimate: number; release: () => void } | { ok: false; refusal: EditToolRefusal } {
   if (estimate == null) {
     return { ok: false, refusal: editToolRefusal("price_unknown", "Price is unknown; propose a plan") };
   }
@@ -35,7 +35,18 @@ export function chargeTurnBudget(
     return { ok: false, refusal: editToolRefusal("turn_cap_exceeded", "This turn would exceed the spend cap") };
   }
   budget.spentUsd += estimate;
-  return { ok: true, estimate };
+  let released = false;
+  return {
+    ok: true,
+    estimate,
+    release: () => {
+      if (released) {
+        return;
+      }
+      released = true;
+      budget.spentUsd = Math.max(0, budget.spentUsd - estimate);
+    },
+  };
 }
 
 export function estimateEditJobUsd(model: string, opts: { seconds?: number; resolution?: "480p" | "720p" | "1080p"; count?: number } = {}): number | null {

@@ -42,9 +42,18 @@ vi.mock("@agentforge/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@agentforge/core")>();
   return {
     ...actual,
-    invokeToolGuarded: async () => {
+    invokeToolGuarded: async (tool: { key?: string }) => {
       if (behaviour === "throw") {
         throw new actual.ApiError("provider_error", `upstream echoed ${SECRET}`, 502);
+      }
+      if (refuseSpend && (tool.key === "generate_image" || tool.key === "generate_video")) {
+        return {
+          success: false,
+          refused: "turn_cap_exceeded",
+          message: "This turn would exceed the spend cap",
+          estimateUsd: 0.04,
+          plan: { id: "card-7", verb: "Generate image", object: "harbour", thumb: MEDIA_URL, note: `key ${SECRET}` },
+        };
       }
       return toolOutput();
     },
