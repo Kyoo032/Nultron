@@ -1,14 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "@/lib/nav";
 import { PRODUCT_MODES, type ProductMode } from "@agentforge/core/product-modes";
 import { WORKSPACE_TEMPLATES } from "@agentforge/core/templates";
-import { DeskDeleteButton, DeskDeleteNote, deskDeleteErrorMessage } from "@/components/desk-delete-control";
-import { ModeHeader } from "@/components/mode-header";
-import { Badge, Button, Card, Chip, Field, Input, List } from "@/components/ui";
 import { apiFetch } from "@/lib/api-client";
 import { t } from "@/lib/i18n";
-import { useRouter } from "@/lib/nav";
+import { DeskDeleteButton, DeskDeleteNote, deskDeleteErrorMessage } from "@/components/desk-delete-control";
+import { ModeHeader } from "@/components/mode-header";
 import { labeled } from "@/lib/ui-copy";
 
 type Workspace = {
@@ -19,6 +18,10 @@ type Workspace = {
   productModes?: ProductMode[];
   protected?: boolean;
 };
+
+const chipBase = "rounded-md border px-3 py-1.5 text-sm transition-colors";
+const chipOn = "border-[var(--accent)] bg-[var(--accent)] text-[var(--surface)]";
+const chipOff = "border-[var(--line)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--line)]";
 
 function templateLabel(id: string | null | undefined): string | null {
   if (!id) {
@@ -202,7 +205,7 @@ export function WorkspacesPage() {
   }
 
   return (
-    <main className="mx-auto max-w-read px-6 py-8 text-[var(--ink)]">
+    <main className="mx-auto max-w-[var(--content-narrow)] px-6 py-8 text-[var(--text)]">
       <ModeHeader
         icon="workspaces"
         title={t("workspaces.title")}
@@ -211,239 +214,235 @@ export function WorkspacesPage() {
         outcome={t("workspaces.lede")}
       />
       {creating ? (
-        <Card padded className="mt-6">
-          <form
-            onSubmit={(event) => void createWorkspace(event)}
-            className="space-y-4"
-            data-testid="workspace-create-form"
-          >
-            <fieldset>
-              <legend className="text-control font-semibold text-[var(--ink)]">{t("workspaces.templateLegend")}</legend>
-              <div className="mt-2 flex flex-wrap gap-2" data-testid="workspace-template-picker">
-                <Chip
-                  data-testid="workspace-template-blank"
-                  pressed={templatePack === null}
-                  data-selected={templatePack === null ? "true" : "false"}
-                  onClick={() => applyPreset(null)}
-                >
-                  {t("workspaces.blank")}
-                </Chip>
-                {WORKSPACE_TEMPLATES.map((template) => {
-                  const selected = templatePack === template.id;
-                  return (
-                    <Chip
-                      key={template.id}
-                      data-testid={`workspace-template-${template.id}`}
-                      pressed={selected}
-                      data-selected={selected ? "true" : "false"}
-                      title={labeled(`workspaces.templateDescription.${template.id}`, template.description)}
-                      onClick={() => applyPreset(template.id)}
-                    >
-                      {labeled(`workspaces.template.${template.id}`, template.label)}
-                    </Chip>
-                  );
-                })}
-              </div>
-            </fieldset>
-            <fieldset>
-              <legend className="text-control font-semibold text-[var(--ink)]">{t("workspaces.modes")}</legend>
-              <div className="mt-2 flex flex-wrap gap-2" data-testid="workspace-mode-picker">
-                {PRODUCT_MODES.map((mode) => {
-                  const on = selectedModes.includes(mode.id);
-                  return (
-                    <Chip
-                      key={mode.id}
-                      data-testid={`workspace-mode-${mode.id}`}
-                      pressed={on}
-                      disabled={mode.id === "chat"}
-                      onClick={() => toggleMode(selectedModes, mode.id, setSelectedModes)}
-                    >
-                      {labeled(`workspaces.mode.${mode.id}`, mode.label)}
-                    </Chip>
-                  );
-                })}
-              </div>
-            </fieldset>
-            <div className="flex flex-wrap items-end gap-3">
-              <div className="min-w-[12rem] flex-1">
-                <Field label={t("workspaces.name")}>
-                  <Input
-                    placeholder={t("workspaces.namePlaceholder")}
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
-                    required
-                    data-testid="workspace-name"
-                  />
-                </Field>
-              </div>
-              <Button type="submit" variant="primary" data-testid="create-workspace">
-                {t("workspaces.create")}
-              </Button>
-              <Button variant="ghost" data-testid="cancel-create-workspace" onClick={closeCreate}>
-                {t("workspaces.cancel")}
-              </Button>
+        <form
+          onSubmit={(event) => void createWorkspace(event)}
+          className="mt-8 space-y-4 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4"
+          data-testid="workspace-create-form"
+        >
+          <fieldset>
+            <legend className="text-sm font-medium text-[var(--text)]">{t("workspaces.templateLegend")}</legend>
+            <div className="mt-2 flex flex-wrap gap-2" data-testid="workspace-template-picker">
+              <button
+                type="button"
+                className={`${chipBase} ${templatePack === null ? chipOn : chipOff}`}
+                data-testid="workspace-template-blank"
+                aria-pressed={templatePack === null}
+                data-selected={templatePack === null ? "true" : "false"}
+                onClick={() => applyPreset(null)}
+              >
+                {t("workspaces.blank")}
+              </button>
+              {WORKSPACE_TEMPLATES.map((template) => {
+                const selected = templatePack === template.id;
+                return (
+                  <button
+                    key={template.id}
+                    type="button"
+                    className={`${chipBase} ${selected ? chipOn : chipOff}`}
+                    data-testid={`workspace-template-${template.id}`}
+                    aria-pressed={selected}
+                    data-selected={selected ? "true" : "false"}
+                    title={labeled(`workspaces.templateDescription.${template.id}`, template.description)}
+                    onClick={() => applyPreset(template.id)}
+                  >
+                    {labeled(`workspaces.template.${template.id}`, template.label)}
+                  </button>
+                );
+              })}
             </div>
-          </form>
-        </Card>
+          </fieldset>
+          <fieldset>
+            <legend className="text-sm font-medium text-[var(--text)]">{t("workspaces.modes")}</legend>
+            <div className="mt-2 flex flex-wrap gap-2" data-testid="workspace-mode-picker">
+              {PRODUCT_MODES.map((mode) => {
+                const on = selectedModes.includes(mode.id);
+                return (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    className={`${chipBase} ${on ? chipOn : chipOff}`}
+                    data-testid={`workspace-mode-${mode.id}`}
+                    aria-pressed={on}
+                    disabled={mode.id === "chat"}
+                    onClick={() => toggleMode(selectedModes, mode.id, setSelectedModes)}
+                  >
+                    {labeled(`workspaces.mode.${mode.id}`, mode.label)}
+                  </button>
+                );
+              })}
+            </div>
+          </fieldset>
+          <div className="flex flex-wrap gap-3">
+            <input
+              className="min-w-[12rem] flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)]"
+              placeholder={t("workspaces.namePlaceholder")}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              required
+              data-testid="workspace-name"
+            />
+            <button type="submit" className="btn btn-primary" data-testid="create-workspace">
+              {t("workspaces.create")}
+            </button>
+            <button
+              type="button"
+              className="rounded-md px-3 py-2 text-sm text-[var(--text-2)] underline"
+              data-testid="cancel-create-workspace"
+              onClick={closeCreate}
+            >
+              {t("workspaces.cancel")}
+            </button>
+          </div>
+        </form>
       ) : (
-        <div className="mt-6">
-          <Button variant="primary" data-testid="create-new-workspace" onClick={openCreate}>
-            {t("workspaces.createNew")}
-          </Button>
-        </div>
+        <button
+          type="button"
+          className="btn btn-primary mt-8 rounded-pill px-3 py-1.5 text-sm"
+          data-testid="create-new-workspace"
+          onClick={openCreate}
+        >
+          {t("workspaces.createNew")}
+        </button>
       )}
-      {error ? (
-        <p className="mt-3 text-control text-[var(--danger)]" role="alert">
-          {error}
-        </p>
-      ) : null}
+      {error ? <p className="mt-3 text-sm text-[var(--danger)]">{error}</p> : null}
       <DeskDeleteNote />
-      <Card className="mt-6">
-        <List data-testid="workspace-list">
-          {workspaces.map((workspace) => {
-            const packLabel = templateLabel(workspace.templatePack);
-            const modes = workspace.productModes ?? [];
-            const dirty = editName.trim() !== workspace.name || !sameModes(withChat(editModes), withChat(modes));
-            return (
-              <li key={workspace.id} className="border-t border-[var(--line)] px-4 py-3 first:border-t-0">
-                {/*
-                  Wraps: at 375 px the three actions (Edit, Delete, Open) used to take 160 px of a 250 px
-                  card, and a name like "edit-idor-cd22b72e" broke into three hyphenated lines beside
-                  them. The name now keeps a readable line and the actions drop under it when it cannot.
-                */}
-                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-                  <div className="min-w-0 flex-1 basis-44 break-words">
-                    <p className="font-medium text-[var(--ink)]">
-                      {workspace.name}
-                      {packLabel ? (
-                        <Badge size="sm" tone="neutral" className="ml-2 align-middle">
-                          {packLabel}
-                        </Badge>
-                      ) : null}
-                    </p>
-                    <p className="text-label text-[var(--ink-3)]">
-                      {workspace.id === currentId ? t("workspaces.currentPrefix") : ""}
-                      {modes
-                        .map((id) =>
-                          labeled(`workspaces.mode.${id}`, PRODUCT_MODES.find((mode) => mode.id === id)?.label ?? id),
-                        )
-                        .join(", ")}
-                    </p>
+      <ul className="mt-8 space-y-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3" data-testid="workspace-list">
+        {workspaces.map((workspace) => {
+          const packLabel = templateLabel(workspace.templatePack);
+          const modes = workspace.productModes ?? [];
+          const dirty = editName.trim() !== workspace.name || !sameModes(withChat(editModes), withChat(modes));
+          return (
+            <li key={workspace.id} className="rounded-md border border-[var(--line)] bg-[var(--surface)] px-4 py-3">
+              {/*
+                Wraps: at 375 px the three actions (Edit, Delete, Open) used to take 160 px of a 250 px
+                card, and a name like "edit-idor-cd22b72e" broke into three hyphenated lines beside
+                them. The name now keeps a readable line and the actions drop under it when it cannot.
+              */}
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                <div className="min-w-0 flex-1 basis-44 break-words">
+                  <p className="font-medium text-[var(--text)]">
+                    {workspace.name}
+                    {packLabel ? <span className="ml-2 text-xs font-normal text-[var(--text-3)]">{packLabel}</span> : null}
+                  </p>
+                  <p className="text-xs text-[var(--text-3)]">
+                    {workspace.id === currentId ? t("workspaces.currentPrefix") : ""}
+                    {modes.map((id) => labeled(`workspaces.mode.${id}`, PRODUCT_MODES.find((mode) => mode.id === id)?.label ?? id)).join(", ")}
+                  </p>
+                </div>
+                <div className="ml-auto flex shrink-0 gap-2">
+                  <button
+                    type="button"
+                    className="rounded-md px-2 py-1 text-sm text-[var(--accent)] underline"
+                    onClick={() => openEditor(workspace)}
+                    data-testid="edit-workspace-modes"
+                  >
+                    {t("workspaces.edit")}
+                  </button>
+                  <DeskDeleteButton workspace={workspace} onOpen={() => openDelete(workspace)} />
+                  <button
+                    type="button"
+                    className="rounded-md px-2 py-1 text-sm text-[var(--accent)] underline"
+                    onClick={() => void openWorkspace(workspace.id)}
+                    data-testid="open-workspace"
+                  >
+                    {t("workspaces.open")}
+                  </button>
+                </div>
+              </div>
+              {editingId === workspace.id ? (
+                <div className="mt-3 space-y-3">
+                  <label className="block text-sm font-medium text-[var(--text)]">
+                    {t("workspaces.name")}
+                    <input
+                      className="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)]"
+                      value={editName}
+                      onChange={(event) => setEditName(event.target.value)}
+                      data-testid="workspace-edit-name"
+                    />
+                  </label>
+                  <div>
+                    <p className="text-sm font-medium text-[var(--text)]">{t("workspaces.modes")}</p>
+                    <div className="mt-2 flex flex-wrap gap-2" data-testid="workspace-edit-modes">
+                      {PRODUCT_MODES.map((mode) => {
+                        const on = editModes.includes(mode.id);
+                        return (
+                          <button
+                            key={mode.id}
+                            type="button"
+                            className={`${chipBase} ${on ? chipOn : chipOff}`}
+                            data-testid={`workspace-edit-mode-${mode.id}`}
+                            disabled={mode.id === "chat"}
+                            aria-pressed={on}
+                            onClick={() => toggleMode(editModes, mode.id, setEditModes)}
+                          >
+                            {labeled(`workspaces.mode.${mode.id}`, mode.label)}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="ml-auto flex shrink-0 gap-2">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => openEditor(workspace)}
-                      data-testid="edit-workspace-modes"
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      className="btn btn-primary text-sm disabled:opacity-50"
+                      data-testid="save-workspace-modes"
+                      disabled={!dirty || !editName.trim()}
+                      onClick={() => void saveDesk(workspace.id, workspace.name, modes)}
                     >
-                      {t("workspaces.edit")}
-                    </Button>
-                    <DeskDeleteButton workspace={workspace} onOpen={() => openDelete(workspace)} />
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => void openWorkspace(workspace.id)}
-                      data-testid="open-workspace"
+                      {t("workspaces.save")}
+                    </button>
+                    <button
+                      type="button"
+                      className="rounded-md px-3 py-2 text-sm text-[var(--text-2)] underline"
+                      data-testid="cancel-workspace-modes"
+                      onClick={() => setEditingId(null)}
                     >
-                      {t("workspaces.open")}
-                    </Button>
+                      {t("workspaces.cancel")}
+                    </button>
                   </div>
                 </div>
-                {editingId === workspace.id ? (
-                  <div className="mt-4 space-y-3 border-t border-[var(--line)] pt-3">
-                    <Field label={t("workspaces.name")}>
-                      <Input
-                        value={editName}
-                        onChange={(event) => setEditName(event.target.value)}
-                        data-testid="workspace-edit-name"
-                      />
-                    </Field>
-                    <div>
-                      <p className="text-control font-semibold text-[var(--ink)]">{t("workspaces.modes")}</p>
-                      <div className="mt-2 flex flex-wrap gap-2" data-testid="workspace-edit-modes">
-                        {PRODUCT_MODES.map((mode) => {
-                          const on = editModes.includes(mode.id);
-                          return (
-                            <Chip
-                              key={mode.id}
-                              data-testid={`workspace-edit-mode-${mode.id}`}
-                              disabled={mode.id === "chat"}
-                              pressed={on}
-                              onClick={() => toggleMode(editModes, mode.id, setEditModes)}
-                            >
-                              {labeled(`workspaces.mode.${mode.id}`, mode.label)}
-                            </Chip>
-                          );
-                        })}
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        data-testid="save-workspace-modes"
-                        disabled={!dirty || !editName.trim()}
-                        onClick={() => void saveDesk(workspace.id, workspace.name, modes)}
-                      >
-                        {t("workspaces.save")}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        data-testid="cancel-workspace-modes"
-                        onClick={() => setEditingId(null)}
-                      >
-                        {t("workspaces.cancel")}
-                      </Button>
-                    </div>
+              ) : null}
+              {deletingId === workspace.id ? (
+                <div className="mt-3 space-y-3 rounded-md border border-[var(--danger)]/30 bg-[var(--danger)]/5 p-3" data-testid="delete-workspace-confirm">
+                  <p className="text-sm text-[var(--text)]">
+                    {t("workspaces.deleteConfirm", { name: workspace.name })}
+                  </p>
+                  <input
+                    className="w-full rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)]"
+                    value={deleteConfirm}
+                    onChange={(event) => setDeleteConfirm(event.target.value)}
+                    placeholder={workspace.name}
+                    data-testid="delete-workspace-confirm-name"
+                    autoComplete="off"
+                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      className="rounded-pill bg-[var(--danger)] px-3 py-1.5 text-sm text-[var(--surface)] disabled:opacity-50"
+                      data-testid="delete-workspace-confirm-submit"
+                      disabled={deleteConfirm.trim() !== workspace.name}
+                      onClick={() => void deleteDesk(workspace)}
+                    >
+                      {t("workspaces.deleteDesk")}
+                    </button>
+                    <button
+                      type="button"
+                      className="rounded-md px-3 py-2 text-sm text-[var(--text-2)] underline"
+                      data-testid="delete-workspace-cancel"
+                      onClick={() => {
+                        setDeletingId(null);
+                        setDeleteConfirm("");
+                      }}
+                    >
+                      {t("workspaces.cancel")}
+                    </button>
                   </div>
-                ) : null}
-                {deletingId === workspace.id ? (
-                  <div
-                    className="mt-4 space-y-3 rounded-control border border-[var(--danger)]/35 bg-[var(--danger-soft)] p-3"
-                    data-testid="delete-workspace-confirm"
-                  >
-                    <p className="text-control text-[var(--ink)]">
-                      {t("workspaces.deleteConfirm", { name: workspace.name })}
-                    </p>
-                    <Input
-                      value={deleteConfirm}
-                      onChange={(event) => setDeleteConfirm(event.target.value)}
-                      placeholder={workspace.name}
-                      data-testid="delete-workspace-confirm-name"
-                      autoComplete="off"
-                    />
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        variant="secondary"
-                        tone="danger"
-                        size="sm"
-                        data-testid="delete-workspace-confirm-submit"
-                        disabled={deleteConfirm.trim() !== workspace.name}
-                        onClick={() => void deleteDesk(workspace)}
-                      >
-                        {t("workspaces.deleteDesk")}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        data-testid="delete-workspace-cancel"
-                        onClick={() => {
-                          setDeletingId(null);
-                          setDeleteConfirm("");
-                        }}
-                      >
-                        {t("workspaces.cancel")}
-                      </Button>
-                    </div>
-                  </div>
-                ) : null}
-              </li>
-            );
-          })}
-        </List>
-      </Card>
+                </div>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
     </main>
   );
 }

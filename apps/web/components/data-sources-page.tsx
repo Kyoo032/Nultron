@@ -12,22 +12,6 @@ import {
   type CreateDataSourceInput,
   type DataSource,
 } from "@/lib/data-sources-client";
-import {
-  Badge,
-  Button,
-  Card,
-  CardBody,
-  CardFoot,
-  CardHead,
-  EmptyState,
-  Field,
-  IconTile,
-  Input,
-  PageHeader,
-  Select,
-  Skeleton,
-} from "@/components/ui";
-import { ModeIcon } from "@/components/mode-icons";
 
 type Kind = "s3" | "postgres" | "mysql";
 
@@ -54,10 +38,6 @@ const EMPTY_FORM = {
 };
 
 export type DataSourceForm = typeof EMPTY_FORM;
-
-const TH =
-  "sticky top-0 z-[1] border-b border-[var(--line)] bg-[var(--surface)] px-4 py-2.5 text-left text-label font-bold whitespace-nowrap text-[var(--ink-3)]";
-const TD = "border-b border-[var(--line)] px-4 py-3 align-middle text-control text-[var(--ink-2)] group-last:border-b-0";
 
 function isValidHttpUrl(value: string): boolean {
   try {
@@ -170,19 +150,6 @@ function inputFor(kind: Kind, f: typeof EMPTY_FORM): CreateDataSourceInput {
   };
 }
 
-function sourceStatusTone(status: string): "ok" | "warn" | "danger" | "neutral" {
-  if (status === "active") {
-    return "ok";
-  }
-  if (status === "error" || status === "failed") {
-    return "danger";
-  }
-  if (status === "disabled") {
-    return "neutral";
-  }
-  return "warn";
-}
-
 export function DataSourcesPage() {
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [form, setForm] = useState(EMPTY_FORM);
@@ -242,254 +209,178 @@ export function DataSourcesPage() {
     labelKey: string,
     opts: { type?: string; placeholder?: string; required?: boolean } = {},
   ) => (
-    <Field key={key} label={t(labelKey)}>
-      <Input
+    <label className="flex flex-col gap-1 text-xs text-[var(--text-3)]" key={key}>
+      {t(labelKey)}
+      <input
+        className="rounded border border-[var(--line)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
         type={opts.type ?? "text"}
         value={form[key]}
         placeholder={opts.placeholder}
         aria-required={opts.required ? "true" : undefined}
         onChange={set(key)}
       />
-    </Field>
+    </label>
   );
 
-  const activeCount = state.status === "ready" ? state.sources.filter((s) => s.status === "active").length : 0;
-
   return (
-    <main
-      className="mx-auto flex w-full max-w-page flex-col gap-6 px-6 py-8 text-[var(--ink)]"
+    <div
+      className="mx-auto flex w-full max-w-[var(--content-wide)] flex-col gap-6 px-6 py-6"
       data-testid="data-sources-page"
-      data-mode="data"
     >
-      <PageHeader
-        title={t("settings.dataSources.title")}
-        description={t("settings.dataSources.hint")}
-        actions={
-          state.status === "ready" ? (
-            <Badge tone={activeCount > 0 ? "ok" : "neutral"} dot={activeCount > 0} className="tabular-nums">
-              {activeCount} / {state.sources.length}
-            </Badge>
-          ) : null
-        }
-      />
-
-      {notice ? (
-        <div
-          className="rounded-card border border-[var(--ok)]/30 bg-[var(--ok-soft)] px-4 py-3 text-control text-[var(--ok)]"
-          role="status"
-          data-testid="data-sources-notice"
-        >
-          {notice}
-        </div>
-      ) : null}
-      {error ? (
-        <div
-          className="rounded-card border border-[var(--danger)]/30 bg-[var(--danger-soft)] px-4 py-3 text-control text-[var(--danger)]"
-          role="alert"
-          data-testid="data-sources-error"
-        >
-          {error}
-        </div>
-      ) : null}
-
-      <Card as="section" className="overflow-hidden">
-        {state.status === "loading" ? (
-          <CardBody className="space-y-3">
-            <Skeleton height={44} />
-            <p className="text-control text-[var(--ink-3)]">{t("settings.dataSources.loading")}</p>
-          </CardBody>
-        ) : state.status === "failed" ? (
-          <CardBody>
-            <p className="text-control text-[var(--danger)]" role="alert">
-              {state.message}
-            </p>
-          </CardBody>
-        ) : state.sources.length === 0 ? (
-          <EmptyState title={t("settings.dataSources.empty")} description={t("settings.dataSources.hint")} />
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-separate border-spacing-0 text-control">
-              <thead>
-                <tr>
-                  <th className={TH}>{t("settings.dataSources.name")}</th>
-                  <th className={TH}>{t("settings.dataSources.kind")}</th>
-                  <th className={TH}>{t("settings.activity.columns.outcome")}</th>
-                  <th className={TH} />
-                </tr>
-              </thead>
-              <tbody>
-                {state.sources.map((source) => (
-                  <tr
-                    key={source.id}
-                    className="group transition-colors hover:bg-[color-mix(in_srgb,var(--wash)_60%,transparent)]"
-                  >
-                    <td className={`${TD} text-[var(--ink)]`}>
-                      <div className="flex items-center gap-3">
-                        <IconTile size="sm">
-                          <ModeIcon name="data" size={14} />
-                        </IconTile>
-                        <div className="min-w-0">
-                          <span className="block truncate font-semibold text-[var(--ink)]">{source.name}</span>
-                          {source.secretLast4 || source.lastSyncResult ? (
-                            <span className="block truncate font-mono text-label text-[var(--ink-3)]">
-                              {[source.secretLast4 ? `····${source.secretLast4}` : null, source.lastSyncResult]
-                                .filter(Boolean)
-                                .join(" · ")}
-                            </span>
-                          ) : null}
-                        </div>
-                      </div>
-                    </td>
-                    <td className={TD}>
-                      <Badge size="sm">{source.kind}</Badge>
-                    </td>
-                    <td className={TD}>
-                      <Badge tone={sourceStatusTone(source.status)} size="sm" dot>
-                        {source.status}
-                      </Badge>
-                    </td>
-                    <td className={`${TD} text-right`}>
-                      <div className="flex flex-wrap justify-end gap-1.5">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          disabled={busy !== null}
-                          onClick={() =>
-                            void run(
-                              source.id,
-                              () => testDataSource(source.id),
-                              () => t("settings.dataSources.testOk"),
-                            )
-                          }
-                        >
-                          {t("settings.dataSources.test")}
-                        </Button>
-                        {source.kind === "s3" && source.status === "active" ? (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            disabled={busy !== null}
-                            onClick={() =>
-                              void run(
-                                source.id,
-                                () => syncDataSource(source.id),
-                                (r) =>
-                                  t("settings.dataSources.synced", {
-                                    ok: String(r.filesOk),
-                                    failed: String(r.filesFailed),
-                                  }),
-                              )
-                            }
-                          >
-                            {t("settings.dataSources.sync")}
-                          </Button>
-                        ) : null}
-                        {source.status === "active" ? (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            disabled={busy !== null}
-                            onClick={() =>
-                              void run(
-                                source.id,
-                                () => disableDataSource(source.id),
-                                () => t("settings.dataSources.disabled"),
-                              )
-                            }
-                          >
-                            {t("settings.dataSources.disable")}
-                          </Button>
-                        ) : null}
-                        {source.hasCredentials ? (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            tone="danger"
-                            disabled={busy !== null}
-                            onClick={() =>
-                              void run(
-                                source.id,
-                                () => deleteDataSourceCredentials(source.id),
-                                () => t("settings.dataSources.credsRemoved"),
-                              )
-                            }
-                          >
-                            {t("settings.dataSources.removeCreds")}
-                          </Button>
-                        ) : null}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+      <section className="flex flex-col gap-3">
+        <h2 className="text-sm font-semibold text-[var(--text)]">{t("settings.dataSources.title")}</h2>
+        <p className="text-xs text-[var(--text-3)]">{t("settings.dataSources.hint")}</p>
+        {state.status === "loading" && (
+          <p className="text-xs text-[var(--text-3)]">{t("settings.dataSources.loading")}</p>
         )}
-      </Card>
-
-      <Card as="section">
-        <CardHead level={2} title={t("settings.dataSources.add")} sub={t("settings.dataSources.hint")} />
-        <form onSubmit={onCreate} noValidate>
-          <CardBody>
-            <div className="grid gap-4 md:grid-cols-2">
-              <Field label={t("settings.dataSources.kind")}>
-                <Select
-                  value={form.kind}
-                  onChange={(e) => {
-                    const kind = e.target.value as Kind;
-                    setForm((f) => ({ ...f, kind, port: kind === "mysql" ? "3306" : "5432" }));
-                  }}
+        {state.status === "failed" && <p className="text-xs text-[var(--danger)]">{state.message}</p>}
+        {state.status === "ready" && state.sources.length === 0 && (
+          <p className="text-xs text-[var(--text-3)]">{t("settings.dataSources.empty")}</p>
+        )}
+        {state.status === "ready" &&
+          state.sources.map((source) => (
+            <div
+              key={source.id}
+              className="flex items-center justify-between gap-3 rounded border border-[var(--line)] p-3"
+            >
+              <div className="flex flex-col gap-0.5">
+                <span className="text-sm font-medium text-[var(--text)]">
+                  {source.name} <span className="text-xs text-[var(--text-3)]">({source.kind})</span>
+                </span>
+                <span className="text-xs text-[var(--text-3)]">
+                  {source.status}
+                  {source.secretLast4 ? ` · ····${source.secretLast4}` : ""}
+                  {source.lastSyncResult ? ` · ${source.lastSyncResult}` : ""}
+                </span>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  className="rounded border border-[var(--line)] px-2 py-1 text-xs"
+                  disabled={busy !== null}
+                  onClick={() =>
+                    void run(
+                      source.id,
+                      () => testDataSource(source.id),
+                      () => t("settings.dataSources.testOk"),
+                    )
+                  }
                 >
-                  <option value="s3">S3</option>
-                  <option value="postgres">PostgreSQL</option>
-                  <option value="mysql">MySQL</option>
-                  <option value="azure_blob" disabled>
-                    Azure Blob — {t("settings.dataSources.pendingW3")}
-                  </option>
-                </Select>
-              </Field>
-              {field("name", "settings.dataSources.name", { required: true })}
-              {form.kind === "s3" ? (
-                <>
-                  {field("endpoint", "settings.dataSources.endpoint", {
-                    placeholder: "https://s3.example.com",
-                    required: true,
-                  })}
-                  {field("region", "settings.dataSources.region", { placeholder: "us-east-1", required: true })}
-                  {field("bucket", "settings.dataSources.bucket", { required: true })}
-                  {field("prefix", "settings.dataSources.prefix")}
-                  {field("s3AccessKeyId", "settings.dataSources.accessKeyId", { required: true })}
-                  {field("s3SecretAccessKey", "settings.dataSources.secretAccessKey", {
-                    type: "password",
-                    required: true,
-                  })}
-                </>
-              ) : null}
-              {form.kind === "postgres" || form.kind === "mysql" ? (
-                <>
-                  {field("host", "settings.dataSources.host", { required: true })}
-                  {field("port", "settings.dataSources.port", { required: true })}
-                  {field("database", "settings.dataSources.database", { required: true })}
-                  {field("user", "settings.dataSources.user", { required: true })}
-                  {field("secret", "settings.dataSources.password", { type: "password", required: true })}
-                  {field("tableAllowlist", "settings.dataSources.tableAllowlist", {
-                    placeholder: "orders, customers",
-                  })}
-                </>
-              ) : null}
+                  {t("settings.dataSources.test")}
+                </button>
+                {source.kind === "s3" && source.status === "active" && (
+                  <button
+                    type="button"
+                    className="rounded border border-[var(--line)] px-2 py-1 text-xs"
+                    disabled={busy !== null}
+                    onClick={() =>
+                      void run(
+                        source.id,
+                        () => syncDataSource(source.id),
+                        (r) =>
+                          t("settings.dataSources.synced", { ok: String(r.filesOk), failed: String(r.filesFailed) }),
+                      )
+                    }
+                  >
+                    {t("settings.dataSources.sync")}
+                  </button>
+                )}
+                {source.status === "active" && (
+                  <button
+                    type="button"
+                    className="rounded border border-[var(--line)] px-2 py-1 text-xs"
+                    disabled={busy !== null}
+                    onClick={() =>
+                      void run(
+                        source.id,
+                        () => disableDataSource(source.id),
+                        () => t("settings.dataSources.disabled"),
+                      )
+                    }
+                  >
+                    {t("settings.dataSources.disable")}
+                  </button>
+                )}
+                {source.hasCredentials && (
+                  <button
+                    type="button"
+                    className="rounded border border-[var(--line)] px-2 py-1 text-xs text-[var(--danger)]"
+                    disabled={busy !== null}
+                    onClick={() =>
+                      void run(
+                        source.id,
+                        () => deleteDataSourceCredentials(source.id),
+                        () => t("settings.dataSources.credsRemoved"),
+                      )
+                    }
+                  >
+                    {t("settings.dataSources.removeCreds")}
+                  </button>
+                )}
+              </div>
             </div>
-          </CardBody>
-          <CardFoot>
-            <Button type="submit" variant="primary" busy={busy === "create"} disabled={busy !== null}>
-              {t("settings.dataSources.save")}
-            </Button>
-          </CardFoot>
-        </form>
-      </Card>
-    </main>
+          ))}
+        {notice && (
+          <p className="text-xs text-[var(--ok)]" role="status" data-testid="data-sources-notice">
+            {notice}
+          </p>
+        )}
+        {error && (
+          <p className="text-xs text-[var(--danger)]" role="alert" data-testid="data-sources-error">
+            {error}
+          </p>
+        )}
+      </section>
+
+      <form className="flex flex-col gap-3 rounded border border-[var(--line)] p-4" onSubmit={onCreate} noValidate>
+        <h3 className="text-sm font-semibold text-[var(--text)]">{t("settings.dataSources.add")}</h3>
+        <label className="flex flex-col gap-1 text-xs text-[var(--text-3)]">
+          {t("settings.dataSources.kind")}
+          <select
+            className="rounded border border-[var(--line)] bg-[var(--surface)] px-2 py-1.5 text-sm text-[var(--text)]"
+            value={form.kind}
+            onChange={(e) => {
+              const kind = e.target.value as Kind;
+              setForm((f) => ({ ...f, kind, port: kind === "mysql" ? "3306" : "5432" }));
+            }}
+          >
+            <option value="s3">S3</option>
+            <option value="postgres">PostgreSQL</option>
+            <option value="mysql">MySQL</option>
+            <option value="azure_blob" disabled>
+              Azure Blob — {t("settings.dataSources.pendingW3")}
+            </option>
+          </select>
+        </label>
+        {field("name", "settings.dataSources.name", { required: true })}
+        {form.kind === "s3" && (
+          <>
+            {field("endpoint", "settings.dataSources.endpoint", { placeholder: "https://s3.example.com", required: true })}
+            {field("region", "settings.dataSources.region", { placeholder: "us-east-1", required: true })}
+            {field("bucket", "settings.dataSources.bucket", { required: true })}
+            {field("prefix", "settings.dataSources.prefix")}
+            {field("s3AccessKeyId", "settings.dataSources.accessKeyId", { required: true })}
+            {field("s3SecretAccessKey", "settings.dataSources.secretAccessKey", { type: "password", required: true })}
+          </>
+        )}
+        {(form.kind === "postgres" || form.kind === "mysql") && (
+          <>
+            {field("host", "settings.dataSources.host", { required: true })}
+            {field("port", "settings.dataSources.port", { required: true })}
+            {field("database", "settings.dataSources.database", { required: true })}
+            {field("user", "settings.dataSources.user", { required: true })}
+            {field("secret", "settings.dataSources.password", { type: "password", required: true })}
+            {field("tableAllowlist", "settings.dataSources.tableAllowlist", { placeholder: "orders, customers" })}
+          </>
+        )}
+        <button
+          type="submit"
+          className="self-start rounded bg-[var(--accent)] px-3 py-1.5 text-sm text-[var(--accent-contrast)]"
+          disabled={busy !== null}
+        >
+          {t("settings.dataSources.save")}
+        </button>
+      </form>
+    </div>
   );
 }

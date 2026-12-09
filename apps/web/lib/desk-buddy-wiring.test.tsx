@@ -22,11 +22,30 @@ const fileOf = (url: string) => url.split("?")[0].split("/").slice(-2).join("/")
 
 afterEach(() => resetLocaleForTests());
 
-describe("the shell reactions and buddy dock invariants", () => {
+describe("the rail is where the buddy stands", () => {
+  const rail = read("components", "app-rail.tsx");
+
+  it("mounts the dock as the last thing in the list, after the pinned Account group", () => {
+    const pinned = rail.indexOf("rail-pinned");
+    const dock = rail.indexOf("<DeskBuddyDock collapsed={collapsed} />");
+    const end = rail.indexOf("</nav>");
+    expect(pinned).toBeGreaterThan(-1);
+    expect(dock).toBeGreaterThan(pinned);
+    expect(end).toBeGreaterThan(dock);
+  });
+
+  it("mounts the chip in the footer row, beside the theme control", () => {
+    const footer = rail.indexOf('data-testid="rail-footer"');
+    const theme = rail.indexOf("<ThemeToggle />", footer);
+    const chip = rail.indexOf("<DeskBuddyChip />", footer);
+    expect(footer).toBeGreaterThan(-1);
+    expect(chip).toBeGreaterThan(theme);
+  });
+
   it("gives the shell its reactions once, beside the rail", () => {
     const shell = read("components", "app-shell.tsx");
     expect(shell.match(/<DeskBuddyReactions \/>/g)).toHaveLength(1);
-    expect(shell.indexOf("<DeskBuddyReactions />")).toBeGreaterThan(shell.indexOf("<AgentRail"));
+    expect(shell.indexOf("<DeskBuddyReactions />")).toBeGreaterThan(shell.indexOf("<AppRail"));
   });
 
   it("never floats over the desk: nothing about the buddy is fixed to the viewport or the desk pane", () => {

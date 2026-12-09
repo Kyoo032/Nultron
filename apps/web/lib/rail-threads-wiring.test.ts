@@ -15,7 +15,7 @@ function source(relative: string): string {
 }
 
 const railBlock = source("components/rail-recent-threads.tsx");
-const agentRail = source("components/agent-rail.tsx");
+const appRail = source("components/app-rail.tsx");
 const chatPage = source("src/pages/chat-page.tsx");
 const chatSession = source("components/chat-session.tsx");
 const threadsHook = source("lib/use-chat-threads.ts");
@@ -29,7 +29,7 @@ describe("rail session block", () => {
 
   it("is the only session list: nothing routes to the retired column", () => {
     expect(existsSync(join(web, "components/chat-thread-list.tsx"))).toBe(false);
-    for (const file of [railBlock, chatPage, agentRail]) {
+    for (const file of [railBlock, chatPage, appRail]) {
       expect(file).not.toContain("threads=all");
       expect(file).not.toContain("ChatThreadList");
       expect(file).not.toContain('data-testid="thread-list"');
@@ -66,22 +66,26 @@ describe("rail session block", () => {
   });
 });
 
-describe("agent rail sessions", () => {
-  it("renders recent sessions below Work and exposes the session search popover", () => {
-    const work = agentRail.indexOf('t("rail.groupWork")');
-    const sessions = agentRail.indexOf('data-testid="rail-chat-sessions"');
-    const org = agentRail.indexOf('t("rail.groupOrg")');
-    expect(work).toBeGreaterThan(-1);
-    expect(sessions).toBeGreaterThan(work);
-    expect(org).toBeGreaterThan(sessions);
-    expect(agentRail).toContain('data-testid="rail-sessions-all"');
-    expect(agentRail).toContain('data-testid="rail-sessions-popover"');
+describe("app rail", () => {
+  it("renders the sessions under Chat and above the job modes", () => {
+    const chatItem = appRail.indexOf("mode-${chatMode.href.slice(1)}");
+    const sessions = appRail.indexOf("<RailRecentThreads");
+    const jobModes = appRail.indexOf("rail.groupJobs");
+    expect(chatItem).toBeGreaterThan(-1);
+    expect(sessions).toBeGreaterThan(chatItem);
+    expect(jobModes).toBeGreaterThan(sessions);
   });
 
-  it("keeps New chat in both rail states and moves sessions into a popover when collapsed", () => {
-    expect(agentRail).toContain('data-testid="rail-new-chat"');
-    expect(agentRail).toContain('data-testid="rail-collapsed-sessions"');
-    expect(agentRail).toContain("{!collapsed && sessions.length > 0 ? (");
+  it("keeps New chat when the rail is collapsed and hides session rows there", () => {
+    expect(appRail).toContain("<RailRecentThreads collapsed={collapsed} />");
+    const railBlock = source("components/rail-recent-threads.tsx");
+    const collapsedAt = railBlock.indexOf("if (collapsed)");
+    const expandedAt = railBlock.indexOf('data-testid="rail-thread-list"');
+    expect(collapsedAt).toBeGreaterThan(-1);
+    expect(expandedAt).toBeGreaterThan(collapsedAt);
+    const collapsedBranch = railBlock.slice(collapsedAt, expandedAt);
+    expect(collapsedBranch).toContain('data-testid="new-chat-link"');
+    expect(collapsedBranch).not.toContain("thread-item");
   });
 });
 

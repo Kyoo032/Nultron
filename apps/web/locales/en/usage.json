@@ -25,10 +25,7 @@
     "runs": "{count} runs in this range.",
     "runsOne": "{count} run in this range.",
     "tokens": "{tokens} tokens · {count} runs",
-    "tokensOne": "{tokens} tokens · {count} run",
-    "inputTokens": "Input tokens",
-    "outputTokens": "Output tokens",
-    "splitAria": "Input and output token split"
+    "tokensOne": "{tokens} tokens · {count} run"
   },
   "chart": {
     "label": "Tokens over time",
@@ -47,15 +44,7 @@
     "empty": "No {productName} runs in this range.",
     "row": "{runs} runs · {input} in · {output} out",
     "rowOne": "{runs} run · {input} in · {output} out",
-    "total": "{tokens} tokens",
-    "columns": {
-      "model": "Model",
-      "runs": "Runs",
-      "input": "Input",
-      "output": "Output",
-      "total": "Total",
-      "share": "Share"
-    }
+    "total": "{tokens} tokens"
   },
   "loading": "Loading…",
   "footer": "Desk totals count {productName} input and output tokens. This key's quota also covers other apps on the same {gatewayName} key, so it will not match the desk total.",

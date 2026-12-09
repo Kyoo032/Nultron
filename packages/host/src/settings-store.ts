@@ -5,7 +5,6 @@ import type { AppLocale, GuideOutcome, GuideRecord, SecretPatch, StoredSecrets, 
 import {
   ApiError,
   LOCAL_TENANT_ID,
-  PREVIOUS_OPENAI_KEY_TTL_MS,
   resolvedGatewayBaseUrl,
   assertAllowedEndpointUrl,
   decryptJson,
@@ -15,10 +14,8 @@ import {
   isEnvelope,
   isGatewayBaseUrl,
   isServerMode,
-  keyFingerprintOrNull,
   knowledgeBackendSetting,
   mergeSecrets,
-  normalizeAssignedGatewayEndpoint,
   parseAppLocale,
   parseGuideRecord,
   saltedKeyFingerprintOrNull,
@@ -83,7 +80,7 @@ export const FALLBACK_SETTINGS_WORKSPACE = "__default__";
  * back to somebody else's file. `packages/host/src/handlers` is swept to the tenant form; the
  * remaining bare-string callers are listed in `docs/internal/web-phase3-lane-d.md`.
  */
-export type SettingsScope = (Pick<TenantContext, "tenantId"> & Partial<Pick<TenantContext, "workspaceId">>) | string | null | undefined;
+export type SettingsScope = Pick<TenantContext, "tenantId" | "workspaceId"> | string | null | undefined;
 
 export type ResolvedSettingsScope = { tenantId: string; workspaceId: string };
 
@@ -110,7 +107,7 @@ export function resolveSettingsScope(scope?: SettingsScope): ResolvedSettingsSco
  * `SettingsScope` so a call that cannot name a user is a compile error and not a silent fall back
  * onto the install's locale.
  */
-export type UserScope = Pick<TenantContext, "tenantId" | "userId"> & Partial<Pick<TenantContext, "workspaceId">>;
+export type UserScope = Pick<TenantContext, "tenantId" | "workspaceId" | "userId">;
 
 /**
  * Phase 4 — where the payload actually lives.
@@ -243,20 +240,7 @@ function tryDeleteLegacyPlaintext(tenantId: string): void {
  * local owner, so both are machine-wide there; the guide's record is why "Start over" shows the
  * tour again on a fresh install: `settings.enc` is the first entry it removes.
  */
-export type UserEndpointKeyRecord = {
-  apiKey?: string;
-  previousApiKey?: string;
-  previousKeyReplacedAt?: number;
-  cleared?: boolean;
-  portalKeyFingerprint?: string;
-};
-
-type UserPrefs = {
-  locale?: AppLocale;
-  guide?: GuideRecord;
-  keyLater?: KeyLaterRecord;
-  endpointKeys?: Record<string, UserEndpointKeyRecord>;
-};
+type UserPrefs = { locale?: AppLocale; guide?: GuideRecord; keyLater?: KeyLaterRecord };
 
 type SettingsFileV2 = {
   version: 2;
@@ -310,56 +294,6 @@ function readLocaleField(value: unknown): AppLocale | undefined {
   return isAppLocale(value) ? value : undefined;
 }
 
-/** True when a retained previous endpoint key is non-empty and within the 7-day rollback window. */
-export function hasValidPreviousEndpointKey(
-  record: UserEndpointKeyRecord | null | undefined,
-  now: number = Date.now(),
-): boolean {
-  if (typeof record?.previousApiKey !== "string" || record.previousApiKey.trim().length === 0) {
-    return false;
-  }
-  const replacedAt = record.previousKeyReplacedAt;
-  if (typeof replacedAt !== "number" || !Number.isFinite(replacedAt) || replacedAt <= 0) {
-    return false;
-  }
-  return Math.max(0, now - replacedAt) <= PREVIOUS_OPENAI_KEY_TTL_MS;
-}
-
-/**
- * True when the portal re-issued the endpoint's key under a different fingerprint than the one this
- * record was written against: the operator's newer word supersedes anything the user saved before.
- */
-export function isUserEndpointRecordSuperseded(
-  record: UserEndpointKeyRecord | null | undefined,
-  portalKeyFingerprint: string | null | undefined,
-): boolean {
-  const fp = portalKeyFingerprint?.trim() || null;
-  return Boolean(record && fp && fp !== (record.portalKeyFingerprint?.trim() || null));
-}
-
-/**
- * Which bearer a per-user endpoint record resolves to, given the portal's current issued key.
- * A superseded record falls back to the portal key; a cleared record stays cleared; otherwise the
- * user's own saved key wins. No record at all is the portal key alone.
- */
-export function resolveEffectiveAssignedGatewayKey(
-  record: UserEndpointKeyRecord | null | undefined,
-  portalKey: string | null | undefined,
-): string | null {
-  const trimmedPortal = typeof portalKey === "string" ? portalKey.trim() : "";
-  const portalFp = trimmedPortal ? keyFingerprintOrNull(trimmedPortal) : null;
-  if (!record) {
-    return trimmedPortal || null;
-  }
-  if (isUserEndpointRecordSuperseded(record, portalFp)) {
-    return trimmedPortal || null;
-  }
-  if (record.cleared === true) {
-    return null;
-  }
-  return record.apiKey?.trim() || null;
-}
-
 /**
  * The `users` map, kept to what it claims to be. An unknown key or a locale nothing can serve is
  * dropped rather than carried: the fallback is the install's locale, which always resolves.
@@ -376,42 +310,11 @@ function usersMap(value: unknown): Record<string, UserPrefs> | undefined {
     const locale = readLocaleField((prefs as UserPrefs).locale);
     const guide = parseGuideRecord((prefs as UserPrefs).guide);
     const keyLater = parseKeyLaterRecord((prefs as UserPrefs).keyLater);
-    let endpointKeys: Record<string, UserEndpointKeyRecord> | undefined;
-    const rawEndpointKeys = (prefs as UserPrefs).endpointKeys;
-    if (rawEndpointKeys && typeof rawEndpointKeys === "object" && !Array.isArray(rawEndpointKeys)) {
-      const parsedKeys: Record<string, UserEndpointKeyRecord> = {};
-      for (const [rawEndpoint, rawRec] of Object.entries(rawEndpointKeys)) {
-        const normalizedEndpoint = normalizeAssignedGatewayEndpoint(rawEndpoint);
-        if (!normalizedEndpoint || !rawRec || typeof rawRec !== "object" || Array.isArray(rawRec)) {
-          continue;
-        }
-        const apiKey = readString((rawRec as UserEndpointKeyRecord).apiKey);
-        const cleared = (rawRec as UserEndpointKeyRecord).cleared === true ? true : undefined;
-        const portalKeyFingerprint = readString((rawRec as UserEndpointKeyRecord).portalKeyFingerprint);
-        const keepPrevious = hasValidPreviousEndpointKey(rawRec as UserEndpointKeyRecord);
-        const previousApiKey = keepPrevious ? readString((rawRec as UserEndpointKeyRecord).previousApiKey) : undefined;
-        const previousKeyReplacedAt = keepPrevious ? (rawRec as UserEndpointKeyRecord).previousKeyReplacedAt : undefined;
-        if (!apiKey && !previousApiKey && !cleared) {
-          continue;
-        }
-        parsedKeys[normalizedEndpoint] = {
-          ...(apiKey ? { apiKey } : {}),
-          ...(previousApiKey ? { previousApiKey } : {}),
-          ...(previousKeyReplacedAt !== undefined ? { previousKeyReplacedAt } : {}),
-          ...(cleared ? { cleared } : {}),
-          ...(portalKeyFingerprint ? { portalKeyFingerprint } : {}),
-        };
-      }
-      if (Object.keys(parsedKeys).length > 0) {
-        endpointKeys = parsedKeys;
-      }
-    }
-    if (locale || guide || keyLater || endpointKeys) {
+    if (locale || guide || keyLater) {
       next[userId] = {
         ...(locale ? { locale } : {}),
         ...(guide ? { guide } : {}),
         ...(keyLater ? { keyLater } : {}),
-        ...(endpointKeys ? { endpointKeys } : {}),
       };
     }
   }
@@ -973,181 +876,6 @@ export function saveUserKeyLater(scope: UserScope, now: number = Date.now()): Ke
   const file = loadSettingsFile(tenantId);
   const users = { ...(file.users ?? {}), [userId]: { ...(file.users?.[userId] ?? {}), keyLater: record } };
   persistEncrypted(tenantId, { ...file, version: 2, users });
-  return record;
-}
-
-
-/**
- * The per-user, per-endpoint record for one assigned gateway endpoint, or null when none was ever
- * written. Never reads `file.workspaces`: the company key and a person's endpoint key live in
- * separate slices of the payload so one can never be mistaken for the other.
- */
-export function loadUserEndpointKeyRecord(
-  scope: UserScope,
-  endpoint: string | null | undefined,
-): UserEndpointKeyRecord | null {
-  const { tenantId } = resolveSettingsScope(scope);
-  const userId = scope.userId?.trim();
-  const normalized = normalizeAssignedGatewayEndpoint(endpoint ?? null);
-  if (!userId || !normalized) {
-    return null;
-  }
-  return loadSettingsFile(tenantId).users?.[userId]?.endpointKeys?.[normalized] ?? null;
-}
-
-/** Which bearer this user presents to this assigned endpoint right now (portal key aware). */
-export function resolveStoredAssignedGatewayKey(
-  scope: UserScope,
-  endpoint: string | null | undefined,
-  portalKey: string | null | undefined,
-): string | null {
-  return resolveEffectiveAssignedGatewayKey(loadUserEndpointKeyRecord(scope, endpoint), portalKey);
-}
-
-function writeUserEndpointKeyRecord(
-  tenantId: string,
-  userId: string,
-  normalized: string,
-  record: UserEndpointKeyRecord | null,
-): void {
-  const file = loadSettingsFile(tenantId);
-  const existing = file.users?.[userId] ?? {};
-  const endpointKeys = { ...(existing.endpointKeys ?? {}) };
-  if (record === null) {
-    delete endpointKeys[normalized];
-  } else {
-    endpointKeys[normalized] = record;
-  }
-  const nextPrefs: UserPrefs = { ...existing };
-  if (Object.keys(endpointKeys).length > 0) {
-    nextPrefs.endpointKeys = endpointKeys;
-  } else {
-    delete nextPrefs.endpointKeys;
-  }
-  const users = { ...(file.users ?? {}), [userId]: nextPrefs };
-  persistEncrypted(tenantId, { ...file, version: 2, users });
-}
-
-/**
- * Save (or rotate) one person's bearer key for one operator-assigned endpoint. The displaced
- * active key is retained for the rollback window, and the record remembers the fingerprint of the
- * portal-issued key it was written against so a later operator re-issue supersedes it.
- */
-export function saveUserEndpointKey(
-  scope: UserScope,
-  endpoint: string,
-  apiKey: string,
-  options?: { previousActiveKey?: string | null; portalKeyFingerprint?: string | null; now?: number },
-): UserEndpointKeyRecord {
-  const { tenantId } = resolveSettingsScope(scope);
-  const userId = scope.userId?.trim();
-  const normalized = normalizeAssignedGatewayEndpoint(endpoint);
-  const trimmed = apiKey.trim();
-  if (!userId || !normalized || !trimmed) {
-    throw new ApiError("invalid_request", "Saving an endpoint key needs a signed-in user, a valid endpoint, and a key.", 400);
-  }
-  const file = loadSettingsFile(tenantId);
-  const existing = file.users?.[userId]?.endpointKeys?.[normalized];
-  const now = options?.now ?? Date.now();
-  const portalFp =
-    options?.portalKeyFingerprint !== undefined
-      ? (options.portalKeyFingerprint?.trim() || undefined)
-      : existing?.portalKeyFingerprint;
-  const superseded = isUserEndpointRecordSuperseded(existing, portalFp);
-  const prevActive = options?.previousActiveKey?.trim() || (superseded ? "" : existing?.apiKey?.trim()) || "";
-  let prev: { previousApiKey: string; previousKeyReplacedAt: number } | Record<string, never>;
-  if (prevActive && prevActive !== trimmed) {
-    prev = { previousApiKey: prevActive, previousKeyReplacedAt: now };
-  } else if (!superseded && hasValidPreviousEndpointKey(existing, now)) {
-    prev = { previousApiKey: existing!.previousApiKey!.trim(), previousKeyReplacedAt: existing!.previousKeyReplacedAt! };
-  } else {
-    prev = {};
-  }
-  const record: UserEndpointKeyRecord = {
-    apiKey: trimmed,
-    ...prev,
-    ...(portalFp ? { portalKeyFingerprint: portalFp } : {}),
-  };
-  writeUserEndpointKeyRecord(tenantId, userId, normalized, record);
-  return record;
-}
-
-/**
- * Roll a bad swap back: the retained previous key becomes active again, and the key it replaces
- * becomes the rollback target in the same write. Null when there is nothing valid to restore, or
- * the portal re-issued the endpoint's key since the record was written.
- */
-export function rollbackUserEndpointKey(
-  scope: UserScope,
-  endpoint: string,
-  options?: { currentActiveKey?: string | null; portalKeyFingerprint?: string | null; now?: number },
-): { restoredKey: string; record: UserEndpointKeyRecord } | null {
-  const { tenantId } = resolveSettingsScope(scope);
-  const userId = scope.userId?.trim();
-  const normalized = normalizeAssignedGatewayEndpoint(endpoint);
-  if (!userId || !normalized) {
-    return null;
-  }
-  const file = loadSettingsFile(tenantId);
-  const existing = file.users?.[userId]?.endpointKeys?.[normalized];
-  const now = options?.now ?? Date.now();
-  const portalFp =
-    options?.portalKeyFingerprint !== undefined
-      ? (options.portalKeyFingerprint?.trim() || null)
-      : (existing?.portalKeyFingerprint ?? null);
-  if (!existing || isUserEndpointRecordSuperseded(existing, portalFp) || !hasValidPreviousEndpointKey(existing, now)) {
-    return null;
-  }
-  const restoredKey = existing.previousApiKey!.trim();
-  const current = options?.currentActiveKey?.trim() || existing.apiKey?.trim() || "";
-  const record: UserEndpointKeyRecord = {
-    apiKey: restoredKey,
-    ...(current && current !== restoredKey ? { previousApiKey: current, previousKeyReplacedAt: now } : {}),
-    ...(portalFp ? { portalKeyFingerprint: portalFp } : {}),
-  };
-  writeUserEndpointKeyRecord(tenantId, userId, normalized, record);
-  return { restoredKey, record };
-}
-
-/**
- * Forget one person's key for one endpoint. The active key is retained as the rollback target, and
- * a record written against a portal-issued key keeps its `cleared` marker so the portal's key does
- * not silently revive on the next request; with nothing worth retaining the slot is dropped whole.
- */
-export function clearUserEndpointKey(
-  scope: UserScope,
-  endpoint: string,
-  options?: { previousActiveKey?: string | null; portalKeyFingerprint?: string | null; now?: number },
-): UserEndpointKeyRecord | null {
-  const { tenantId } = resolveSettingsScope(scope);
-  const userId = scope.userId?.trim();
-  const normalized = normalizeAssignedGatewayEndpoint(endpoint);
-  if (!userId || !normalized) {
-    return null;
-  }
-  const file = loadSettingsFile(tenantId);
-  const existing = file.users?.[userId]?.endpointKeys?.[normalized];
-  const now = options?.now ?? Date.now();
-  const portalFp =
-    options?.portalKeyFingerprint !== undefined
-      ? (options.portalKeyFingerprint?.trim() || null)
-      : (existing?.portalKeyFingerprint ?? null);
-  const superseded = isUserEndpointRecordSuperseded(existing, portalFp);
-  const prevActive = options?.previousActiveKey?.trim() || (superseded ? "" : existing?.apiKey?.trim()) || "";
-  const prev = prevActive
-    ? { previousApiKey: prevActive, previousKeyReplacedAt: now }
-    : !superseded && hasValidPreviousEndpointKey(existing, now)
-      ? { previousApiKey: existing!.previousApiKey!.trim(), previousKeyReplacedAt: existing!.previousKeyReplacedAt! }
-      : {};
-  let record: UserEndpointKeyRecord | null;
-  if (portalFp) {
-    record = { cleared: true, portalKeyFingerprint: portalFp, ...prev };
-  } else if (prev.previousApiKey) {
-    record = { ...prev };
-  } else {
-    record = null;
-  }
-  writeUserEndpointKeyRecord(tenantId, userId, normalized, record);
   return record;
 }
 

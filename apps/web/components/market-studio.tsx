@@ -12,11 +12,10 @@ import { MarketBoard } from "@/components/market-board";
 import { MarketBriefingView } from "@/components/market-briefing-view";
 import { MarketWatchlistInput } from "@/components/market-watchlist-input";
 import { MascotSlot } from "@/components/mascot-slot";
+import { ModeIcon } from "@/components/mode-icons";
 import { ModeIllustration } from "@/components/mode-illustration";
 import { ModelSelect } from "@/components/model-select";
 import { SettingsLinkHint } from "@/components/settings-link-hint";
-import { StudioAlert, StudioFrame } from "@/components/studio-frame";
-import { Badge, Button, Chip } from "@/components/ui";
 import { UiSelect } from "@/components/ui-select";
 import { WorkingStatus } from "@/components/working-status";
 import { isGatewayBlockedText } from "@/lib/gateway-blocked";
@@ -63,6 +62,7 @@ import { useJobModel } from "@/lib/use-job-model";
 import { useJobStream } from "@/lib/use-job-stream";
 import { useMarketBoard } from "@/lib/use-market-board";
 import { useWorkspaceScope } from "@/lib/workspace-scope";
+import "@/components/studio-minimal.css";
 
 function isLanguage(value: string): value is WatchLanguage {
   return value === "id" || value === "en";
@@ -297,65 +297,69 @@ export function MarketStudio() {
   );
 
   return (
-    <StudioFrame
-      mode="market"
-      title={t("market.studio.title")}
-      outcome={t("market.studio.expectedInputs")}
-      testId="market-studio"
-      actions={
-        result ? (
-          <Button
-            variant="primary"
+    <main data-mode="market" className="studio-shell" data-testid="market-studio">
+      <header className="studio-head">
+        <div className="studio-head-main">
+          <span className="studio-head-icon" aria-hidden="true">
+            <ModeIcon name="market" size={18} strokeWidth={1.75} />
+          </span>
+          <div className="min-w-0">
+            <h1 className="studio-head-title">{t("market.studio.title")}</h1>
+            <p className="studio-head-sub">{t("market.studio.expectedInputs")}</p>
+          </div>
+        </div>
+        {result ? (
+          <button
+            type="button"
             onClick={() => void onDownload()}
             disabled={locked}
+            className="btn btn-primary h-9 rounded-pill px-4"
             data-testid="market-download"
           >
             {busy === "download" ? <WorkingStatus label={t("market.studio.building")} /> : t("market.studio.download")}
-          </Button>
-        ) : null
-      }
-      alerts={
-        <>
-          {error && !isGatewayBlockedText(error) ? (
-            <StudioAlert
-              tone="danger"
-              testId="market-error"
-              actions={
-                !keyMissing && job.error?.code === "market_unavailable" && tickers.length > 0 ? (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={locked}
-                    onClick={() => void runBriefing({ allowDegraded: true })}
-                    data-testid="market-error-degraded-run"
-                  >
-                    {t("market.board.runDegraded")}
-                  </Button>
-                ) : null
-              }
+          </button>
+        ) : null}
+      </header>
+
+      {error && !isGatewayBlockedText(error) ? (
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-sm text-[var(--danger)]"
+          role="alert"
+          data-testid="market-error"
+        >
+          <div className="min-w-0 flex-1">
+            {error}
+            {needsKey(rawError ?? "") ? (
+              <>
+                {" "}
+                <SettingsLinkHint i18nKey="market.studio.openSettings" testId="market-error-settings" />
+              </>
+            ) : null}
+          </div>
+          {!keyMissing && job.error?.code === "market_unavailable" && tickers.length > 0 ? (
+            <button
+              type="button"
+              className="btn shrink-0 text-xs"
+              disabled={locked}
+              onClick={() => void runBriefing({ allowDegraded: true })}
+              data-testid="market-error-degraded-run"
             >
-              {error}
-              {needsKey(rawError ?? "") ? (
-                <>
-                  {" "}
-                  <SettingsLinkHint i18nKey="market.studio.openSettings" testId="market-error-settings" />
-                </>
-              ) : null}
-            </StudioAlert>
+              {t("market.board.runDegraded")}
+            </button>
           ) : null}
-          {keyMissing ? (
-            <p className="text-[length:var(--t-xs)] text-[var(--ink-3)]" role="status" data-testid="market-needs-key">
-              <SettingsLinkHint i18nKey="market.studio.needsKeyNote" testId="market-needs-key-settings" />
-            </p>
-          ) : null}
-        </>
-      }
-      guardrail={t("market.studio.machineNote", { product: productName })}
-    >
+        </div>
+      ) : null}
+
+      {keyMissing ? (
+        <p className="text-xs text-[var(--text-3)]" role="status" data-testid="market-needs-key">
+          <SettingsLinkHint i18nKey="market.studio.needsKeyNote" testId="market-needs-key-settings" />
+        </p>
+      ) : null}
+
       <form className="space-y-4" onSubmit={(event) => void onGenerate(event)} data-testid="market-inputs">
         {/* Tier 1: Compact watchlist bar + single-row starter chips */}
         <section className="studio-composer">
-          <div className="studio-composer-body">
+          <div className="space-y-3 p-4">
             <MarketWatchlistInput tickers={tickers} onChange={changeTickers} disabled={locked} />
             <div className="studio-chips-row" data-testid="market-starters" aria-label={t("market.studio.startersLead")}>
               <button
@@ -421,35 +425,40 @@ export function MarketStudio() {
               ariaLabel={t("market.studio.modelLabel")}
             />
             {depthControl}
-            <Chip
-              pressed={showOptions}
+            <button
+              type="button"
+              className={`studio-pill-toggle ${showOptions ? "studio-pill-toggle-active" : ""}`}
               onClick={() => setShowOptions((open) => !open)}
               aria-expanded={showOptions}
               data-testid="market-options-toggle"
             >
               {showOptions ? t("market.studio.hideOptions") : t("market.studio.options")}
-            </Chip>
+            </button>
             <div className="ml-auto flex items-center gap-2">
               {job.busy ? (
-                <Button variant="secondary" size="sm" onClick={job.cancel} data-testid="market-cancel">
+                <button
+                  type="button"
+                  className="studio-pill-toggle"
+                  onClick={job.cancel}
+                  data-testid="market-cancel"
+                >
                   {t("market.studio.cancel")}
-                </Button>
+                </button>
               ) : null}
-              <Button
+              <button
                 type="submit"
-                variant="primary"
-                size="sm"
+                className="btn btn-primary h-8 shrink-0 rounded-pill px-4 text-xs"
                 disabled={locked || !ready || keyMissing}
                 data-testid="market-generate"
               >
                 {job.busy ? <WorkingStatus label={t("market.studio.writing")} /> : t("market.studio.writeBriefing")}
-              </Button>
+              </button>
             </div>
           </div>
 
           <div className="studio-composer-notes">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[length:var(--t-xs)] text-[var(--ink-3)]">
-              <span className="font-semibold text-[var(--ink-2)]" data-testid="market-specialist-current">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-3)]">
+              <span className="font-medium text-[var(--text-2)]" data-testid="market-specialist-current">
                 {specialistName(specialist)}
               </span>
               <span data-testid="market-specialist-hint">{specialistTip(specialist)}</span>
@@ -458,6 +467,7 @@ export function MarketStudio() {
                 {teamReady ? t("market.depth.hint") : t("market.depth.unavailable")}
               </span>
             </div>
+            <p className="text-xs text-[var(--text-3)]">{t("market.studio.machineNote", { product: productName })}</p>
           </div>
 
           {showOptions ? (
@@ -475,12 +485,12 @@ export function MarketStudio() {
                     rows={4}
                     value={position}
                     onChange={(event) => setPosition(event.target.value)}
-                    className="input mt-2 text-[length:var(--t-xs)]"
+                    className="input mt-2 text-[13px]"
                     placeholder={POSITION_PLACEHOLDER}
                     disabled={locked}
                     data-testid="market-position"
                   />
-                  <p className="mt-1 text-[length:var(--t-xs)] text-[var(--ink-3)]">{t("market.studio.positionHelp")}</p>
+                  <p className="mt-1 text-xs text-[var(--text-3)]">{t("market.studio.positionHelp")}</p>
                 </div>
                 <div>
                   <label htmlFor="market-maxchars-input" className="panel-label">
@@ -510,20 +520,20 @@ export function MarketStudio() {
                   rows={6}
                   value={prompt}
                   onChange={(event) => setPrompt(event.target.value)}
-                  className="input mt-2 text-[length:var(--t-xs)]"
+                  className="input mt-2 text-[13px]"
                   disabled={locked}
                   data-testid="market-prompt"
                 />
                 <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <Button
-                    variant="secondary"
-                    size="sm"
+                  <button
+                    type="button"
+                    className="btn text-xs"
                     onClick={() => setPrompt(defaultWatchPrompt(specialist, language))}
                     disabled={locked || prompt === defaultWatchPrompt(specialist, language)}
                     data-testid="market-prompt-reset"
                   >
                     {t("market.studio.resetPrompt")}
-                  </Button>
+                  </button>
                   <EnhancePromptButton
                     text={prompt}
                     surface="market"
@@ -563,13 +573,14 @@ export function MarketStudio() {
         {result ? (
           <div className="enter-rise relative space-y-4">
             {landed > 0 ? <Confetti key={landed} /> : null}
-            <div className="flex flex-wrap items-center gap-2">
-              <h4 className="text-[length:var(--t-lg)] font-bold text-[var(--ink)]">{result.briefing.title}</h4>
-              <Badge tone="accent" dot data-testid="market-briefing-specialist">
+            <div className="flex flex-wrap items-baseline gap-2">
+              <h4 className="text-base font-medium text-[var(--text)]">{result.briefing.title}</h4>
+              <span className="chip" data-testid="market-briefing-specialist">
+                <span className="chip-dot" aria-hidden="true" />
                 {specialistName(
                   isMarketSpecialist(result.briefing.specialist) ? result.briefing.specialist : specialist,
                 )}
-              </Badge>
+              </span>
             </div>
             <ArtifactActions
               title={result.briefing.title}
@@ -590,12 +601,15 @@ export function MarketStudio() {
           </div>
         ) : null}
         {tickers.length === 0 && !job.busy ? (
-          <div className="studio-panel py-10 text-center text-[var(--ink-2)]" data-testid="market-studio-empty">
+          <div
+            className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-4 py-10 text-center text-[var(--text-2)]"
+            data-testid="market-studio-empty"
+          >
             <ModeIllustration mode="market" />
-            <p className="mt-4 text-[length:var(--t-sm)]">{t("market.studio.empty")}</p>
+            <p className="mt-4 text-sm">{t("market.studio.empty")}</p>
           </div>
         ) : null}
       </div>
-    </StudioFrame>
+    </main>
   );
 }

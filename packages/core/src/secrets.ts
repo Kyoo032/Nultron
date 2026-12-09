@@ -411,11 +411,8 @@ export function maskSecrets(
 export function hasLiveProvider(settings: StoredSecrets, env: EnvLike = process.env): boolean {
   const honoursBaseUrls = !isServerMode(env);
   const previewMisconfigured = isPreviewGatewayEndpointMisconfigured(env);
-  const assignedEndpoint = assignedGatewayEndpoint(env);
-  const assignedKey = assignedGatewayKey();
-  const isolatedAssignedKey = Boolean(assignedEndpoint && (isServerMode(env) || assignedKey));
   return Boolean(
-    (!previewMisconfigured && !isolatedAssignedKey && settings.openaiApiKey) ||
+    (!previewMisconfigured && settings.openaiApiKey) ||
       settings.googleApiKey ||
       settings.anthropicApiKey ||
       settings.volcengineApiKey ||

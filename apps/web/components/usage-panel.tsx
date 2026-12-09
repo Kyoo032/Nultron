@@ -3,7 +3,6 @@
 import { Link } from "@/lib/nav";
 import { t } from "@/lib/i18n";
 import { DEFAULT_PRODUCT_BRAND, useProductBrand } from "@/lib/product-brand";
-import { Badge, Progress } from "@/components/ui";
 
 export type ThisKeyErrorCode = "usage_forbidden" | "gateway_unreachable" | "usage_read_failed";
 
@@ -50,14 +49,14 @@ export type RangeUsage = {
   }>;
 };
 
-/** v3 non-violet chart series tokens: brand blue, sky, mint, sun, slate inks. */
+/** Token-safe series only: accent, ok, danger, text-2, text-3, text. */
 export const BAR_COLORS = [
   "var(--accent)",
-  "var(--sky)",
-  "var(--mint)",
-  "var(--sun)",
-  "var(--ink-2)",
-  "var(--ink-3)",
+  "var(--teal)",
+  "var(--danger)",
+  "var(--text-2)",
+  "var(--text-3)",
+  "var(--mark)",
 ];
 
 export function thisKeyLine(usage: { thisKey?: ThisKeyStatus } | null, gatewayName?: string): string {
@@ -108,20 +107,7 @@ export function deskTokensLine(desk: AccountUsage["desk"] | undefined): string |
   });
 }
 
-export function quotaTone(percent: number | null): "warn" | "danger" | undefined {
-  if (percent === null) {
-    return undefined;
-  }
-  if (percent >= 90) {
-    return "danger";
-  }
-  if (percent >= 75) {
-    return "warn";
-  }
-  return undefined;
-}
-
-export function KeyQuotaMeter({ usage, className }: { usage: { thisKey?: ThisKeyStatus } | null; className?: string }) {
+export function KeyQuotaMeter({ usage }: { usage: { thisKey?: ThisKeyStatus } | null }) {
   const thisKey = usage?.thisKey;
   if (thisKey?.status !== "ok" || thisKey.data.unlimited) {
     return null;
@@ -131,13 +117,14 @@ export function KeyQuotaMeter({ usage, className }: { usage: { thisKey?: ThisKey
     return null;
   }
   return (
-    <div className={className ?? "mt-3"} data-testid="usage-key-meter">
-      <Progress
-        value={percent}
-        max={100}
-        tone={quotaTone(percent)}
+    <div className="mt-2" data-testid="usage-key-meter">
+      <div
+        className="h-2.5 overflow-hidden rounded-full bg-mist"
+        role="img"
         aria-label={t("usage.thisKey.meter", { percent })}
-      />
+      >
+        <div className="h-full rounded-full bg-accent" style={{ width: `${percent}%` }} />
+      </div>
     </div>
   );
 }
@@ -146,40 +133,20 @@ export function KeyQuotaMeter({ usage, className }: { usage: { thisKey?: ThisKey
 export function UsagePanel({ usage }: { usage: AccountUsage | null }) {
   const { gatewayName } = useProductBrand();
   const deskSummary = deskTokensLine(usage?.desk);
-  const thisKey = usage?.thisKey;
-  const status = thisKey?.status;
-  const percent =
-    thisKey?.status === "ok" && !thisKey.data.unlimited ? clampPercent(thisKey.data.usedPercent) : null;
-  const badgeTone = status === "error" ? "danger" : quotaTone(percent) ?? (status === "ok" ? "ok" : "neutral");
-
   return (
-    <div
-      data-testid="usage-panel"
-      className="rounded-[var(--r-sm)] border border-[var(--line)] bg-[var(--wash)] p-4"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-label font-semibold uppercase tracking-[0.06em] text-[var(--ink-3)]">{t("usage.title")}</p>
-        {percent !== null ? (
-          <Badge tone={badgeTone} size="sm" className="tabular-nums">
-            {percent}%
-          </Badge>
-        ) : null}
-      </div>
-      <p className="mt-2 text-control font-medium text-[var(--ink)] tabular-nums" data-testid="usage-this-key">
+    <div className="raise rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4" data-testid="usage-panel">
+      <p className="panel-label">{t("usage.title")}</p>
+      <p className="mt-2 text-sm text-inkbase" data-testid="usage-this-key">
         {t("usage.thisKey.label")}: {thisKeyLine(usage, gatewayName)}
       </p>
       <KeyQuotaMeter usage={usage} />
       {deskSummary ? (
-        <p className="mt-2 text-label text-[var(--ink-2)] tabular-nums" data-testid="usage-desk-summary">
+        <p className="mt-2 text-xs text-[var(--text-2)]" data-testid="usage-desk-summary">
           {t("usage.desk.label")}: {deskSummary}
         </p>
       ) : null}
       <p className="mt-3">
-        <Link
-          href="/usage"
-          className="text-control font-semibold text-[var(--accent-ink)] underline underline-offset-2 hover:opacity-80"
-          data-testid="usage-open"
-        >
+        <Link href="/usage" className="text-sm text-accent-800 underline underline-offset-2" data-testid="usage-open">
           {t("workspaces.open")} {t("usage.title")}
         </Link>
       </p>

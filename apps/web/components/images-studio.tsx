@@ -10,11 +10,10 @@ import { GalleryImage } from "@/components/gallery-media";
 import { MascotSlot } from "@/components/mascot-slot";
 import { ImageControls, UnverifiedNote } from "@/components/media-controls";
 import { MediaControlsNote } from "@/components/media-controls-note";
+import { ModeIcon } from "@/components/mode-icons";
 import { ModelSelect } from "@/components/model-select";
 import { SettingsLinkHint } from "@/components/settings-link-hint";
 import { StudioEmptyDesk } from "@/components/studio-empty-desk";
-import { StudioAlert, StudioFrame } from "@/components/studio-frame";
-import { Button } from "@/components/ui";
 import { WorkingStatus } from "@/components/working-status";
 import { apiFetch, mediaSrc } from "@/lib/api-client";
 import { activeCostConfirm, imageCostSignature, type CostConfirmPrompt } from "@/lib/cost-confirm";
@@ -37,6 +36,7 @@ import { useProductBrand } from "@/lib/product-brand";
 import { studioPickerEmpty } from "@/lib/studio-picker-empty";
 import { localizedLibrary } from "@/lib/ui-copy";
 import { useDeskNeedsKey } from "@/lib/use-desk-needs-key";
+import "@/components/studio-minimal.css";
 
 type StudioModel = {
   id: string;
@@ -295,77 +295,79 @@ export function ImagesStudio() {
   );
 
   return (
-    <StudioFrame
-      mode="images"
-      title={t("images.title")}
-      outcome={t("images.expectedInputs")}
-      testId="images-studio"
-      alerts={
-        <>
-          {shownCostConfirm ? (
-            <StudioAlert
-              tone="warn"
-              testId="images-studio-cost-confirm"
-              actions={
-                <>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    disabled={generating}
-                    onClick={() =>
-                      void submitImage({ modelOverride: shownCostConfirm.model || undefined, confirmCost: true })
-                    }
-                    data-testid="images-studio-cost-confirm-submit"
-                  >
-                    {t("images.costConfirm.confirm")}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={generating}
-                    onClick={() => setCostConfirm(null)}
-                    data-testid="images-studio-cost-confirm-cancel"
-                  >
-                    {t("images.costConfirm.cancel")}
-                  </Button>
-                </>
-              }
-            >
-              <p className="font-semibold text-[var(--ink)]">{t("images.costConfirm.title")}</p>
-              <p className="mt-0.5 text-[length:var(--t-xs)] text-[var(--ink-2)]">{shownCostConfirm.message}</p>
-            </StudioAlert>
-          ) : null}
+    <main data-mode="images" className="studio-shell" data-testid="images-studio">
+      <header className="studio-head">
+        <div className="studio-head-main">
+          <span className="studio-head-icon" aria-hidden="true">
+            <ModeIcon name="images" size={18} strokeWidth={1.75} />
+          </span>
+          <div className="min-w-0">
+            <h1 className="studio-head-title">{t("images.title")}</h1>
+            <p className="studio-head-sub">{t("images.expectedInputs")}</p>
+          </div>
+        </div>
+      </header>
 
-          {error && !isGatewayBlockedText(error) ? (
-            <StudioAlert
-              tone="danger"
-              testId="images-studio-error"
-              actions={
-                !needsKey && suggestModel && prompt.trim() ? (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={generating}
-                    onClick={() => {
-                      const next = suggestModel;
-                      setModel(next);
-                      setModelPinned(true);
-                      setSuggestModel(null);
-                      void submitImage({ modelOverride: next });
-                    }}
-                    data-testid="images-studio-switch-retry"
-                  >
-                    {t("images.switchAndRetry", { model: suggestModel })}
-                  </Button>
-                ) : null
-              }
+      {shownCostConfirm ? (
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-sm text-[var(--text)]"
+          role="alert"
+          data-testid="images-studio-cost-confirm"
+        >
+          <div className="min-w-0 flex-1">
+            <p className="font-medium text-[var(--text)]">{t("images.costConfirm.title")}</p>
+            <p className="mt-0.5 text-xs text-[var(--text-2)]">{shownCostConfirm.message}</p>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="btn btn-primary h-8 rounded-pill px-3 text-xs"
+              disabled={generating}
+              onClick={() => void submitImage({ modelOverride: shownCostConfirm.model || undefined, confirmCost: true })}
+              data-testid="images-studio-cost-confirm-submit"
             >
-              {error}
-            </StudioAlert>
+              {t("images.costConfirm.confirm")}
+            </button>
+            <button
+              type="button"
+              className="studio-pill-toggle"
+              disabled={generating}
+              onClick={() => setCostConfirm(null)}
+              data-testid="images-studio-cost-confirm-cancel"
+            >
+              {t("images.costConfirm.cancel")}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {error && !isGatewayBlockedText(error) ? (
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-sm text-[var(--danger)]"
+          role="alert"
+          data-testid="images-studio-error"
+        >
+          <div className="min-w-0 flex-1">{error}</div>
+          {!needsKey && suggestModel && prompt.trim() ? (
+            <button
+              type="button"
+              className="studio-pill-toggle shrink-0"
+              disabled={generating}
+              onClick={() => {
+                const next = suggestModel;
+                setModel(next);
+                setModelPinned(true);
+                setSuggestModel(null);
+                void submitImage({ modelOverride: next });
+              }}
+              data-testid="images-studio-switch-retry"
+            >
+              {t("images.switchAndRetry", { model: suggestModel })}
+            </button>
           ) : null}
-        </>
-      }
-    >
+        </div>
+      ) : null}
+
       <form className="studio-composer" onSubmit={onSubmit} data-testid="images-studio-prompt-bar">
         <div className="studio-composer-top">
           <input
@@ -392,9 +394,13 @@ export function ImagesStudio() {
             }}
           />
           {generating ? <MascotSlot mode="images" placement="beside" busy decorative /> : null}
-          <Button
+          <button
             type="submit"
-            variant="primary"
+            className={
+              needsKey
+                ? "inline-flex h-9 shrink-0 items-center justify-center rounded-pill bg-[var(--line)] px-4 text-sm text-[var(--text-3)]"
+                : "btn btn-primary h-9 shrink-0 rounded-pill px-4"
+            }
             disabled={generating || !prompt.trim() || needsKey || noModels}
             title={
               needsKey ? t("images.needsKey", { gateway: gatewayName, settings: t("rail.settings") }) : noModelsTitle
@@ -402,7 +408,7 @@ export function ImagesStudio() {
             data-testid="images-studio-submit"
           >
             {generating ? <WorkingStatus label={t("images.generating")} /> : t("images.generate")}
-          </Button>
+          </button>
         </div>
 
         <div className="studio-composer-bar">
@@ -446,8 +452,8 @@ export function ImagesStudio() {
           <div className="studio-composer-notes">
             {noModels ? (
               <div data-testid="images-studio-no-models">
-                <p className="text-[length:var(--t-xs)] font-semibold text-[var(--ink)]">{t("images.noModels.title")}</p>
-                <p className="mt-0.5 text-[length:var(--t-xs)] text-[var(--ink-2)]">
+                <p className="text-xs font-medium text-[var(--text)]">{t("images.noModels.title")}</p>
+                <p className="mt-0.5 text-xs text-[var(--text-2)]">
                   <SettingsLinkHint i18nKey="images.noModels.body" vars={{ gateway: gatewayName }} />
                 </p>
               </div>
@@ -455,7 +461,7 @@ export function ImagesStudio() {
             {model ? <UnverifiedNote kind="images" unverified={spec.unverified} /> : null}
             <MediaControlsNote kind="images" note={note} made={made} />
             {needsKey && !loading ? (
-              <p className="text-[length:var(--t-xs)] text-[var(--ink-3)]" data-testid="images-studio-needs-key">
+              <p className="text-xs text-[var(--text-3)]" data-testid="images-studio-needs-key">
                 <SettingsLinkHint i18nKey="images.needsKey" vars={{ gateway: gatewayName }} />
               </p>
             ) : null}
@@ -494,7 +500,7 @@ export function ImagesStudio() {
       <section className="relative pt-2" data-testid="images-studio-gallery">
         {landed > 0 ? <Confetti key={landed} /> : null}
         {loading ? (
-          <p className="text-[length:var(--t-sm)] text-[var(--ink-3)]">{t("images.loadingGallery")}</p>
+          <p className="text-sm text-[var(--text-3)]">{t("images.loadingGallery")}</p>
         ) : items.length === 0 ? (
           generating ? null : (
             <StudioEmptyDesk mode="images" flush />
@@ -518,6 +524,6 @@ export function ImagesStudio() {
           </ul>
         )}
       </section>
-    </StudioFrame>
+    </main>
   );
 }

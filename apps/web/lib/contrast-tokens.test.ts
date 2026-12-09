@@ -204,8 +204,8 @@ const BODY_TEXT: readonly Pair[] = ["--text", "--text-2", "--text-3", "--muted"]
 );
 
 const ACCENT_TEXT: readonly Pair[] = [
-  // Links (`.formatted-md a`), `.tag-accent`, `text-[var(--accent-ink)]`, the pressed `.seg-opt`.
-  ...DESK_SURFACES.map((surface) => ({ fg: v("--accent-ink"), bg: v(surface), where: "accent as text" })),
+  // Links (`.formatted-md a`), `.tag-accent`, `text-[var(--accent)]`, the pressed `.seg-opt`.
+  ...DESK_SURFACES.map((surface) => ({ fg: v("--accent"), bg: v(surface), where: "accent as text" })),
   // `.kicker` / `.panel-label`.
   ...["--bg", "--surface", "--surface-2"].map((surface) => ({ fg: v("--mark"), bg: v(surface), where: "kicker" })),
 ];
@@ -228,7 +228,7 @@ const TRANSLUCENT_TEXT: readonly Pair[] = [
   ["--bg", "--surface"].map((surface) => ({ fg: property(selector, name), bg: v(surface), where: selector })),
 );
 
-/** Text on a filled button. Primary fills carry `--on-accent`; solid danger buttons carry `--surface`. */
+/** Text on a filled button. The accent fill's on-colour is `--surface` everywhere in TSX. */
 const ON_FILL_TEXT: readonly Pair[] = [
   { fg: property(".btn-primary", "color"), bg: property(".btn-primary", "background"), where: ".btn-primary" },
   {
@@ -236,10 +236,12 @@ const ON_FILL_TEXT: readonly Pair[] = [
     bg: property(".btn-primary:hover", "background"),
     where: ".btn-primary:hover",
   },
-  { fg: v("--on-accent"), bg: v("--accent"), where: "studio run & composer send buttons" },
+  { fg: v("--surface"), bg: v("--accent"), where: "studio run buttons" },
   // `activity-log-page.tsx`, `data-sources-page.tsx`, `settings-users-roles.tsx` primary actions.
   { fg: v("--accent-contrast"), bg: v("--accent"), where: "accent contrast buttons" },
-  // `settings-erase-account.tsx`, `meeting-list-row.tsx`, `file-viewer.tsx` destructive confirm.
+  // `chat-composer.tsx` send button.
+  { fg: v("--bg"), bg: v("--accent"), where: "composer send" },
+  // `settings-reset-card.tsx`, `workspaces-page.tsx` destructive confirm.
   { fg: v("--surface"), bg: v("--danger"), where: "danger confirm" },
 ];
 
@@ -437,7 +439,7 @@ describe("Nultron IP colours", () => {
     for (const stop of WORDMARK_STOPS) expect(body).toContain(`var(${stop})`);
     expect(body, "a raw hex in the wordmark would sidestep the contrast check").not.toMatch(/#[0-9a-f]{3,6}\b/i);
     const rail = readFileSync(
-      join(dirname(fileURLToPath(import.meta.url)), "..", "components", "agent-rail.tsx"),
+      join(dirname(fileURLToPath(import.meta.url)), "..", "components", "app-rail.tsx"),
       "utf8",
     );
     expect(rail).toMatch(/usesNultronWordmark\(brand\)/);
@@ -504,223 +506,5 @@ describe("palette parser", () => {
       const value = contrast(resolve("var(--text-3)", tokens), resolve("var(--line)", tokens));
       expect(value).toBeGreaterThan(1);
     }
-  });
-});
-
-// --- v3 design system ("Brand line", docs/internal/ui-haul/v3/design-system.md) ------------------
-//
-// Phase 7 flipped the full token set directly into `:root` and `.dark` (including `--warn`, retiring
-// the temporary `[data-ui]` scoped bridge). The thresholds are the decision record's: main text 14:1,
-// secondary 7:1, tertiary 4.5:1 (docs/internal/ui-haul/v3/decision.md, "What done means").
-
-const webDir = join(dirname(fileURLToPath(import.meta.url)), "..");
-const uiCss = readFileSync(join(webDir, "components", "ui", "ui.css"), "utf8").replace(/\r\n/g, "\n");
-const agentRailCss = readFileSync(join(webDir, "components", "agent-rail.css"), "utf8").replace(/\r\n/g, "\n");
-const studioCss = readFileSync(join(webDir, "components", "studio.css"), "utf8").replace(/\r\n/g, "\n");
-
-const v3Themes = themes;
-
-/** The four grounds a v3 screen paints on: page, rail and panels, cards, inset wash. */
-const V3_GROUNDS = ["--bg", "--surface", "--card", "--wash"] as const;
-const onGrounds = (fg: string, where: string): Pair[] =>
-  V3_GROUNDS.map((ground) => ({ fg: v(fg), bg: v(ground), where: `${where} on ${ground}` }));
-
-const V3_INK_MAIN = onGrounds("--ink", "ink");
-const V3_INK_SECONDARY = [...onGrounds("--ink-2", "ink-2"), ...onGrounds("--accent-ink", "accent-ink")];
-const V3_INK_TERTIARY = onGrounds("--ink-3", "ink-3");
-
-/** Text on a filled control: the primary button at rest (both gradient stops) and on hover, the bubble. */
-const V3_ON_FILL: readonly Pair[] = [
-  { fg: v("--on-accent"), bg: v("--accent"), where: "primary button (top stop)" },
-  {
-    fg: v("--on-accent"),
-    bg: "color-mix(in srgb, var(--accent) 88%, #000000)",
-    where: "primary button (bottom stop)",
-  },
-  { fg: v("--on-accent"), bg: v("--accent-hover"), where: "primary button hover" },
-  { fg: v("--on-accent"), bg: v("--accent"), where: "current step dot" },
-  { fg: v("--on-bubble"), bg: v("--bubble"), where: "user bubble, toast" },
-  { fg: v("--accent-ink"), bg: v("--accent-soft"), where: "accent badge, selected chip, tab count" },
-];
-
-/**
- * Badges, field errors and a stat's delta: each status ink on its own tint and on a card. Status hues sit
- * only in badges, dots, meters and step checks (design-system.md section 2), never as text on the wash.
- */
-const V3_STATUS: readonly Pair[] = (["--ok", "--warn", "--danger", "--info"] as const).flatMap((tone) => [
-  { fg: v(tone), bg: v(`${tone}-soft`), where: `${tone} badge` },
-  { fg: v(tone), bg: v("--card"), where: `${tone} on a card` },
-]);
-
-/** WCAG 1.4.11: the focus ring, the tab indicator, a checked switch and its thumb, a sparkline, a ring's arc. */
-const V3_AFFORDANCES: readonly Pair[] = [
-  ...onGrounds("--accent", "accent affordance"),
-  { fg: "#ffffff", bg: v("--accent"), where: "switch thumb on checked track" },
-];
-
-describe("v3 palette contrast (WCAG 2.1)", () => {
-  it.each(v3Themes)("$name: main ink clears 14:1 on every v3 ground", ({ tokens }) => {
-    const failures = check(V3_INK_MAIN, tokens, 14);
-    expect(failures, `below 14:1:\n  ${failures.join("\n  ")}`).toEqual([]);
-  });
-
-  it.each(v3Themes)("$name: secondary ink and accent ink clear 7:1 on every v3 ground", ({ tokens }) => {
-    const failures = check(V3_INK_SECONDARY, tokens, 7);
-    expect(failures, `below 7:1:\n  ${failures.join("\n  ")}`).toEqual([]);
-  });
-
-  it.each(v3Themes)("$name: tertiary ink clears 4.5:1 on every v3 ground", ({ tokens }) => {
-    const failures = check(V3_INK_TERTIARY, tokens, 4.5);
-    expect(failures, `below 4.5:1:\n  ${failures.join("\n  ")}`).toEqual([]);
-  });
-
-  it.each(v3Themes)("$name: text on filled controls clears 4.5:1", ({ tokens }) => {
-    const failures = check(V3_ON_FILL, tokens, 4.5);
-    expect(failures, `below 4.5:1:\n  ${failures.join("\n  ")}`).toEqual([]);
-  });
-
-  it.each(v3Themes)("$name: every status ink clears 4.5:1 on its tint and on a card", ({ tokens }) => {
-    const failures = check(V3_STATUS, tokens, 4.5);
-    expect(failures, `below 4.5:1:\n  ${failures.join("\n  ")}`).toEqual([]);
-  });
-
-  it.each(v3Themes)("$name: accent affordances clear 3:1", ({ tokens }) => {
-    const failures = check(V3_AFFORDANCES, tokens, 3);
-    expect(failures, `below 3:1:\n  ${failures.join("\n  ")}`).toEqual([]);
-  });
-
-  it("defines the warning ink directly in :root and .dark, retiring the temporary [data-ui] bridge", () => {
-    expect(rootTokens.get("--warn")).toBe("#8a5300");
-    expect(declarations(rule(".dark")).get("--warn")).toBe("#ffc24d");
-    expect(globalsCss).not.toContain("\n[data-ui] {");
-    expect(globalsCss).not.toContain("\n.dark [data-ui] {");
-  });
-
-  it("every v3 pair resolves to a real colour in both themes", () => {
-    const all = [...V3_INK_MAIN, ...V3_INK_SECONDARY, ...V3_INK_TERTIARY, ...V3_ON_FILL, ...V3_STATUS, ...V3_AFFORDANCES];
-    for (const { name, tokens } of v3Themes) {
-      for (const { fg, bg } of all) {
-        expect(() => resolve(fg, tokens, resolve(bg, tokens)), `${fg} on ${bg} in ${name}`).not.toThrow();
-      }
-    }
-  });
-});
-
-// --- No violet, lavender or pink -----------------------------------------------------------------
-//
-// The landing page uses violet `#7b5cff` and pink `#ff4f9a`; the app never does (decision.md). Blue tints
-// lean toward sky (hue at most 223), so a hue from 228 up to 350 with any real colour in it is violet,
-// lavender, magenta, pink or rose. Near-greys (a channel spread under 16) carry no hue a person can see:
-// the desk's blue-black neutrals sit at 224 to 227 and are left alone.
-
-const BANNED_HUE = { from: 228, to: 350 } as const;
-const MIN_CHROMA = 16;
-
-/** The literals this guard was written against: the old companions, the old modes and the landing's two. */
-const RETIRED_LITERALS = [
-  "#8b5cf6",
-  "#ff5c8a",
-  "#b69cff",
-  "#ff8fb0",
-  "#7c3aed",
-  "#4f46e5",
-  "#db2777",
-  "#e11d48",
-  "#c026d3",
-  "#6063f1",
-  "#ae85f4",
-  "#938eef",
-  "#e76da3",
-  "#ec6e89",
-  "#d76be4",
-  "#8d8ff5",
-  "#7b5cff",
-  "#ff4f9a",
-] as const;
-
-const NAMED_PURPLES =
-  /\b(violet|darkviolet|blueviolet|purple|rebeccapurple|mediumpurple|indigo|magenta|fuchsia|darkmagenta|orchid|darkorchid|mediumorchid|plum|thistle|lavender|lavenderblush|pink|hotpink|deeppink|lightpink|mediumvioletred|palevioletred)\b/i;
-
-type Swatch = { text: string; rgb: Rgb };
-
-/** Every hex and rgb() colour written in a stylesheet. */
-function swatches(css: string): Swatch[] {
-  const out: Swatch[] = [];
-  for (const match of css.matchAll(/#(?:[0-9a-f]{6}|[0-9a-f]{3})\b/gi)) {
-    const rgb = parseHex(match[0]);
-    if (rgb) out.push({ text: match[0], rgb });
-  }
-  for (const match of css.matchAll(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/g)) {
-    out.push({ text: match[0], rgb: [Number(match[1]), Number(match[2]), Number(match[3])] });
-  }
-  return out;
-}
-
-/** hsl() colours, judged by their own hue and saturation. */
-function purpleHsl(css: string): string[] {
-  return [...css.matchAll(/hsla?\(\s*([\d.]+)(?:deg)?[\s,]+([\d.]+)%/g)]
-    .filter((m) => Number(m[1]) >= BANNED_HUE.from && Number(m[1]) < BANNED_HUE.to && Number(m[2]) >= 20)
-    .map((m) => m[0]);
-}
-
-function isPurple([r, g, b]: Rgb): boolean {
-  const chroma = Math.max(r, g, b) - Math.min(r, g, b);
-  if (chroma < MIN_CHROMA) return false;
-  const hue = hueOf([r, g, b]);
-  return hue >= BANNED_HUE.from && hue < BANNED_HUE.to;
-}
-
-const stripCssComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "");
-
-describe("no violet, lavender or pink (v3)", () => {
-  const sheets = [
-    { file: "app/globals.css", css: globalsCss },
-    { file: "components/ui/ui.css", css: uiCss },
-    { file: "components/agent-rail.css", css: agentRailCss },
-    { file: "components/studio.css", css: studioCss },
-  ] as const;
-
-  it("the detector flags the landing's violet and pink and passes the brand blues and the desk's neutrals", () => {
-    for (const hex of ["#7b5cff", "#ff4f9a", "#8b5cf6", "#c026d3", "#e11d48", "#e6e0ff"]) {
-      expect(isPurple(parseHex(hex) as Rgb), hex).toBe(true);
-    }
-    for (const hex of ["#1559ff", "#0a3bc4", "#2f64ff", "#86b1ff", "#18b6e0", "#12141b", "#313646", "#ff6a4d"]) {
-      expect(isPurple(parseHex(hex) as Rgb), hex).toBe(false);
-    }
-    expect(purpleHsl("color: hsl(270deg, 80%, 60%);")).toHaveLength(1);
-  });
-
-  it.each(sheets)("$file writes no violet, lavender or pink colour", ({ css }) => {
-    const found = swatches(css)
-      .filter(({ rgb }) => isPurple(rgb))
-      .map(({ text, rgb }) => `${text} (hue ${hueOf(rgb).toFixed(0)})`);
-    expect(found, `violet / lavender / pink literals:\n  ${found.join("\n  ")}`).toEqual([]);
-    expect(purpleHsl(css)).toEqual([]);
-    expect(stripCssComments(css), "a named purple or pink colour").not.toMatch(NAMED_PURPLES);
-  });
-
-  it.each(sheets)("$file carries none of the retired violet and pink literals", ({ css }) => {
-    const lower = css.toLowerCase();
-    expect(RETIRED_LITERALS.filter((hex) => lower.includes(hex))).toEqual([]);
-  });
-
-  it.each(themes)("$name: the accent companions are one hue family, blue running to sky", ({ tokens }) => {
-    for (const token of ["--accent", "--accent-2", "--accent-3", "--accent-4"]) {
-      const hue = hueOf(resolve(v(token), tokens));
-      expect(hue, `${token} hue`).toBeGreaterThanOrEqual(180);
-      expect(hue, `${token} hue`).toBeLessThan(BANNED_HUE.from);
-    }
-    // `--grad-text` (the gradient headline) and `--grad-accent` read only those companions.
-    for (const gradient of ["--grad-text", "--grad-accent"]) {
-      const value = tokens.get(gradient) ?? "";
-      const reads = [...value.matchAll(/var\((--[\w-]+)\)/g)].map((m) => m[1]);
-      expect(reads.length, gradient).toBeGreaterThan(0);
-      for (const read of reads) expect(["--accent", "--accent-2", "--accent-3", "--accent-4"]).toContain(read);
-    }
-  });
-
-  it.each(themes)("$name: every mode colour stays out of the violet and pink hues", ({ tokens }) => {
-    const purple = MODE_TOKENS.filter((mode) => isPurple(resolve(v(mode), tokens)));
-    expect(purple).toEqual([]);
   });
 });

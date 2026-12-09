@@ -18,27 +18,23 @@ export function ExampleGallery({ mode, onSelect }: ExampleGalleryProps) {
   const selected = entries.find((entry) => entry.exampleId === selectedId) ?? null;
 
   return (
-    <section className="space-y-2.5" data-testid="example-gallery">
-      <div>
-        <h2 className="text-[length:var(--t-sm)] font-semibold text-[var(--ink)]">{chrome.title}</h2>
-        <p className="mt-0.5 text-[length:var(--t-xs)] text-[var(--ink-3)]">{chrome.hint}</p>
-      </div>
-      <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 min-[1600px]:grid-cols-4 min-[2400px]:grid-cols-5">
+    <section className="mt-6" data-testid="example-gallery">
+      <h2 className="text-sm font-medium text-[var(--text)]">{chrome.title}</h2>
+      <p className="mt-1 text-xs text-[var(--text-3)]">{chrome.hint}</p>
+      <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3 min-[1600px]:grid-cols-4 min-[2400px]:grid-cols-5">
         {entries.map((entry, index) => {
           const isSelected = selectedId === entry.exampleId;
           return (
             <li key={entry.exampleId} className="enter-rise" style={{ "--i": index } as CSSProperties}>
               <button
                 type="button"
-                data-ui="card"
-                data-interactive=""
                 data-testid="example-card"
                 data-example-id={entry.exampleId}
                 aria-pressed={isSelected}
-                className="w-full px-3.5 py-2.5 text-left text-[length:var(--t-sm)] font-medium text-[var(--ink)]"
+                className="card-live w-full px-3 py-2.5 text-left text-sm text-[var(--text)]"
                 style={
                   isSelected
-                    ? ({ borderColor: "var(--accent)", background: "var(--accent-soft)", color: "var(--accent-ink)" } as CSSProperties)
+                    ? ({ borderColor: "var(--accent)", background: "var(--accent-soft)" } as CSSProperties)
                     : undefined
                 }
                 onClick={() => {
@@ -53,7 +49,7 @@ export function ExampleGallery({ mode, onSelect }: ExampleGalleryProps) {
         })}
       </ul>
       {selected ? (
-        <p className="text-[length:var(--t-sm)] text-[var(--ink-2)]" data-testid="example-result">
+        <p className="mt-3 text-sm text-[var(--text-2)]" data-testid="example-result">
           {selected.resultSummary}
         </p>
       ) : null}

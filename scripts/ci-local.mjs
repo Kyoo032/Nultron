@@ -66,7 +66,6 @@ const OPT_IN = {
   "formal:settle": "formal",
   "formal:settle:hazard": "formal",
   "formal:paid-gate": "formal",
-  "formal:gateway-key": "formal",
 };
 const optInFor = (step) => OPT_IN[step.name] ?? OPT_IN[step.group];
 const SANDBOX_NOT_BUILT = "sandbox runtime not built; run pnpm sandbox:build";
@@ -488,7 +487,6 @@ const HEAVY_STEP_WEIGHT = {
   "formal:settle": 55,
   "formal:settle:hazard": 55,
   "formal:paid-gate": 50,
-  "formal:gateway-key": 50,
   "test:packages/db": 40,
 };
 
@@ -812,8 +810,6 @@ function buildSteps(ctx) {
   addFormal("formal:settle:hazard", node(["scripts/formal/chat-run-settle.mjs", "--hazard"]));
   // The paid-gate check runs its tests with Vitest, without TLC.
   addFormal("formal:paid-gate", node([".cursor/skills/verify-paid-media-gate/scripts/check.mjs"]), false);
-  // The gateway-key isolation check also runs its tests with Vitest, without TLC.
-  addFormal("formal:gateway-key", node([".cursor/skills/verify-gateway-key-isolation/scripts/check.mjs"]), false);
   steps.push({
     group: "formal",
     name: "formal:sync-check",

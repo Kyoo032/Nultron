@@ -17,7 +17,7 @@ const webRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (relative: string) => readFileSync(join(webRoot, relative), "utf8").replace(/\r\n/g, "\n");
 
 const app = read("src/App.tsx");
-const rail = read("components/agent-rail.tsx");
+const rail = read("components/app-rail.tsx");
 const shell = read("components/app-shell.tsx");
 const redirect = read("components/mode-redirect.tsx");
 const keepAlive = read("components/work-mode-keep-alive.tsx");
@@ -96,10 +96,24 @@ describe("NotOnDeskCard", () => {
 });
 
 describe("the rail draws a skeleton, not a guess", () => {
-  it("draws quiet placeholders while the first host answer is pending, and marks the nav busy", () => {
-    expect(rail).toContain("const waiting = !loaded && agents.length === 0;");
-    expect(rail).toContain("aria-busy={waiting || undefined}");
-    expect(rail).toContain('data-testid="agent-rail-skeleton"');
+  it("draws the job-mode group and the skeleton while nothing is known, and never a mode that was not given", () => {
+    expect(rail).toContain("const modesPending = railModesPending(modesSource);");
+    expect(rail).toContain("{jobModes.length > 0 || modesPending ? (");
+    expect(rail).toContain("{modesPending ? <RailModesSkeleton collapsed={collapsed} rows={SKELETON_MODE_ROWS} /> : null}");
+    expect(rail).toContain("aria-busy={modesPending || undefined}");
+    expect(rail).toContain('modesSource = "host"');
+  });
+
+  it("swaps real rows in where the skeleton stood, without an entrance that would blank the group", () => {
+    expect(rail).toContain("const [startedPending] = useState(modesPending);");
+    // Every job-mode row, with or without a trailing control, gets its props from `itemProps`.
+    expect(rail).toContain("enter: !startedPending,");
+    expect(rail).toMatch(/\$\{enter \? "enter-slide " : ""\}hover-wiggle/);
+    expect(rail).toContain("enter = true,");
+  });
+
+  it("still filters the catalog by the given list only", () => {
+    expect(rail).toContain("PRODUCT_MODES.filter((mode) => visibleModes.includes(mode.id))");
   });
 
   it("does not loop: a skeleton that lasts one round trip is not decoration", () => {

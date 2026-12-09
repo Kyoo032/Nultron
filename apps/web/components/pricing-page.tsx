@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { PLAN_TIERS, type PlanTier } from "@agentforge/core/plans";
-import { Badge, Button, Card } from "@/components/ui";
 import { PlanBlockedScreen } from "./plan-blocked-screen";
 import { useHostCapabilities } from "@/lib/host-capabilities";
 import { t } from "@/lib/i18n";
@@ -52,6 +51,8 @@ function checkoutHrefForTier(tier: PlanTier, checkout: CheckoutOffer | undefined
   return checkout?.available === true && checkout.checkoutUrl ? checkout.checkoutUrl : null;
 }
 
+const CARD_BASE = "flex flex-col gap-4 rounded-xl border bg-[var(--surface)] p-5 text-[var(--text)] transition-shadow";
+
 function TierCard({
   tier,
   current,
@@ -67,67 +68,39 @@ function TierCard({
   const checkoutHref = checkoutHrefForTier(tier, checkout);
 
   return (
-    <Card
-      as="section"
-      padded
-      className={`flex flex-col gap-4 ${
-        highlighted ? "border-[color-mix(in_srgb,var(--accent)_45%,var(--line))] shadow-e2" : ""
-      }`}
+    <section
+      className={`${CARD_BASE} ${highlighted ? "raise border-[var(--accent)]" : "border-[var(--line)]"}`}
       data-testid={`pricing-tier-${tier.id}`}
       data-highlighted={highlighted ? "true" : "false"}
       data-current={current ? "true" : "false"}
       aria-labelledby={`pricing-name-${tier.id}`}
     >
       <div className="flex items-start justify-between gap-3">
-        <h2
-          id={`pricing-name-${tier.id}`}
-          className="font-heading text-heading font-bold tracking-[var(--track-tight)] text-[var(--ink)]"
-        >
+        <h2 id={`pricing-name-${tier.id}`} className="text-lg font-medium tracking-[var(--track)]">
           {t(tier.nameKey)}
         </h2>
-        {current ? <Badge tone="accent">{t("plans.currentBadge")}</Badge> : null}
+        {current ? <span className="tag tag-accent">{t("plans.currentBadge")}</span> : null}
       </div>
 
-      <p className="text-control text-[var(--ink-2)]">{t(tier.descriptionKey)}</p>
+      <p className="text-[13px] leading-relaxed text-[var(--text-2)]">{t(tier.descriptionKey)}</p>
 
-      <p
-        className="font-heading text-title font-bold tracking-[var(--track-snug)] text-[var(--ink)]"
-        data-testid={`pricing-price-${tier.id}`}
-      >
+      <p className="text-2xl font-medium tracking-[var(--track)]" data-testid={`pricing-price-${tier.id}`}>
         {t("plans.price.contact")}
       </p>
 
       <div className="border-t border-[var(--line)] pt-4">
-        <p className="text-label font-bold uppercase tracking-[0.04em] text-[var(--ink-3)]">
-          {t("plans.featuresLabel")}
-        </p>
-        <ul className="mt-2.5 space-y-2 text-control text-[var(--ink-2)]" data-testid={`pricing-features-${tier.id}`}>
+        <p className="panel-label">{t("plans.featuresLabel")}</p>
+        <ul className="mt-2 space-y-1.5 text-[13px] text-[var(--text-2)]" data-testid={`pricing-features-${tier.id}`}>
           {tier.featureKeys.map((key) => (
-            <li key={key} className="flex items-start gap-2">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-                className="mt-0.5 shrink-0 text-[var(--ok)]"
-              >
-                <path d="m5 12 5 5 9-10" />
-              </svg>
-              <span>{t(key)}</span>
-            </li>
+            <li key={key}>{t(key)}</li>
           ))}
         </ul>
       </div>
 
-      <div className="mt-auto border-t border-[var(--line)] pt-4">
+      <div className="mt-auto pt-2">
         {current ? (
           <p
-            className="flex h-[var(--ctl)] items-center justify-center rounded-control bg-[var(--wash)] text-control font-semibold text-[var(--ink-2)]"
+            className="text-[13px] font-medium text-[var(--text-2)]"
             data-testid={`pricing-cta-${tier.id}`}
             data-current="true"
           >
@@ -135,10 +108,7 @@ function TierCard({
           </p>
         ) : checkoutHref ? (
           <a
-            data-ui="button"
-            data-variant={highlighted ? "primary" : "secondary"}
-            data-size="md"
-            data-block=""
+            className={highlighted ? "btn btn-primary" : "btn btn-secondary"}
             data-testid={`pricing-cta-${tier.id}`}
             href={checkoutHref}
             rel="noreferrer noopener"
@@ -146,18 +116,17 @@ function TierCard({
             {t("plans.cta.contact")}
           </a>
         ) : (
-          <Button
+          <button
             type="button"
-            variant={highlighted ? "primary" : "secondary"}
-            block
+            className={highlighted ? "btn btn-primary" : "btn btn-secondary"}
             data-testid={`pricing-cta-${tier.id}`}
             onClick={onAsk}
           >
             {t("plans.cta.contact")}
-          </Button>
+          </button>
         )}
       </div>
-    </Card>
+    </section>
   );
 }
 
@@ -179,41 +148,36 @@ export function PricingView({ currentTierId, checkout }: PricingViewProps) {
   const [asked, setAsked] = useState(false);
 
   return (
-    <main className="h-full overflow-y-auto bg-[var(--bg)] text-[var(--ink)]" data-testid="pricing-page">
-      <div className="mx-auto max-w-[980px] px-6 py-10">
-        <header className="mx-auto max-w-[68ch] text-center">
-          <p className="text-label font-bold uppercase tracking-[0.06em] text-[var(--accent-ink)]">
-            {t("plans.kicker")}
-          </p>
-          <h1 className="mt-2 font-heading text-page-title font-bold tracking-[var(--track-tight)] text-[var(--ink)]">
-            {t("plans.title")}
-          </h1>
-          <p className="mt-2 text-body text-[var(--ink-2)]">{t("plans.intro")}</p>
-        </header>
+    <main
+      className="mx-auto h-full max-w-[var(--content-wide)] overflow-y-auto px-6 py-10 text-[var(--text)]"
+      data-testid="pricing-page"
+    >
+      <div className="kicker">{t("plans.kicker")}</div>
+      <h1 className="mt-2 text-2xl font-medium tracking-[var(--track)]">{t("plans.title")}</h1>
+      <p className="mt-2 max-w-[var(--content-narrow)] text-[13px] leading-relaxed text-[var(--text-2)]">
+        {t("plans.intro")}
+      </p>
 
-        {/* One column on a phone, two from the medium breakpoint: the cards stack rather than shrink. */}
-        <div className="mt-8 grid gap-5 md:grid-cols-2">
-          {PLAN_TIERS.map((tier) => (
-            <TierCard
-              key={tier.id}
-              tier={tier}
-              current={currentTierId !== null && currentTierId === tier.id}
-              checkout={checkout}
-              onAsk={() => setAsked(true)}
-            />
-          ))}
-        </div>
-
-        <div className="mt-6 rounded-card border border-[var(--line)] bg-[var(--surface)] px-5 py-4 text-center">
-          <p
-            className="text-control text-[var(--ink-2)]"
-            data-testid="pricing-contact-help"
-            role={asked ? "status" : undefined}
-          >
-            {t("plans.cta.contactHelp")}
-          </p>
-        </div>
+      {/* One column on a phone, two from the medium breakpoint: the cards stack rather than shrink. */}
+      <div className="mt-6 grid gap-4 md:grid-cols-2">
+        {PLAN_TIERS.map((tier) => (
+          <TierCard
+            key={tier.id}
+            tier={tier}
+            current={currentTierId !== null && currentTierId === tier.id}
+            checkout={checkout}
+            onAsk={() => setAsked(true)}
+          />
+        ))}
       </div>
+
+      <p
+        className="mt-5 text-[13px] text-[var(--text-2)]"
+        data-testid="pricing-contact-help"
+        role={asked ? "status" : undefined}
+      >
+        {t("plans.cta.contactHelp")}
+      </p>
     </main>
   );
 }

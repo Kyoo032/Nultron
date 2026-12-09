@@ -96,10 +96,10 @@ export function ChatLauncher({ onSuggest }: { onSuggest?: (text: string) => void
     >
       <ChatHero />
 
-      <p className="mt-5 text-center text-[var(--t-xs)] font-semibold uppercase tracking-[0.08em] text-[var(--ink-3)]">
+      <p className="mt-6 text-center text-xs font-medium uppercase tracking-[0.12em] text-[var(--text-3)]">
         {t("chat.empty.ideas.title")}
       </p>
-      <p className="mt-1 text-center text-[var(--t-xs)] text-[var(--ink-3)]" data-testid="chat-ideas-hint">
+      <p className="mt-1 text-center text-xs text-[var(--text-3)]" data-testid="chat-ideas-hint">
         {t("chat.empty.ideas.fillsComposer")}
       </p>
       {/* Columns come from the room the grid has (`.chat-ideas-grid`), not from the viewport. */}
@@ -108,7 +108,7 @@ export function ChatLauncher({ onSuggest }: { onSuggest?: (text: string) => void
           <button
             key={id}
             type="button"
-            className="chat-result-card card-live chat-reply enter-rise group flex items-start gap-3 px-4 py-3.5 text-left"
+            className="card-live chat-reply enter-rise group flex items-start gap-3 px-4 py-3.5 text-left"
             style={{ "--i": index + 4 } as CSSProperties}
             onClick={() => onSuggest?.(t(`chat.empty.ideas.${id}.prompt`))}
             data-testid="chat-suggestion"
@@ -119,12 +119,10 @@ export function ChatLauncher({ onSuggest }: { onSuggest?: (text: string) => void
               <IdeaIcon id={id} />
             </span>
             <span className="min-w-0">
-              <span className="block text-[var(--t-sm)] font-semibold text-[var(--ink)]">
+              <span className="block text-sm font-semibold text-[var(--text)]">
                 {t(`chat.empty.ideas.${id}.label`)}
               </span>
-              <span className="mt-0.5 block text-[var(--t-xs)] text-[var(--ink-3)]">
-                {t(`chat.empty.ideas.${id}.hint`)}
-              </span>
+              <span className="mt-0.5 block text-xs text-[var(--text-3)]">{t(`chat.empty.ideas.${id}.hint`)}</span>
             </span>
           </button>
         ))}

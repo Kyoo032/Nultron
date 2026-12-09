@@ -13,13 +13,8 @@ test.beforeEach(async ({ request }) => {
 
 test("edit shell renders on /edit", async ({ page }) => {
   await page.goto("/edit");
-  // In the v3 rail, specialist agents fold behind `rail-agents-toggle` with slug `va-<mode>`.
-  const agentsToggle = page.getByTestId("rail-agents-toggle");
-  await expect(agentsToggle).toBeVisible({ timeout: 30_000 });
-  if ((await agentsToggle.getAttribute("aria-expanded")) !== "true") {
-    await agentsToggle.click();
-  }
-  await expect(page.getByTestId("agent-va-edit")).toBeVisible({ timeout: 15_000 });
+  // The chat-first rail names a non-generalist agent `agent-<mode>`. `mode-edit` is the published rail.
+  await expect(page.getByTestId("agent-edit")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("mode-edit")).toHaveCount(0);
   await expect(page.getByTestId("edit-studio")).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId("edit-timeline")).toBeVisible();

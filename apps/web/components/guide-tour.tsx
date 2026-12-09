@@ -36,8 +36,8 @@ import { useProductBrand } from "@/lib/product-brand";
  * NOTHING HERE LOOPS. The timer runs only while the tour is open, and no animation repeats.
  */
 
-/** Theme-aware v3 scrim token (`--scrim` in `app/globals.css`). */
-const SCRIM = "var(--scrim)";
+/** A dark scrim in both themes; `--text` flips to near-white on the dark desk. */
+const SCRIM = "color-mix(in srgb, black 52%, transparent)";
 const CARD_MAX_WIDTH = 352;
 const RING_PAD = 4;
 const REMEASURE_MS = 400;
@@ -289,10 +289,10 @@ function GuideOverlay({ state, visibleModes }: OverlayProps) {
             top: spotlight.top - RING_PAD,
             width: spotlight.width + RING_PAD * 2,
             height: spotlight.height + RING_PAD * 2,
-            borderRadius: "var(--r-sm)",
+            borderRadius: 10,
             boxShadow: `0 0 0 2px var(--accent), 0 0 0 100vmax ${SCRIM}`,
             transition:
-              "left var(--dur-3) var(--ease), top var(--dur-3) var(--ease), width var(--dur-3) var(--ease), height var(--dur-3) var(--ease)",
+              "left var(--motion-3) var(--ease-out), top var(--motion-3) var(--ease-out), width var(--motion-3) var(--ease-out), height var(--motion-3) var(--ease-out)",
           }}
         />
       ) : null}
@@ -312,7 +312,7 @@ function GuideOverlay({ state, visibleModes }: OverlayProps) {
           width: cardWidth,
           // Not shown until it has been measured once, so it never flashes at 0,0 on the way in.
           visibility: measure.cardHeight === 0 ? "hidden" : "visible",
-          transition: "left var(--dur-3) var(--ease), top var(--dur-3) var(--ease)",
+          transition: "left var(--motion-3) var(--ease-out), top var(--motion-3) var(--ease-out)",
         }}
         onNext={() => dispatchGuide({ type: "next" })}
         onBack={() => dispatchGuide({ type: "back" })}

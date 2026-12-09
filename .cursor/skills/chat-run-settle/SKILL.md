@@ -154,9 +154,7 @@ A write that rejects after the claim is not modeled. The catch path calls `persi
 
 Coverage: `packages/host/src/runs.ts` (`startModalityRun`), `packages/host/src/threads.ts` (`finishRun`), `packages/host/src/usage-record.ts` (`recordChatRunUsage`), `packages/db/src/client.ts` (driver import), and `packages/core/src/runtime/ai-sdk-runtime.ts` (stream completion and usage drain).
 
-Sync commit: `2ddec3a0` (`fix/pusat-self-serve-key`, 2026-12-09). Since `aabacd40`, commit `76a6dc50` (SR-294) removed `attachedText` from the `createEgressGuard(...)` call in `packages/core/src/runtime/ai-sdk-runtime.ts`, leaving `run.completed`, `usageDrainTimer`, `startModalityRun`, `finishRun`, `recordChatRunUsage`, the `better-sqlite3` driver, and all sixteen settlement switches unchanged. Default (44 distinct states) and `--hazard` (`PASS: nothing breaks`) passed on `2ddec3a0` under `eclipse-temurin:17-jre` (OpenJDK 17) and pinned TLC 1.7.4 (`sha256: 936a2620...050e88`).
-
-Earlier sync (`aabacd40`, `dev`, 2026-12-07). Verified after PR #349 (`packages/host/src/threads.ts`: added optional `allowedAgentIds` SQL predicate to `listWorkspaceThreads`, shifting `insertRun`/`finishRun` +8 lines without touching `finishRun`) and PR #355 (`packages/db/src/client.ts`: extracted `dotenv` loading to `loadAgentforgeDotenv` without touching the `better-sqlite3` driver or settlement switches). Default (44 distinct states) and `--hazard` (`PASS: nothing breaks`) passed under `eclipse-temurin:17-jre` (OpenJDK 17) and pinned TLC 1.7.4 (`sha256: 936a2620...050e88`).
+Sync commit: `aabacd40` (`dev`, 2026-12-07). Verified after PR #349 (`packages/host/src/threads.ts`: added optional `allowedAgentIds` SQL predicate to `listWorkspaceThreads`, shifting `insertRun`/`finishRun` +8 lines without touching `finishRun`) and PR #355 (`packages/db/src/client.ts`: extracted `dotenv` loading to `loadAgentforgeDotenv` without touching the `better-sqlite3` driver or settlement switches). Default (44 distinct states) and `--hazard` (`PASS: nothing breaks`) passed under `eclipse-temurin:17-jre` (OpenJDK 17) and pinned TLC 1.7.4 (`sha256: 936a2620...050e88`).
 
 Earlier sync (`bb7fc67a`, `t3/unified-agents-orchestrator-rollout`, 2026-12-07): Unified Agents updated `prepareChatRun` in `packages/host/src/runs.ts` (resolving `agentPolicy.preferredTier` and reasoning effort defaults) without touching `startModalityRun`, the sixteen settlement switches, `finishRun`, or `recordChatRunUsage`.
 
@@ -167,7 +165,7 @@ To check whether the verification needs another look:
 ```bash
 pnpm formal:sync-check
 # or manually:
-git log --oneline 2ddec3a0..HEAD -- packages/host/src/runs.ts packages/host/src/threads.ts packages/host/src/usage-record.ts packages/db/src/client.ts packages/core/src/runtime/ai-sdk-runtime.ts
+git log --oneline aabacd40..HEAD -- packages/host/src/runs.ts packages/host/src/threads.ts packages/host/src/usage-record.ts packages/db/src/client.ts packages/core/src/runtime/ai-sdk-runtime.ts
 ```
 
 `ai-sdk-runtime.ts` is included in `Coverage` so line references for `run.completed` (`:665`) and model stream outcomes stay current.

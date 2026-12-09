@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { Button } from "@/components/ui";
 import { t } from "@/lib/i18n";
 import { Link } from "@/lib/nav";
 
@@ -40,7 +39,7 @@ export function DirectChatAdvisory({ agentName, brandName }: { agentName: string
     <div
       role="status"
       data-testid="direct-chat-advisory"
-      className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] bg-[var(--surface)] px-4 py-2 text-label text-[var(--ink-2)]"
+      className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] bg-[var(--surface-2,var(--surface))] px-4 py-2 text-xs text-[var(--text-2)]"
     >
       <p className="min-w-0 flex-1">
         {t("agents.directAdvisory.body", { name: agentName, brand: brandName })}
@@ -48,23 +47,20 @@ export function DirectChatAdvisory({ agentName, brandName }: { agentName: string
       <div className="flex shrink-0 items-center gap-2">
         <Link
           href="/chat"
-          data-ui="button"
-          data-variant="ghost"
-          data-size="sm"
+          className="font-medium text-[var(--accent)] hover:underline"
           data-testid="direct-chat-back-main"
         >
           {t("agents.directAdvisory.backToMain", { brand: brandName })}
         </Link>
-        <Button
-          variant="ghost"
-          size="sm"
-          iconOnly
+        <button
+          type="button"
+          className="text-[var(--text-3)] hover:text-[var(--text)]"
           aria-label={t("agents.directAdvisory.dismiss")}
           onClick={onDismiss}
           data-testid="direct-chat-dismiss"
         >
           ×
-        </Button>
+        </button>
       </div>
     </div>
   );

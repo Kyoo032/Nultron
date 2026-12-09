@@ -1,7 +1,6 @@
 {
   "title": "Konektor (MCP)",
   "intro": "Hubungkan Gmail, Google Drive, OneDrive, dan Notion sebagai sumber hanya-baca untuk meja kerja ini.",
-  "connectedCount": "{count} terhubung",
   "loading": "Memuat konektor…",
   "boundaries": {
     "title": "Batas Sandbox & Agen",

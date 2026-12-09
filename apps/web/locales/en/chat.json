@@ -72,15 +72,7 @@
     "mascotHello": "Say hello"
   },
   "header": {
-    "menu": "Chat details",
-    "live": "Live"
-  },
-  "details": {
-    "contextPercent": "{percent}% used",
-    "noSources": "No retrieved sources yet",
-    "teamSessions": "Agent team sessions",
-    "noTeamSessions": "No delegated sessions in this chat",
-    "close": "Close chat details"
+    "menu": "Chat details"
   },
   "account": {
     "label": "Account"
@@ -91,8 +83,6 @@
     "thinkingPrefix": "Thinking",
     "attach": "Attach",
     "send": "Send",
-    "stop": "Stop generating",
-    "enterToSend": "Enter to send",
     "needsKey": "Paste a key in Settings before this can run.",
     "sending": "Sending…",
     "thinking": "Thinking",
@@ -117,12 +107,6 @@
   "turn": {
     "thinking": "Thinking",
     "thinkingPlaceholder": "Thinking…",
-    "stepOne": "1 step",
-    "stepsCount": "{n} steps",
-    "elapsedSeconds": "{seconds} s",
-    "thoughtFor": "Thought for {seconds} s",
-    "copy": "Copy answer",
-    "copied": "Copied",
     "continue": "Continue",
     "retry": "Try again"
   },

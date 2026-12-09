@@ -3,7 +3,6 @@
 import { useState } from "react";
 import type { ReportLocale } from "@agentforge/core/finance";
 import { FormattedText } from "@/components/formatted-text";
-import { Button } from "@/components/ui";
 import { FinanceResultPanel } from "@/components/finance-steps/finance-result-panel";
 import { financeStepsFor } from "@/components/finance-steps/registry";
 import { getArtifact } from "@/lib/artifacts-client";
@@ -60,11 +59,11 @@ function figureText(figure: FinanceHeadlineFigure): string {
 
 function HeadlineFigure({ figure }: { readonly figure: FinanceHeadlineFigure }) {
   return (
-    <div className="min-w-0 rounded-[var(--r-sm)] border border-[var(--line)] bg-[var(--wash)] px-3 py-2" data-testid="chat-finance-figure">
-      <dt className="truncate text-[var(--t-xs)] text-[var(--ink-3)]" title={figure.label}>
+    <div className="min-w-0 rounded-lg border border-[var(--line)] px-2 py-1.5" data-testid="chat-finance-figure">
+      <dt className="truncate text-[11px] text-[var(--text-3)]" title={figure.label}>
         {figure.label}
       </dt>
-      <dd className="mt-0.5 font-mono text-[var(--t-sm)] font-semibold tabular-nums text-[var(--ink)] [overflow-wrap:anywhere]">
+      <dd className="text-sm font-semibold tabular-nums text-[var(--text)] [overflow-wrap:anywhere]">
         {figureText(figure)}
       </dd>
     </div>
@@ -160,57 +159,56 @@ export function FinanceCard({ model, defaultOpen = false, initialArtifact }: Car
 
   return (
     <section
-      className="chat-result-card min-w-0 p-4"
-      data-ui="card"
+      className="min-w-0 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-3 shadow-elev-1"
       data-testid="chat-finance-card"
       data-artifact-id={artifactId ?? undefined}
       data-open={showView ? "true" : "false"}
     >
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-2">
         <div className="min-w-0 flex-1 basis-48">
-          <p className="text-[var(--t-xs)] font-semibold uppercase tracking-[0.08em] text-[var(--ink-3)]">
+          <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-[var(--text-3)]">
             {t("agents.finance.taskLine", { task: t(`finance.tasks.${model.task}.label`) })}
           </p>
           <h4
-            className="mt-1 break-words text-[var(--t-md)] font-semibold text-[var(--ink)] [overflow-wrap:anywhere]"
+            className="mt-0.5 break-words text-sm font-semibold text-[var(--text)] [overflow-wrap:anywhere]"
             data-testid="chat-finance-title"
           >
             {title}
           </h4>
           {problems === null ? (
-            <p className="mt-1 text-[var(--t-xs)] text-[var(--ink-2)]" data-testid="chat-finance-checks">
+            <p className="mt-0.5 text-xs text-[var(--text-2)]" data-testid="chat-finance-checks">
               {t("agents.finance.checksPassed")}
             </p>
           ) : (
-            <p className="mt-1 text-[var(--t-xs)] text-[var(--danger)]" data-testid="chat-finance-checks" data-failed="true">
+            <p className="mt-0.5 text-xs text-[var(--danger)]" data-testid="chat-finance-checks" data-failed="true">
               {problems}
             </p>
           )}
         </div>
         {artifactId ? (
           <div className="flex flex-wrap gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
+            <button
+              type="button"
+              className="btn btn-secondary"
               onClick={onToggle}
               aria-expanded={open}
               aria-label={t(open ? "agents.finance.closeAria" : "agents.finance.openAria", { title })}
               data-testid="chat-finance-open"
             >
               {open ? t("agents.finance.close") : t("agents.finance.open")}
-            </Button>
+            </button>
             {DOWNLOAD_FORMATS.map((format) => (
-              <Button
+              <button
                 key={format}
-                variant="secondary"
-                size="sm"
+                type="button"
+                className="btn btn-secondary"
                 onClick={() => void onDownload(artifactId, format)}
                 disabled={downloading !== null}
                 aria-label={t("agents.finance.downloadAria", { title, format: t(FORMAT_KEYS[format]) })}
                 data-testid={`chat-finance-download-${format}`}
               >
                 {downloading === format ? t("agents.finance.downloading") : t(FORMAT_KEYS[format])}
-              </Button>
+              </button>
             ))}
           </div>
         ) : null}
@@ -218,7 +216,7 @@ export function FinanceCard({ model, defaultOpen = false, initialArtifact }: Car
 
       {model.headline.length > 0 ? (
         <dl
-          className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4"
+          className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4"
           aria-label={t("agents.finance.headlineAria")}
           data-testid="chat-finance-headline"
         >
@@ -230,13 +228,13 @@ export function FinanceCard({ model, defaultOpen = false, initialArtifact }: Car
       ) : null}
 
       {downloadFailed ? (
-        <p className="mt-2 text-[var(--t-xs)] text-[var(--danger)]" role="alert" data-testid="chat-finance-download-error">
+        <p className="mt-2 text-xs text-[var(--danger)]" role="alert" data-testid="chat-finance-download-error">
           {t("agents.finance.downloadFailed")}
         </p>
       ) : null}
 
       {artifactId === null ? (
-        <p className="mt-2 text-[var(--t-xs)] text-[var(--ink-3)]" data-testid="chat-finance-not-saved">
+        <p className="mt-2 text-xs text-[var(--text-3)]" data-testid="chat-finance-not-saved">
           {t("agents.finance.notSaved")}
         </p>
       ) : null}
@@ -252,11 +250,11 @@ export function FinanceCard({ model, defaultOpen = false, initialArtifact }: Car
           {body.status === "loaded" ? (
             <OpenView view={body.view} task={model.task} />
           ) : body.status === "failed" ? (
-            <p className="text-[var(--t-xs)] text-[var(--danger)]" role="alert" data-testid="chat-finance-error">
+            <p className="text-xs text-[var(--danger)]" role="alert" data-testid="chat-finance-error">
               {t("agents.finance.loadFailed")}
             </p>
           ) : (
-            <p className="text-[var(--t-xs)] text-[var(--ink-3)]" data-testid="chat-finance-loading">
+            <p className="text-xs text-[var(--text-3)]" data-testid="chat-finance-loading">
               {t("agents.finance.loading")}
             </p>
           )}

@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import { DEFAULT_GATEWAY_IMAGE_MODEL, DEFAULT_GATEWAY_VIDEO_MODEL } from "@agentforge/core/media-kind";
 import { isAppLocale, parseAppLocale, type AppLocale } from "@agentforge/core/locale";
 import { UiSelect } from "@/components/ui-select";
-import { Badge, Button, Card, CardBody, CardFoot, CardHead, Field, Input, SegmentedControl } from "@/components/ui";
 import { apiFetch, checkGateway } from "@/lib/api-client";
 import { useMayChangeCompanyKey } from "@/lib/company-key-access";
 import { publishGate } from "@/lib/gate-state";
@@ -21,11 +20,10 @@ import { useHostCapabilities } from "@/lib/host-capabilities";
 import { applyLocale, getLocale, LOCALE_RESTART_EVENT, t } from "@/lib/i18n";
 import { gatewayHostLabel, useProductBrand } from "@/lib/product-brand";
 import { useSession } from "@/lib/session";
-import { getStoredTheme, resolveTheme, setStoredTheme, type Theme } from "@/lib/theme";
 import { useWorkspaceScope } from "@/lib/workspace-scope";
 import { AccountPlanPanel } from "./account-plan-panel";
-import { PasswordInput } from "./password-input";
 import { AccountSessionRow } from "./account-session-row";
+import { PasswordInput } from "./password-input";
 import { SettingsPasswordCard } from "./settings-password-card";
 import { SettingsTwoFactorCard } from "./settings-two-factor-card";
 import { useActionStepUp } from "./action-step-up";
@@ -41,18 +39,8 @@ type Probe = {
   detectedDialect?: string;
 };
 
-function gatewayBadgeTone(status: GatewayGateStatus): "ok" | "warn" | "danger" | "neutral" {
-  if (status === "ok") {
-    return "ok";
-  }
-  if (status === "unreachable") {
-    return "warn";
-  }
-  if (status === "invalid_key" || status === "error") {
-    return "danger";
-  }
-  return "neutral";
-}
+const fieldClass =
+  "mt-1.5 w-full rounded-xl border border-[var(--line)] bg-[var(--surface-2)]/50 px-3 py-2 text-sm text-[var(--text)] placeholder:text-[var(--text-3)] focus:border-[var(--accent)] focus:bg-[var(--surface)] focus:outline-none";
 
 export function runtimeStatusLabel(mode: "ai" | "stub", mayChangeKey: boolean): string {
   if (mode === "ai") {
@@ -252,7 +240,6 @@ export function SettingsPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   // A queued wipe the host will apply on the next launch; the reset card offers to call it off.
   const [resetPending, setResetPending] = useState(false);
-  const [theme, setTheme] = useState<Theme>(() => resolveTheme(getStoredTheme()));
 
   // Only the host label ever reaches the UI: the endpoint itself is pinned and stays hidden.
   const gatewayEndpoint = gateway?.endpoint ?? gatewayBaseUrl;
@@ -388,8 +375,7 @@ export function SettingsPage() {
       let latestPayload: SettingsPayload | null = null;
 
       if (wantsKeyWrite) {
-        // A first key is onboarding; replacing a saved key still needs fresh proof.
-        const proof = sessions && hasOpenai ? await stepUp.ask("gateway_key_change") : {};
+        const proof = sessions ? await stepUp.ask("gateway_key_change") : {};
         if (!proof) return;
         const answer = await readSettingsAnswer(
           () =>
@@ -613,358 +599,304 @@ export function SettingsPage() {
         .join(" · ");
 
   return (
-    <main className="mx-auto max-w-[var(--read-max)] space-y-5 px-6 py-7 text-[var(--ink)]">
+    <main className="mx-auto max-w-[var(--content-narrow)] space-y-6 px-6 py-7 text-[var(--text)]">
       {stepUp.dialog}
       <div className="space-y-1.5">
-        <p className="text-control text-[var(--ink-2)]" data-testid="settings-intro">
+        <p className="text-sm text-[var(--text-2)]" data-testid="settings-intro">
           {introText}
         </p>
-        <p className="text-label text-[var(--ink-3)]" data-testid="runtime-status">
+        <p className="text-xs text-[var(--text-3)]" data-testid="runtime-status">
           {t("settings.status", { details: statusDetails })}
         </p>
         {loadError ? (
-          <p
-            className="rounded-control border border-[color-mix(in_srgb,var(--danger)_35%,var(--line))] bg-[var(--danger-soft)] px-3.5 py-2.5 text-control font-medium text-[var(--danger)]"
-            role="alert"
-            data-testid="settings-load-error"
-          >
+          <p className="pt-1 text-sm text-[var(--danger)]" role="alert" data-testid="settings-load-error">
             {loadError}
           </p>
         ) : null}
       </div>
 
       {/* Primary: Gateway key & spend cap */}
-      <form onSubmit={(event) => void onSubmit(event)} className="space-y-2.5" data-testid="settings-form">
-        <Card as="section">
-          <CardHead
-            level={2}
-            title={t("settings.gatewayHeading", { gatewayName })}
-            sub={mayChangeKey ? t("settings.gatewayHelp") : undefined}
-            actions={
-              <div
-                className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 text-label text-[var(--ink-3)]"
-                data-testid="settings-gateway-status"
+      <form onSubmit={(event) => void onSubmit(event)} className="space-y-3" data-testid="settings-form">
+        <section className="space-y-4 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--text)]">
+                {t("settings.gatewayHeading", { gatewayName })}
+              </h2>
+              {mayChangeKey ? <p className="mt-0.5 text-xs text-[var(--text-3)]">{t("settings.gatewayHelp")}</p> : null}
+            </div>
+            <div
+              className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[var(--text-3)]"
+              data-testid="settings-gateway-status"
+            >
+              {gateway ? (
+                <span className="rounded-pill border border-[var(--line)] bg-[var(--surface-2)] px-2.5 py-0.5 font-medium text-[var(--text-2)]">
+                  {t(gatewayStatusKey(gateway.status))}
+                </span>
+              ) : null}
+              {gatewayCheckedAt ? <span>{t("settings.gateway.lastChecked", { date: gatewayCheckedAt })}</span> : null}
+              <button
+                type="button"
+                className="underline underline-offset-2 hover:text-[var(--text)] disabled:opacity-50"
+                onClick={() => void onRecheckGateway()}
+                disabled={gatewayBusy}
+                data-testid="settings-gateway-recheck"
               >
-                {gateway ? (
-                  <Badge tone={gatewayBadgeTone(gateway.status)} dot>
-                    {t(gatewayStatusKey(gateway.status))}
-                  </Badge>
-                ) : null}
-                {gatewayCheckedAt ? <span>{t("settings.gateway.lastChecked", { date: gatewayCheckedAt })}</span> : null}
-                <Button
+                {t("settings.gateway.recheck")}
+              </button>
+            </div>
+          </div>
+
+          {gateway?.grace && gatewayLastOkAt ? (
+            <p className="text-xs text-[var(--text-2)]" data-testid="settings-gateway-grace">
+              {t("settings.gateway.grace", { date: gatewayLastOkAt })}
+            </p>
+          ) : null}
+          {gatewayReason ? (
+            <p className="text-sm text-[var(--danger)]" data-testid="settings-gateway-reason">
+              {t(gatewayReason, { gatewayName })}
+            </p>
+          ) : null}
+
+          {mayChangeKey ? (
+            <label className="block text-xs font-medium text-[var(--text-2)]">
+              {t("settings.keyLabel")}
+              <PasswordInput
+                containerClassName="relative mt-1.5 block"
+                className={fieldClass.replace("mt-1.5 ", "")}
+                autoComplete="off"
+                placeholder={hasOpenai ? t("settings.keyPlaceholderSaved") : t("settings.keyPlaceholderEmpty")}
+                value={openaiApiKey}
+                onChange={(event) => {
+                  setOpenaiApiKey(event.target.value);
+                  if (!event.target.value.trim()) {
+                    setConfirmReplaceOpen(false);
+                  }
+                }}
+                data-testid="openai-key"
+                toggleTestId="openai-key-toggle"
+              />
+            </label>
+          ) : (
+            <p className="text-sm text-[var(--text-2)]" data-testid="settings-key-restricted">
+              {t("settings.keyRestricted")}
+            </p>
+          )}
+
+          {confirmReplaceOpen ? (
+            <div
+              className="space-y-2.5 rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/5 p-3.5"
+              data-testid="settings-key-replace-confirm"
+            >
+              <p className="text-sm font-medium text-[var(--text)]">{t("settings.keyReplaceConfirmTitle")}</p>
+              <p className="text-xs text-[var(--text-2)]">
+                {t("settings.keyReplaceConfirmBody", { gatewayName })}
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
                   type="button"
-                  variant="secondary"
-                  size="sm"
-                  busy={gatewayBusy}
-                  onClick={() => void onRecheckGateway()}
-                  disabled={gatewayBusy}
-                  data-testid="settings-gateway-recheck"
+                  className="btn btn-primary disabled:opacity-50"
+                  disabled={busy}
+                  data-testid="settings-key-replace-submit"
+                  onClick={() => void onSubmit(undefined, true)}
                 >
-                  {t("settings.gateway.recheck")}
-                </Button>
+                  {t("settings.keyReplaceConfirmSubmit")}
+                </button>
+                <button
+                  type="button"
+                  className="rounded-md px-3 py-1.5 text-sm text-[var(--text-2)] underline disabled:opacity-50"
+                  disabled={busy}
+                  data-testid="settings-key-replace-cancel"
+                  onClick={() => setConfirmReplaceOpen(false)}
+                >
+                  {t("settings.keyReplaceCancel")}
+                </button>
               </div>
-            }
-          />
+            </div>
+          ) : null}
 
-          <CardBody className="space-y-4">
-            {gateway?.grace && gatewayLastOkAt ? (
-              <p
-                className="rounded-control bg-[var(--warn-soft)] px-3.5 py-2 text-label font-medium text-[var(--warn)]"
-                data-testid="settings-gateway-grace"
-              >
-                {t("settings.gateway.grace", { date: gatewayLastOkAt })}
-              </p>
-            ) : null}
-            {gatewayReason ? (
-              <p
-                className="rounded-control border border-[color-mix(in_srgb,var(--danger)_35%,var(--line))] bg-[var(--danger-soft)] px-3.5 py-2.5 text-control font-medium text-[var(--danger)]"
-                data-testid="settings-gateway-reason"
-              >
-                {t(gatewayReason, { gatewayName })}
-              </p>
-            ) : null}
-
-            {mayChangeKey ? (
-              <Field label={t("settings.keyLabel")}>
+          {reauthOpen ? (
+            <div
+              className="space-y-2.5 rounded-xl border border-[var(--line)] bg-[var(--surface-2)]/60 p-3.5"
+              data-testid="settings-reauth-panel"
+            >
+              <label className="block text-xs font-medium text-[var(--text-2)]">
+                {t("settings.reauthPasswordLabel")}
                 <PasswordInput
-                  autoComplete="off"
-                  placeholder={hasOpenai ? t("settings.keyPlaceholderSaved") : t("settings.keyPlaceholderEmpty")}
-                  value={openaiApiKey}
-                  onChange={(event) => {
-                    setOpenaiApiKey(event.target.value);
-                    if (!event.target.value.trim()) {
-                      setConfirmReplaceOpen(false);
-                    }
-                  }}
-                  data-testid="openai-key"
-                  toggleTestId="openai-key-toggle"
+                  containerClassName="relative mt-1.5 block"
+                  className={fieldClass.replace("mt-1.5 ", "")}
+                  autoComplete="current-password"
+                  placeholder={t("settings.reauthPasswordPlaceholder")}
+                  value={reauthPassword}
+                  onChange={(event) => setReauthPassword(event.target.value)}
+                  data-testid="settings-reauth-password"
+                  toggleTestId="settings-reauth-password-toggle"
                 />
-              </Field>
-            ) : (
-              <p className="text-control text-[var(--ink-2)]" data-testid="settings-key-restricted">
-                {t("settings.keyRestricted")}
-              </p>
-            )}
-
-            {confirmReplaceOpen ? (
-              <div
-                className="space-y-2.5 rounded-control border border-[color-mix(in_srgb,var(--danger)_35%,var(--line))] bg-[var(--danger-soft)] p-3.5"
-                data-testid="settings-key-replace-confirm"
+              </label>
+              <button
+                type="button"
+                className="btn btn-primary disabled:opacity-50"
+                disabled={reauthBusy || !reauthPassword}
+                data-testid="settings-reauth-submit"
+                onClick={() => void onPreviewReauth()}
               >
-                <p className="text-control font-semibold text-[var(--ink)]">{t("settings.keyReplaceConfirmTitle")}</p>
-                <p className="text-label text-[var(--ink-2)]">
-                  {t("settings.keyReplaceConfirmBody", { gatewayName })}
-                </p>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    tone="danger"
-                    size="sm"
-                    disabled={busy}
-                    data-testid="settings-key-replace-submit"
-                    onClick={() => void onSubmit(undefined, true)}
-                  >
-                    {t("settings.keyReplaceConfirmSubmit")}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy}
-                    data-testid="settings-key-replace-cancel"
-                    onClick={() => setConfirmReplaceOpen(false)}
-                  >
-                    {t("settings.keyReplaceCancel")}
-                  </Button>
-                </div>
-              </div>
-            ) : null}
+                {t("settings.reauthSubmit")}
+              </button>
+            </div>
+          ) : null}
 
-            {reauthOpen ? (
-              <div
-                className="space-y-3 rounded-control border border-[var(--line)] bg-[var(--wash)] p-3.5"
-                data-testid="settings-reauth-panel"
-              >
-                <Field label={t("settings.reauthPasswordLabel")}>
-                  <PasswordInput
-                    autoComplete="current-password"
-                    placeholder={t("settings.reauthPasswordPlaceholder")}
-                    value={reauthPassword}
-                    onChange={(event) => setReauthPassword(event.target.value)}
-                    data-testid="settings-reauth-password"
-                    toggleTestId="settings-reauth-password-toggle"
-                  />
-                </Field>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  busy={reauthBusy}
-                  disabled={reauthBusy || !reauthPassword}
-                  data-testid="settings-reauth-submit"
-                  onClick={() => void onPreviewReauth()}
-                >
-                  {t("settings.reauthSubmit")}
-                </Button>
-              </div>
-            ) : null}
+          {hasOpenai && mayChangePolicy ? (
+            <label className="block text-xs font-medium text-[var(--text-2)]">
+              {t("settings.editCapLabel")}
+              <input
+                className={fieldClass}
+                type="number"
+                min={0.5}
+                max={50}
+                step={0.5}
+                value={editTurnCapUsd}
+                onChange={(event) => {
+                  const next = Number(event.target.value);
+                  if (!Number.isFinite(next)) {
+                    return;
+                  }
+                  setEditTurnCapUsd(Math.min(50, Math.max(0.5, next)));
+                }}
+                data-testid="settings-edit-turn-cap"
+              />
+            </label>
+          ) : null}
+          {hasOpenai && !mayChangePolicy ? (
+            <p className="text-xs text-[var(--text-2)]" data-testid="settings-edit-turn-cap-readonly">
+              {t("settings.editCapLabel")}: ${editTurnCapUsd}
+            </p>
+          ) : null}
 
-            {hasOpenai && mayChangePolicy ? (
-              <Field label={t("settings.editCapLabel")}>
-                <Input
-                  type="number"
-                  min={0.5}
-                  max={50}
-                  step={0.5}
-                  value={editTurnCapUsd}
-                  onChange={(event) => {
-                    const next = Number(event.target.value);
-                    if (!Number.isFinite(next)) {
-                      return;
-                    }
-                    setEditTurnCapUsd(Math.min(50, Math.max(0.5, next)));
-                  }}
-                  data-testid="settings-edit-turn-cap"
-                />
-              </Field>
-            ) : null}
-            {hasOpenai && !mayChangePolicy ? (
-              <p className="text-label text-[var(--ink-2)]" data-testid="settings-edit-turn-cap-readonly">
-                {t("settings.editCapLabel")}: ${editTurnCapUsd}
+          {hasOpenai && openaiKeyFingerprint ? (
+            <p className="text-xs text-[var(--text-3)]" data-testid="key-fingerprint">
+              {t("settings.fingerprint", { fingerprint: openaiKeyFingerprint })}
+            </p>
+          ) : null}
+
+          {mayChangeKey && hasPreviousOpenaiKey ? (
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface-2)]/40 px-3.5 py-2.5"
+              data-testid="settings-gateway-rollback-card"
+            >
+              <p className="text-xs text-[var(--text-2)]">
+                {previousOpenaiKeyFingerprint
+                  ? t("settings.keyRollbackHint", {
+                      fingerprint: previousOpenaiKeyFingerprint,
+                      date: previousReplacedDate ?? "",
+                    })
+                  : t("settings.keyRollbackHintNoFp", { date: previousReplacedDate ?? "" })}
               </p>
-            ) : null}
-
-            {hasOpenai && openaiKeyFingerprint ? (
-              <p className="font-mono text-label text-[var(--ink-3)]" data-testid="key-fingerprint">
-                {t("settings.fingerprint", { fingerprint: openaiKeyFingerprint })}
-              </p>
-            ) : null}
-
-            {mayChangeKey && hasPreviousOpenaiKey ? (
-              <div
-                className="flex flex-wrap items-center justify-between gap-3 rounded-control border border-[var(--line)] bg-[var(--wash)] px-3.5 py-2.5"
-                data-testid="settings-gateway-rollback-card"
+              <button
+                type="button"
+                className="rounded-md border border-[var(--line)] px-3 py-1 text-xs font-medium text-[var(--text)] hover:bg-[var(--surface-2)] disabled:opacity-50"
+                disabled={rollbackBusy || busy}
+                data-testid="settings-gateway-rollback"
+                onClick={() => void onRollbackKey()}
               >
-                <p className="text-label text-[var(--ink-2)]">
-                  {previousOpenaiKeyFingerprint
-                    ? t("settings.keyRollbackHint", {
-                        fingerprint: previousOpenaiKeyFingerprint,
-                        date: previousReplacedDate ?? "",
-                      })
-                    : t("settings.keyRollbackHintNoFp", { date: previousReplacedDate ?? "" })}
-                </p>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  busy={rollbackBusy}
-                  disabled={rollbackBusy || busy}
-                  data-testid="settings-gateway-rollback"
-                  onClick={() => void onRollbackKey()}
-                >
-                  {rollbackBusy ? t("settings.keyRollbackBusy") : t("settings.keyRollbackButton")}
-                </Button>
-              </div>
-            ) : null}
+                {rollbackBusy ? t("settings.keyRollbackBusy") : t("settings.keyRollbackButton")}
+              </button>
+            </div>
+          ) : null}
 
-            {keyChangedNotice ? (
-              <p
-                className="rounded-control bg-[var(--ok-soft)] px-3.5 py-2 text-label font-medium text-[var(--ok)]"
-                data-testid="settings-key-changed-notice"
-              >
-                {t("settings.keyChangedNotice")}
-              </p>
-            ) : null}
-            {error ? (
-              <p
-                className="rounded-control border border-[color-mix(in_srgb,var(--danger)_35%,var(--line))] bg-[var(--danger-soft)] px-3.5 py-2.5 text-control font-medium text-[var(--danger)]"
-                role="alert"
-                data-testid="settings-error"
-              >
-                {error}
-              </p>
-            ) : null}
-            {message ? <p className="text-control font-medium text-[var(--ok)]">{message}</p> : null}
-            <UsagePanel usage={usage} />
-          </CardBody>
-
-          <CardFoot>
-            <Button type="submit" variant="primary" busy={busy} data-testid="save-settings" disabled={busy}>
+          {keyChangedNotice ? (
+            <p className="text-xs text-[var(--text-2)]" data-testid="settings-key-changed-notice">
+              {t("settings.keyChangedNotice")}
+            </p>
+          ) : null}
+          {error ? (
+            <p className="text-sm text-[var(--danger)]" role="alert" data-testid="settings-error">
+              {error}
+            </p>
+          ) : null}
+          {message ? <p className="text-sm text-[var(--text-2)]">{message}</p> : null}
+          <UsagePanel usage={usage} />
+          <div className="flex flex-wrap gap-3 pt-1">
+            <button
+              type="submit"
+              className="btn btn-primary disabled:opacity-50"
+              data-testid="save-settings"
+              disabled={busy}
+            >
               {t("settings.save")}
-            </Button>
-          </CardFoot>
-        </Card>
+            </button>
+          </div>
+        </section>
 
       </form>
 
-      {/* Preferences: Appearance (Theme) & Language */}
-      <Card as="section">
-        <CardHead level={2} title={t("settings.appearanceHeading")} sub={t("settings.appearanceHelp")} />
-        <CardBody className="space-y-4">
-          <div
-            className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] pb-4"
-            data-testid="settings-theme"
-          >
-            <span className="text-control font-semibold text-[var(--ink)]">{t("settings.themeLabel")}</span>
-            <SegmentedControl
-              aria-label={t("settings.themeLabel")}
-              value={theme}
-              onChange={(next) => {
-                setTheme(next);
-                setStoredTheme(next);
-              }}
-              options={[
-                { value: "light", label: t("common.theme.light") },
-                { value: "dark", label: t("common.theme.dark") },
-              ]}
-            />
-          </div>
+      <section className="space-y-4" data-testid="settings-security-privacy">
+        <div className="space-y-1">
+          <h2 className="text-sm font-semibold text-[var(--text)]">{t("settings.securityPrivacy.heading")}</h2>
+          <p className="text-xs text-[var(--text-3)]">{t("settings.securityPrivacy.help")}</p>
+        </div>
+        <SettingsPasswordCard />
+        <SettingsTwoFactorCard />
+        <p className="px-1 text-xs text-[var(--text-3)]" data-testid="privacy-note">
+          {t("settings.privacy", { productName, gatewayName, gatewayHost: gatewayHostLabel(gatewayEndpoint) })}
+        </p>
+      </section>
 
-          <div className="space-y-1.5">
-            <span className="block text-control font-semibold text-[var(--ink)]" id="settings-locale-label">
-              {t("settings.languageLabel")}
-            </span>
-            <UiSelect
-              variant="field"
-              ariaLabel={t("settings.languageLabel")}
-              ariaLabelledBy="settings-locale-label"
-              testId="settings-locale"
-              value={savedLocale}
-              disabled={localeSaving}
-              onChange={(next) => void onLocaleChange(next)}
-              options={[
-                { value: "en", label: t("common.english") },
-                { value: "id", label: t("common.bahasa") },
-              ]}
-            />
-            <p className="text-label text-[var(--ink-3)]">{t("settings.languageHelp")}</p>
-          </div>
-          {localeError ? (
-            <p
-              className="rounded-control border border-[color-mix(in_srgb,var(--danger)_35%,var(--line))] bg-[var(--danger-soft)] px-3.5 py-2.5 text-control font-medium text-[var(--danger)]"
-              role="alert"
-              data-testid="settings-locale-error"
+      {/* Preferences: Language (UiSelect) & Guide */}
+      <section className="space-y-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5">
+        <div className="space-y-1.5">
+          <span className="block text-xs font-medium text-[var(--text-2)]" id="settings-locale-label">
+            {t("settings.languageLabel")}
+          </span>
+          <UiSelect
+            variant="field"
+            ariaLabel={t("settings.languageLabel")}
+            ariaLabelledBy="settings-locale-label"
+            testId="settings-locale"
+            value={savedLocale}
+            disabled={localeSaving}
+            onChange={(next) => void onLocaleChange(next)}
+            options={[
+              { value: "en", label: t("common.english") },
+              { value: "id", label: t("common.bahasa") },
+            ]}
+          />
+          <p className="text-xs text-[var(--text-3)]">{t("settings.languageHelp")}</p>
+        </div>
+        {localeError ? (
+          <p className="text-sm text-[var(--danger)]" role="alert" data-testid="settings-locale-error">
+            {localeError}
+          </p>
+        ) : null}
+        {savedLocale !== locale ? (
+          <div className="space-y-2 pt-1" data-testid="settings-locale-restart">
+            <p className="text-sm text-[var(--text-2)]">{t("common.restartHint")}</p>
+            <button
+              type="button"
+              className="btn btn-primary"
+              data-testid="settings-locale-restart-button"
+              onClick={() => void onRestart()}
+              disabled={localeBusy || localeSaving}
             >
-              {localeError}
-            </p>
-          ) : null}
-          {savedLocale !== locale ? (
-            <div className="space-y-2.5 border-t border-[var(--line)] pt-3" data-testid="settings-locale-restart">
-              <p className="text-control text-[var(--ink-2)]">{t("common.restartHint")}</p>
-              <Button
-                type="button"
-                variant="primary"
-                busy={localeBusy}
-                data-testid="settings-locale-restart-button"
-                onClick={() => void onRestart()}
-                disabled={localeBusy || localeSaving}
-              >
-                {t("common.restartApp")}
-              </Button>
-            </div>
-          ) : null}
-        </CardBody>
-      </Card>
+              {t("common.restartApp")}
+            </button>
+          </div>
+        ) : null}
+      </section>
 
       <SettingsGuideCard />
 
-      {/* Account, Security, Plan & collapsible Advanced (Models, Storage, API Keys) + Reset */}
-      <div className="space-y-5">
+      {/* Account, Plan & collapsible Advanced (Models, Storage) + Reset */}
+      <div className="space-y-4">
         <AccountSessionRow />
-        <section className="space-y-3" data-testid="settings-security-privacy">
-          <div className="space-y-1 px-1">
-            <h2 className="text-body font-bold text-[var(--ink)]">{t("settings.securityPrivacy.heading")}</h2>
-            <p className="text-label text-[var(--ink-3)]">{t("settings.securityPrivacy.help")}</p>
-          </div>
-          <SettingsPasswordCard />
-          <SettingsTwoFactorCard />
-        <p className="px-1 text-label text-[var(--ink-3)]" data-testid="privacy-note">
-          {t("settings.privacy", { productName, gatewayName, gatewayHost: gatewayHostLabel(gatewayEndpoint) })}
-        </p>
-        </section>
         <AccountPlanPanel />
-        <details className="group space-y-4" data-testid="settings-advanced">
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-card border border-[var(--line)] bg-[var(--card)] px-5 py-4 text-body font-bold text-[var(--ink)] shadow-e1 transition-colors hover:border-[color-mix(in_srgb,var(--accent)_35%,var(--line))]">
-            <span>{t("settings.advancedHeading")}</span>
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 16 16"
-              fill="none"
-              aria-hidden="true"
-              className="shrink-0 text-[var(--ink-3)] transition group-open:rotate-180"
-            >
-              <path
-                d="M4 6l4 4 4-4"
-                stroke="currentColor"
-                strokeWidth="1.75"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
+        <details
+          className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-5 py-3.5"
+          data-testid="settings-advanced"
+        >
+          <summary className="cursor-pointer select-none text-sm font-medium text-[var(--text)]">
+            {t("settings.advancedHeading")}
           </summary>
-          <div className="space-y-4">
+          <div className="mt-2 space-y-4">
             <SettingsModelsCard
               availability={modelAvailability}
               onRefreshed={setModelAvailability}

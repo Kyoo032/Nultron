@@ -1,33 +1,19 @@
 import { expect, type Page, test } from "@playwright/test";
 import chatCopy from "../../locales/en/chat.json" with { type: "json" };
-import { showEveryMode } from "./every-mode";
+import { EVERY_MODE, showEveryMode } from "./every-mode";
 
 // The headline the empty Chat renders (chat-launcher.tsx, key chat.empty.headline). Read from the en
 // catalog so a copy edit does not break this suite again (SH-003).
 const EMPTY_CHAT_HEADLINE = chatCopy.empty.headline;
 
 /**
- * In the v3 rail, specialist agents fold behind `rail-agents-toggle` in the expanded rail so the
- * daily loop stays uncluttered. Open that disclosure before reading or clicking specialist tiles.
- */
-async function ensureAgentsExpanded(page: Page) {
-  const toggle = page.getByTestId("rail-agents-toggle");
-  await expect(toggle).toBeVisible({ timeout: 15_000 });
-  if ((await toggle.getAttribute("aria-expanded")) !== "true") {
-    await toggle.click();
-    await expect(toggle).toHaveAttribute("aria-expanded", "true");
-  }
-}
-
-/**
- * In the chat-first shell, `showEveryMode` creates unified specialist agents with slug `va-<mode>`,
- * rendered in the rail as `agent-va-<mode>`. Every agent opens a conversation. A studio agent's
- * empty conversation (`agent-home`) has a button that opens the studio screen (`studioHref`), so
- * this is how a spec reaches one. Research is not a studio agent: its home has no such button.
+ * In the chat-first shell a mode's rail tile is `agent-<mode>`. Every agent opens a conversation. A
+ * studio agent's empty conversation (`agent-home`) has a button that opens the old mode screen
+ * (`studioHref`), so this is how a spec reaches one. Research is not a studio agent: its home has no
+ * such button.
  */
 async function openStudio(page: Page, mode: string) {
-  await ensureAgentsExpanded(page);
-  await page.getByTestId(`agent-va-${mode}`).click();
+  await page.getByTestId(`agent-${mode}`).click();
   await expect(page.getByTestId("agent-home")).toBeVisible({ timeout: 15_000 });
   await page.getByTestId("agent-open-studio").click();
 }
@@ -59,19 +45,17 @@ test("chat and workspaces work without an account", async ({ page }) => {
   await expect(page.getByTestId("reasoning-effort")).toHaveCount(0);
   await expect(page.getByTestId("chat-wire")).toHaveCount(0);
   await expect(page.getByTestId("chat-empty")).toContainText(EMPTY_CHAT_HEADLINE);
-  // The v3 rail lists `mode-chat` directly and folds unified specialist agents (`agent-va-<mode>`)
-  // behind `rail-agents-toggle`.
+  // The chat-first rail lists agents: `mode-chat` is the generalist and the others are `agent-<mode>`.
   await expect(page.getByTestId("mode-chat")).toBeVisible();
-  await ensureAgentsExpanded(page);
-  await expect(page.getByTestId("agent-va-documents")).toBeVisible();
-  await expect(page.getByTestId("agent-va-research")).toBeVisible();
-  await expect(page.getByTestId("agent-va-finance")).toBeVisible();
-  await expect(page.getByTestId("agent-va-data")).toBeVisible();
-  await expect(page.getByTestId("agent-va-market")).toBeVisible();
-  await expect(page.getByTestId("agent-va-images")).toBeVisible();
-  await expect(page.getByTestId("agent-va-videos")).toBeVisible();
-  await expect(page.getByTestId("agent-va-edit")).toBeVisible();
-  await expect(page.getByTestId("agent-va-presentations")).toBeVisible();
+  await expect(page.getByTestId("agent-documents")).toBeVisible();
+  await expect(page.getByTestId("agent-research")).toBeVisible();
+  await expect(page.getByTestId("agent-finance")).toBeVisible();
+  await expect(page.getByTestId("agent-data")).toBeVisible();
+  await expect(page.getByTestId("agent-market")).toBeVisible();
+  await expect(page.getByTestId("agent-images")).toBeVisible();
+  await expect(page.getByTestId("agent-videos")).toBeVisible();
+  await expect(page.getByTestId("agent-edit")).toBeVisible();
+  await expect(page.getByTestId("agent-presentations")).toBeVisible();
   await expect(page.getByTestId("mode-knowledge")).toBeVisible();
   await expect(page.getByTestId("mode-agents")).toHaveCount(0);
   // The agent rail has no desk switcher.
@@ -115,12 +99,7 @@ test("chat and workspaces work without an account", async ({ page }) => {
   await expect(page.getByTestId("openai-base-url")).toHaveCount(0);
   await expect(page.getByTestId("injection-guard-bypass")).toHaveCount(0);
 
-  // Usage and Activity live inside the v3 rail's Account popover.
-  await page.getByTestId("rail-account-trigger").click();
-  await expect(page.getByTestId("rail-account-popover")).toBeVisible();
   await expect(page.getByTestId("usage-link")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("rail-account-popover")).toBeHidden();
   await page.getByTestId("usage-open").click();
   await expect(page).toHaveURL(/\/usage/, { timeout: 30_000 });
   await expect(page.getByTestId("usage-range")).toBeVisible({ timeout: 15_000 });

@@ -3,7 +3,6 @@
 import { STARTER_PROJECTS } from "@agentforge/core/edit";
 import type { CSSProperties } from "react";
 import { ModeIllustration } from "@/components/mode-illustration";
-import { Button } from "@/components/ui";
 import type { EditProjectRow } from "@/lib/edit-client";
 import { t } from "@/lib/i18n";
 import { labeled } from "@/lib/ui-copy";
@@ -47,10 +46,10 @@ export function EditEmptyState({
           className="flex flex-col overflow-y-auto p-4 [@container(min-width:40rem)]:min-w-0 [@container(min-width:40rem)]:flex-1 [@container(min-width:40rem)]:p-6"
           data-testid="edit-project-list"
         >
-          <h2 className="font-heading text-[length:var(--t-xl)] font-bold text-[var(--ink)]">{t("edit.projects")}</h2>
+          <h2 className="font-heading text-xl">{t("edit.projects")}</h2>
           <div className="mt-4 flex flex-col gap-2">
             <select
-              className="select-field w-full"
+              className="w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm"
               value={starterId}
               onChange={(event) => onStarter(event.target.value)}
               data-testid="edit-starter"
@@ -61,7 +60,7 @@ export function EditEmptyState({
                 </option>
               ))}
             </select>
-            <p className="text-[length:var(--t-xs)] text-[var(--ink-2)]" data-testid="edit-starter-description">
+            <p className="text-xs text-[var(--text-2)]" data-testid="edit-starter-description">
               {(() => {
                 const selected = STARTER_PROJECTS.find((starter) => starter.id === starterId);
                 return selected ? labeled(`edit.starters.${selected.id}.description`, selected.description) : "";
@@ -69,16 +68,20 @@ export function EditEmptyState({
             </p>
             <div className="flex flex-wrap gap-2">
               <input
-                data-ui="input"
-                className="min-w-[9rem] flex-1"
+                className="min-w-[9rem] flex-1 rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm"
                 value={projectName}
                 onChange={(event) => onProjectName(event.target.value)}
                 aria-label={t("edit.projectNameLabel")}
                 data-testid="edit-project-name"
               />
-              <Button variant="primary" data-testid="edit-new-project" onClick={onNewProject}>
+              <button
+                type="button"
+                className="btn btn-primary shrink-0 px-3 py-2 text-sm"
+                data-testid="edit-new-project"
+                onClick={onNewProject}
+              >
                 {t("edit.newProject")}
-              </Button>
+              </button>
             </div>
           </div>
           <ul className="mt-4 space-y-2">
@@ -86,9 +89,7 @@ export function EditEmptyState({
               <li key={item.id} className="enter-rise" style={{ "--i": index } as CSSProperties}>
                 <button
                   type="button"
-                  data-ui="card"
-                  data-interactive=""
-                  className="w-full px-3.5 py-2.5 text-left text-[length:var(--t-sm)] font-medium text-[var(--ink)]"
+                  className="card-live w-full px-3 py-2 text-left text-sm"
                   onClick={() => onOpen(item.id)}
                 >
                   {item.name}

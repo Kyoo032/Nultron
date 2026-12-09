@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Button } from "@/components/ui";
 import type { ArtifactMode, ArtifactRecord, ArtifactSummary } from "@/lib/artifacts-client";
 import { getArtifact, listArtifacts, textArtifacts } from "@/lib/artifacts-client";
 import { getLocale, t } from "@/lib/i18n";
@@ -79,40 +78,40 @@ export function ArtifactPicker({ mode, label, disabled = false, testId = "artifa
 
   return (
     <div className="relative" data-testid={testId}>
-      <Button
-        variant="secondary"
-        size="sm"
+      <button
+        type="button"
+        className="wash inline-flex h-8 items-center rounded-lg border border-[var(--line)] bg-transparent px-3 text-xs font-medium text-[var(--text)] hover:bg-[var(--accent-soft)] disabled:opacity-45"
         onClick={() => setOpen((value) => !value)}
         disabled={disabled}
         aria-expanded={open}
         data-testid={`${testId}-toggle`}
       >
         {buttonLabel}
-      </Button>
+      </button>
       {open ? (
         <div
-          className="raise absolute right-0 z-20 mt-1.5 w-80 max-w-[90vw] rounded-[var(--r-md)] border border-[var(--line)] bg-[var(--card)] p-2 text-[length:var(--t-sm)] shadow-[var(--e3)]"
+          className="raise absolute left-0 z-20 mt-1 w-80 max-w-[90vw] rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2 text-sm"
           data-testid={`${testId}-panel`}
         >
-          {error ? <p className="px-2 py-1 text-[length:var(--t-xs)] text-[var(--danger)]">{error}</p> : null}
+          {error ? <p className="px-2 py-1 text-xs text-[var(--danger)]">{error}</p> : null}
           {items === null && !error ? (
-            <p className="px-2 py-1 text-[length:var(--t-xs)] text-[var(--ink-2)]">{t("common.loading")}</p>
+            <p className="px-2 py-1 text-xs text-[var(--text-2)]">{t("common.loading")}</p>
           ) : null}
           {items && items.length === 0 ? (
-            <p className="px-2 py-1 text-[length:var(--t-xs)] text-[var(--ink-2)]">{t("research.emptyTitle")}</p>
+            <p className="px-2 py-1 text-xs text-[var(--text-2)]">{t("research.emptyTitle")}</p>
           ) : null}
           <ul className="max-h-64 overflow-y-auto">
             {(items ?? []).map((item) => (
               <li key={item.id}>
                 <button
                   type="button"
-                  className="w-full rounded-[var(--r-sm)] px-2.5 py-2 text-left transition-colors hover:bg-[var(--wash)] disabled:opacity-45"
+                  className="wash w-full rounded-lg px-2 py-1.5 text-left hover:bg-[var(--accent-soft)] disabled:opacity-45"
                   onClick={() => void pick(item)}
                   disabled={loadingId !== null}
                   data-testid={`${testId}-item`}
                 >
-                  <span className="block truncate font-semibold text-[var(--ink)]">{item.title}</span>
-                  <span className="block text-[length:var(--t-xs)] text-[var(--ink-3)]">
+                  <span className="block truncate font-medium text-[var(--text)]">{item.title}</span>
+                  <span className="block text-xs text-[var(--text-3)]">
                     {modeLabel(item.mode)} · {kindLabel(item.kind)} · {formatWhen(item.createdAt)}
                   </span>
                 </button>

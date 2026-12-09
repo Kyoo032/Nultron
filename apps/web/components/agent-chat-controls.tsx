@@ -4,7 +4,6 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { BrandMark } from "@/components/brand-mark";
 import { ModeIcon, isModeIconName } from "@/components/mode-icons";
 import { productMonogram } from "@/components/app-shell";
-import { Badge } from "@/components/ui";
 import { Link, useRouter } from "@/lib/nav";
 import { t } from "@/lib/i18n";
 import { useProductBrand, usesBundledMark } from "@/lib/product-brand";
@@ -55,19 +54,15 @@ export function AgentTile({ agent, size = 32 }: { agent: Pick<UnifiedAgentView, 
 type HeaderProps = {
   agent: Pick<UnifiedAgentView, "slug" | "mode" | "templateId" | "isDefault">;
   name: string;
-  /** True while a reply is streaming: shows the compact live status badge beside the title. */
-  running?: boolean;
-  /** The model tier choice, drawn as a compact Answer Style picker. */
+  /** The model tier choice, drawn as a chip beside the name. */
   tier?: ReactNode;
-  /** The quiet chips (context when near full, account). They give way first when the header is narrow. */
+  /** The quiet chips (context, usage, account). They give way first when the header is narrow. */
   chips?: ReactNode;
   /** New chat, Conversations, How it works. Always on screen. */
   controls?: ReactNode;
-  /** Compact Chat Details popover button (context meter %, sources, agent team sessions). */
-  details?: ReactNode;
 };
 
-export function AgentChatHeader({ agent, name, running = false, tier, chips, controls, details }: HeaderProps) {
+export function AgentChatHeader({ agent, name, tier, chips, controls }: HeaderProps) {
   return (
     <header className="agent-chat-header px-[var(--chat-gutter)]" data-testid="chat-header" data-agent={agent.slug}>
       <div className="agent-chat-identity">
@@ -75,25 +70,15 @@ export function AgentChatHeader({ agent, name, running = false, tier, chips, con
         <h1 className="agent-chat-name" data-testid="agent-name">
           {name}
         </h1>
-        {running ? (
-          <Badge tone="ok" live size="sm" data-testid="chat-live-badge">
-            {t("chat.header.live")}
-          </Badge>
-        ) : null}
+        {tier ? <div className="agent-chat-tier">{tier}</div> : null}
       </div>
       <div className="agent-chat-end">
-        {tier ? <div className="agent-chat-tier">{tier}</div> : null}
         {chips ? (
           <div className="agent-chat-chips text-xs" data-testid="chat-header-controls">
             {chips}
           </div>
         ) : null}
-        {details || controls ? (
-          <div className="agent-chat-controls">
-            {details}
-            {controls}
-          </div>
-        ) : null}
+        {controls ? <div className="agent-chat-controls">{controls}</div> : null}
       </div>
     </header>
   );
@@ -216,7 +201,7 @@ export function AgentHistoryList({
               <span className="truncate">{thread.title}</span>
               {(thread.subagentCount ?? 0) > 0 ? (
                 <span
-                  className="ml-1.5 shrink-0 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[var(--t-xs)] font-semibold text-[var(--accent-ink)]"
+                  className="ml-1.5 shrink-0 rounded-full bg-[var(--accent)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent)]"
                   data-testid="thread-subagent-badge"
                 >
                   {(thread.activeSubagents ?? 0) > 0

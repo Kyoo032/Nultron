@@ -2,10 +2,9 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, usePathname, useSearchParams } from "@/lib/nav";
+import { ModeHeader } from "@/components/mode-header";
 import { ModeIllustration } from "@/components/mode-illustration";
 import { PresentationPreview } from "@/components/presentation-preview";
-import { StudioAlert, StudioDisclosure, StudioFrame } from "@/components/studio-frame";
-import { Button } from "@/components/ui";
 import { apiFetch } from "@/lib/api-client";
 import {
   DASHBOARD_EDUCATION_PATH,
@@ -121,11 +120,10 @@ function PresenterNeedsLesson() {
       className="mx-auto flex max-w-xl flex-col items-center gap-4 px-4 py-10 text-center"
       data-testid="education-presenter-needs-lesson"
     >
-      <p className="text-[length:var(--t-md)] text-[var(--ink-2)]">{t("education.presenterHint")}</p>
+      <p className="text-base text-[var(--text-2)]">{t("education.presenterHint")}</p>
       <Link
         href={educationTaskHrefFor(pathname, "lesson")}
-        data-ui="button"
-        data-variant="primary"
+        className="btn btn-primary h-10 rounded-pill px-5"
         data-testid="education-presenter-create-lesson"
       >
         {t("education.presenterCreateLesson")}
@@ -287,12 +285,11 @@ export function EducationStudio() {
   }
 
   const lessonFields = (
-    <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => void onLesson(event)}>
-      <label className="block min-w-64 flex-1 text-[length:var(--t-sm)] font-semibold text-[var(--ink)]">
+    <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => void onLesson(event)}>
+      <label className="block min-w-64 flex-1 text-base font-medium text-[var(--text)]">
         {t("education.ask")}
         <input
-          data-ui="input"
-          className="mt-2 w-full font-normal"
+          className="text-field mt-2 w-full font-normal"
           value={topic}
           onChange={(event) => setTopic(event.target.value)}
           placeholder={t("education.topicPlaceholder")}
@@ -300,24 +297,23 @@ export function EducationStudio() {
           data-testid="education-lesson-topic"
         />
       </label>
-      <Button
+      <button
         type="submit"
-        variant="primary"
+        className="btn btn-primary h-10 shrink-0 rounded-pill px-5"
         disabled={busy !== null || !topic.trim()}
         data-testid="education-lesson-draft"
       >
         {busy === "lesson" ? t("education.drafting") : t("education.draftLesson")}
-      </Button>
+      </button>
     </form>
   );
 
   const examFields = (
-    <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => void onExam(event)}>
-      <label className="block min-w-64 flex-1 text-[length:var(--t-sm)] font-semibold text-[var(--ink)]">
+    <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => void onExam(event)}>
+      <label className="block min-w-64 flex-1 text-base font-medium text-[var(--text)]">
         {t("education.examAsk")}
         <input
-          data-ui="input"
-          className="mt-2 w-full font-normal"
+          className="text-field mt-2 w-full font-normal"
           value={topic}
           onChange={(event) => setTopic(event.target.value)}
           placeholder={t("education.topicPlaceholder")}
@@ -325,14 +321,14 @@ export function EducationStudio() {
           data-testid="education-exam-topic"
         />
       </label>
-      <Button
+      <button
         type="submit"
-        variant="primary"
+        className="btn btn-primary h-10 shrink-0 rounded-pill px-5"
         disabled={busy !== null || !topic.trim()}
         data-testid="education-exam-generate"
       >
         {busy === "exam" ? t("education.drafting") : t("education.generateExam")}
-      </Button>
+      </button>
     </form>
   );
 
@@ -353,45 +349,47 @@ export function EducationStudio() {
     (task === "show" && Boolean(outline) && !presenter);
 
   return (
-    <StudioFrame
-      mode="education"
-      headerVariant="mode"
-      title={t("education.title")}
-      outcome={outcome}
-      outcomeTestId={showChooser ? "education-guide-lead" : "expected-inputs"}
-      testId="education-studio"
-      alerts={
-        error ? (
-          <StudioAlert tone="danger" testId="education-error">
-            {error}
-          </StudioAlert>
-        ) : null
-      }
+    <main
+      data-mode="education"
+      className="flex min-h-full w-full flex-col px-6 py-4 text-[var(--text)]"
+      data-testid="education-studio"
     >
+      <ModeHeader
+        icon="education"
+        title={t("education.title")}
+        outcome={outcome}
+        outcomeTestId={showChooser ? "education-guide-lead" : "expected-inputs"}
+      />
+
+      {error ? (
+        <div
+          className="mt-6 rounded-lg border border-[var(--line)] px-4 py-3 text-sm text-[var(--danger)]"
+          role="alert"
+          data-testid="education-error"
+        >
+          {error}
+        </div>
+      ) : null}
+
       {showChooser ? (
-        <div className="pt-2">
+        <div className="mt-8">
           <ModeIllustration mode="education" />
           <div
-            className="mx-auto mt-6 grid w-full max-w-[var(--page-max)] grid-cols-1 gap-3 sm:grid-cols-2"
+            className="mx-auto mt-6 grid w-full max-w-[var(--content-max)] grid-cols-1 gap-3 sm:grid-cols-2"
             data-testid="education-guide-choices"
           >
             {EDUCATION_TASKS.map((id) => (
               <Link
                 key={id}
                 href={educationTaskHrefFor(pathname, id)}
-                data-ui="card"
-                data-interactive=""
-                data-padded=""
-                className="enter-rise flex items-start text-left"
+                className="card-live enter-rise flex items-start px-4 py-4 text-left"
                 data-testid={`education-guide-${id}`}
               >
                 <span className="min-w-0">
-                  <span className="block text-[length:var(--t-sm)] font-semibold text-[var(--ink)]">
+                  <span className="block text-sm font-medium text-[var(--text)]">
                     {t(`education.tasks.${id}.label`)}
                   </span>
-                  <span className="mt-1 block text-[length:var(--t-xs)] text-[var(--ink-3)]">
-                    {t(`education.tasks.${id}.hint`)}
-                  </span>
+                  <span className="mt-0.5 block text-xs text-[var(--text-3)]">{t(`education.tasks.${id}.hint`)}</span>
                 </span>
               </Link>
             ))}
@@ -399,22 +397,22 @@ export function EducationStudio() {
         </div>
       ) : (
         <>
-          <div className="flex justify-end">
+          <div className="mt-4 flex justify-end">
             <Link
               href={educationBasePath(pathname)}
-              className="text-[length:var(--t-xs)] font-semibold text-[var(--accent-ink)] hover:underline"
+              className="text-xs font-medium text-[var(--accent)]"
               data-testid="education-guide-change"
             >
               {t("education.guide.change")}
             </Link>
           </div>
 
-          <div className="order-1">
+          <div className="order-1 mt-4">
             {task === "lesson" ? (
               outline ? (
                 <div>
                   {saved ? (
-                    <p className="mb-3 text-[length:var(--t-sm)] text-[var(--ink-2)]" data-testid="education-deck-saved">
+                    <p className="mb-3 text-sm text-[var(--text-2)]" data-testid="education-deck-saved">
                       {t("education.deckSaved")}
                     </p>
                   ) : null}
@@ -434,35 +432,36 @@ export function EducationStudio() {
 
             {task === "quiz" ? (
               exam ? (
-                <section className="studio-panel mx-auto max-w-3xl px-8 py-8" data-testid="education-exam-sheet">
-                  <h2 className="text-[length:var(--t-2xl)] font-bold text-[var(--ink)]">{exam.title}</h2>
+                <section
+                  className="mx-auto max-w-3xl rounded-xl border border-[var(--line)] bg-[var(--surface)] px-8 py-8"
+                  data-testid="education-exam-sheet"
+                >
+                  <h2 className="text-2xl font-medium">{exam.title}</h2>
                   <ol className="mt-8 space-y-8">
                     {exam.items.map((item, index) => (
                       <li key={item.prompt} data-testid="education-exam-item">
-                        <p className="text-[length:var(--t-md)] font-semibold text-[var(--ink)]">
+                        <p className="text-base font-medium">
                           {index + 1}. {item.prompt}
                         </p>
                         <ul className="mt-3 space-y-2">
                           {item.choices.map((choice, choiceIndex) => (
                             <li
                               key={choice}
-                              className="flex items-start gap-3 rounded-[var(--r-sm)] border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-[length:var(--t-sm)]"
+                              className="flex items-start gap-3 rounded-lg border border-[var(--line)] px-3 py-2 text-sm"
                               data-testid="education-exam-choice"
                               data-correct={choice === item.answer ? "true" : "false"}
                             >
-                              <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[var(--line-strong)] text-[length:var(--t-xs)]">
+                              <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[var(--line)] text-xs">
                                 {String.fromCharCode(65 + choiceIndex)}
                               </span>
                               <span>{choice}</span>
                             </li>
                           ))}
                         </ul>
-                        <p className="mt-3 text-[length:var(--t-sm)] font-medium text-[var(--ink)]" data-testid="education-exam-answer">
+                        <p className="mt-3 text-sm" data-testid="education-exam-answer">
                           {t("education.answer")}: {item.answer}
                         </p>
-                        {item.citation ? (
-                          <p className="mt-1 text-[length:var(--t-xs)] text-[var(--ink-3)]">{item.citation}</p>
-                        ) : null}
+                        {item.citation ? <p className="mt-1 text-xs text-[var(--text-3)]">{item.citation}</p> : null}
                       </li>
                     ))}
                   </ol>
@@ -471,14 +470,15 @@ export function EducationStudio() {
             ) : null}
 
             {task === "page" && book ? (
-              <div className="py-2">
+              <div className="px-4 py-6">
                 {book ? (
-                  <div className="studio-panel mx-auto max-w-3xl" data-testid="education-book-text">
-                    <p className="text-[length:var(--t-sm)] text-[var(--ink-2)]">{book.message}</p>
+                  <div
+                    className="mx-auto mt-6 max-w-3xl rounded-lg border border-[var(--line)] bg-[var(--surface)] p-4"
+                    data-testid="education-book-text"
+                  >
+                    <p className="text-sm text-[var(--text-2)]">{book.message}</p>
                     {book.text ? (
-                      <pre className="mt-3 whitespace-pre-wrap text-[length:var(--t-sm)] [overflow-wrap:anywhere]">
-                        {book.text}
-                      </pre>
+                      <pre className="mt-3 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{book.text}</pre>
                     ) : null}
                   </div>
                 ) : null}
@@ -499,11 +499,17 @@ export function EducationStudio() {
           </div>
 
           {hasPromptBar ? (
-            <div className={settled ? "space-y-3" : "studio-composer studio-composer-body"}>
+            <div
+              className={
+                settled
+                  ? "mt-4"
+                  : "sticky top-0 z-20 -mx-6 mt-4 space-y-3 border-b border-[var(--line)] bg-[var(--bg)] px-6 py-3"
+              }
+            >
               {task === "lesson" && !outline ? lessonFields : null}
               {task === "quiz" && !exam ? examFields : null}
               {task === "page" ? (
-                <form className="flex flex-wrap items-center gap-3" onSubmit={(event) => void onBook(event)}>
+                <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => void onBook(event)}>
                   <input
                     type="file"
                     accept="image/png,application/pdf,.png,.pdf"
@@ -511,92 +517,93 @@ export function EducationStudio() {
                     aria-label={t("education.bookHint")}
                     onChange={(event) => setFile(event.target.files?.[0] ?? null)}
                   />
-                  <Button
+                  <button
                     type="submit"
-                    variant="primary"
+                    className="btn btn-primary h-10 shrink-0 rounded-pill px-5"
                     disabled={busy !== null || !file}
                     data-testid="education-book-read"
                   >
                     {busy === "book" ? t("education.reading") : t("education.readBook")}
-                  </Button>
+                  </button>
                 </form>
               ) : null}
               {task === "show" && outline && !presenter ? (
-                <Button
-                  variant="primary"
+                <button
+                  type="button"
+                  className="btn btn-primary h-10 rounded-pill px-5"
                   disabled={busy !== null}
                   data-testid="education-presenter-build"
                   onClick={() => void onPresenter()}
                 >
                   {busy === "presenter" ? t("education.drafting") : t("education.buildPresenter")}
-                </Button>
+                </button>
               ) : null}
 
               {hasMore ? (
-                <StudioDisclosure
-                  className="min-w-0"
-                  testId="education-more-details"
-                  summary={t("education.more")}
-                  summaryTestId="education-more"
-                >
-                  {task === "lesson" && outline ? lessonFields : null}
-                  {task === "quiz" && exam ? examFields : null}
-                  {outline ? (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      data-testid="education-save-deck"
-                      disabled={busy !== null}
-                      onClick={() => void onSave()}
-                    >
-                      {t("education.saveDeck")}
-                    </Button>
-                  ) : null}
-                  {saved ? <p className="text-[length:var(--t-sm)] text-[var(--ink-2)]">{t("education.deckSaved")}</p> : null}
-                  {outline && task === "show" && presenter ? (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={busy !== null}
-                      data-testid="education-presenter-build"
-                      onClick={() => void onPresenter()}
-                    >
-                      {busy === "presenter" ? t("education.drafting") : t("education.buildPresenter")}
-                    </Button>
-                  ) : null}
-                  {presenter && task === "show" ? (
-                    <>
-                      <div className="flex flex-wrap gap-2">
-                        {presenter.cues.map((item, index) => (
-                          <Button
-                            key={`${item.slideIndex}-${item.startMs}`}
-                            variant={index === cueIndex ? "primary" : "secondary"}
-                            size="sm"
-                            aria-pressed={index === cueIndex}
-                            data-testid="education-presenter-cue-pick"
-                            onClick={() => setCueIndex(index)}
-                          >
-                            {index + 1}
-                          </Button>
-                        ))}
-                      </div>
-                      <div>
-                        <h3 className="text-[length:var(--t-sm)] font-semibold">{t("education.dubHeading")}</h3>
-                        <div className="mt-3 space-y-3 text-[length:var(--t-sm)] leading-relaxed" data-testid="education-presenter-dub">
-                          {presenter.dubScript.split("\n").map((line, index) => (
-                            <p key={`${index}-${line.slice(0, 48)}`}>{line}</p>
+                <details className="min-w-0" data-testid="education-more-details">
+                  <summary className="cursor-pointer text-sm text-[var(--text-3)]" data-testid="education-more">
+                    {t("education.more")}
+                  </summary>
+                  <div className="mt-3 space-y-3">
+                    {task === "lesson" && outline ? lessonFields : null}
+                    {task === "quiz" && exam ? examFields : null}
+                    {outline ? (
+                      <button
+                        type="button"
+                        className="btn btn-ghost h-8 rounded-lg px-3 text-xs"
+                        data-testid="education-save-deck"
+                        disabled={busy !== null}
+                        onClick={() => void onSave()}
+                      >
+                        {t("education.saveDeck")}
+                      </button>
+                    ) : null}
+                    {saved ? <p className="text-sm text-[var(--text-2)]">{t("education.deckSaved")}</p> : null}
+                    {outline && task === "show" && presenter ? (
+                      <button
+                        type="button"
+                        className="btn btn-ghost h-8 rounded-lg px-3 text-xs"
+                        disabled={busy !== null}
+                        data-testid="education-presenter-build"
+                        onClick={() => void onPresenter()}
+                      >
+                        {busy === "presenter" ? t("education.drafting") : t("education.buildPresenter")}
+                      </button>
+                    ) : null}
+                    {presenter && task === "show" ? (
+                      <>
+                        <div className="flex flex-wrap gap-2">
+                          {presenter.cues.map((item, index) => (
+                            <button
+                              key={`${item.slideIndex}-${item.startMs}`}
+                              type="button"
+                              className="btn btn-ghost h-8 rounded-lg px-2 text-xs"
+                              aria-pressed={index === cueIndex}
+                              data-testid="education-presenter-cue-pick"
+                              onClick={() => setCueIndex(index)}
+                            >
+                              {index + 1}
+                            </button>
                           ))}
                         </div>
-                      </div>
-                    </>
-                  ) : null}
-                  <div ref={setToolsHost} />
-                </StudioDisclosure>
+                        <div>
+                          <h3 className="text-sm font-medium">{t("education.dubHeading")}</h3>
+                          <div className="mt-3 space-y-3 text-sm leading-relaxed" data-testid="education-presenter-dub">
+                            {presenter.dubScript.split("\n").map((line, index) => (
+                              <p key={`${index}-${line.slice(0, 48)}`}>{line}</p>
+                            ))}
+                          </div>
+                        </div>
+                      </>
+                    ) : null}
+                    <div ref={setToolsHost} />
+                  </div>
+                </details>
               ) : null}
             </div>
           ) : null}
         </>
       )}
-    </StudioFrame>
+    </main>
   );
 }

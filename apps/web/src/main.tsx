@@ -1,14 +1,13 @@
 import "./csp-zod-init";
-import "../app/globals.css";
-import "@/components/ui/ui.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
-import { HostCapabilitiesProvider } from "@/lib/host-capabilities";
+import { App } from "./App";
 import { ProductBrandProvider } from "@/lib/product-brand";
+import { HostCapabilitiesProvider } from "@/lib/host-capabilities";
 import { applyDeskShell } from "@/lib/shell-motion";
 import { applyTheme, getStoredTheme, resolveTheme } from "@/lib/theme";
-import { App } from "./App";
+import "../app/globals.css";
 
 try {
   applyTheme(resolveTheme(getStoredTheme()));

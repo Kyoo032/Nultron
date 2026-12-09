@@ -2,9 +2,6 @@
 
 Product: both · Instance: main :3000
 
-Last verified: 2026-12-09 on `fix/pusat-self-serve-key` (SR-297, Option 1a), for `packages/host/src/router.ts` key binding only: `gate()` resolves the per-user endpoint key (`packages/host/src/router.ts:788-798`) and `dispatch()` passes the portal key fingerprint as the fourth `withAssignedGatewayEndpoint` argument (`:889-904`), so a chat run on an assigned endpoint never sees another user's or the org's key. Nothing else on the page was re-read.
-
-Last verified: 2026-12-08 on `haul/ui-v3-gtm` (v3 Direction C overhaul): rebuilt `AgentRail` (`apps/web/components/agent-rail.tsx`, `agent-rail.css`, `lib/agent-rail-state.ts`, retiring legacy `AppRail`), `AgentsPage` / `AgentEditor` / `AgentsShell` (`apps/web/components/agents-page.tsx`, `agent-editor.tsx`, `agents-shell.tsx`, `components/shell/tab-header.tsx`), `AgentHome` / `AgentHarnessPanel`, `TeamSessionsPanel`, and `DashboardPage` (`studio.css`) onto v3 tokens and `components/ui/` primitives, folding specialist agents (`agent-va-<mode>`) behind `rail-agents-toggle` and moving Usage/Activity into `rail-account-popover`.
 Last verified: 2026-12-08 on `fix/login-and-tester2`: `packages/host/src/router.ts` registers `POST /api/v1/settings/password` beside `/api/v1/settings/mfa*` as a human-session route for every signed-in role (`packages/host/src/role-policy.ts`, refusing `apikey-*` service keys); `packages/host/src/workers/research-dossier-tool.ts` records up to 25 HTTPS dossier source URLs on `currentOutboundGuard()` and returns `sourceUrls` so follow-up `web_fetch` calls in the same run are permitted by `packages/core/src/runtime/egress-guard.ts`; and `packages/core/src/index.ts` re-exports `isTaintedToolBlocked` so `taint_gate` allows `build_deck`, `research_dossier`, and create-only desk `write_file` calls on tainted runs — a tainted run may create a new desk file and write it again within the same run, but never overwrites a pre-existing one (`createOnly` conflict) — while continuing to block `edit_file`, OS folder writes, deletion, code execution, delegation, external sends, exports, and paid media.
 
 Last verified: 2026-12-07 on `fix/chat-tier-blank-and-global`: `AgentChatPane` keeps a saved `?thread=` when its agent is gone (deleted or archived), redirecting to `/chat?thread=<id>` so the retained conversation still opens instead of an empty Chat. Test: `apps/web/lib/agent-chat-pane.test.ts`.
@@ -265,7 +262,7 @@ The panel (`AgentHarnessPanel`, `apps/web/components/agent-harness-panel.tsx`) n
 - **One row per person.** `insertVirtualAgentRow` looks for a row with the agent's slug and `createdByUserId` equal to the caller (`packages/host/src/virtual-agents.ts:36-38`), so each person on a hosted desk has their own row for each agent.
 - **A stub desk makes no dossier.** `research_dossier` returns a `runtime_stub` failure there (`research-generate.ts:83`), so no card is drawn.
 - **The progress line follows the tool key.** Two `research_dossier` calls in one turn run one after the other, so the newest started one is the right one. Nothing guards a future parallel worker.
-- **The `rail.workspaces` catalog key now reads "Virtual agents"** in both locales. Legacy `AppRail` (retired in v3 Phase 2) read `rail.workspaces`; `AgentRail` reads `rail.agents` / `agents.rail.manage`.
+- **The `rail.workspaces` catalog key now reads "Virtual agents"** in both locales. Only the published rail uses it (`apps/web/components/app-rail.tsx:419`), so the published layout, if `SHELL_LAYOUT` were set back to `"modes"`, would also say "Virtual agents" on its Workspaces link. The chat-first rail uses `agents.rail.manage`.
 
 ## Where things live
 

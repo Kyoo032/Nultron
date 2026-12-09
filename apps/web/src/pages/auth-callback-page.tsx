@@ -25,7 +25,6 @@
  * host's vocabulary and one generic sentence for anything else.
  */
 import { useEffect } from "react";
-import { Card, Progress } from "@/components/ui";
 import { errorCodeFrom } from "@/lib/auth-reason";
 import { apiFetch } from "@/lib/api-client";
 import { t } from "@/lib/i18n";
@@ -161,15 +160,10 @@ export function AuthCallbackPage() {
 
   return (
     <main
-      className="grid h-full min-h-0 place-items-center overflow-y-auto bg-[var(--bg)] bg-[radial-gradient(900px_420px_at_50%_-10%,var(--glow),transparent_70%)] px-4 py-6 text-[var(--ink)]"
+      className="flex h-full min-h-0 items-center justify-center overflow-y-auto bg-app text-inkbase"
       data-testid="auth-callback"
     >
-      <Card as="section" padded className="w-full max-w-[360px] rounded-sheet text-center shadow-e2">
-        <Progress aria-label={t("auth.callback.working")} />
-        <p className="mt-3 text-control font-medium text-[var(--ink-2)]" role="status">
-          {t("auth.callback.working")}
-        </p>
-      </Card>
+      <p className="text-sm font-medium tracking-[var(--track)] text-[var(--text)]">{t("auth.callback.working")}</p>
     </main>
   );
 }

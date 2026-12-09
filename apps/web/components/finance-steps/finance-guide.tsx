@@ -43,7 +43,7 @@ export function FinanceStepTrail({ step }: { step: "numbers" | "result" }) {
       {STEPS.map((id, index) => (
         <li
           key={id}
-          className={id === step ? "font-medium text-[var(--accent-ink)]" : "text-[var(--text-3)]"}
+          className={id === step ? "font-medium text-[var(--accent)]" : "text-[var(--text-3)]"}
           data-testid={`finance-guide-step-${id}`}
           aria-current={id === step ? "step" : undefined}
         >

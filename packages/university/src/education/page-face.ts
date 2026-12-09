@@ -15,16 +15,6 @@ const GLYPH_H = 7;
 const LETTER_GAP = 1;
 const SPACE_W = 4;
 const MARGIN = 3;
-const MAX_WIDTH = 4000;
-const MAX_HEIGHT = 4000;
-const MAX_INFLATED_BYTES = (MAX_WIDTH + 1) * MAX_HEIGHT;
-// zlib's deflateBound for the largest bitmap this decoder accepts.
-const MAX_IDAT_BYTES =
-  MAX_INFLATED_BYTES +
-  Math.floor(MAX_INFLATED_BYTES / 4096) +
-  Math.floor(MAX_INFLATED_BYTES / 16384) +
-  Math.floor(MAX_INFLATED_BYTES / 33554432) +
-  13;
 
 /** 5×7 uppercase face. Each row is five bits, left to right. */
 const FACE: Record<string, string[]> = {
@@ -136,7 +126,6 @@ function decodePng(bytes: Uint8Array): Gray | null {
   let bitDepth = 0;
   let colorType = 0;
   const idat: Buffer[] = [];
-  let idatBytes = 0;
   while (offset + 8 <= bytes.length) {
     const length = Buffer.from(bytes.subarray(offset, offset + 4)).readUInt32BE(0);
     const type = Buffer.from(bytes.subarray(offset + 4, offset + 8)).toString("ascii");
@@ -152,33 +141,22 @@ function decodePng(bytes: Uint8Array): Gray | null {
       bitDepth = data[8] ?? 0;
       colorType = data[9] ?? 0;
     } else if (type === "IDAT") {
-      idatBytes += data.length;
-      if (idatBytes > MAX_IDAT_BYTES) {
-        return null;
-      }
       idat.push(data);
     } else if (type === "IEND") {
       break;
     }
     offset = end + 4;
   }
-  if (
-    width < 1 ||
-    height < 1 ||
-    width > MAX_WIDTH ||
-    height > MAX_HEIGHT ||
-    bitDepth !== 8 ||
-    colorType !== 0
-  ) {
+  if (width < 1 || height < 1 || width > 4000 || height > 4000 || bitDepth !== 8 || colorType !== 0) {
     return null;
   }
-  const stride = width + 1;
   let inflated: Buffer;
   try {
-    inflated = inflateSync(Buffer.concat(idat), { maxOutputLength: stride * height });
+    inflated = inflateSync(Buffer.concat(idat));
   } catch {
     return null;
   }
+  const stride = width + 1;
   if (inflated.length < stride * height) {
     return null;
   }

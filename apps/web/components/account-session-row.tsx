@@ -23,7 +23,6 @@
  */
 import { useState } from "react";
 import { safeAuthorizeUrl } from "@/components/sign-in-screen";
-import { Button, Card, CardBody, CardHead } from "@/components/ui";
 import { apiFetch } from "@/lib/api-client";
 import { formatSessionExpiry, useSession } from "@/lib/session";
 import { getLocale, t } from "@/lib/i18n";
@@ -92,40 +91,34 @@ export function AccountSessionRow() {
   const expires = formatSessionExpiry(expiresAt, getLocale());
 
   return (
-    <Card as="section" data-testid="auth-account">
-      <CardHead
-        level={3}
-        title={t("auth.account.title")}
-        sub={expires ? t("auth.account.expires", { when: expires }) : undefined}
-        actions={
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            busy={busy}
-            disabled={busy}
-            onClick={() => {
-              setBusy(true);
-              void signOutAndLeave(requestSignOut, (url) => window.location.replace(url));
-            }}
-            data-testid="auth-signout"
-          >
-            {busy ? t("auth.account.signingOut") : t("auth.account.signOut")}
-          </Button>
-        }
-      />
-      <CardBody>
-        <dl className="grid gap-2 text-control sm:grid-cols-2">
-          <div className="flex flex-col gap-0.5 rounded-control border border-[var(--line)] bg-[var(--surface)] px-3 py-2">
-            <dt className="text-label font-semibold text-[var(--ink-3)]">{t("auth.account.user")}</dt>
-            <dd className="truncate font-mono text-label text-[var(--ink)]">{userId}</dd>
-          </div>
-          <div className="flex flex-col gap-0.5 rounded-control border border-[var(--line)] bg-[var(--surface)] px-3 py-2">
-            <dt className="text-label font-semibold text-[var(--ink-3)]">{t("auth.account.org")}</dt>
-            <dd className="truncate font-mono text-label text-[var(--ink)]">{orgId}</dd>
-          </div>
-        </dl>
-      </CardBody>
-    </Card>
+    <section
+      className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3"
+      data-testid="auth-account"
+    >
+      <h3 className="text-sm font-semibold text-[var(--text)]">{t("auth.account.title")}</h3>
+      <dl className="mt-2 space-y-1 text-sm text-[var(--text-2)]">
+        <div className="flex flex-wrap gap-2">
+          <dt className="text-[var(--text-3)]">{t("auth.account.user")}</dt>
+          <dd className="font-mono text-xs">{userId}</dd>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <dt className="text-[var(--text-3)]">{t("auth.account.org")}</dt>
+          <dd className="font-mono text-xs">{orgId}</dd>
+        </div>
+      </dl>
+      {expires ? <p className="mt-2 text-xs text-[var(--text-3)]">{t("auth.account.expires", { when: expires })}</p> : null}
+      <button
+        type="button"
+        className="mt-3 rounded-md border border-[var(--line)] px-4 py-2 text-sm text-[var(--text)] disabled:opacity-50"
+        disabled={busy}
+        onClick={() => {
+          setBusy(true);
+          void signOutAndLeave(requestSignOut, (url) => window.location.replace(url));
+        }}
+        data-testid="auth-signout"
+      >
+        {busy ? t("auth.account.signingOut") : t("auth.account.signOut")}
+      </button>
+    </section>
   );
 }

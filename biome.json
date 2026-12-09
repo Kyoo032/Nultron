@@ -18,7 +18,6 @@
       "!!**/packages/db/drizzle",
       "!!**/apps/web/app",
       "!!**/apps/desktop",
-      "!!**/docs/internal/ui-haul",
       "!!**/pnpm-lock.yaml"
     ]
   },
