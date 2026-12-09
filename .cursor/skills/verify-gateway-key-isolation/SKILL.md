@@ -34,7 +34,7 @@ That is `node .cursor/skills/verify-gateway-key-isolation/scripts/check.mjs`. It
 | Group | Files | Proves |
 |---|---|---|
 | `core` | `packages/core/src/gateway/key-isolation.property.test.ts`, plus `secrets.test.ts` and `gateway.test.ts` | `resolveProviderKeys` / `hasLiveProvider` never resolve an org or env key onto an assigned endpoint, and never borrow an assigned key for another provider dialect |
-| `host` | `packages/host/src/gateway-key-isolation.property.test.ts` (I1–I14), plus `endpoint-key-isolation.test.ts`, `per-user-gateway-endpoint.test.ts`, `handlers/settings.test.ts`, `handlers/settings-key-roles.test.ts` | End-to-end key isolation across router, settings handlers, voice, email, and rollback |
+| `host` | `packages/host/src/gateway-key-isolation.property.test.ts` (I1–I17), plus `endpoint-key-isolation.test.ts`, `per-user-gateway-endpoint.test.ts`, `handlers/settings.test.ts`, `handlers/settings-key-roles.test.ts` | End-to-end key isolation across router, settings handlers, voice, email, and rollback |
 
 Green looks like `pass  core: N tests` and `pass  host: N tests`. Red lists the failing test names. A run that finds no tests is red too.
 
@@ -52,6 +52,7 @@ Within these bounds, and no further:
 - **I12**: a saved assigned-endpoint key works across multiple desks, survives wrap-key rotation, and never leaks in responses.
 - **I13**: an AST scan proves every production `withAssignedGatewayEndpoint` call binds its paired key, and `resolveKeyProbeEndpoint` never reroutes to the pinned base URL.
 - **I14**: fast-check randomized multi-user/multi-endpoint state sequences never cross-leak keys between endpoints or users.
+- **I15–I17**: after Portal key rotation, saving or clearing never resurrects stale pre-supersession keys into the rollback slot; mid-probe endpoint reassignment during first-key save fails closed with `403 reauth_required`; mid-probe Portal rotation during rollback fails closed with `404 no_previous_key`.
 - **Core properties**: org `settings.openaiApiKey` and env `OPENAI_API_KEY` never resolve onto an assigned endpoint in server mode; an assigned key is never borrowed for Anthropic/Google/Volcengine dialects.
 - **The check can fail.** `--teeth` (see below) applies ten mutation breaks to the real product code (org-key leak in `resolveProviderKeys` and `hasLiveProvider`, dialect borrowing, probe rerouting to the pinned gateway, self-serve key written into org settings, the router ignoring the stored self-serve key, supersession and clearing disabled, the first-key race guard removed, and a scratch unkeyed `withAssignedGatewayEndpoint` call) and every one must turn a check red. Each file is restored byte-for-byte (CRLF/LF preserved) even on interrupt.
 
@@ -71,7 +72,7 @@ node .cursor/skills/verify-gateway-key-isolation/scripts/check.mjs --teeth
 
 Applies ten breaks to the real source one at a time (org key leaking in `resolveProviderKeys` and `hasLiveProvider`, dialect borrowing, the probe rerouting to the pinned gateway, a self-serve save polluting org settings, the router ignoring the stored key, supersession disabled, the clear tombstone deleted, the first-key race guard removed, and a scratch unkeyed `withAssignedGatewayEndpoint` call), requires the right group to go red, restores each file byte-for-byte in its own line endings (LF or CRLF), and runs the checks clean at the end. A break reported `NOT RUN` means the code changed shape: update `BREAKS` in the script. `MISSED` means the check has lost a tooth: fix the check.
 
-Last full run (2026-12-09, base `2ddec3a0`, on Linux): ten of ten caught, none missed, none not run (`core: 55 tests`, `host: 106 tests`), and `git status` was the same before and after.
+Last full run (2026-12-09, base `0c3decb9`, on Linux): ten of ten caught, none missed, none not run (`core: 55 tests`, `host: 109 tests`), and `git status` was the same before and after.
 
 ## When it goes red
 
@@ -85,7 +86,7 @@ The promise changed on purpose (Rizky rules it, the register row says so): chang
 
 ## Coverage record
 
-**Sync commit: `2ddec3a0`** (`fix/pusat-self-serve-key`, 2026-12-09). First full verification of this skill on the merged SR-297 tree: `pnpm verify:gateway-key` passed with `core: 55` and `host: 106`, and `--teeth` caught ten of ten with none missed and none not run on `2ddec3a0`. To see whether covered files moved since: `pnpm formal:sync-check` (or `git log --oneline 2ddec3a0..HEAD -- <files above>`). After you confirm the tests still describe the code, write the new commit here.
+**Sync commit: `0c3decb9`** (`fix/pusat-self-serve-key`, 2026-12-09). Hardened supersession rollback (`saveUserEndpointKey` / `clearUserEndpointKey`), mid-probe endpoint reassignment (`403 reauth_required`), and mid-probe Portal rotation during rollback (`404 no_previous_key`), added I15–I17, and updated Break 9's anchor in `check.mjs`: `pnpm verify:gateway-key` passed with `core: 55` and `host: 109`, and `--teeth` caught ten of ten with none missed and none not run on `0c3decb9`. To see whether covered files moved since: `pnpm formal:sync-check` (or `git log --oneline 0c3decb9..HEAD -- <files above>`). After you confirm the tests still describe the code, write the new commit here.
 
 | Product file | What the check covers |
 |---|---|
