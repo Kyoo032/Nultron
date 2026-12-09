@@ -38,7 +38,7 @@ Preconditions:
 - **Videos does not ingest on example use.** Open `/videos`, click a `videos-example-use-*`. Reload `/knowledge`: no new `Videos` row, `knowledge-loop-work` unchanged.
 - **Live generate (operator asked only).** Generate on Videos or Images. `/knowledge` shows an `Images` row named after the prompt (a `Videos` row is named for the first line of the harness shot, `Subject: <prompt>`, and its recorded Duration is the snapped `harness.seconds`, `studio-generate.ts:467`, `:471`, `composeVideoShot` in `packages/core/src/videos/harness.ts:84-95`), `Indexed`, chunks ≥ 1; the gallery keeps the clip; nothing appears under `tenantDataDir(tenantId)/knowledge/<organizationId>/`.
 - **Send to KB idempotent (live Research only).** After a dossier, click `research-send-kb`. `research-actions-note` reads `Already in the Knowledge Base.`; `/knowledge` shows one `Research` row for it, not a `Dossier` copy.
-- **Unit.** `packages/host/src/knowledge-ingest.test.ts` (upsert twice → one source; retrieve excludes own thread; empty card skipped), `work-cards.test.ts`, `packages/db/src/ensure-schema.test.ts` (origin columns + unique index + heal), `apps/web/lib/knowledge-loop.test.ts`.
+- **Unit.** `packages/host/src/knowledge-ingest.test.ts` (upsert twice → one source; retrieve excludes own thread; empty card skipped), `work-cards.test.ts`, `packages/db/src/ensure-schema.test.ts` (origin columns + unique index + heal), `apps/web/lib/knowledge-loop.test.ts`, and `packages/core/src/content/html-text.{test,property.test}.ts` (linear hostile-HTML scanning and legacy-oracle extraction parity).
 - **IDE proof.** Screenshot of `knowledge-loop` with a `Chat` bar and the matching `knowledge-source-row` under `evidence/knowledge-ingest/<run-id>/`.
 
 ## Gotchas
