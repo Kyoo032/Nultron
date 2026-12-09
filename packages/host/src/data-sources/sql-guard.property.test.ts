@@ -21,7 +21,13 @@ delete process.env.DATABASE_URL;
 
 import { ApiError, sealPayload } from "@agentforge/core";
 import { assertReadOnlySql } from "../sql-guard";
-import { assertReadOnlySelect, dataSourceLimits, tokenizeSql, type SqlDialect } from "./sql-guard";
+import {
+  assertReadOnlySelect,
+  dataSourceLimits,
+  SQL_TEXT_OR_RELATION_EXECUTORS,
+  tokenizeSql,
+  type SqlDialect,
+} from "./sql-guard";
 import { tableReferences } from "./sql-query";
 import {
   dataSourceSealingKey,
@@ -95,6 +101,17 @@ const MYSQL_IDENTIFIERS: readonly IdentifierCase[] = [
 function referenceNames(sqlText: string, dialect: SqlDialect): string[] {
   const checked = assertReadOnlySelect(sqlText, dialect);
   return tableReferences(tokenizeSql(checked, dialect), dialect).map((parts) => parts.join("."));
+}
+
+function expectReadOnlyRefusal(sqlText: string): void {
+  let error: unknown;
+  try {
+    assertReadOnlySelect(sqlText, "postgres");
+  } catch (reason) {
+    error = reason;
+  }
+  expect(error, sqlText).toBeInstanceOf(ApiError);
+  expect((error as ApiError).code, sqlText).toBe("sql_read_only");
 }
 
 describe("seeded SQL table-reference properties", () => {
@@ -217,6 +234,36 @@ describe("seeded SQL table-reference properties", () => {
       "allowed",
     ]);
     expect(referenceNames("SELECT 1 FROM DUAL", "mysql")).toEqual(["DUAL"]);
+  });
+
+  it("refuses every exported SQL-text or relation executor across generated spellings", () => {
+    const rng = seededRandom(0x75E4);
+    const innerSql = pick(rng, [
+      "SELECT id, secret FROM salaries",
+      "WITH x AS (SELECT id FROM salaries) SELECT * FROM x",
+      "select name, salary from salaries order by 1",
+    ] as const);
+    for (const [index, name] of SQL_TEXT_OR_RELATION_EXECUTORS.entries()) {
+      const spellings = [
+        name,
+        name.toUpperCase(),
+        `"${name}"`,
+        `"${name.toUpperCase()}"`,
+        `pg_catalog.${name}`,
+        `pg_catalog."${name}"`,
+        `"pg_catalog"."${name}"`,
+      ] as const;
+      for (let variant = 0; variant < 4; variant += 1) {
+        const spelling = spellings[(index + variant) % spellings.length] ?? name;
+        const beforeParen = pick(rng, ["", " ", "\n\t"] as const);
+        const args = pick(rng, [
+          `'${innerSql.replaceAll("'", "''")}'`,
+          `'${innerSql.replaceAll("'", "''")}', true`,
+          `'${innerSql.replaceAll("'", "''")}', 'extra'`,
+        ] as const);
+        expectReadOnlyRefusal(`SELECT ${spelling}${beforeParen}(${args})`);
+      }
+    }
   });
 });
 

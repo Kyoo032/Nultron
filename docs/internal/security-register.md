@@ -8717,4 +8717,16 @@ What goes wrong if ignored: a holder of a pre-rotation login grant could obtain 
 
 Gate: `pnpm --filter @agentforge/portal test` green; full `pnpm ci:local` on the branch.
 
+### SR-294 {#sr-294}
+
+**Postgres `ts_rewrite` and tablefunc dynamic readers bypassed the external data-source table allowlist.** Medium. Status: fixed on `devin/1796787637-sqlguard` (`nultron-enterprise`); not deployed.
+
+Evidence: Devin Security finding `sfind-e986cd9e4c934fec8aa0a87d51a88031` showed that `FORBIDDEN_FUNCTIONS` named `query_to_xml` and `ts_stat` but omitted `ts_rewrite`; the inner SELECT remains a string literal, so `tableReferences` never saw the relation it read. Review of common SQL-text and relation-name executors also found tablefunc `crosstab`, predefined `crosstab2`/`crosstab3`/`crosstab4`, and `connectby` paths.
+
+Fix: `packages/host/src/data-sources/sql-guard.ts:84-109,236-242` exports `SQL_TEXT_OR_RELATION_EXECUTORS` and folds those names into `FORBIDDEN_FUNCTIONS`, so direct, quoted, schema-qualified, and whitespace-separated calls fail closed while same-named columns on allowlisted tables remain readable.
+
+What goes wrong if ignored: a member, or a prompt planted in content the agent reads, could use `query_data_source` to read tables in the connected organization's own Postgres database that its admin did not allowlist.
+
+Gate: `packages/host/src/data-sources/sql-guard.test.ts:65-95` covers direct, quoted, schema-qualified `ts_rewrite`/tablefunc spellings and the exact nested-SELECT `ts_rewrite` attack shape; `packages/host/src/data-sources/sql-guard.property.test.ts:239-267` iterates every exported executor across generated spellings. Targeted Vitest passed (37 tests, including `mysql.test.ts` regression coverage).
+
 

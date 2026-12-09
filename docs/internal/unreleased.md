@@ -1,5 +1,11 @@
 # Unreleased changes (web / OPC desk)
 
+### External data-source SQL executor allowlist fix (2026-12-09, target `nultron-enterprise`)
+
+Lanes: enterprise, tester
+
+- Blocked Postgres `ts_rewrite` and tablefunc `crosstab`/`crosstab2`/`crosstab3`/`crosstab4`/`connectby` as external SQL connector function calls because they execute SQL text or resolve relation names outside the table allowlist. Added deterministic and seeded property coverage for direct, quoted, schema-qualified and whitespace-separated spellings; same-named columns remain readable.
+
 ### Nultron v3 Direction C ("Brand line") UI/UX overhaul (Phases 1–7, target `nultron-enterprise`)
 
 Lanes: enterprise, tester

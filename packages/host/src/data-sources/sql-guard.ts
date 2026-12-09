@@ -81,6 +81,33 @@ const FORBIDDEN = new Set([
   "uescape",
 ]);
 
+// Postgres functions that run a SQL string (or resolve a relation name) server-side, so the
+// table they read never appears after FROM/JOIN. Exported so the property test iterates the
+// same names instead of drifting on a copied list.
+export const SQL_TEXT_OR_RELATION_EXECUTORS = [
+  "query_to_xml",
+  "query_to_xmlschema",
+  "query_to_xml_and_xmlschema",
+  "table_to_xml",
+  "table_to_xmlschema",
+  "table_to_xml_and_xmlschema",
+  "cursor_to_xml",
+  "cursor_to_xmlschema",
+  "schema_to_xml",
+  "schema_to_xmlschema",
+  "schema_to_xml_and_xmlschema",
+  "database_to_xml",
+  "database_to_xmlschema",
+  "database_to_xml_and_xmlschema",
+  "ts_stat",
+  "ts_rewrite",
+  "crosstab",
+  "crosstab2",
+  "crosstab3",
+  "crosstab4",
+  "connectby",
+] as const;
+
 // Functions with side effects (or reads that bypass the table allowlist) a bare SELECT can
 // carry. Unlike the keywords above these are ordinary identifiers, so they are refused only as
 // function calls — the word immediately followed by `(` — not as a column reference: a column
@@ -207,22 +234,9 @@ const FORBIDDEN_FUNCTIONS = new Set([
   "sys_set",
   "sys_get_config",
   // Postgres functions that run a SQL string (or a named relation) server-side, so the table
-  // they read never appears after FROM/JOIN: the XML/JSON exporters, `ts_stat`, large objects.
-  "query_to_xml",
-  "query_to_xmlschema",
-  "query_to_xml_and_xmlschema",
-  "table_to_xml",
-  "table_to_xmlschema",
-  "table_to_xml_and_xmlschema",
-  "cursor_to_xml",
-  "cursor_to_xmlschema",
-  "schema_to_xml",
-  "schema_to_xmlschema",
-  "schema_to_xml_and_xmlschema",
-  "database_to_xml",
-  "database_to_xmlschema",
-  "database_to_xml_and_xmlschema",
-  "ts_stat",
+  // they read never appears after FROM/JOIN: the XML exporters, full-text rewriters/stats,
+  // tablefunc pivots/tree reads, and large objects.
+  ...SQL_TEXT_OR_RELATION_EXECUTORS,
   "lo_get",
   "loread",
   "lo_open",
