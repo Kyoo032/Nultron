@@ -94,10 +94,10 @@
    preference paints light before React runs. */
 :root {
   color-scheme: light;
-  --bg: #f4f6fa;
-  --surface: #eaf0f7;
+  --bg: #e9eff7;
+  --surface: #f1f5fb;
   --surface-2: var(--wash);
-  --line: #d0dae8;
+  --line: #c3d1e3;
   --text: var(--ink);
   --text-2: var(--ink-2);
   --text-3: var(--ink-3);
@@ -402,12 +402,13 @@
 
   /* Light roles. */
   --card: #ffffff;
-  --wash: #e2e9f3;
-  --line-strong: #aebcd0;
+  --wash: #e1e9f4;
+  --line-strong: #8fa4c1;
   --ink: #0a0f1c;
   --ink-2: #202a3d;
   --ink-3: #414e66;
   --accent-hover: #0f47e0;
+  --accent-edge: color-mix(in srgb, var(--accent) 72%, #000);
   --accent-ink: #0a3bc4;
   --on-accent: #ffffff;
   --bubble: #13203f;
@@ -422,12 +423,12 @@
   --info-soft: #dff5fb;
   --info-fill: var(--sky);
   --glow: rgba(21, 89, 255, 0.1);
-  --e1: 0 1px 3px rgba(10, 18, 34, 0.08), 0 1px 2px rgba(10, 18, 34, 0.04);
+  --e1: 0 1px 2px rgba(10, 18, 34, 0.1), 0 5px 16px -8px rgba(10, 40, 90, 0.18);
   --e2: 0 1px 2px rgba(12, 18, 34, 0.05), 0 10px 28px -10px rgba(10, 59, 196, 0.2);
   --e3: 0 22px 48px -14px rgba(10, 40, 120, 0.26), 0 4px 12px rgba(12, 18, 34, 0.07);
   --e4: 0 32px 80px -20px rgba(10, 30, 90, 0.36), 0 6px 18px rgba(12, 18, 34, 0.1);
   --scrim: rgba(12, 18, 34, 0.34);
-  --skel: #e3eaf4;
+  --skel: #e0e8f3;
   --skel-hi: #f1f5fb;
 }
 
@@ -743,9 +744,10 @@ h6 {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  border: 1px solid var(--line);
-  background: transparent;
+  border: 1px solid var(--line-strong);
+  background: var(--card);
   color: var(--text);
+  box-shadow: var(--e1);
   font-family: var(--font);
   font-size: var(--fs-13);
   line-height: 1;
@@ -868,8 +870,8 @@ h6 {
 .field textarea,
 .field input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
   width: 100%;
-  border: 1px solid var(--line);
-  background: transparent;
+  border: 1px solid var(--line-strong);
+  background: var(--card);
   color: var(--text);
   font-family: var(--font);
   font-size: var(--fs-14);
@@ -890,6 +892,7 @@ textarea::placeholder {
 .field input:focus {
   outline: none;
   border-color: var(--accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
 /* A `.input` that is only the frame around a bare <input> (the Market watchlist: ticker chips, then a
