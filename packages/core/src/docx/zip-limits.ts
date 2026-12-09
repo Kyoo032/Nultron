@@ -1,20 +1,30 @@
 /**
  * Cheap zip-bomb screening for .docx uploads.
  *
- * `readDocx` inflates every part it needs (`file.async("string")`), so a 200 KB archive that declares
- * gigabytes of XML would be inflated into memory before any parser sees it. This reads only the zip
- * directory — JSZip's `loadAsync` parses headers and defers inflation — and sums the *declared*
- * uncompressed size of every entry, so a caller can reject the file without decompressing a byte.
+ * `readDocx` inflates every part it needs, so a small archive that declares gigabytes of XML should be
+ * refused before any parser sees it. This reads only the zip directory — JSZip's `loadAsync` parses
+ * headers and defers inflation — and sums the *declared* uncompressed size of every entry, so a caller
+ * can reject the file without decompressing a byte.
  *
  * Declared sizes come from the archive itself and a liar can understate them; this is a cheap first
- * gate, not a proof. It is deliberately separate from `read.ts` so Legal's parsing behaviour is
- * unchanged — only callers that opt in (knowledge ingest) pay for it.
+ * gate, not a proof. `read.ts` closes that hole by measuring each stream as it inflates and stopping at
+ * the same cap.
  */
 import JSZip from "jszip";
 import { docxError } from "./xml-utils";
 
-/** Inflated bytes a knowledge .docx may declare across all parts before it is refused. */
+/** Inflated bytes a .docx may produce across the XML parts the reader needs before it is refused. */
 export const DOCX_MAX_INFLATED_BYTES = 100 * 1024 * 1024;
+
+/** Raised when the measured inflated XML bytes cross the cap, regardless of what the archive declared. */
+export class DocxInflatedSizeError extends Error {
+  readonly maxBytes: number;
+  constructor(maxBytes: number) {
+    super(`docx: inflated XML exceeds ${maxBytes} bytes`);
+    this.name = "DocxInflatedSizeError";
+    this.maxBytes = maxBytes;
+  }
+}
 
 type DeferredData = { uncompressedSize?: unknown };
 

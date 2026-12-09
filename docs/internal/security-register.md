@@ -8753,3 +8753,13 @@ What goes wrong if ignored: a desk user, or a site a desk user asks Nultron to r
 
 Gate: `packages/core/src/content/html-text.test.ts` includes the required 1.5 MB repeated-`<script ` regression under 200 ms; `packages/core/src/content/html-text.property.test.ts` compares the parser with the legacy extraction oracle on bounded hostile markup and checks deterministic capped output; targeted Vitest, `tsc`, and Biome pass.
 
+### SR-297 {#sr-297}
+
+**A .docx zip bomb could bypass the declared-size gate by lying in its own zip headers.** Low. Status: fixed on `devin/1796787656-docx-inflation-cap` (`nultron-enterprise`); not deployed.
+
+Evidence: `readDocxUnderCaps` summed the uncompressed sizes the archive declared (`packages/core/src/docx/zip-limits.ts:41-49`) and then `readDocx` inflated `word/document.xml` through JSZip with no measured-byte cap. A signed-in desk user could reach that path through a Knowledge or Legal upload and make the single hosted Node process allocate gigabytes until it restarted; no tenant data was exposed.
+
+Fix: `readDocx` now inflates each needed XML part through JSZip's chunked `internalStream`, counts the bytes that actually come out across the parts it reads, pauses inflation and raises `DocxInflatedSizeError` as soon as the measured total crosses `DOCX_MAX_INFLATED_BYTES` (`packages/core/src/docx/read.ts:27-36`, `:85-130`; `packages/core/src/docx/zip-limits.ts:16-27`). `readDocxUnderCaps` passes the caller's cap through and maps the measured-size error to the existing `docx_too_large` refusal (`packages/host/src/knowledge-extract.ts:194-233`). The declared-size directory scan remains as the cheap first gate, not as proof.
+
+Gate: `packages/core/src/docx/read.test.ts` builds a valid deflated archive whose headers declare 1 KB while `word/document.xml` inflates to 500 MB, asserts refusal below the 200 MB RSS growth bound, and keeps the archive itself below 2 MB; `packages/core/src/docx/read-inflation.property.test.ts` covers exact-cap acceptance and every smaller generated cap; `packages/host/src/knowledge-extract.test.ts` proves the lying-header upload maps to `docx_too_large`; `packages/core/src/docx/zip-limits.test.ts` and `packages/host/src/legal/docx-caps.test.ts` remain green.
+

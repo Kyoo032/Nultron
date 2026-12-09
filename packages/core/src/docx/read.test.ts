@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { buildLyingHeaderDocx } from "./__fixtures__/build-zip";
 import { readDocx } from "./read";
-import { FIXTURE_NAMES, R_NS, W_NS, buildDocx, loadFixture, wrapBody } from "./test-support";
+import { FIXTURE_NAMES, W_NS, buildDocx, loadFixture, wrapBody } from "./test-support";
 
 const FIXTURE_REVISIONS = [
   ["depositary-bank-round-1-redline", 57, 44],
@@ -266,6 +267,18 @@ describe("readDocx on a synthetic document", () => {
     expect(doc.comments[0]?.paragraphs).toEqual(["¶0", "¶1"]);
     expect(doc.paragraphs[2]?.runs[0]?.comments).toBeUndefined();
   });
+});
+
+describe("readDocx zip-bomb cap", () => {
+  it("refuses a 500 MB document.xml whose zip headers declare 1 KB, without inflating it fully", async () => {
+    const archive = await buildLyingHeaderDocx(500 * 1024 * 1024, 1024);
+    expect(archive.byteLength).toBeLessThan(2 * 1024 * 1024);
+
+    const before = process.memoryUsage().rss;
+    await expect(readDocx(archive)).rejects.toThrow(/inflated XML exceeds 104857600 bytes/);
+    const growth = process.memoryUsage().rss - before;
+    expect(growth).toBeLessThan(200 * 1024 * 1024);
+  }, 20_000);
 });
 
 describe("readDocx errors", () => {

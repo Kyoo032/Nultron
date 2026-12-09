@@ -19,6 +19,13 @@ Lanes: enterprise, tester
 - `packages/core/src/content/html-text.ts` now extracts HTML with bounded forward scans instead of lazy cross-tag regular expressions. Pages or uploaded HTML full of unclosed openings no longer make `web_fetch`, Research page reads, or Knowledge ingestion rescan the remaining input once per opening; normal title, main/article/body selection, chrome removal, entity decoding, and truncation behavior are preserved.
 - Regression coverage compares the linear parser with the legacy extraction oracle in `html-text.property.test.ts` and requires a 1.5 MB hostile page of repeated `<script ` starts to finish in under 200 ms in `html-text.test.ts`.
 
+### Measured DOCX inflation cap for lying zip headers (SR-297, target `nultron-enterprise`)
+
+Lanes: enterprise, tester
+
+- `readDocx` now streams each needed XML part through JSZip `internalStream`, counts actual inflated bytes across the parts it reads, and aborts with `DocxInflatedSizeError` as soon as the total passes `DOCX_MAX_INFLATED_BYTES`; the zip directory's declared-size scan remains only the cheap first gate. Knowledge and Legal uploads pass their configured cap through and keep the owner-facing `docx_too_large` refusal.
+- Regression coverage builds a valid deflated archive whose headers declare 1 KB while `word/document.xml` inflates to 500 MB, proves refusal without full inflation, adds exact-boundary `fast-check` coverage in `packages/core/src/docx/read-inflation.property.test.ts`, and proves the host maps the lying-header archive to `docx_too_large`.
+
 ### Nultron v3 Direction C ("Brand line") UI/UX overhaul (Phases 1–7, target `nultron-enterprise`)
 
 Lanes: enterprise, tester
