@@ -4,8 +4,9 @@
  * The plan's test for this phase is "a wrap-key rotation re-encrypts without data loss"
  * (`docs/internal/web-migration-plan.md`, Phase 4). Data loss here has a specific shape: a rotation
  * that gets partway through leaves some tenants sealed under the old key and some under the new
- * one, which is a state no single key can read and no second run can repair. So the cases that
- * matter most are the refusals — the ones that prove nothing was written.
+ * one, which is a state no single key can read. So the cases that matter most are the refusals —
+ * the ones that prove nothing was written — and the re-run that finishes a run that stopped while
+ * writing (DFIND-240). A payload under neither key is the refusal case; `STRANGER_KEY` seals it.
  *
  * Both backends are driven, because the drill has to work on a desk (files) and on the hosted
  * server (rows), and the whole reason it can is that the stored bytes are the same in both.
@@ -107,7 +108,7 @@ describe("rotating the file store (a desk, or a webdev instance)", () => {
 
   it("writes NOTHING when one tenant will not open with the current key", () => {
     const goodA = sealed(payloadFor("desk-a", "sk-alpha-key-0000"), OLD_KEY);
-    const strangerB = sealed(payloadFor("desk-b", "sk-beta-key-00000"), NEW_KEY);
+    const strangerB = sealed(payloadFor("desk-b", "sk-beta-key-00000"), STRANGER_KEY);
     writeFileState(A, goodA);
     writeFileState(B, strangerB);
 
@@ -120,8 +121,20 @@ describe("rotating the file store (a desk, or a webdev instance)", () => {
     expect(readFileSync(tenantFile(B), "utf8")).toBe(strangerB);
   });
 
+  it("leaves a tenant already sealed under the new key as it is, and rotates the rest", () => {
+    const doneA = sealed(payloadFor("desk-a", "sk-alpha-key-0000"), NEW_KEY);
+    writeFileState(A, doneA);
+    writeFileState(B, sealed(payloadFor("desk-b", "sk-beta-key-00000"), OLD_KEY));
+
+    const result = rotateWrapKey({ from: OLD_KEY, to: NEW_KEY, backend: stateStore.fileTenantStateBackend });
+
+    expect(result).toMatchObject({ rotated: [B], alreadyRotated: 1 });
+    expect(readFileSync(tenantFile(A), "utf8")).toBe(doneA);
+    expect(openWith(readFileSync(tenantFile(B), "utf8"), NEW_KEY)).toEqual(payloadFor("desk-b", "sk-beta-key-00000"));
+  });
+
   it("names the tenant that would not open, and nothing about the key", () => {
-    writeFileState(A, sealed(payloadFor("desk-a", "sk-alpha-key-0000"), NEW_KEY));
+    writeFileState(A, sealed(payloadFor("desk-a", "sk-alpha-key-0000"), STRANGER_KEY));
     try {
       rotateWrapKey({ from: OLD_KEY, to: NEW_KEY, backend: stateStore.fileTenantStateBackend });
       throw new Error("expected the rotation to refuse");
@@ -226,7 +239,7 @@ describe("rotating the hosted row store", () => {
   it("writes NOTHING when one row will not open with the current key", () => {
     const goodA = sealed(payloadFor("desk-a", "sk-alpha-key-0000"), OLD_KEY);
     putRow(A, goodA);
-    putRow(B, sealed(payloadFor("desk-b", "sk-beta-key-00000"), NEW_KEY));
+    putRow(B, sealed(payloadFor("desk-b", "sk-beta-key-00000"), STRANGER_KEY));
 
     expect(() => rotateWrapKey({ from: OLD_KEY, to: NEW_KEY, backend: stateStore.dbTenantStateBackend })).toThrow(
       WrapKeyRotationError,
@@ -361,7 +374,7 @@ describe("rotating the session refresh tokens sealed on auth_sessions", () => {
       .prepare("INSERT INTO tenant_state (tenant_id, key, value, updated_at) VALUES (?, 'settings', ?, ?)")
       .run(A, goodSettings, Date.now());
     putSession(S1, "refresh-one", OLD_KEY);
-    putSession(S2, "refresh-two", NEW_KEY);
+    putSession(S2, "refresh-two", STRANGER_KEY);
     const before1 = storedFor(S1);
 
     expect(() =>
@@ -382,7 +395,7 @@ describe("rotating the session refresh tokens sealed on auth_sessions", () => {
   });
 
   it("names the session by the first characters of its digest, and says nothing about any key or token", () => {
-    putSession(S1, "refresh-one", NEW_KEY);
+    putSession(S1, "refresh-one", STRANGER_KEY);
     try {
       rotateWrapKey({
         from: OLD_KEY,
@@ -658,7 +671,7 @@ describe("rotating every encrypted database store and desk file object", () => {
         "draft",
         "Memo",
         "text/markdown",
-        options.corruptTable === "artifacts" ? sealStr("bad", NEW_KEY) : sealStr("# Secret artifact body", keySecret),
+        options.corruptTable === "artifacts" ? sealStr("bad", STRANGER_KEY) : sealStr("# Secret artifact body", keySecret),
         "{}",
         20,
         now,
@@ -727,7 +740,7 @@ describe("rotating every encrypted database store and desk file object", () => {
     writeFileSync(
       deskObjectPath,
       options.corruptTable === "desk_files"
-        ? sealStr("wrong", NEW_KEY)
+        ? sealStr("wrong", STRANGER_KEY)
         : sealStr("Secret desk file content", keySecret),
       "utf8",
     );
