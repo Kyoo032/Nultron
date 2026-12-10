@@ -105,6 +105,7 @@ const DIAGNOSTIC_LABELS = new Set([
   "knowledge_expand_chunk_read_failed",
   "knowledge_extract_document_conversion_failed",
   "knowledge_extract_docx_directory_unreadable",
+  "knowledge_extract_docx_measured_too_large",
   "knowledge_extract_docx_parse_failed",
   "knowledge_extract_docx_too_large",
   "knowledge_graph_cites_not_recorded",

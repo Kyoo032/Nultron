@@ -121,6 +121,30 @@ describe("guardedSelect alias-vs-call disambiguation", () => {
     expect(refs).toEqual([["orders"]]);
   });
 
+  it("reports a blocked function used as a row source as sql_read_only, not a table refusal", () => {
+    let error: unknown;
+    try {
+      guardedSelect("SELECT * FROM set_config('a','b')", "postgres");
+    } catch (reason) {
+      error = reason;
+    }
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).code).toBe("sql_read_only");
+  });
+
+  it("does not exempt a bare alias, only an explicit AS alias", () => {
+    // The table scanner can misread a bare alias position; skipping the call there would let a
+    // blocked function through, so a bare form stays refused.
+    let error: unknown;
+    try {
+      guardedSelect("SELECT crosstab.order_id FROM orders crosstab(order_id)", "postgres");
+    } catch (reason) {
+      error = reason;
+    }
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).code).toBe("sql_read_only");
+  });
+
   it("still refuses a blocked name called as a function, schema-qualified or bare", () => {
     for (const sql of [
       "SELECT crosstab('SELECT 1')",

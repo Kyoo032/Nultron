@@ -379,9 +379,11 @@ export function tokenizeSql(sqlText: string, dialect?: SqlDialect): SqlToken[] {
  */
 export interface ReadOnlySelectOptions {
   /**
-   * Token indexes the table scanner consumed as a table alias. Postgres reads
+   * Token indexes the table scanner consumed as an **explicit `AS`** table alias. Postgres reads
    * `FROM orders AS crosstab(order_id)` as an alias declaration with a column list, so an
-   * identifier here must not be mistaken for a call to a blocked function.
+   * identifier here must not be mistaken for a call to a blocked function. A bare alias is not
+   * exempted: the scanner can misread a join keyword or a column name as a bare alias, and
+   * skipping the call then would let a blocked function through.
    */
   aliasIndexes?: ReadonlySet<number>;
 }
@@ -413,8 +415,9 @@ export function assertReadOnlySelect(
   // Schema qualification (`pg_catalog."set_config"(...)`) tokenizes to the same identifier-plus-
   // paren shape, and whitespace is not a token, so `"set_config" (…)` is caught too.
   for (let t = 0; t < tokens.length - 1; t += 1) {
-    if (options.aliasIndexes?.has(t)) {
-      // A table alias with a column list (`AS crosstab(order_id)`), not a function call.
+    const aliasPrefix = tokens[t - 1];
+    if (options.aliasIndexes?.has(t) && aliasPrefix?.kind === "word" && aliasPrefix.text === "as") {
+      // An explicit table alias with a column list (`AS crosstab(order_id)`), not a call.
       continue;
     }
     const token = tokens[t]!;
