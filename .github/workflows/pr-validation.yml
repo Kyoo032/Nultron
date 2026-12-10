@@ -50,6 +50,8 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PREVIEW_SHA: ${{ github.event.pull_request.head.sha }}
           GH_TOKEN: ${{ github.token }}
+          # The preview deploy for this SHA starts with the same push; wait for it instead of failing.
+          PREVIEW_WAIT_SECONDS: '1200'
         run: |
           node scripts/hosted-deploy-gate.mjs ancestry "$BASE_SHA" "$PREVIEW_SHA"
           node scripts/hosted-deploy-gate.mjs preview "$PREVIEW_SHA"

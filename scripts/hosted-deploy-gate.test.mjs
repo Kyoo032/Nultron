@@ -125,3 +125,44 @@ test("promotion base accepts pure dev-to-main promotion merges without sync PRs,
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("preview waits for a deploy that is missing or still running, and stops at the deadline", async () => {
+  let clock = 0;
+  const sleep = async (ms) => {
+    clock += ms;
+  };
+  const now = () => clock;
+  // Missing, then in progress, then finished: the gate waits through both and passes.
+  const sequence = [[], [{ ...run, status: "in_progress", conclusion: null }], [{ ...run, status: "completed" }]];
+  const racing = async (endpoint) => {
+    if (endpoint.startsWith("/actions/runs?")) return { workflow_runs: sequence.length > 1 ? sequence.shift() : sequence[0] };
+    return api()(endpoint);
+  };
+  assert.equal(await verifiedPreview(racing, previewSha, { waitMs: 600_000, pollMs: 30_000, sleep, now }), 41);
+  assert.equal(clock, 60_000);
+
+  // A finished failure fails at once, without waiting.
+  clock = 0;
+  await assert.rejects(
+    verifiedPreview(api({ runs: [{ ...run, status: "completed", conclusion: "failure" }] }), previewSha, {
+      waitMs: 600_000,
+      sleep,
+      now,
+    }),
+    /No successful preview/,
+  );
+  assert.equal(clock, 0);
+
+  // Still running at the deadline: fail, having waited no longer than the budget.
+  clock = 0;
+  await assert.rejects(
+    verifiedPreview(api({ runs: [{ ...run, status: "in_progress", conclusion: null }] }), previewSha, {
+      waitMs: 90_000,
+      pollMs: 30_000,
+      sleep,
+      now,
+    }),
+    /No successful preview/,
+  );
+  assert.equal(clock, 90_000);
+});
