@@ -34,9 +34,8 @@ import { withEditToolContext } from "./context";
 import { foldProject } from "./ops";
 import { getEditDoctor, type EditDoctorReport } from "./doctor";
 import { encodeEditSse } from "./events";
-import { createTurnBudget, chargeTurnBudget, estimateEditJobUsd } from "./budget";
+import { createTurnBudget } from "./budget";
 import { hostEditBackend } from "./backend";
-import { defaultEditGenerateModel } from "./model-route";
 import { undoCard } from "./undo";
 import { appendEditMetric } from "./metrics";
 import { runEditHarness } from "./harness-run";
@@ -54,17 +53,6 @@ const MUTATING = new Set([
   "reframe",
   "set_clip_volume",
   "clear_timeline",
-]);
-
-const GENERATION = new Set([
-  "generate_image",
-  "generate_video",
-  "regenerate_clip",
-  "variations",
-  "extend_clip",
-  "generate_storyboard",
-  "animate_storyboard",
-  "transcribe",
 ]);
 
 class StringQueue {
@@ -164,7 +152,7 @@ export function compactPrompt(doc: Awaited<ReturnType<typeof foldProject>>, budg
     `Ingredients: ${doc.ingredients.map((item) => item.name).join(", ") || "(none)"}`,
     `Turn cap USD: ${budgetUsd}. ${ffmpegPromptLine()}`,
     "A direct edit is a tool call in this turn. A title card calls add_title with the words the owner asked for; style and timing may be omitted.",
-    "propose_plan is only for paid generation over the turn cap.",
+    "If a paid generation tool returns price_unknown, turn_cap_exceeded, or cost_confirmation_required, a plan has been proposed; do not retry that generation this turn. spend_quota_exceeded means the desk usage window is full; explain it instead of retrying.",
     "clear_timeline requires an explicit user ask AND confirm:true.",
   ].join("\n");
 }
@@ -193,6 +181,9 @@ export function editToolFrames(output: unknown): Array<{ type: string; [key: str
   if ("job" in record) {
     frames.push({ type: "edit.job", job: record.job });
   }
+  if ("plan" in record) {
+    frames.push({ type: "edit.plan", card: record.plan });
+  }
   if (Array.isArray(record.jobs)) {
     for (const job of record.jobs) {
       frames.push({ type: "edit.job", job });
@@ -205,6 +196,19 @@ function pushToolFrames(queue: StringQueue, output: unknown): void {
   for (const frame of editToolFrames(output)) {
     queue.push(encodeEditSse(frame));
   }
+}
+
+function isSpendRefusal(output: unknown): boolean {
+  if (!output || typeof output !== "object") {
+    return false;
+  }
+  const refused = (output as { refused?: unknown }).refused;
+  return (
+    refused === "turn_cap_exceeded" ||
+    refused === "price_unknown" ||
+    refused === "cost_confirmation_required" ||
+    refused === "spend_quota_exceeded"
+  );
 }
 
 function firstClipId(doc: Awaited<ReturnType<typeof foldProject>>): string | undefined {
@@ -245,7 +249,7 @@ export async function runEditAgent(input: {
       // Safe web search (H3, 2026-10-13): the Edit agent's turn runs under its own outbound guard. The person's
       // instruction is theirs; the project's titles, captions and transcript are private and taint the turn.
       const outbound = createOutboundGuard({ userText: [input.text], privateText: [], locale: localeForRun() });
-      await withEditToolContext({ tenant: input.tenant, projectId: input.projectId, runId }, () => runOutboundGuarded(outbound, async () => {
+      await withEditToolContext({ tenant: input.tenant, projectId: input.projectId, runId, turnBudget: budget }, () => runOutboundGuarded(outbound, async () => {
         const doc = await foldProject(input.projectId, input.tenant.workspaceId);
         outbound.taint(projectTextOf(doc));
         queue.push(encodeSse({ type: "run.started", runId }));
@@ -261,7 +265,6 @@ export async function runEditAgent(input: {
             text: input.text,
             skill,
             stub,
-            budget,
             doc,
             push: (frame) => queue.push(frame),
             ...(input.abortSignal ? { signal: input.abortSignal } : {}),
@@ -273,7 +276,7 @@ export async function runEditAgent(input: {
           return;
         }
         if (stub) {
-          await runStub(input, doc, runId, budget, queue);
+          await runStub(input, doc, runId, queue);
         } else {
           const runtime = createRuntime(settings, toolMediaModels(input.tenant));
           await runtime.execute({
@@ -329,7 +332,6 @@ async function runStub(
   input: { tenant: TenantContext; projectId: string; text: string },
   doc: Awaited<ReturnType<typeof foldProject>>,
   runId: string,
-  budget: ReturnType<typeof createTurnBudget>,
   queue: StringQueue,
 ): Promise<void> {
   const scenario =
@@ -391,33 +393,6 @@ async function runStub(
     queue.push(encodeSse({ type: "run.completed", runId }));
     return;
   }
-  if (GENERATION.has(scenario.toolKey)) {
-    const seconds = typeof scenarioArgs.seconds === "number" ? scenarioArgs.seconds : 5;
-    const count = typeof scenarioArgs.count === "number" ? scenarioArgs.count : 1;
-    const model =
-      typeof scenarioArgs.model === "string"
-        ? scenarioArgs.model
-        : defaultEditGenerateModel(input.tenant, scenario.toolKey === "generate_image" ? "image" : "video");
-    const estimate = scenario.toolKey === "transcribe" ? 0.02 : estimateEditJobUsd(model, { seconds, count });
-    const charged = chargeTurnBudget(budget, estimate);
-    if (!charged.ok) {
-      queue.push(encodeSse(screenToolCompleted(scenario.toolKey, charged.refusal)));
-      const plan = await hostEditBackend.proposePlan(input.tenant, {
-        steps: [
-          {
-            tool: scenario.toolKey,
-            args: "buildArgs" in scenario ? scenario.buildArgs(input.text) : scenario.args,
-            estimateUsd: estimate ?? undefined,
-          },
-        ],
-        totalUsd: estimate ?? 0,
-      });
-      queue.push(encodeEditSse({ type: "edit.plan", card: plan.card }));
-      queue.push(encodeSse({ type: "run.completed", runId }));
-      return;
-    }
-  }
-
   const args = "buildArgs" in scenario ? { ...scenario.buildArgs(input.text) } : { ...scenario.args };
   if (!args.clipId && firstClipId(doc)) {
     args.clipId = firstClipId(doc);
@@ -481,8 +456,10 @@ async function runStub(
   const screened = screenToolCompleted(scenario.toolKey, output);
   queue.push(encodeSse(screened));
   pushToolFrames(queue, screened.output);
-  const card = stubEditCardCopy(scenario, localeForRun());
-  queue.push(encodeSse({ type: "assistant.delta", text: `${card.verb} · ${card.object}` }));
+  if (!isSpendRefusal(screened.output)) {
+    const card = stubEditCardCopy(scenario, localeForRun());
+    queue.push(encodeSse({ type: "assistant.delta", text: `${card.verb} · ${card.object}` }));
+  }
   const completed: RuntimeEvent = { type: "run.completed", runId };
   rememberJobUsage(completed, { tenant: input.tenant, mode: "edit", runId });
   queue.push(encodeSse(completed));

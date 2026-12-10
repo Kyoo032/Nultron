@@ -48,7 +48,6 @@ function failingBackend(message: string): EditToolBackend {
 
 async function run(skill: EditHarnessSkill, text: string): Promise<string[]> {
   const { runEditHarness } = await import("./harness-run");
-  const { createTurnBudget } = await import("./budget");
   const { getTenant } = await import("../tenant");
   const tenant = await getTenant();
   const pushed: string[] = [];
@@ -58,7 +57,6 @@ async function run(skill: EditHarnessSkill, text: string): Promise<string[]> {
     text,
     skill,
     stub: false,
-    budget: createTurnBudget({ capUsd: 2 }),
     doc: probeDoc(),
     push: (frame) => pushed.push(frame),
   });

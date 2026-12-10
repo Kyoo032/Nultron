@@ -42,6 +42,12 @@ Lanes: enterprise, tester
 
 - `packages/core/src/content/html-text.ts` now extracts HTML with bounded forward scans instead of lazy cross-tag regular expressions. Pages or uploaded HTML full of unclosed openings no longer make `web_fetch`, Research page reads, or Knowledge ingestion rescan the remaining input once per opening; normal title, main/article/body selection, chrome removal, entity decoding, and truncation behavior are preserved.
 - Regression coverage compares the linear parser with the legacy extraction oracle in `html-text.property.test.ts` and requires a 1.5 MB hostile page of repeated `<script ` starts to finish in under 200 ms in `html-text.test.ts`.
+### Close live Edit agent generation spend bypass (SR-302, target `nultron-enterprise`)
+
+Lanes: enterprise, tester
+
+- Live, stub, and harness Edit agent generation now carries the run's `TurnBudget` through `EditToolContext` and admits every paid image/video job through one host seam before enqueueing. The seam resolves the exact model/count/seconds/resolution once, refuses unpriced or stale prices, stops over-turn-cap jobs, routes high-cost generation into a plan card instead of running it, charges the turn before the row exists, rolls back failed enqueue attempts, and holds the tenant daily/monthly spend reservation until job settlement. Storyboard image generation and animation through the shared `startJob` path get the same treatment, with unstarted placeholder clips removed and unstarted stills restored when admission refuses the turn.
+- Regression coverage includes repeated live-agent video calls, shared `startJob` generation calls, in-flight reservation release on job settlement, unknown pricing, an over-$1 generation, daily-cap refusal with no new `edit_jobs` row, storyboard/animation cleanup after refusal, and fast-check invariants for cap accounting and rollback.
 
 ### Measured DOCX inflation cap for lying zip headers (SR-301, target `nultron-enterprise`)
 

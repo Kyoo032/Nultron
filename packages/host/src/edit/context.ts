@@ -1,10 +1,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { TenantContext } from "@agentforge/core";
+import type { TurnBudget } from "./budget";
 
 export type EditToolContext = {
   tenant: TenantContext;
   projectId: string;
   runId: string;
+  turnBudget?: TurnBudget;
 };
 
 const storage = new AsyncLocalStorage<EditToolContext>();

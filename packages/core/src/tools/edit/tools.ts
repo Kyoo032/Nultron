@@ -2,12 +2,13 @@ import { z } from "zod";
 import { ApiError } from "../../errors";
 import { OutboundRefusedError } from "../../security/outbound-guard";
 import { ASPECT_SIZE, DEFAULT_TITLE_STYLE, titleStyleSchema, type Clip } from "../../edit/document";
+import type { ApplyableOp } from "../../edit/ops";
 import { RECIPES } from "../../edit/recipes";
 import { imageToVideoForModel } from "../../models/video-capabilities";
 import type { TenantContext } from "../../tenancy/types";
 import { defineTool } from "../define-tool";
-import { requireEditToolBackend, type EditStartGenerateJobInput } from "./backend";
-import { editToolRefusal } from "./refusals";
+import { requireEditToolBackend, type EditStartGenerateJobInput, type EditToolBackend } from "./backend";
+import { editToolRefusal, type EditToolRefusal } from "./refusals";
 import {
   animateStoryboardSchema,
   generateStoryboardSchema,
@@ -443,9 +444,60 @@ export const cancelJobTool = defineTool({
   },
 });
 
+const PLAN_SPEND_REFUSALS = new Set(["price_unknown", "turn_cap_exceeded", "cost_confirmation_required"]);
+
+function generationPlanArgs(input: EditStartGenerateJobInput): Record<string, unknown> {
+  const { kind: _kind, toolKey: _toolKey, ...args } = input;
+  return Object.fromEntries(Object.entries(args).filter(([, value]) => value !== undefined));
+}
+
+async function spendRefusalWithPlan(
+  tenant: TenantContext,
+  result: EditToolRefusal,
+  tool: string,
+  args: Record<string, unknown>,
+): Promise<EditToolRefusal> {
+  if (!PLAN_SPEND_REFUSALS.has(result.refused)) {
+    return result;
+  }
+  const estimateUsd = typeof result.estimateUsd === "number" ? result.estimateUsd : undefined;
+  const plan = await requireEditToolBackend().proposePlan(tenant, {
+    steps: [
+      {
+        tool,
+        args,
+        ...(estimateUsd !== undefined ? { estimateUsd } : {}),
+      },
+    ],
+    totalUsd: estimateUsd ?? 0,
+  });
+  return { ...result, plan: plan.card };
+}
+
+async function rollbackAgentOps(
+  backend: EditToolBackend,
+  tenant: TenantContext,
+  ops: ApplyableOp[],
+): Promise<boolean> {
+  if (ops.length === 0) {
+    return true;
+  }
+  try {
+    await backend.applyAgentOps(tenant, ops);
+    return true;
+  } catch {
+    // Cleanup failure must not hide the spend refusal or invite the model to retry it.
+    return false;
+  }
+}
+
 async function runGenerateTool(tenant: TenantContext, input: EditStartGenerateJobInput) {
   try {
-    const result = await requireEditToolBackend().startGenerateJob(tenant, input);
+    const backend = requireEditToolBackend();
+    const result = await backend.startGenerateJob(tenant, input);
+    if ("refused" in result) {
+      return spendRefusalWithPlan(tenant, result, input.toolKey ?? input.kind, generationPlanArgs(input));
+    }
     return { success: true, ...result };
   } catch (error) {
     if (error instanceof OutboundRefusedError) {
@@ -461,7 +513,7 @@ async function runGenerateTool(tenant: TenantContext, input: EditStartGenerateJo
 export const generateImageTool = defineTool({
   key: "generate_image",
   name: "Generate image",
-  description: "Refused with `turn_cap_exceeded` or `price_unknown`; then propose a plan.",
+  description: "Paid generation. `price_unknown`, `turn_cap_exceeded`, and `cost_confirmation_required` refusals already propose a plan; never retry them in the same turn.",
   schema: z
     .object({
       prompt: z.string().min(1).max(2000),
@@ -503,7 +555,7 @@ export const generateImageTool = defineTool({
 export const generateVideoTool = defineTool({
   key: "generate_video",
   name: "Generate video",
-  description: "Refuses a still when the routed model has `imageToVideo: false`.",
+  description: "Paid generation. Spend refusals already propose a plan when the owner can approve one; never retry them in the same turn. Refuses a still when the routed model has `imageToVideo: false`.",
   schema: z
     .object({
       prompt: z.string().min(1).max(2000),
@@ -664,10 +716,12 @@ export const generateStoryboardTool = defineTool({
     const applied = await backend.applyAgentOps(tenant, ops);
     const cardId = (applied.card as { id?: string }).id;
     const jobs = [];
-    for (let index = 0; index < clipIds.length; index += 1) {
-      const clipId = clipIds[index]!;
-      const prompt = prompts[index]!;
-      const job = await backend.startJob(tenant, {
+    for (const [index, prompt] of prompts.entries()) {
+      const clipId = clipIds[index];
+      if (!clipId) {
+        continue;
+      }
+      const started = await backend.startJob(tenant, {
         kind: "generate_image",
         request: {
           prompt,
@@ -680,7 +734,26 @@ export const generateStoryboardTool = defineTool({
         cardId,
         tier: args.tier,
       });
-      jobs.push(job.job);
+      if ("refused" in started) {
+        const rollbackApplied = await rollbackAgentOps(
+          backend,
+          tenant,
+          clipIds.slice(index).map((clipId) => ({ type: "delete_clip" as const, payload: { clipId } })),
+        );
+        return {
+          ...applied,
+          ...(await spendRefusalWithPlan(tenant, started, "generate_storyboard", {
+            prompt,
+            aspect: args.aspect,
+            tier: args.tier,
+            ingredientIds: args.ingredientIds,
+          })),
+          clipIds: clipIds.slice(0, index),
+          jobs,
+          rollbackApplied,
+        };
+      }
+      jobs.push(started.job);
     }
     return { success: true, ...applied, clipIds, jobs };
   },
@@ -696,23 +769,22 @@ export const animateStoryboardTool = defineTool({
     const project = await backend.getProject(tenant);
     const tier = tierOrDefault(args.tier);
     const aspect = args.aspect ?? ("16:9" as const);
-    const ops = args.clipIds
-      .filter((clipId) => project.clips.some((clip) => clip.id === clipId))
-      .map((clipId) => ({ type: "set_clip_status" as const, payload: { clipId, status: "pending" as const } }));
+    const candidates = args.clipIds.flatMap((clipId) => {
+      const clip = project.clips.find((item) => item.id === clipId);
+      const imageAssetId = clip?.source?.assetId;
+      const asset = imageAssetId ? project.assets[imageAssetId] : undefined;
+      return clip && imageAssetId && asset?.kind === "image" ? [{ clip, imageAssetId }] : [];
+    });
+    const priorStatuses = new Map(candidates.map(({ clip }) => [clip.id, clip.status]));
+    const ops = candidates.map(({ clip }) => ({
+      type: "set_clip_status" as const,
+      payload: { clipId: clip.id, status: "pending" as const },
+    }));
     const applied = ops.length > 0 ? await backend.applyAgentOps(tenant, ops) : null;
     const cardId = applied ? (applied.card as { id?: string }).id : undefined;
     const jobs = [];
-    for (const clipId of args.clipIds) {
-      const clip = project.clips.find((item) => item.id === clipId);
-      const imageAssetId = clip?.source?.assetId;
-      if (!clip || !imageAssetId) {
-        continue;
-      }
-      const asset = project.assets[imageAssetId];
-      if (asset?.kind !== "image") {
-        continue;
-      }
-      const job = await backend.startJob(tenant, {
+    for (const [index, { clip, imageAssetId }] of candidates.entries()) {
+      const started = await backend.startJob(tenant, {
         kind: "generate_video",
         request: {
           prompt: clip.lineage?.prompt ?? "Animate this still",
@@ -723,11 +795,35 @@ export const animateStoryboardTool = defineTool({
           seconds: 4,
           tenant,
         },
-        targetClipIds: [clipId],
+        targetClipIds: [clip.id],
         cardId,
         tier,
       });
-      jobs.push(job.job);
+      if ("refused" in started) {
+        const rollbackApplied = await rollbackAgentOps(
+          backend,
+          tenant,
+          candidates.slice(index).map(({ clip: candidate }) => ({
+            type: "set_clip_status" as const,
+            payload: {
+              clipId: candidate.id,
+              status: priorStatuses.get(candidate.id) ?? candidate.status,
+            },
+          })),
+        );
+        return {
+          ...(await spendRefusalWithPlan(tenant, started, "animate_storyboard", {
+            clipId: clip.id,
+            prompt: clip.lineage?.prompt ?? "Animate this still",
+            aspect,
+            tier,
+            seconds: 4,
+          })),
+          jobs,
+          rollbackApplied,
+        };
+      }
+      jobs.push(started.job);
     }
     if (jobs.length === 0) {
       return editToolRefusal("still_unsupported", "No ready still clips with image sources to animate");

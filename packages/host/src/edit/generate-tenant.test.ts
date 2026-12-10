@@ -29,6 +29,7 @@ import { db, editJobs, ensurePortalOwner } from "@agentforge/db";
 import { dispatch } from "../router";
 import { saveMedia } from "../media";
 import { hostEditBackend } from "./backend";
+import { createTurnBudget } from "./budget";
 import { withEditToolContext } from "./context";
 import { setGenerateSubmit } from "./generate";
 import { enqueueEditJob, getEditJob, resetEditJobsForTests, setEditJobRunnerForTests } from "./jobs";
@@ -263,13 +264,19 @@ describe("the server paths that queue a generate job", () => {
   it("the agent's job seam records the run's own user and drops the tool's tenant", async () => {
     setEditJobRunnerForTests(async () => ({ outputAssetIds: [] }));
     const project = await projectOfA("gen-agent-seam");
-    const started = await withEditToolContext({ tenant: tenantA, projectId: project.id, runId: "run-seam" }, () =>
-      hostEditBackend.startJob(tenantA, {
-        kind: "generate_image",
-        request: { prompt: "storyboard frame", tenant: tenantB },
-        targetClipIds: [],
-      }),
+    const started = await withEditToolContext(
+      { tenant: tenantA, projectId: project.id, runId: "run-seam", turnBudget: createTurnBudget({ capUsd: 1 }) },
+      () =>
+        hostEditBackend.startJob(tenantA, {
+          kind: "generate_image",
+          request: { prompt: "storyboard frame", model: "gpt-image-2.5-flare", tenant: tenantB },
+          targetClipIds: [],
+        }),
     );
+    expect(started).not.toHaveProperty("refused");
+    if ("refused" in started) {
+      throw new Error(`unexpected spend refusal: ${started.refused}`);
+    }
 
     const jobId = (started.job as { id: string }).id;
     const [row] = await db.select().from(editJobs).where(eq(editJobs.id, jobId));

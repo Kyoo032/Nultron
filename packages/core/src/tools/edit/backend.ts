@@ -1,6 +1,7 @@
 import type { TenantContext } from "../../tenancy/types";
 import type { Clip, EditProject, Ingredient } from "../../edit/document";
 import type { ApplyableOp } from "../../edit/ops";
+import type { EditToolRefusal } from "./refusals";
 
 export type EditSilenceRange = { startFrame: number; endFrame: number };
 
@@ -73,8 +74,8 @@ export type EditToolBackend = {
   asrAvailable(tenant: TenantContext): Promise<boolean>;
   reviewGateOpen(projectId: string): Promise<boolean>;
   applyAgentOps(tenant: TenantContext, ops: ApplyableOp[]): Promise<ApplyAgentOpsResult>;
-  startJob(tenant: TenantContext, job: EditStartJobInput): Promise<{ job: unknown }>;
-  startGenerateJob(tenant: TenantContext, job: EditStartGenerateJobInput): Promise<EditStartGenerateJobResult>;
+  startJob(tenant: TenantContext, job: EditStartJobInput): Promise<{ job: unknown } | EditToolRefusal>;
+  startGenerateJob(tenant: TenantContext, job: EditStartGenerateJobInput): Promise<EditStartGenerateJobResult | EditToolRefusal>;
   proposePlan(tenant: TenantContext, plan: EditPlanInput): Promise<{ card: unknown }>;
   cancelJob(tenant: TenantContext, jobId: string): Promise<unknown>;
 };
