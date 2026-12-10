@@ -38,6 +38,8 @@ export type HostSession = {
   readonly gatewayEndpoint?: string | null;
   /** In-memory bearer key the portal issued for `gatewayEndpoint` (DFIND-155); never persisted raw. */
   readonly gatewayEndpointKey?: string | null;
+  /** Non-secret fingerprint of the portal-issued key for `gatewayEndpoint`, or null for none. */
+  readonly gatewayPortalKeyFingerprint?: string | null;
 };
 
 export type HostRequest = {

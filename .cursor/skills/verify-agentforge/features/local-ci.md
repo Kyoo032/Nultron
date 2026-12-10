@@ -26,14 +26,14 @@ On the Dell, connect through Tailscale SSH as `kyo`. Use the dedicated checkout 
 
 ## Formal skill maintenance only
 
-With dependencies and pinned TLC available, run `pnpm formal:sync-check`, `pnpm formal:settle`, `pnpm formal:settle --hazard`, and `pnpm verify:paid-gate`. The last two are the standalone commands for `formal:settle:hazard` and `formal:paid-gate`; those names are `ci:local` steps, not package scripts. These commands do not replace the full promotion gate.
+With dependencies and pinned TLC available, run `pnpm formal:sync-check`, `pnpm formal:settle`, `pnpm formal:settle --hazard`, `pnpm verify:paid-gate`, and `pnpm verify:gateway-key`. The standalone commands for `formal:settle:hazard`, `formal:paid-gate`, and `formal:gateway-key` are `pnpm formal:settle --hazard`, `pnpm verify:paid-gate`, and `pnpm verify:gateway-key`; those formal names are `ci:local` steps, not package scripts. These commands do not replace the full promotion gate.
 
 ## Gotchas
 
 - Run as a normal user. The portal suite starts embedded PostgreSQL, which cannot run as root.
 - Use `pnpm ci:local --only sandbox:integration` to recheck the sandbox without rerunning unrelated steps.
 - If `audit:deployed` cannot reach the package registry, rerun it on a runner with registry access.
-- The default run does not select the three proofs. When selected, the two TLA+ steps fail if Java 11 or later is unavailable. The paid-media proof uses Vitest, not Java.
+- The default run does not select the four proofs. When selected, the two TLA+ steps fail if Java 11 or later is unavailable. The paid-media and gateway-key proofs use Vitest, not Java.
 - The formal TLA+ runner refuses an unpinned TLC jar. Point `TLA2TOOLS_JAR` at the pinned `tla2tools-1.7.4.jar`.
 - Only a run without `--only` or `--skip` verifies all default steps.
 

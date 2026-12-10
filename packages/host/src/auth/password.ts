@@ -1,7 +1,9 @@
 import { ApiError } from "@agentforge/core";
 import type { HostRequest } from "../types";
 import { isApiKeyActor } from "../role-policy";
+import { log } from "../log";
 import { hostPortalCheck, hostSessionStore } from "./index";
+import { faultOf } from "./portal-check";
 import { PORTAL_TIMEOUT_MS, portalBaseUrl } from "./portal-client";
 import { verifySession } from "./session";
 
@@ -9,6 +11,8 @@ const KNOWN_PASSWORD_ERRORS: ReadonlySet<string> = new Set([
   "session_required",
   "password_refused",
   "password_mode_only",
+  "password_factor_required",
+  "password_factor_refused",
   "password_invalid",
   "password_rate_limited",
   "password_busy",
@@ -60,6 +64,10 @@ function passwordMessage(code: string): string {
       return "Your current password was not accepted.";
     case "password_mode_only":
       return "Password change is only available for password sign-in accounts.";
+    case "password_factor_required":
+      return "Enter a code from your authenticator app, or a recovery code.";
+    case "password_factor_refused":
+      return "That code was not accepted.";
     case "password_too_short":
       return "Choose a longer password.";
     case "password_too_long":
@@ -101,7 +109,7 @@ function fallbackPasswordCode(status: number): string {
  */
 export async function changeAccountPassword(
   request: HostRequest,
-  body: { currentPassword: string; newPassword: string; confirmPassword: string },
+  body: { currentPassword: string; newPassword: string; confirmPassword: string; code?: string },
 ): Promise<unknown> {
   if (!request.session) {
     throw new ApiError("session_required", "Sign in again.", 401);
@@ -158,6 +166,13 @@ export async function changeAccountPassword(
     const status = [400, 401, 403, 429, 503].includes(response.status) ? response.status : 503;
     throw new ApiError(code, passwordMessage(code), status);
   }
-  await store.revokeOtherSessionsForUser(session.userId, session.id, Date.now());
+  try {
+    await store.revokeOtherSessionsForUser(session.userId, session.id, Date.now());
+  } catch (error) {
+    // The password has changed and the portal has already ended every other portal session. Their
+    // host sessions ask the portal on their next request instead of waiting out the interval.
+    hostPortalCheck().recheckOthers(session.userId, session.id, Date.now());
+    log.error("password_change_sessions_not_revoked", { tenantId: session.tenantId, fault: faultOf(error) });
+  }
   return stripPortalTokens(payload ?? {});
 }
