@@ -32,6 +32,7 @@
     "lede": "Open any built-in studio directly for dedicated controls, previews, and exports.",
     "back": "Dashboard",
     "switcherAria": "Switch studio",
+    "studioCount": "{count} studios on this desk",
     "openStudio": "Open studio",
     "sections": {
       "creative": "Creative & Media",

@@ -32,6 +32,7 @@
     "lede": "Buka studio bawaan mana saja secara langsung untuk kontrol khusus, pratinjau, dan ekspor.",
     "back": "Dasbor",
     "switcherAria": "Ganti studio",
+    "studioCount": "{count} studio di meja kerja ini",
     "openStudio": "Buka studio",
     "sections": {
       "creative": "Kreatif & Media",

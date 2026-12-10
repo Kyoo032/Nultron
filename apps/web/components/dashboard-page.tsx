@@ -17,12 +17,13 @@ import { ModeIcon } from "@/components/mode-icons";
 import { MusicStudio } from "@/components/music-studio";
 import { PresentationsStudio } from "@/components/presentations-studio";
 import { ResearchStudio } from "@/components/research-studio";
-import { Badge, IconTile, PageHeader } from "@/components/ui";
+import { Badge, CardLink, IconTile, PageHeader } from "@/components/ui";
 import { VideosStudio } from "@/components/videos-studio";
 import { BOOT_DESK_KEY, nextDeskKey, type DeskKey } from "@/lib/desk-pane-key";
 import { t } from "@/lib/i18n";
 import { Link } from "@/lib/nav";
 import { useWorkspaceScope } from "@/lib/workspace-scope";
+import "@/components/dashboard-page.css";
 import "@/components/studio.css";
 
 export type DashboardStudioId = Exclude<ProductMode, "chat">;
@@ -32,6 +33,8 @@ export type DashboardStudioEntry = {
   readonly id: DashboardStudioId;
   readonly section: DashboardSectionId;
 };
+
+export const DASHBOARD_FEATURED_STUDIO: DashboardStudioId = "research";
 
 export const DASHBOARD_SECTIONS: readonly DashboardSectionId[] = ["creative", "analysis"];
 
@@ -300,26 +303,30 @@ export function DashboardPage({ studio: studioProp }: { studio?: string } = {}) 
               <Badge tone="neutral" size="sm">
                 {items.length}
               </Badge>
+              <p className="dash-section-hint">{t("agents.dashboard.studioCount", { count: items.length })}</p>
             </div>
             <ul className="dash-grid">
               {items.map((entry) => (
                 <li key={entry.id}>
-                  <Link
+                  <CardLink
                     href={dashboardStudioHref(entry.id)}
-                    data-ui="card"
-                    data-interactive=""
-                    data-padded=""
+                    padded
                     className="dash-card"
                     data-mode={entry.id}
+                    data-featured={entry.id === DASHBOARD_FEATURED_STUDIO ? "" : undefined}
                     data-testid={`dashboard-card-${entry.id}`}
                   >
-                    <div className="dash-card-head">
-                      <IconTile size="md">
-                        <ModeIcon name={entry.id} size={18} strokeWidth={1.85} />
-                      </IconTile>
-                      <span className="dash-card-title">{t(`agents.dashboard.studios.${entry.id}`)}</span>
-                    </div>
-                    <p className="dash-card-desc">{t(`agents.tagline.${entry.id}`)}</p>
+                    <IconTile size="md" solid={entry.id === DASHBOARD_FEATURED_STUDIO}>
+                      <ModeIcon name={entry.id} size={18} strokeWidth={1.85} />
+                    </IconTile>
+                    <span className="dash-card-text">
+                      <span data-ui="card-title" className="dash-card-title">
+                        {t(`agents.dashboard.studios.${entry.id}`)}
+                      </span>
+                      <span data-ui="card-sub" className="dash-card-desc">
+                        {t(`agents.tagline.${entry.id}`)}
+                      </span>
+                    </span>
                     <span className="dash-card-open">
                       <span>{t("agents.dashboard.openStudio")}</span>
                       <svg
@@ -337,7 +344,7 @@ export function DashboardPage({ studio: studioProp }: { studio?: string } = {}) 
                         <path d="m12 5 7 7-7 7" />
                       </svg>
                     </span>
-                  </Link>
+                  </CardLink>
                 </li>
               ))}
             </ul>
