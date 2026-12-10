@@ -11,7 +11,7 @@
   min-width: 0;
   padding: 10px 14px;
   border: 0;
-  border-radius: 20px 20px 6px 20px;
+  border-radius: var(--r-lg) var(--r-lg) var(--r-xs) var(--r-lg);
   background: var(--accent);
   /* The theme has no on-accent variable: the primary button puts the surface colour on the accent. */
   color: var(--on-accent, var(--surface));
@@ -33,7 +33,7 @@
   max-width: min(80%, 46rem);
   min-width: 0;
   padding: 10px 14px;
-  border-radius: 20px 20px 20px 6px;
+  border-radius: var(--r-lg) var(--r-lg) var(--r-lg) var(--r-xs);
   background: color-mix(in srgb, var(--text) 6%, var(--surface));
   color: var(--text);
   overflow-wrap: anywhere;

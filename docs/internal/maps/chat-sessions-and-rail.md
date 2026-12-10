@@ -1,5 +1,8 @@
 # Map — Chat sessions and the rail
 
+Last verified: 2026-12-10 on `feat/ui-haul` over `origin/dev` (`50076fde`), for the v3 UI pass: dashboard hub cards, chat bubble and session-row tokens, the single Settings primary, and the tool-row ink/touch tokens. Only the touched paragraphs were re-read.
+
+
 Product: both · Instance: main :3000
 
 Last verified: 2026-12-08 on `haul/ui-v3-gtm` (v3 Direction C overhaul): legacy `AppRail` was retired in Phase 2; `AgentRail` (`apps/web/components/agent-rail.tsx:903-937`) now renders the Recent sessions group (`rail-chat-sessions`, grouped Today/Earlier with subagent badges) plus the ⌘K `rail-search-sessions` / `rail-sessions-popover` search dialog (`:566-634`) and collapsed `rail-collapsed-sessions` trigger (`:880-898`). Per-agent thread history stays in the Chat header (`agent-history-toggle` / `rail-thread-list`, `apps/web/components/agent-chat-controls.tsx`).

@@ -55,6 +55,17 @@ describe("DashboardPage hub", () => {
     expect(html).toContain(">Legal Review<");
   });
 
+  it("uses the shared card recipe, one primary button, and a per-section studio count", () => {
+    const html = renderRoute("/dashboard");
+    expect(html.match(/data-variant="primary"/g) ?? []).toHaveLength(1);
+    expect(html).toContain("7 studios on this desk");
+    expect(html).toContain("6 studios on this desk");
+    expect(html).toContain('data-ui="card"');
+    expect(html).toContain('data-solid=""');
+    applyLocale("id");
+    expect(renderRoute("/dashboard")).toContain("7 studio di meja kerja ini");
+  });
+
   it("translates the hub headings and studio titles in Bahasa Indonesia", () => {
     applyLocale("id");
     const html = renderRoute("/dashboard");

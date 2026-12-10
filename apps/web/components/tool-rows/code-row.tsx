@@ -33,16 +33,16 @@ function TextBlock({ text, testId, heading, tone, wrap }: BlockProps) {
   const cut = text.length > CODE_SHOWN_MAX_CHARS;
   return (
     <div className="mt-1.5 min-w-0">
-      <p className="text-[var(--t-xs)] text-[var(--text-3)]">{heading}</p>
+      <p className="text-[var(--t-xs)] text-[var(--ink-3)]">{heading}</p>
       <pre
         className={`mt-0.5 max-h-48 overflow-auto rounded-[var(--r-xs)] bg-[var(--surface-2)] p-2 font-mono text-[var(--t-xs)] leading-relaxed ${
-          tone === "muted" ? "text-[var(--text-3)]" : "text-[var(--text-2)]"
+          tone === "muted" ? "text-[var(--ink-3)]" : "text-[var(--ink-2)]"
         } ${wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-pre"}`}
         data-testid={testId}
       >
         {cut ? text.slice(0, CODE_SHOWN_MAX_CHARS) : text}
       </pre>
-      {cut ? <p className="mt-0.5 text-[var(--t-xs)] text-[var(--text-3)]">{t("chat.tools.code.cut")}</p> : null}
+      {cut ? <p className="mt-0.5 text-[var(--t-xs)] text-[var(--ink-3)]">{t("chat.tools.code.cut")}</p> : null}
     </div>
   );
 }
@@ -67,7 +67,7 @@ export function CodeToolRow({ tool }: { tool: RowTool }) {
         <RowLabel text={label} />
         {language ? (
           <span
-            className="inline-flex shrink-0 items-center rounded-[var(--r-xs)] border border-[var(--line)] bg-[var(--wash)] px-2 text-[var(--t-xs)] leading-5 text-[var(--text-2)]"
+            className="inline-flex shrink-0 items-center rounded-[var(--r-xs)] border border-[var(--line)] bg-[var(--wash)] px-2 text-[var(--t-xs)] leading-5 text-[var(--ink-2)]"
             data-testid="tool-row-code-language"
           >
             {language}
@@ -83,7 +83,7 @@ export function CodeToolRow({ tool }: { tool: RowTool }) {
       {outcome.state === "budget" ? <BudgetNote message={outcome.message} /> : null}
       {code ? (
         <details className="mt-1.5" data-testid="tool-row-code-source">
-          <summary className="w-fit cursor-pointer text-[var(--text-3)]">{t("chat.tools.code.show")}</summary>
+          <summary className="w-fit cursor-pointer text-[var(--ink-3)]">{t("chat.tools.code.show")}</summary>
           <TextBlock
             text={code}
             testId="tool-row-code-text"
@@ -111,10 +111,10 @@ export function CodeToolRow({ tool }: { tool: RowTool }) {
           wrap
         />
       ) : null}
-      {printedNothing ? <p className="mt-1 text-[var(--text-3)]">{t("chat.tools.code.noOutput")}</p> : null}
+      {printedNothing ? <p className="mt-1 text-[var(--ink-3)]">{t("chat.tools.code.noOutput")}</p> : null}
       {run && run.filesWritten.length > 0 ? (
         <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5" data-testid="tool-row-code-files">
-          <span className="text-[var(--text-3)]">{t("chat.tools.code.filesWritten")}</span>
+          <span className="text-[var(--ink-3)]">{t("chat.tools.code.filesWritten")}</span>
           {run.filesWritten.slice(0, FILE_CHIPS_MAX).map((file) => (
             <span key={file.path} className="inline-flex min-w-0 max-w-full items-center gap-1">
               <FileChip path={file.path} text={file.path} />

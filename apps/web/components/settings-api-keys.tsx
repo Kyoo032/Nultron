@@ -180,7 +180,7 @@ export function SettingsApiKeysCard() {
           </div>
           <Button
             type="button"
-            variant="primary"
+            variant="secondary"
             busy={busy}
             disabled={busy || !name.trim()}
             onClick={() => void create()}

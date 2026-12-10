@@ -1,5 +1,14 @@
 # Unreleased changes (web / OPC desk)
 
+### v3 UI pass: dashboard hub, chat bubbles, settings and tool rows (2026-12-10, target `nultron-enterprise`)
+
+Lanes: enterprise, tester
+
+- **Dashboard hub.** `dashboard-page.tsx` now builds its studio cards from `CardLink` and `IconTile`, with the Research card featured; the hub layout lives in `studio.css` and `dashboard-page.css` stays retired. One new key, `dashboard.studioCount`, in `en` and `id`.
+- **Chat.** Message bubbles and the session-history rows use the v3 radius and type tokens (`--r-lg`, `--r-xs`, `--t-xs`) instead of literals.
+- **Settings and tool rows.** Settings keeps one primary button (gateway save); tool rows and settings cards use the canonical `--ink-2`/`--ink-3` tokens; file chips are 32px; chip and disclosure motion respect reduced motion.
+- **Proof.** Web vitest 4,367/4,367, `tsc -p apps/web` clean, `lane-guard` no warnings.
+
 ### Wrap-key rotation finishes on a re-run and carries session endpoint secrets (SR-304, 2026-12-10, target `nultron-enterprise`)
 
 Lanes: enterprise, tester

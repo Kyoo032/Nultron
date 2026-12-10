@@ -19,7 +19,7 @@ export type RowTool = {
 export const ROW_HEAD = "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1";
 
 const CHIP =
-  "inline-flex min-h-[1.625rem] min-w-0 max-w-full items-center rounded-full border border-[var(--line)] bg-[var(--wash)] px-2.5 py-0.5 text-[var(--t-xs)] leading-5 text-[var(--accent-ink)] no-underline hover:border-[var(--accent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]";
+  "inline-flex min-h-8 min-w-0 max-w-full items-center rounded-full border border-[var(--line)] bg-[var(--wash)] px-2.5 py-0.5 text-[var(--t-xs)] leading-5 text-[var(--accent-ink)] no-underline transition-colors motion-reduce:transition-none hover:border-[var(--accent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]";
 
 /**
  * The sentence of a row. It is one line: a long path or query is cut with an ellipsis and the
@@ -36,7 +36,7 @@ export function RowLabel({ text }: { text: string }) {
 /** A small fact after the label: a count, a line range, a version. */
 export function RowDetail({ text, testId }: { text: string; testId?: string }) {
   return (
-    <span className="min-w-0 max-w-full text-[var(--text-3)] [overflow-wrap:anywhere]" data-testid={testId}>
+    <span className="min-w-0 max-w-full text-[var(--ink-3)] [overflow-wrap:anywhere]" data-testid={testId}>
       {text}
     </span>
   );
@@ -113,7 +113,7 @@ export function RefusalNote({ message }: { message: string }) {
   }
   return (
     <p
-      className="mt-1 whitespace-pre-wrap text-[var(--text-3)] [overflow-wrap:anywhere]"
+      className="mt-1 whitespace-pre-wrap text-[var(--ink-3)] [overflow-wrap:anywhere]"
       data-testid="tool-row-refusal"
     >
       {message}
@@ -124,8 +124,8 @@ export function RefusalNote({ message }: { message: string }) {
 /** The run's tool allowance is gone. */
 export function BudgetNote({ message }: { message: string }) {
   return (
-    <div className="mt-1 text-[var(--text-3)]" data-testid="tool-row-budget">
-      <span className="font-medium text-[var(--text-2)]">{t("chat.tools.budgetTitle")}</span>
+    <div className="mt-1 text-[var(--ink-3)]" data-testid="tool-row-budget">
+      <span className="font-medium text-[var(--ink-2)]">{t("chat.tools.budgetTitle")}</span>
       {message ? <p className="mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere]">{message}</p> : null}
     </div>
   );
@@ -140,12 +140,12 @@ export function PendingApproval({ path }: { path: string }) {
     setMissing(!revealFolderProposals(document, reduced));
   };
   return (
-    <div className="mt-1 text-[var(--text-2)]" data-testid="tool-row-pending-approval">
+    <div className="mt-1 text-[var(--ink-2)]" data-testid="tool-row-pending-approval">
       <div className={ROW_HEAD}>
         <span className="font-medium">{t("chat.tools.pendingTitle")}</span>
         {path ? (
           <span
-            className="min-w-0 max-w-full truncate text-[var(--text-3)]"
+            className="min-w-0 max-w-full truncate text-[var(--ink-3)]"
             title={path}
             data-testid="tool-row-pending-path"
           >
@@ -162,7 +162,7 @@ export function PendingApproval({ path }: { path: string }) {
         </button>
       </div>
       {missing ? (
-        <p className="mt-1 text-[var(--text-3)]" data-testid="tool-row-pending-missing" role="status">
+        <p className="mt-1 text-[var(--ink-3)]" data-testid="tool-row-pending-missing" role="status">
           {t("chat.tools.reviewMissing")}
         </p>
       ) : null}
