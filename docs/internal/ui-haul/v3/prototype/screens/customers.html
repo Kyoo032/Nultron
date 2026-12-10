@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-rail="expanded">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nultron · Customers</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;750;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../system.css">
+  <script src="../shell.js"></script>
+  <script src="../mascot.js"></script>
+</head>
+<body data-page="customers">
+  <div class="app">
+    <main class="pane">
+      <div class="topbar">
+        <div class="topbar-title"><h1>Customers</h1></div>
+        <span class="badge" data-tone="ok"><i class="dot" data-live></i>WhatsApp connected</span>
+        <button class="btn btn-ghost btn-icon" aria-label="Search" data-tip="Search customers"><svg class="i"><use href="#i-search"/></svg></button>
+      </div>
+
+      <div class="page">
+        <div class="page-wrap" style="max-width:1400px">
+          <header class="page-head">
+            <div class="page-head-row">
+              <div><h1 class="h1">Customers</h1><p class="page-desc">Your customers’ WhatsApp messages in one place. Read what came in, answer fast, and let an agent draft the routine replies.</p></div>
+              <div class="page-actions"><div class="search" style="width:240px"><svg class="i i-sm"><use href="#i-search"/></svg><input type="search" placeholder="Search messages" aria-label="Search messages"></div></div>
+            </div>
+          </header>
+
+          <div class="grid grid-4" style="margin-bottom:var(--s5)">
+            <div class="card stat"><p class="stat-label">Need you</p><p class="stat-value">3</p><p class="stat-foot">oldest waits 24 min</p></div>
+            <div class="card stat"><p class="stat-label">With you</p><p class="stat-value">5</p><p class="stat-foot">drafts ready to review</p></div>
+            <div class="card stat"><p class="stat-label">Received today</p><p class="stat-value">42</p><p class="stat-foot"><span class="delta" data-dir="up">+9</span> vs yesterday</p></div>
+            <div class="card stat"><p class="stat-label">Typical first reply</p><p class="stat-value">4<small>min</small></p><p class="stat-foot"><span class="delta" data-dir="down" data-good="down">−2 min</span> this week</p></div>
+          </div>
+
+          <div class="grid" style="grid-template-columns:380px minmax(0,1fr);align-items:start">
+            <section class="card" style="overflow:hidden">
+              <div class="card-head"><div><h2 class="card-title">Inbox</h2><p class="card-sub">WhatsApp · 8 conversations</p></div><div class="seg seg-sm" role="group" aria-label="Filter"><button aria-pressed="true">All</button><button aria-pressed="false">Needs you</button></div></div>
+              <ul class="list" style="padding:var(--s1)">
+                <li class="row" data-link style="background:var(--accent-soft);border-radius:var(--r-sm)"><span class="row-lead"><span class="avatar avatar-ink" data-status="online">DH</span></span><span class="row-main"><b class="row-title">Dewi Hartono</b><span class="row-sub">Is the December delivery still on the 14th?</span></span><span class="row-meta"><span class="badge badge-sm" data-tone="warn">Draft</span></span></li>
+                <li class="row" data-link><span class="row-lead"><span class="avatar">BS</span></span><span class="row-main"><b class="row-title">Budi Santoso</b><span class="row-sub">Can you resend the invoice for November?</span></span><span class="row-meta"><span class="badge badge-sm" data-tone="warn"><i class="dot"></i></span></span></li>
+                <li class="row" data-link><span class="row-lead"><span class="avatar">MW</span></span><span class="row-main"><b class="row-title">Maya Wijaya</b><span class="row-sub">Thanks! The beans arrived this morning.</span></span><span class="row-meta"><span class="muted t-xs mono">11:02</span></span></li>
+                <li class="row" data-link><span class="row-lead"><span class="avatar">AP</span></span><span class="row-main"><b class="row-title">Arif Pratama</b><span class="row-sub">Do you do wholesale for a 12 kg order?</span></span><span class="row-meta"><span class="muted t-xs mono">10:18</span></span></li>
+                <li class="row" data-link><span class="row-lead"><span class="avatar">SL</span></span><span class="row-main"><b class="row-title">Sari Lestari</b><span class="row-sub">Sent the transfer screenshot ✓</span></span><span class="row-meta"><span class="muted t-xs mono">09:47</span></span></li>
+                <li class="row" data-link><span class="row-lead"><span class="avatar">JT</span></span><span class="row-main"><b class="row-title">Joko T.</b><span class="row-sub">What’s the roast date on the Sulawesi?</span></span><span class="row-meta"><span class="muted t-xs mono">09:12</span></span></li>
+              </ul>
+            </section>
+
+            <section class="card" style="display:flex;flex-direction:column;min-height:640px">
+              <div class="card-head" style="align-items:center"><div><h2 class="card-title">Dewi Hartono</h2><p class="card-sub">+62 812-3456-7890 · WhatsApp · customer since Mar 2025</p></div><div class="cluster"><span class="badge" data-tone="warn">Draft ready</span><button class="btn btn-ghost btn-icon btn-sm" aria-label="More"><svg class="i i-sm"><use href="#i-settings"/></svg></button></div></div>
+              <div class="card-body" style="flex:1;display:flex;flex-direction:column;gap:var(--s4);max-width:640px">
+                <div class="turn turn-user" style="align-items:flex-start"><div class="bubble" style="background:var(--surface);color:var(--ink);border-radius:18px 18px 18px 6px">Hi, is the December delivery still on the 14th?</div><span class="muted t-xs">10:41</span></div>
+                <div class="turn turn-user" style="align-items:flex-start"><div class="bubble" style="background:var(--surface);color:var(--ink);border-radius:18px 18px 18px 6px">We need it earlier for the holiday menu. Can we move it to the 11th?</div><span class="muted t-xs">10:42</span></div>
+                <div class="divider" style="margin:var(--s2) 0"></div>
+                <div class="cluster" style="gap:var(--s2)"><span class="label">Drafted by Support drafter</span><span class="badge badge-sm" data-tone="accent">Edit before sending</span></div>
+                <label class="field"><span class="sr-only">Reply</span><textarea class="textarea" rows="4" style="background:var(--surface)">Hi Bu Dewi, yes — we can move the December delivery to the 11th. The roastery confirms the batch will be ready the day before, so it arrives fresh. I’ll update your order now and send the revised note.</textarea></label>
+              </div>
+              <div class="card-foot" style="justify-content:space-between"><span class="t-xs muted">Reads the last 6 messages · answers in your voice</span><div class="cluster"><button class="btn btn-ghost btn-sm">Discard</button><button class="btn btn-primary btn-sm" id="send-reply"><svg class="i i-sm"><use href="#i-send"/></svg>Approve &amp; send</button></div></div>
+            </section>
+          </div>
+
+          <div class="section-head"><h2 class="h2">Connect WhatsApp</h2></div>
+          <div class="card"><div class="card-body grid grid-2">
+            <label class="field"><span class="field-label">Phone number ID</span><input class="input" placeholder="123456789012345" aria-label="Phone number ID"><span class="field-hint">From the WhatsApp Business account settings.</span></label>
+            <div class="field"><span class="field-label">Access token</span><div class="cluster" style="gap:var(--s2)"><input class="input" type="password" value="stored-in-secret-store" aria-label="Access token"><button class="btn btn-secondary">Test</button></div><span class="field-hint">Kept in the desk’s secret store, never in the browser.</span></div>
+          </div></div>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script>Nx.ready(function () {
+    document.getElementById('send-reply').addEventListener('click', function () {
+      Nx.toast({ text: 'Prototype: the reply would be sent through WhatsApp.', tone: 'ok' });
+    });
+  });</script>
+</body>
+</html>

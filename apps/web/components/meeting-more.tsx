@@ -3,6 +3,8 @@
 import type { FormEvent, ReactNode } from "react";
 import type { AppLocale } from "@agentforge/core/locale";
 import { ModelSelect } from "@/components/model-select";
+import { StudioDisclosure } from "@/components/studio-frame";
+import { Button } from "@/components/ui";
 import { t } from "@/lib/i18n";
 
 type Models = Parameters<typeof ModelSelect>[0]["models"];
@@ -36,85 +38,82 @@ export type MeetingMoreProps = {
  */
 export function MeetingMore(props: MeetingMoreProps) {
   return (
-    <details
-      className="mt-6"
+    <StudioDisclosure
       open={props.open}
-      onToggle={(event) => props.onOpenChange(event.currentTarget.open)}
-      data-testid="meeting-more-details"
+      onToggle={props.onOpenChange}
+      testId="meeting-more-details"
+      summary={t("meeting.more")}
+      summaryTestId="meeting-more"
     >
-      <summary className="cursor-pointer select-none text-sm text-[var(--text-3)]" data-testid="meeting-more">
-        {t("meeting.more")}
-      </summary>
-      <div className="mt-4 space-y-6">
-        <p className="max-w-[var(--content-narrow)] text-sm text-[var(--text-2)]" data-testid="meeting-how-it-works">
-          {t("meeting.howItWorks")}
-        </p>
+      <p className="max-w-[68ch] text-[length:var(--t-sm)] text-[var(--ink-2)]" data-testid="meeting-how-it-works">
+        {t("meeting.howItWorks")}
+      </p>
 
-        <form className="flex flex-wrap items-end gap-3" onSubmit={props.onCreate} data-testid="meeting-new">
-          <label className="min-w-[16rem] flex-1 text-sm">
-            <span className="text-[var(--text-2)]">{t("meeting.meetingTitle")}</span>
-            <input
-              value={props.title}
-              onChange={(event) => props.onTitle(event.target.value)}
-              placeholder={t("meeting.meetingTitlePlaceholder")}
-              className="mt-1 h-9 w-full rounded-lg border border-[var(--line)] bg-transparent px-3"
-              data-testid="meeting-title"
-            />
-          </label>
-          {/* Same stack as the title field beside it: the label holds a full-width control, so the
-              caption sits on its own line above it instead of butting straight against the select. */}
-          <label className="min-w-[10rem] text-sm">
-            <span className="text-[var(--text-2)]">{t("meeting.language")}</span>
-            <select
-              value={props.locale}
-              onChange={(event) => props.onLocale(event.target.value as AppLocale)}
-              className="mt-1 h-9 w-full rounded-lg border border-[var(--line)] bg-transparent px-3"
-              data-testid="meeting-locale"
-            >
-              <option value="en">{t("meeting.languageEnglish")}</option>
-              <option value="id">{t("meeting.languageIndonesian")}</option>
-            </select>
-          </label>
-          <button
-            type="submit"
-            disabled={props.createDisabled || !props.title.trim()}
-            className="btn btn-primary h-9 rounded-pill px-4"
-            data-testid="meeting-create"
-          >
-            {t("meeting.create")}
-          </button>
-        </form>
-
-        <div className="space-y-1">
-          <span className="block text-sm text-[var(--text-2)]">{t("meeting.model")}</span>
-          <ModelSelect
-            models={props.models}
-            value={props.model}
-            onChange={props.onModel}
-            testId="meeting-model"
-            className="select-field w-full"
-          />
-        </div>
-
-        <label className="flex items-start gap-2 text-sm text-[var(--text)]">
+      <form className="flex flex-wrap items-end gap-3" onSubmit={props.onCreate} data-testid="meeting-new">
+        <label className="min-w-[16rem] flex-1 text-[length:var(--t-sm)]">
+          <span className="font-semibold text-[var(--ink-2)]">{t("meeting.meetingTitle")}</span>
           <input
-            type="checkbox"
-            checked={props.alwaysTranslate}
-            onChange={(event) => props.onAlwaysTranslate(event.target.checked)}
-            className="mt-1"
-            data-testid="meeting-translate-default"
+            value={props.title}
+            onChange={(event) => props.onTitle(event.target.value)}
+            placeholder={t("meeting.meetingTitlePlaceholder")}
+            data-ui="input"
+            className="mt-1.5 w-full"
+            data-testid="meeting-title"
           />
-          <span>
-            {t("meeting.translateDefault")}
-            <span className="block text-xs text-[var(--text-3)]">{t("meeting.translateDefaultHint")}</span>
-          </span>
         </label>
+        {/* Same stack as the title field beside it: the label holds a full-width control, so the
+            caption sits on its own line above it instead of butting straight against the select. */}
+        <label className="min-w-[10rem] text-[length:var(--t-sm)]">
+          <span className="font-semibold text-[var(--ink-2)]">{t("meeting.language")}</span>
+          <select
+            value={props.locale}
+            onChange={(event) => props.onLocale(event.target.value as AppLocale)}
+            className="select-field mt-1.5 w-full"
+            data-testid="meeting-locale"
+          >
+            <option value="en">{t("meeting.languageEnglish")}</option>
+            <option value="id">{t("meeting.languageIndonesian")}</option>
+          </select>
+        </label>
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={props.createDisabled || !props.title.trim()}
+          data-testid="meeting-create"
+        >
+          {t("meeting.create")}
+        </Button>
+      </form>
 
-        <div>
-          {props.children}
-          <p className="mt-2 text-xs text-[var(--text-3)]">{t("meeting.cap")}</p>
-        </div>
+      <div className="space-y-1.5">
+        <span className="block text-[length:var(--t-sm)] font-semibold text-[var(--ink-2)]">{t("meeting.model")}</span>
+        <ModelSelect
+          models={props.models}
+          value={props.model}
+          onChange={props.onModel}
+          testId="meeting-model"
+          className="select-field w-full"
+        />
       </div>
-    </details>
+
+      <label className="flex items-start gap-2 text-[length:var(--t-sm)] text-[var(--ink)]">
+        <input
+          type="checkbox"
+          checked={props.alwaysTranslate}
+          onChange={(event) => props.onAlwaysTranslate(event.target.checked)}
+          className="mt-1"
+          data-testid="meeting-translate-default"
+        />
+        <span>
+          {t("meeting.translateDefault")}
+          <span className="block text-[length:var(--t-xs)] text-[var(--ink-3)]">{t("meeting.translateDefaultHint")}</span>
+        </span>
+      </label>
+
+      <div>
+        {props.children}
+        <p className="mt-2 text-[length:var(--t-xs)] text-[var(--ink-3)]">{t("meeting.cap")}</p>
+      </div>
+    </StudioDisclosure>
   );
 }

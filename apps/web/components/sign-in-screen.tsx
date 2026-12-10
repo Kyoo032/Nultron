@@ -26,6 +26,7 @@ import { apiFetch } from "@/lib/api-client";
 import { authReasonMessage, errorCodeFrom } from "@/lib/auth-reason";
 import { t } from "@/lib/i18n";
 import { BrandMark } from "@/components/brand-mark";
+import { Button, Card } from "@/components/ui";
 import { useProductBrand, usesBundledMark } from "@/lib/product-brand";
 import { useSession } from "@/lib/session";
 
@@ -141,44 +142,60 @@ export function SignInScreen() {
   }, [arrivedWith, onStart]);
 
   return (
-    <main className="signin-backdrop h-full overflow-y-auto text-[var(--text)]" data-testid="auth-signin">
-      <div className="mx-auto flex min-h-full w-full max-w-[420px] flex-col justify-center px-6 py-8">
-        <section className="rounded-[18px] border border-[var(--line)] bg-[var(--surface)] px-6 pb-6 pt-7 shadow-float">
-          <div className="mb-6 flex items-center gap-2.5">
-            {usesBundledMark(brand) ? (
-              <BrandMark size={32} alt="" className="h-9 w-9 rounded-[10px]" />
-            ) : logoSrc ? (
-              <img src={logoSrc} alt="" className="h-9 w-9 rounded-[10px] object-contain" />
-            ) : null}
-            <p className={`text-[22px] font-bold leading-none tracking-[-0.035em] ${usesBundledMark(brand) ? "wordmark-nultron" : "text-[var(--text)]"}`}>
-              {productName}
-            </p>
-          </div>
-          <h1 className="text-2xl font-medium tracking-[var(--track)]">{t("auth.signIn.title", { productName })}</h1>
-          <p className="mt-2 text-[var(--text-2)]">
+    <main
+      className="grid h-full min-h-0 place-items-center overflow-y-auto bg-[var(--bg)] bg-[radial-gradient(900px_420px_at_50%_-10%,var(--glow),transparent_70%)] px-4 py-6 text-[var(--ink)]"
+      data-testid="auth-signin"
+    >
+      <div className="w-full max-w-[420px] space-y-5">
+        <div className="flex items-center justify-center gap-2.5">
+          {usesBundledMark(brand) ? (
+            <BrandMark size={32} alt="" className="h-9 w-9 rounded-control" />
+          ) : logoSrc ? (
+            <img src={logoSrc} alt="" className="h-9 w-9 rounded-control object-contain" />
+          ) : null}
+          <span
+            className={`font-heading text-[22px] font-bold leading-none tracking-[var(--track-tight)] ${
+              usesBundledMark(brand) ? "wordmark-nultron" : "text-[var(--ink)]"
+            }`}
+          >
+            {productName}
+          </span>
+        </div>
+
+        <Card as="section" className="rounded-sheet p-6 shadow-e2 sm:p-7">
+          <h1 className="font-heading text-heading font-bold tracking-[var(--track-tight)] text-[var(--ink)]">
+            {t("auth.signIn.title", { productName })}
+          </h1>
+          <p className="mt-2 text-control text-[var(--ink-2)]">
             {usesPassword ? t("auth.signIn.introPassword") : t("auth.signIn.intro")}
           </p>
           {reason ? (
             <p
-              className="mt-5 rounded-md border border-[color-mix(in_srgb,var(--danger)_45%,var(--line))] bg-[color-mix(in_srgb,var(--danger)_12%,var(--surface))] px-3 py-2.5 text-sm text-[var(--danger)]"
+              className="mt-4 rounded-control border border-[color-mix(in_srgb,var(--danger)_35%,var(--line))] bg-[var(--danger-soft)] px-3.5 py-2.5 text-control font-medium text-[var(--danger)]"
+              role="alert"
               data-testid="auth-reason"
             >
               {authReasonMessage(reason)}
             </p>
           ) : null}
-          <button
+          <Button
             type="button"
-            className="btn btn-primary mt-6 w-full disabled:opacity-50"
-            onClick={() => void onStart()}
+            variant="primary"
+            size="lg"
+            block
+            busy={busy}
             disabled={busy}
+            className="mt-5"
+            onClick={() => void onStart()}
             data-testid="auth-signin-start"
           >
             {busy ? t("auth.signIn.working") : usesPassword ? t("auth.signIn.actionPassword") : t("auth.signIn.action")}
-          </button>
-          <p className="mt-4 text-xs text-[var(--text-3)]">
-            {usesPassword ? t("auth.signIn.notePassword") : t("auth.signIn.noPassword")}
-          </p>
-        </section>
+          </Button>
+        </Card>
+
+        <p className="px-2 text-center text-label text-[var(--ink-3)]">
+          {usesPassword ? t("auth.signIn.notePassword") : t("auth.signIn.noPassword")}
+        </p>
       </div>
     </main>
   );

@@ -232,7 +232,20 @@
     "cancelDelete": "Batal",
     "deleting": "Menghapus…",
     "openStudio": "Buka studio",
-    "openStudioAria": "Buka studio untuk {name}"
+    "openStudioAria": "Buka studio untuk {name}",
+    "generalistLabel": "Agen umum",
+    "specialistsTitle": "Spesialis",
+    "sandboxScope": "Masing-masing berjalan di ruang sandbox sendiri",
+    "searchPlaceholder": "Cari agen atau templat",
+    "searchAria": "Cari agen dan templat",
+    "clearSearch": "Hapus pencarian",
+    "noMatchesTitle": "Tidak ada agen yang cocok",
+    "noMatchesBody": "Coba kata kunci lain atau hapus filter untuk melihat semua agen dan templat.",
+    "ready": "Siap",
+    "hireFromBriefTitle": "Rekrut dari brief",
+    "hireFromBriefBody": "Jelaskan pekerjaannya; {brand} mengusulkan spesialisnya dan Anda yang menyetujuinya.",
+    "hireFromBriefAction": "Bangun tim Anda",
+    "buildFromBriefAction": "Bangun dari brief"
   },
   "notOnDesk": {
     "title": "{name} belum aktif di meja kerja Anda",
@@ -275,7 +288,8 @@
     "add": "Tambah",
     "adding": "Menambahkan…",
     "addAria": "Tambahkan templat {label}",
-    "toolsSummary": "{n} alat: {tools}"
+    "toolsSummary": "{n} alat: {tools}",
+    "detailsToggle": "Detail & alat ({n})"
   },
   "brief": {
     "title": "Bangun dari brief",
@@ -290,7 +304,20 @@
     "installing": "Menambahkan…",
     "installHint": "Agen yang dipilih ditambahkan sebagai salinan yang dapat diedit di meja ini.",
     "installed": "{created} agen ditambahkan.",
-    "installedWithSkips": "{created} agen ditambahkan; {skipped} dilewati."
+    "installedWithSkips": "{created} agen ditambahkan; {skipped} dilewati.",
+    "stepperAria": "Langkah membangun agen dari brief",
+    "proposedBadge": "Diusulkan",
+    "advancedToggle": "Instruksi & tingkat model",
+    "steps": {
+      "brief": "Brief",
+      "briefSub": "Apa yang sedang Anda kerjakan",
+      "proposal": "Usulan",
+      "proposalSub": "Yang disarankan {brand}",
+      "review": "Tinjau",
+      "reviewSub": "Edit sebelum menambahkan",
+      "add": "Tambah",
+      "addSub": "Mulai di meja kerja"
+    }
   },
   "editor": {
     "eyebrow": "Editor agen",
@@ -320,7 +347,19 @@
     "templateUpdatedTitle": "Templat diperbarui — tinjau",
     "templateUpdatedBody": "Templat bawaan berubah. Edit Anda tetap utuh; pertahankan atau reset agen ini ke templat baru.",
     "keepEdits": "Pertahankan edit saya",
-    "keeping": "Mempertahankan…"
+    "keeping": "Mempertahankan…",
+    "advancedTitle": "Pengaturan lanjutan",
+    "advancedSummary": "Instruksi, tingkat model, dan alat ({n} aktif)"
+  },
+  "guardrails": {
+    "title": "Batasan keamanan",
+    "link": "Batasan konektor",
+    "readOnlyTitle": "Konektor baca-saja",
+    "readOnlyBody": "Penulisan, pengiriman, dan penghapusan eksternal diblokir di host.",
+    "sandboxTitle": "Isolasi sandbox",
+    "sandboxBody": "Agen tidak dapat mengakses atau mengubah apa pun di luar harness meja kerja.",
+    "injectionTitle": "Pemindaian injeksi",
+    "injectionBody": "Konten konektor yang diambil dipindai sebelum mencapai model."
   },
   "details": {
     "title": "Detail agen"

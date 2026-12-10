@@ -68,7 +68,7 @@
 .chat-header-menu-btn[aria-expanded="true"] {
   border-color: var(--accent);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .chat-header-menu-btn:focus-visible {
@@ -99,9 +99,9 @@
   overflow-y: auto;
   padding: var(--space-2);
   border: 1px solid var(--line);
-  border-radius: 1rem;
-  background: var(--surface);
-  box-shadow: var(--elev-2);
+  border-radius: var(--r-md, 14px);
+  background: var(--card, var(--surface));
+  box-shadow: var(--e3, var(--elev-2));
   visibility: visible;
   pointer-events: auto;
 }

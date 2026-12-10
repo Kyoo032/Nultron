@@ -8566,7 +8566,7 @@ Gate: `pnpm --filter @agentforge/portal test src/routes/totp.test.ts src/securit
 - `packages/host/src/auth/step-up.ts:10` and `packages/host/src/handlers/settings.ts`: require same-request fresh proof for key save, rollback, clear and tenant erase. The host refreshes serially and sends only the server-side Portal bearer and proof to the action verifier. Confirmation, preflight, retention and rollback still apply.
 - PR #329 review: `apps/portal/src/routes/step-up.ts` checks the live Portal role before and after proof verification (owner/admin for gateway keys; owner for tenant erase), including when the host authorized the request with an older role.
 - PR #329 review: `packages/host/src/channels/email/notices.ts` treats `@portal.invalid` as unconfigured, never as SMTP delivery. Verified hosted-to-owner address resolution remains open.
-- In code sign-in mode, `apps/portal/src/routes/step-up.ts` requires TOTP if enrolled. Otherwise the same Portal mail and OTP store issue a rate-limited, five-minute code bound to the user and exact action (`apps/portal/migrations/0021_action_otps.sql`), consumed once during the mutation. `apps/web/components/action-step-up.tsx` asks the host to send the code; it never sees a Portal bearer. The first key save still requires proof, without replacement confirmation.
+- In code sign-in mode, `apps/portal/src/routes/step-up.ts` requires TOTP if enrolled. Otherwise the same Portal mail and OTP store issue a rate-limited, five-minute code bound to the user and exact action (`apps/portal/migrations/0021_action_otps.sql`), consumed once during the mutation. `apps/web/components/action-step-up.tsx` asks the host to send the code; it never sees a Portal bearer. Since 2026-12-08 the **first** key save (a desk or tenant with no key stored) is onboarding and needs no proof; replacing an existing key still requires proof and `confirmKeyReplace`. Because the gateway probe runs network time after that decision, `handlePostSettings` re-reads the stored key immediately before writing and answers `403 reauth_required` if a key appeared meanwhile, so a request that turned into a replacement never lands without proof.
 - `apps/web/components/action-step-up.tsx:8`: shared localized credential dialog for hosted Settings, Onboarding and Erase Account. The form clears its fields after submit or cancel.
 - `packages/host/src/channels/security-notices.ts` and `channels/email/notices.ts`: send the owner a fingerprint transition and timestamp over configured SMTP. Optional operator-configured HTTPS webhook or Telegram also receive the sanitized notice. Activity records separate delivery statuses even without email. Set `AGENTFORGE_SECURITY_NOTICE_WEBHOOK_URL` and/or the `AGENTFORGE_SECURITY_NOTICE_TELEGRAM_TOKEN` and `AGENTFORGE_SECURITY_NOTICE_TELEGRAM_CHAT_ID` pair only when the destination is authorized to receive all this deployment's security notices.
 
@@ -8718,6 +8718,42 @@ Fix: branch `fix/prod-2fa-followups` adds `password_epoch` to `user_credentials`
 What goes wrong if ignored: a holder of a pre-rotation login grant could obtain a session after the member rotated their password, defeating the "changing the password ends every other session" promise.
 
 Gate: `pnpm --filter @agentforge/portal test` green; full `pnpm ci:local` on the branch.
+
+### SR-294 {#sr-294}
+
+**Hosts named only inside attached files became trusted `web_fetch` destinations after the run read private material (Devin Security `sfind-b8c3ddf3006741b5bb6a73e2848050ba`).** Low. Status: fixed on `devin/1796787645-egress-attachment-trust` (2026-12-09, `nultron-enterprise`); not deployed.
+
+Evidence: `createEgressGuard` previously built `named` from `userText` plus `attachedText`, and both runtimes passed `attachedTextsOf(history)` into it. Once a `user_content` tool or the outbound guard tainted the run, `beforeCall` allowed `web_fetch` to those attachment-only hosts. Because attachment text is third-party-controlled content, a counterparty document could name its own server and a prompt-injected model could try to carry reworded or encoded private desk material there.
+
+Fix: `packages/core/src/runtime/egress-guard.ts:172-202` now builds `named` only from the person's typed `userText`; `attachedText` remains an accepted input so the guard owns the trust decision, but its hosts are never trusted. `packages/core/src/runtime/ai-sdk-runtime.ts:487-491` and `packages/core/src/runtime/stub-runtime.ts:59-63` no longer pass attachment text into the egress guard. Attachment text still counts as private material for the outbound guard; this change only removes its ability to authorize destinations.
+
+What goes wrong if ignored: a malicious attached document can name an attacker-controlled host and hide instructions to fetch it. If the injection wording and the outbound guard's verbatim private-text comparison are both evaded, the one run can disclose desk material it can read to that host.
+
+Gate: `packages/core/src/runtime/egress-guard.test.ts` (direct post-taint attachment-host refusal and typed-host control), `packages/core/src/runtime/egress-guard.property.test.ts` (`fast-check` generated domains never become trusted from attachment text), and `packages/core/src/runtime/ai-sdk-runtime-egress.test.ts` (real AI SDK regression: attachment names `mallory.example`, private read occurs, `web_fetch` is refused and never runs). Focused run: 3 files, 64 tests passed.
+
+### SR-295 {#sr-295}
+
+**Education's PNG page reader inflated uploaded IDAT data without an output-size cap.** Low. Status: fixed on `devin/1796787667-png-decompression-cap` (2026-12-09, `nultron-enterprise`); not deployed.
+
+Evidence: Devin Security finding `sfind-375897c1671e4d2398c461516ed71d93` (decompression bomb) found that `decodePng` checked only the declared dimensions before joining every IDAT chunk and calling `inflateSync` without `maxOutputLength` in `packages/university/src/education/page-face.ts`. A signed-in hosted user could reach the path through `POST /api/v1/education/book`; availability harm only, with no data exposure.
+
+Fix: `packages/university/src/education/page-face.ts:18-27` derives a compressed-input ceiling from zlib's `deflateBound` for the largest supported bitmap (4000×4000), `:154-159` rejects accumulated IDAT data above that ceiling before concatenation, and `:175-179` calls `inflateSync` with `maxOutputLength` set to the declared image's exact unfiltered scanline length `(width + 1) * height`. Oversized or otherwise invalid streams return the reader's existing local empty result.
+
+What goes wrong if ignored: one small crafted PNG within the upload body cap could expand toward gigabytes in the single hosted Node process, stalling it or causing an out-of-memory restart for every tenant on that host.
+
+Gate: `packages/university/src/education/page-face-security.property.test.ts` builds the finding's 1×1 PNG whose IDAT inflates to 200 MiB and asserts an empty result with bounded time and RSS growth; `packages/university/src/education/page-face.test.ts` keeps the valid round-trip green; full `pnpm ci:local` on the branch.
+
+### SR-296 {#sr-296}
+
+**HTML-to-text extraction scanned hostile pages in quadratic time and could stall the shared host.** Low. Status: fixed on `devin/1796787648-html-redos-linear-scan` (`nultron-enterprise`); not deployed.
+
+Evidence: Devin Security finding `sfind-d7028ed4e20c45fc9bb1cf25d4b93c73` (`other-redos`) identified the lazy cross-tag expressions in `dropBlocks`, `pickMainRegion`, title extraction, and markup stripping in `packages/core/src/content/html-text.ts`. A fetched page or uploaded HTML file containing many unclosed openings made each opening rescan the remaining input on the single hosted Node process.
+
+Fix: `packages/core/src/content/html-text.ts:95-174,193-242,248-330` now scans forward once for opening and closing tag pairs, stops when no closing tag remains, strips tag-like markup with bounded `indexOf` scans, and recognizes block tags without a cross-input lazy regex. Unterminated openings therefore cost one bounded pass rather than one tail scan per opening, while ordinary extraction, empty-body fallback, malformed tag handling, and output caps are preserved.
+
+What goes wrong if ignored: a desk user, or a site a desk user asks Nultron to read, could make the shared application process scan on the order of openings × input length and stop serving other tenants for minutes per request.
+
+Gate: `packages/core/src/content/html-text.test.ts` includes the required 1.5 MB repeated-`<script ` regression under 200 ms; `packages/core/src/content/html-text.property.test.ts` compares the parser with the legacy extraction oracle on bounded hostile markup and checks deterministic capped output; targeted Vitest, `tsc`, and Biome pass.
 
 ### SR-297 {#sr-297}
 

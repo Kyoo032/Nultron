@@ -46,7 +46,7 @@ describe("Show with no lesson", () => {
     const html = desk("?task=show");
     const link = html.match(/<a [^>]*data-testid="education-presenter-create-lesson"[^>]*>/)?.[0] ?? "";
     expect(link).toContain('href="/education?task=lesson"');
-    expect(link).toContain("btn-primary");
+    expect(link).toContain('data-variant="primary"');
   });
 
   it("says the same in Bahasa Indonesia", () => {

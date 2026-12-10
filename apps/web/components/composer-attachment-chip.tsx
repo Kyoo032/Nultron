@@ -133,7 +133,7 @@ export function ComposerAttachmentChip({ item, onRemove, onRetry }: Props) {
         {read.status === "failed" && isRetryable(read.error) ? (
           <button
             type="button"
-            className="mt-0.5 text-xs text-[var(--accent)] underline"
+            className="mt-0.5 text-xs text-[var(--accent-ink)] underline"
             data-testid="composer-attachment-retry"
             aria-label={t("chat.document.retryAria", { name })}
             onClick={() => onRetry(item.id)}

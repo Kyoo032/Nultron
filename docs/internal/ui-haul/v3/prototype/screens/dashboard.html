@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-rail="expanded">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nultron · Dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;750;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../system.css">
+  <script src="../shell.js"></script>
+  <script src="../mascot.js"></script>
+</head>
+<body data-page="dashboard">
+  <div class="app">
+    <main class="pane">
+      <div class="topbar">
+        <div class="topbar-title"><h1>Dashboard</h1></div>
+        <button class="btn btn-secondary btn-sm"><svg class="i i-sm"><use href="#i-plus"/></svg>New job</button>
+        <button class="btn btn-ghost btn-icon" aria-label="Search" data-tip="Search (⌘K)"><svg class="i"><use href="#i-search"/></svg></button>
+      </div>
+
+      <div class="page">
+        <div class="page-wrap">
+          <header class="page-head">
+            <div class="page-head-row">
+              <div>
+                <h1 class="h1">Good morning, Rina</h1>
+                <p class="page-desc">Everything this desk did, and everything waiting on you. The team ran 14 jobs overnight; three findings are ready to read.</p>
+              </div>
+              <div class="page-actions">
+                <button class="btn btn-secondary"><svg class="i i-sm"><use href="#i-activity"/></svg>Activity</button>
+                <a class="btn btn-primary" href="chat.html">Open chat</a>
+              </div>
+            </div>
+          </header>
+
+          <div class="grid grid-4">
+            <div class="card stat">
+              <p class="stat-label"><svg class="i i-sm"><use href="#i-chat"/></svg>Messages today</p>
+              <p class="stat-value">128</p>
+              <p class="stat-foot"><span class="delta" data-dir="up">+18%</span> vs yesterday</p>
+              <svg class="spark" viewBox="0 0 120 40" preserveAspectRatio="none"><path class="line" d="M2 32 L18 28 L34 30 L50 22 L66 24 L82 14 L98 18 L118 8"/></svg>
+            </div>
+            <div class="card stat">
+              <p class="stat-label"><svg class="i i-sm"><use href="#i-delegate"/></svg>Agent runs</p>
+              <p class="stat-value">14</p>
+              <p class="stat-foot"><span class="delta" data-dir="up">+4</span> since last night · 2 running</p>
+              <svg class="spark" viewBox="0 0 120 40" preserveAspectRatio="none"><path class="line" d="M2 30 L18 31 L34 24 L50 26 L66 20 L82 22 L98 12 L118 14"/></svg>
+            </div>
+            <div class="card stat">
+              <p class="stat-label"><svg class="i i-sm"><use href="#i-usage"/></svg>Quota used</p>
+              <p class="stat-value">34<small>%</small></p>
+              <p class="stat-foot">181.6k tokens free · resets Jan 1</p>
+              <div class="progress" role="progressbar" aria-valuenow="34" aria-valuemin="0" aria-valuemax="100" style="margin-top:var(--s3)"><i style="width:34%"></i></div>
+            </div>
+            <div class="card stat">
+              <p class="stat-label"><svg class="i i-sm"><use href="#i-clock"/></svg>Time saved</p>
+              <p class="stat-value">4.2<small>h</small></p>
+              <p class="stat-foot"><span class="delta" data-dir="up">+40 min</span> vs last week</p>
+              <svg class="spark" viewBox="0 0 120 40" preserveAspectRatio="none"><path class="line" d="M2 34 L18 30 L34 32 L50 26 L66 18 L82 20 L98 16 L118 10"/></svg>
+            </div>
+          </div>
+
+          <div class="section-head"><h2 class="h2">Waiting on you</h2><span class="badge" data-tone="warn">3</span><span class="spacer"></span><a class="link t-sm" href="customers.html">All customers</a></div>
+          <div class="card">
+            <ul class="list">
+              <li class="row"><span class="row-lead"><span class="avatar avatar-ink">DH</span></span><span class="row-main"><b class="row-title">Dewi Hartono asked about the December delivery</b><span class="row-sub">WhatsApp · 4 minutes ago · the Research Analyst drafted a reply</span></span><span class="row-meta"><span class="badge" data-tone="warn"><i class="dot"></i>Needs you</span></span><a class="btn btn-secondary btn-sm" href="customers.html">Open</a></li>
+              <li class="row"><span class="row-lead"><span class="avatar">BS</span></span><span class="row-main"><b class="row-title">Budi Santoso wants an invoice copy</b><span class="row-sub">WhatsApp · 22 minutes ago</span></span><span class="row-meta"><span class="badge" data-tone="warn"><i class="dot"></i>Needs you</span></span><a class="btn btn-secondary btn-sm" href="customers.html">Open</a></li>
+              <li class="row"><span class="row-lead"><span class="icon-tile icon-tile-sm"><svg class="i i-sm"><use href="#i-finance"/></svg></span></span><span class="row-main"><b class="row-title">Finance Analyst finished the November close</b><span class="row-sub">Review the margin note before it goes to your accountant</span></span><span class="row-meta"><span class="badge" data-tone="ok"><i class="dot"></i>Ready</span></span><a class="btn btn-secondary btn-sm" href="studio.html">Open report</a></li>
+            </ul>
+          </div>
+
+          <div class="section-head"><h2 class="h2">Your studios</h2><span class="spacer"></span><span class="t-sm muted">13 studios on this desk</span></div>
+          <div class="grid grid-3">
+            <a class="card card-link card-pad" href="studio.html"><span class="icon-tile icon-tile-solid"><svg class="i"><use href="#i-research"/></svg></span><h3 class="card-title" style="margin-top:var(--s3)">Research</h3><p class="card-sub" style="margin-top:2px">A question in, a sourced dossier out.</p></a>
+            <a class="card card-link card-pad" href="studio.html"><span class="icon-tile"><svg class="i"><use href="#i-doc"/></svg></span><h3 class="card-title" style="margin-top:var(--s3)">Documents</h3><p class="card-sub" style="margin-top:2px">Briefs, letters and contracts from your notes.</p></a>
+            <a class="card card-link card-pad" href="studio.html"><span class="icon-tile"><svg class="i"><use href="#i-finance"/></svg></span><h3 class="card-title" style="margin-top:var(--s3)">Finance</h3><p class="card-sub" style="margin-top:2px">Budgets, cash flow and the monthly close.</p></a>
+            <a class="card card-link card-pad" href="studio.html"><span class="icon-tile"><svg class="i"><use href="#i-table"/></svg></span><h3 class="card-title" style="margin-top:var(--s3)">Data</h3><p class="card-sub" style="margin-top:2px">Ask questions of a table you add.</p></a>
+            <a class="card card-link card-pad" href="studio.html"><span class="icon-tile"><svg class="i"><use href="#i-market"/></svg></span><h3 class="card-title" style="margin-top:var(--s3)">Market</h3><p class="card-sub" style="margin-top:2px">Prices and competitors, computed from live data.</p></a>
+            <a class="card card-link card-pad" href="studio.html"><span class="icon-tile"><svg class="i"><use href="#i-globe"/></svg></span><h3 class="card-title" style="margin-top:var(--s3)">More studios <span class="muted">+8</span></h3><p class="card-sub" style="margin-top:2px">Legal, meetings, images, video, music, education, presentations, editing.</p></a>
+          </div>
+
+          <div class="section-head"><h2 class="h2">Recent sessions</h2><span class="spacer"></span><a class="link t-sm" href="chat.html">All sessions</a></div>
+          <div class="card table-wrap">
+            <table class="table">
+              <thead><tr><th>Session</th><th>Where</th><th>When</th><th class="num">Steps</th><th></th></tr></thead>
+              <tbody>
+                <tr class="row-link"><td><span class="cell-main"><b>Second outlet: South Jakarta</b><span class="muted">Research dossier · 14 sources</span></span></td><td>Chat</td><td class="muted">10:42</td><td class="num">6</td><td><span class="badge" data-tone="ok">Done</span></td></tr>
+                <tr class="row-link"><td><span class="cell-main"><b>December supplier price check</b><span class="muted">Finance · margin note</span></span></td><td>Team</td><td class="muted">08:15</td><td class="num">9</td><td><span class="badge" data-tone="ok">Done</span></td></tr>
+                <tr class="row-link"><td><span class="cell-main"><b>Barista onboarding checklist</b><span class="muted">Documents · checklist</span></span></td><td>Studio</td><td class="muted">Dec 7</td><td class="num">4</td><td><span class="badge" data-tone="ok">Done</span></td></tr>
+                <tr class="row-link"><td><span class="cell-main"><b>Holiday menu pricing</b><span class="muted">Market · competitor scan</span></span></td><td>Studio</td><td class="muted">Dec 5</td><td class="num">11</td><td><span class="badge" data-tone="warn">Review</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script>Nx.ready(function () { /* dashboard is static */ });</script>
+</body>
+</html>
