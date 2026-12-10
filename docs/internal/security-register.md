@@ -8741,7 +8741,7 @@ What goes wrong if ignored: one small crafted PNG within the upload body cap cou
 
 Gate: `packages/university/src/education/page-face-security.property.test.ts` builds the finding's 1×1 PNG whose IDAT inflates to 200 MiB and asserts an empty result with bounded time and RSS growth; `packages/university/src/education/page-face.test.ts` keeps the valid round-trip green; full `pnpm ci:local` on the branch.
 
-### SR-296 {#sr-296}
+### SR-302 {#sr-302}
 
 **Live Edit agent generation bypassed the per-turn cap, high-cost confirmation, and tenant spend reservations.** Medium. Status: fixed on `devin/1796787649-edit-agent-spend-caps` (`nultron-enterprise`); not deployed.
 
