@@ -76,10 +76,6 @@ export type MintedTokenResult =
   | { readonly ok: true; readonly body: MintedTokenResponseBody }
   | { readonly ok: false; readonly reason: PortalReason };
 
-/**
- * The narrowed token body for a caller that did not authenticate as the confidential hosted client.
- * The operator-assigned gateway bearer key is never for a public or legacy device caller.
- */
 export function withoutGatewayKey(body: MintedTokenResponseBody): TokenResponseBody {
   const { gateway_key: _dropped, ...withoutKey } = body;
   return Object.freeze(withoutKey);

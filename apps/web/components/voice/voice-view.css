@@ -1,9 +1,3 @@
-/*
- * The voice view (live voice in Chat) on v3 Direction C tokens.
- * It lies over the thread and leaves the composer below it free, so the mic button there can end it.
- * Uses v3 semantic tokens exclusively (13px type floor, radius family, motion tokens, zero banned hues).
- */
-
 .voice-view {
   position: absolute;
   inset: 0;

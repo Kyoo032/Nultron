@@ -19,12 +19,12 @@ The step-by-step path from here to a safe public deployment is
 [`docs/internal/web-migration-plan.md`](../docs/internal/web-migration-plan.md).
 
 > **Live in production.** The main hosted Nultron app runs from this folder on
-> `43.165.195.135` (`/opt/nultron`) at `c4e2167f` since 2026-12-06 — see
+> `43.165.195.135` (`/opt/nultron`) at `32b29966` since 2026-12-09 (PR #389) — see
 > [`DEPLOY-LOG.md`](DEPLOY-LOG.md). Live controls include Portal auth (password sign-in,
-> TOTP MFA + recovery codes, action step-up proof), multi-tenant product SQLite plus
-> RLS-hardened portal Postgres, Synchronizer CSRF, per-desk/key/org spend caps, and
-> automated preview + production rollouts on the Dell deploy runner. Remaining gaps are
-> in [What is not done yet](#what-is-not-done-yet).
+> opt-in TOTP MFA + recovery codes, action step-up proof), self-service assigned-endpoint
+> gateway keys, multi-tenant product SQLite plus RLS-hardened portal Postgres, Synchronizer
+> CSRF, per-desk/key/org spend caps, and automated preview + production rollouts on the Dell
+> deploy runner. Remaining gaps are in [What is not done yet](#what-is-not-done-yet).
 
 ## Layout
 
@@ -151,8 +151,11 @@ the pilot's second env file. The release path never builds from a checkout anywa
   restart before the running process uses it.
   See [`docs/internal/web-phase7-component-installer.md`](../docs/internal/web-phase7-component-installer.md)
   and [`docs/internal/maps/component-installer.md`](../docs/internal/maps/component-installer.md).
-- **ffmpeg / ffprobe are not in the image.** The Edit desk degrades without them. Adding
-  them is a migration-plan decision, not a silent `apt-get`.
+- **ffmpeg / ffprobe (bundled in the image).** Static GPL builds (`ffmpeg` and `ffprobe`, BtbN 8.1)
+  are copied into `/usr/local/bin/` at build time (`webapp-deploy/Dockerfile:150-224`; attribution in
+  `docs/internal/ffmpeg-attribution.md`) and verified with `libx264`/`libmp3lame` checks during build;
+  hosted concurrency and thread caps are controlled by `AGENTFORGE_MAX_FFMPEG` and
+  `AGENTFORGE_FFMPEG_THREADS`.
 
 ## The loopback bind, and why the proxy shares a network namespace
 
@@ -812,9 +815,9 @@ can never be replayed on top of it), and starts back up. It asks for confirmatio
 you pass `--yes`.
 
 `:previous` holds the images from before the **last** deploy only, so it is one step back. This
-source stack (`scripts/deploy.sh`) builds `nultron-web:local` and `nultron-portal:local` on the server and
+source stack (`webapp-deploy/scripts/deploy.sh`) builds `nultron-web:local` and `nultron-portal:local` on the server and
 pulls no Nultron image, so an older sha here is a rebuild. It still runs `git pull --ff-only`
-(`scripts/deploy.sh:234-235`), and compose pulls the stock `caddy` and `postgres` images (`compose.yml:153`,
+(`webapp-deploy/scripts/deploy.sh:245`), and compose pulls the stock `caddy` and `postgres` images (`compose.yml:153`,
 `:225`).
 
 The released bundle is the path with a registry. Every release from `scripts/release-web.mjs` pushes
@@ -1205,7 +1208,7 @@ matter:
 
 ## What is not done yet
 
-The main hosted app is live in production (`c4e2167f`, 2026-12-06; see
+The main hosted app is live in production (`32b29966`, 2026-12-09, PR #389; see
 [`DEPLOY-LOG.md`](DEPLOY-LOG.md)). Most of the original pre-traffic gaps have landed;
 what remains open is below, cross-referenced to
 [`docs/internal/web-migration-plan.md`](../docs/internal/web-migration-plan.md) and the
@@ -1228,7 +1231,7 @@ decisions in [`docs/internal/web-pivot-2026-09-18.md`](../docs/internal/web-pivo
 - **Automated CI/CD: landed 2026-12-03.** The Dell deploy runner runs `Hosted deploy`
   preview rollouts from `dev` and production rollouts from protected `main`
   (`NULTRON_PREVIEW_ENABLED=true`, `NULTRON_PRODUCTION_ENABLED=true`), verified through
-  `c4e2167f` on 2026-12-06; `scripts/release-web.mjs` still publishes the customer bundle.
+  `32b29966` on 2026-12-09; `scripts/release-web.mjs` still publishes the customer bundle.
 - **ffmpeg / ffprobe: landed.** Both are bundled in the image, so Edit export no longer
   degrades for want of them.
 

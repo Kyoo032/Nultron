@@ -244,7 +244,6 @@ function dropBlocks(html: string): string {
 
 const MAIN_REGION_MIN_CHARS = 200;
 
-/** Linear equivalent of the legacy `<[^>]+>` stripper, including its treatment of `<>`. */
 function stripTagLikeMarkup(fragment: string, replacement = ""): string {
   const parts: string[] = [];
   let copiedThrough = 0;

@@ -14,8 +14,6 @@ import {
 } from "react";
 import { cx, flag } from "./cx";
 
-// --- Segmented control ------------------------------------------------------------------------------
-
 export type SegmentOption<T extends string> = { value: T; label: ReactNode; disabled?: boolean };
 
 export type SegmentedControlProps<T extends string> = {
@@ -27,7 +25,6 @@ export type SegmentedControlProps<T extends string> = {
   className?: string;
 };
 
-/** One pressed button per group; reports the chosen value. */
 export function SegmentedControl<T extends string>({
   "aria-label": label,
   options,
@@ -55,15 +52,12 @@ export function SegmentedControl<T extends string>({
   );
 }
 
-// --- Switch -----------------------------------------------------------------------------------------
-
 export type SwitchProps = Omit<InputHTMLAttributes<HTMLInputElement>, "type" | "onChange" | "checked"> & {
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   label: ReactNode;
 };
 
-/** 42 by 24, the thumb stretches on press, accent when on. */
 export function Switch({ checked, onCheckedChange, label, className, ...rest }: SwitchProps) {
   return (
     <label data-ui="switch" className={cx(className)}>
@@ -81,21 +75,17 @@ export function Switch({ checked, onCheckedChange, label, className, ...rest }: 
   );
 }
 
-// --- Progress, meter, ring --------------------------------------------------------------------------
-
 type Tone = "warn" | "danger";
 
 const clampPercent = (value: number, max: number) => Math.max(0, Math.min(100, max > 0 ? (value / max) * 100 : 0));
 
 export type ProgressProps = Omit<HTMLAttributes<HTMLDivElement>, "role"> & {
-  /** Omit for an indeterminate bar (unknown length). */
   value?: number;
   max?: number;
   tone?: Tone;
   "aria-label"?: string;
 };
 
-/** 8px linear progress; warn / danger past a limit; indeterminate without a value. */
 export function Progress({ value, max = 100, tone, className, ...rest }: ProgressProps) {
   const indeterminate = value === undefined;
   const percent = indeterminate ? 0 : clampPercent(value, max);
@@ -116,20 +106,17 @@ export function Progress({ value, max = 100, tone, className, ...rest }: Progres
   );
 }
 
-export type MeterPart = { value: number; label: ReactNode; detail?: ReactNode };
+export type MeterPart = { id: string; value: number; label: ReactNode; detail?: ReactNode };
 
 export type MeterProps = {
   parts: readonly MeterPart[];
   max: number;
   "aria-label": string;
-  /** Draw the legend under the bar (label, detail and value of each part). */
   legend?: boolean;
-  /** Formats a part's value for the legend. */
   format?: (value: number) => ReactNode;
   className?: string;
 };
 
-/** A stacked meter (up to three parts) with an optional legend. */
 export function Meter({ parts, max, "aria-label": label, legend, format = String, className }: MeterProps) {
   const total = parts.reduce((sum, part) => sum + part.value, 0);
   return (
@@ -143,15 +130,13 @@ export function Meter({ parts, max, "aria-label": label, legend, format = String
         data-ui="meter"
       >
         {parts.map((part, i) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: a meter's parts are positional; the index is their identity
-          <i key={i} data-part={i + 1} style={{ width: `${clampPercent(part.value, max)}%` }} />
+          <i key={part.id} data-part={i + 1} style={{ width: `${clampPercent(part.value, max)}%` }} />
         ))}
       </div>
       {legend ? (
         <dl data-ui="meter-legend">
           {parts.map((part, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: a meter's parts are positional; the index is their identity
-            <div key={i}>
+            <div key={part.id}>
               <dt>
                 <span data-ui="meter-swatch" data-part={i + 1} aria-hidden="true" />
                 {part.label}
@@ -170,16 +155,13 @@ const RING_R = 8;
 const RING_C = 2 * Math.PI * RING_R;
 
 export type RingProps = {
-  /** 0 to 100. */
   value: number;
   "aria-label": string;
   tone?: Tone;
-  /** Pixel size; 22 by default (the context percent). */
   size?: number;
   className?: string;
 };
 
-/** A small ring for a percentage, such as how much of the context window is used. */
 export function Ring({ value, "aria-label": label, tone, size = 22, className }: RingProps) {
   const percent = Math.max(0, Math.min(100, value));
   const arc = (percent / 100) * RING_C;
@@ -208,20 +190,14 @@ export function Ring({ value, "aria-label": label, tone, size = 22, className }:
   );
 }
 
-// --- Chip -------------------------------------------------------------------------------------------
-
 export type ChipProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onToggle"> & {
   icon?: ReactNode;
-  /** A toggle chip (filter): pass the state; clicking flips it. */
   pressed?: boolean;
   onPressedChange?: (pressed: boolean) => void;
-  /** A removable chip: draws an x button with this handler. */
   onRemove?: () => void;
-  /** Accessible name of the x button, e.g. "Remove Kemang". Required with `onRemove`. */
   removeLabel?: string;
 };
 
-/** Suggestions and filters: a 34px pill (40 on a phone); toggle or removable. */
 export function Chip({
   icon,
   pressed,
@@ -264,17 +240,11 @@ export function Chip({
   );
 }
 
-// --- Avatar, icon tile ------------------------------------------------------------------------------
-
 export type AvatarProps = HTMLAttributes<HTMLSpanElement> & {
-  /** One or two letters. */
   initials: string;
-  /** 26, 32, 44 or 64 pixels. */
   size?: "sm" | "md" | "lg" | "xl";
   status?: "online" | "away" | "busy";
-  /** The dark bubble colour instead of the accent tint. */
   ink?: boolean;
-  /** The person's name, when the avatar stands alone; omit when the name is printed beside it. */
   "aria-label"?: string;
 };
 
@@ -296,15 +266,12 @@ export function Avatar({ initials, size = "md", status, ink, className, ...rest 
   );
 }
 
-/** Overlapping avatars. */
 export function AvatarStack({ className, ...rest }: HTMLAttributes<HTMLSpanElement>) {
   return <span data-ui="avatar-stack" className={cx(className)} {...rest} />;
 }
 
 export type IconTileProps = HTMLAttributes<HTMLSpanElement> & {
-  /** 28, 36 or 48 pixels. */
   size?: "sm" | "md" | "lg";
-  /** Solid blue, for the one featured thing on a screen. */
   solid?: boolean;
 };
 
@@ -321,16 +288,11 @@ export function IconTile({ size = "md", solid, className, ...rest }: IconTilePro
   );
 }
 
-// --- Page header ------------------------------------------------------------------------------------
-
 export type PageHeaderProps = Omit<HTMLAttributes<HTMLElement>, "title"> & {
-  /** Breadcrumb trail (links), rendered in a labelled nav. */
   crumbs?: ReactNode;
   crumbsLabel?: string;
   title: ReactNode;
-  /** One sentence, 68 characters wide at most. */
   description?: ReactNode;
-  /** At most one primary button. */
   actions?: ReactNode;
 };
 
@@ -353,11 +315,9 @@ export function PageHeader({ crumbs, crumbsLabel, title, description, actions, c
   );
 }
 
-// --- Stepper ----------------------------------------------------------------------------------------
-
 export type StepState = "done" | "current" | "todo";
 
-export type StepperStep = { label: ReactNode; sub?: ReactNode; state: StepState };
+export type StepperStep = { id: string; label: ReactNode; sub?: ReactNode; state: StepState };
 
 export type StepperProps = {
   steps: readonly StepperStep[];
@@ -366,13 +326,11 @@ export type StepperProps = {
   className?: string;
 };
 
-/** Wizard steps: done, current, todo; a check replaces the number once a step is done. */
 export function Stepper({ steps, orientation = "horizontal", "aria-label": label, className }: StepperProps) {
   return (
     <ol data-ui="stepper" data-orientation={orientation} aria-label={label} className={cx(className)}>
       {steps.map((step, i) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: steps are positional; the number shown is the index
-        <li key={i} data-ui="step" data-state={step.state} aria-current={step.state === "current" ? "step" : undefined}>
+        <li key={step.id} data-ui="step" data-state={step.state} aria-current={step.state === "current" ? "step" : undefined}>
           <span data-ui="step-dot" aria-hidden="true">
             {step.state === "done" ? (
               <svg data-ui="icon" viewBox="0 0 24 24" focusable="false">
@@ -392,15 +350,10 @@ export function Stepper({ steps, orientation = "horizontal", "aria-label": label
   );
 }
 
-// --- Empty state ------------------------------------------------------------------------------------
-
 export type EmptyStateProps = Omit<HTMLAttributes<HTMLDivElement>, "title"> & {
-  /** The mascot (or another picture) above the heading. */
   art?: ReactNode;
   title: ReactNode;
-  /** One sentence saying what fills this place. */
   description?: ReactNode;
-  /** One primary and one secondary action at most. */
   actions?: ReactNode;
   level?: 2 | 3;
 };
@@ -417,15 +370,12 @@ export function EmptyState({ art, title, description, actions, level = 2, classN
   );
 }
 
-// --- Skeleton, kbd ----------------------------------------------------------------------------------
-
 export type SkeletonProps = HTMLAttributes<HTMLSpanElement> & {
   shape?: "block" | "text" | "circle";
   width?: number | string;
   height?: number | string;
 };
 
-/** A loading placeholder shaped like what will arrive. */
 export function Skeleton({ shape = "block", width, height, className, style, ...rest }: SkeletonProps) {
   return (
     <span
@@ -440,12 +390,9 @@ export function Skeleton({ shape = "block", width, height, className, style, ...
   );
 }
 
-/** A key hint. */
 export function Kbd({ className, ...rest }: HTMLAttributes<HTMLElement>) {
   return <kbd data-ui="kbd" className={cx(className)} {...rest} />;
 }
-
-// --- Toasts -----------------------------------------------------------------------------------------
 
 export type ToastTone = "neutral" | "ok" | "warn" | "danger" | "info";
 
@@ -453,7 +400,6 @@ export type ToastOptions = {
   text: ReactNode;
   tone?: ToastTone;
   action?: { label: ReactNode; onClick: () => void };
-  /** Milliseconds before it leaves on its own; 0 keeps it until dismissed. */
   timeout?: number;
 };
 
@@ -464,18 +410,14 @@ type ToastApi = { show: (toast: ToastOptions) => string; dismiss: (id: string) =
 const ToastContext = createContext<ToastApi | null>(null);
 
 const DEFAULT_TIMEOUT = 5000;
-/** How long a leaving toast stays mounted; matches `--dur-2` in `ui.css`. */
 const LEAVE_MS = 200;
 
 export type ToastProviderProps = {
   children: ReactNode;
-  /** Names the toast region for assistive tech. */
   label: string;
-  /** Accessible name of each toast's dismiss button. */
   dismissLabel: string;
 };
 
-/** Bottom right (full width on a phone), dark bubble, tone icon, optional action, auto-dismiss. */
 export function ToastProvider({ children, label, dismissLabel }: ToastProviderProps) {
   const [toasts, setToasts] = useState<ToastEntry[]>([]);
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
@@ -573,7 +515,6 @@ export function ToastProvider({ children, label, dismissLabel }: ToastProviderPr
   );
 }
 
-/** Show and dismiss toasts. Never write toast markup by hand. */
 export function useToast(): ToastApi {
   const api = useContext(ToastContext);
   if (!api) throw new Error("useToast must be used inside <ToastProvider>");

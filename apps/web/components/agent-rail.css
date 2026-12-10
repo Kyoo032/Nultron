@@ -1,9 +1,3 @@
-/*
-  v3 Dual-state Shell & Rail (docs/internal/ui-haul/v3/design-system.md §6).
-  Expanded (272px via --rail-x) · Collapsed (72px via --rail-c) · Phone bottom sheet (<=768px).
-  Uses only v3 design tokens; zero violet/lavender/pink; 13px floor; reduced-motion safe.
-*/
-
 .app-shell-pane {
   margin: 0;
   border: 0;
@@ -44,7 +38,6 @@
   display: none;
 }
 
-/* Header */
 .agent-rail-head {
   display: flex;
   flex: none;
@@ -108,7 +101,6 @@
   font-weight: 750;
 }
 
-/* Quick actions */
 .agent-rail-actions {
   display: flex;
   flex: none;
@@ -137,7 +129,6 @@
   flex: none;
 }
 
-/* Scrollable nav */
 .agent-rail-scroll {
   flex: 1 1 0;
   min-height: 0;
@@ -206,7 +197,6 @@
   color: var(--ink-3);
 }
 
-/* Rail items */
 .agent-rail-link {
   position: relative;
   display: flex;
@@ -310,7 +300,6 @@
   font-weight: 450;
 }
 
-/* Agents disclosure + preview tiles */
 .agent-rail-agents-wrap {
   position: relative;
 }
@@ -408,7 +397,6 @@
   color: var(--accent-ink);
 }
 
-/* Recent session rows */
 .agent-rail-session {
   height: 34px;
   padding-left: 42px;
@@ -433,7 +421,6 @@
   margin-left: auto;
 }
 
-/* Quiet loading skeletons (no infinite loop) */
 .agent-rail-skeleton {
   display: block;
   flex: none;
@@ -445,7 +432,6 @@
   opacity: 0.7;
 }
 
-/* Footer + Account block */
 .agent-rail-foot {
   flex: none;
   padding: var(--s2) var(--s3) var(--s3);
@@ -564,7 +550,6 @@
     inset 0 0 0 1px var(--line);
 }
 
-/* Popover contents */
 .agent-rail-pop-title-row {
   display: flex;
   align-items: center;
@@ -757,7 +742,6 @@
   border-color: var(--line-strong);
 }
 
-/* Collapsed (72px) rail */
 .agent-rail[data-rail="min"]:not([data-menu]) .agent-rail-head {
   flex-direction: column;
   justify-content: center;
@@ -830,7 +814,6 @@
   border-radius: 50%;
 }
 
-/* Fixed right-side tooltip */
 .agent-rail-tip {
   position: fixed;
   z-index: 90;
@@ -856,7 +839,6 @@
   box-shadow: none;
 }
 
-/* Phone top bar + bottom sheet (<=768px) */
 .agent-rail-bar {
   display: none;
 }
@@ -947,7 +929,6 @@ div:has(> .agent-rail[data-menu]) {
   cursor: default;
 }
 
-/* Reduced motion */
 @media (prefers-reduced-motion: reduce) {
   .agent-rail,
   .agent-rail-link,

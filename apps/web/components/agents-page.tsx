@@ -374,21 +374,25 @@ export function AgentsPage() {
     const reviewing = drafts.length > 0;
     return [
       {
+        id: "brief",
         label: t("agents.brief.steps.brief"),
         sub: t("agents.brief.steps.briefSub"),
         state: briefBusy || reviewing || installed ? "done" : "current",
       },
       {
+        id: "proposal",
         label: t("agents.brief.steps.proposal"),
         sub: t("agents.brief.steps.proposalSub", { brand: brand.productName }),
         state: reviewing || installed ? "done" : briefBusy ? "current" : "todo",
       },
       {
+        id: "review",
         label: t("agents.brief.steps.review"),
         sub: t("agents.brief.steps.reviewSub"),
         state: installed ? "done" : reviewing ? "current" : "todo",
       },
       {
+        id: "add",
         label: t("agents.brief.steps.add"),
         sub: t("agents.brief.steps.addSub"),
         state: installed ? "done" : installBusy ? "current" : "todo",

@@ -26,7 +26,6 @@ type Props = {
 
 type Status = "idle" | "loading" | "ready" | "error";
 
-/** v3 non-violet graph node palette: brand blue (topic), mint (source), sky (thread). */
 const V3_NODE_COLOR: Record<GraphNodeKind, string> = {
   topic: "var(--accent)",
   source: "var(--mint)",

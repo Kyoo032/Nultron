@@ -45,11 +45,6 @@ export type AgentEditorProps = {
   readonly onSaved?: (agent: UnifiedAgentView) => void | Promise<void>;
 };
 
-/**
- * The unified agent editor. Identity fields sit up front; raw prompt, model tier, and tool
- * allowlists tuck inside progressive disclosure so everyday edits stay calm while required worker
- * tools remain locked to the host's safety invariant.
- */
 export function AgentEditor({ agent, templates, toolCeiling, onClose, onSaved }: AgentEditorProps) {
   const template = useMemo(
     () => templates.find((entry) => entry.id === agent.templateId) ?? null,

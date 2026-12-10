@@ -50,7 +50,6 @@ export type RangeUsage = {
   }>;
 };
 
-/** v3 non-violet chart series tokens: brand blue, sky, mint, sun, slate inks. */
 export const BAR_COLORS = [
   "var(--accent)",
   "var(--sky)",

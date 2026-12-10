@@ -388,7 +388,6 @@ export function SettingsPage() {
       let latestPayload: SettingsPayload | null = null;
 
       if (wantsKeyWrite) {
-        // A first key is onboarding; replacing a saved key still needs fresh proof.
         const proof = sessions && hasOpenai ? await stepUp.ask("gateway_key_change") : {};
         if (!proof) return;
         const answer = await readSettingsAnswer(
@@ -858,7 +857,6 @@ export function SettingsPage() {
 
       </form>
 
-      {/* Preferences: Appearance (Theme) & Language */}
       <Card as="section">
         <CardHead level={2} title={t("settings.appearanceHeading")} sub={t("settings.appearanceHelp")} />
         <CardBody className="space-y-4">
@@ -929,7 +927,6 @@ export function SettingsPage() {
 
       <SettingsGuideCard />
 
-      {/* Account, Security, Plan & collapsible Advanced (Models, Storage, API Keys) + Reset */}
       <div className="space-y-5">
         <AccountSessionRow />
         <section className="space-y-3" data-testid="settings-security-privacy">

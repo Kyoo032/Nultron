@@ -80,6 +80,12 @@ describe("what the models are told", () => {
     expect(DELEGATION_SENTENCE).not.toContain("ask for research, documents");
   });
 
+  it("fans out by default when a request has independent parts", () => {
+    expect(DELEGATION_SENTENCE).toContain("fan out by default");
+    expect(DELEGATION_SENTENCE).toContain("call it once per part in the same step");
+    expect(DELEGATION_SENTENCE).toContain("Work directly when the job is one small piece");
+  });
+
   it("gives a delegated run the asked agent's prompt and then the rules of a delegated run", () => {
     const research = virtualAgentFor("research");
     const prompt = delegatedRunPrompt(research);

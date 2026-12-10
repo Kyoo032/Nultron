@@ -80,7 +80,6 @@ export type ChatSessionShell = {
   /** Set when the agent's own harness still runs from its studio: the empty conversation offers it. */
   onOpenStudio?: () => void;
   detailsTarget?: HTMLElement | null;
-  /** Delegated agent team sessions for this thread, surfaced inside the Chat Details popover. */
   teamSessions?: readonly DelegatedSessionInfo[];
 };
 

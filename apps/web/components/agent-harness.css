@@ -1,7 +1,3 @@
-/* Agent home, harness side panel, and chat greeting helpers — v3 Direction C tokens.
-   Every font size stays at or above the 13px floor (var(--t-xs)); radii come from var(--r-*);
-   and nothing loops here. */
-
 /* ---- Agent home ---- */
 
 .agent-home {
@@ -108,8 +104,6 @@
   color: var(--ink-2);
 }
 
-/* ---- Skill and tool chips, shared by the home, greeting, and panel ---- */
-
 .agent-harness-chips {
   display: flex;
   flex-wrap: wrap;
@@ -209,8 +203,6 @@
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-
-/* ---- Harness & team sessions side panel ---- */
 
 .agent-harness-panel {
   display: flex;
@@ -340,7 +332,6 @@
   color: var(--ink-3);
 }
 
-/* The panel's parts: agent details, own harness, and in-chat host limits. */
 .agent-harness-part {
   display: flex;
   flex-direction: column;
@@ -369,8 +360,6 @@
   font-weight: 450;
   color: var(--ink-2);
 }
-
-/* Progressive disclosure inside the harness panel */
 
 .agent-harness-disclosure {
   border: 1px solid var(--line);

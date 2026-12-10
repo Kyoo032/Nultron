@@ -89,10 +89,6 @@ export function WorkspaceSwitcher({ workspaceName, compact = false, logoSrc = ""
     router.refresh();
   }
 
-  /*
-   * The trigger sits on the rail (`--rail-*`), while the portalled dropdown floats over the page on
-   * v3 card tokens (`--card`, `--ink`, `--wash`, `--e3`).
-   */
   const triggerClass = compact
     ? "wash flex h-8 w-8 items-center justify-center rounded-control text-control font-medium text-[var(--rail-text)] hover:bg-[var(--rail-hover)]"
     : "wash flex w-full items-center gap-1 truncate rounded-control py-0 text-left text-label text-[var(--rail-text-3)] hover:text-[var(--rail-text)]";

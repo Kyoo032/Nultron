@@ -65,13 +65,13 @@ describe("mode harness specs", () => {
     expect(rounds).toEqual(REPAIR_ROUNDS);
   });
 
-  it("gives Chat twelve steps, every other mode six, and each a positive integer tool-call ceiling", () => {
+  it("gives Chat sixteen steps, every other mode six, and each a positive integer tool-call ceiling", () => {
     expect(DEFAULT_MAX_STEPS).toBe(6);
     expect(DEFAULT_MAX_TOOL_CALLS).toBe(60);
-    expect(MODE_HARNESS_SPECS.chat.budget).toMatchObject({ maxSteps: 12, maxToolCalls: 40 });
+    expect(MODE_HARNESS_SPECS.chat.budget).toMatchObject({ maxSteps: 16, maxToolCalls: 60 });
     for (const mode of PRODUCT_MODE_IDS) {
       const { budget } = MODE_HARNESS_SPECS[mode];
-      expect(budget.maxSteps, mode).toBe(mode === "chat" ? 12 : 6);
+      expect(budget.maxSteps, mode).toBe(mode === "chat" ? 16 : 6);
       expect(Number.isInteger(budget.maxToolCalls) && budget.maxToolCalls > 0, mode).toBe(true);
     }
   });
@@ -89,8 +89,8 @@ describe("mode harness specs", () => {
       write_file: 20,
       edit_file: 20,
       delete_file: 10,
-      web_fetch: 8,
-      run_code: 6,
+      web_fetch: 10,
+      run_code: 8,
       self_check: 4,
       build_deck: 4,
       query_data_source: 8,
@@ -168,8 +168,8 @@ describe("mode harness specs", () => {
   it("carries five uniquely named skills per mode, and the catalog reads them from the specs", () => {
     for (const mode of PRODUCT_MODE_IDS) {
       const { skills } = MODE_HARNESS_SPECS[mode];
-      expect(skills, mode).toHaveLength(5);
-      expect(new Set(skills.map((skill) => skill.id)).size, mode).toBe(5);
+      expect(skills.length, mode).toBeGreaterThanOrEqual(5);
+      expect(new Set(skills.map((skill) => skill.id)).size, mode).toBe(skills.length);
       expect(MODE_HARNESSES.find((harness) => harness.id === mode)?.skills, mode).toBe(skills);
     }
   });

@@ -145,8 +145,8 @@ export function UsagePage() {
   const splitParts =
     deskTotal > 0
       ? [
-          { value: desk.inputTokens, label: t("usage.desk.inputTokens") },
-          { value: desk.outputTokens, label: t("usage.desk.outputTokens") },
+          { id: "input", value: desk.inputTokens, label: t("usage.desk.inputTokens") },
+          { id: "output", value: desk.outputTokens, label: t("usage.desk.outputTokens") },
         ]
       : [];
 

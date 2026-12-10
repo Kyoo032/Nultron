@@ -1,9 +1,3 @@
-/* Plus Jakarta Sans for UI (the brand face of nultron-ai.xyz, v3 design system) and JetBrains Mono for
-   machine text (timers, ids, file names, code). Source Serif 4 stays for `--font-display`, and DM Sans
-   stays for the screens that still name it directly until they migrate. Bundled latin + latin-ext (OFL,
-   licences beside the files). No runtime font host: the app has to render with no internet. Every family
-   is a variable font, so one file per subset covers every weight the UI asks for — the manifest lists
-   the same file for each weight. */
 @font-face {
   font-family: "Plus Jakarta Sans";
   font-style: normal;
@@ -132,11 +126,6 @@
   --r-hero: 22px;
   --r-pill: 999px;
 
-  /* Playful desk (2026-09-26). Companion hues appear only in gradients and icon tiles; body
-     text and controls read --accent. Each mode owns one saturated colour, set as `--mode` by
-     `[data-mode]` below, for its icon tile, rail icon and header. Since v3 (2026-12-08) the
-     companions are tints of the one brand hue, blue running to sky: violet, lavender and pink
-     are never used in the app (`lib/contrast-tokens.test.ts`, "no violet"). */
   --accent-2: #00b8d9;
   --accent-3: #3b82f6;
   --accent-4: #0ea5e9;
@@ -155,15 +144,6 @@
   --lip-hover: 0 5px 0 var(--line);
   --lip-press: 0 1px 0 var(--line);
 
-  /* Mode colours on the light desk. Nine of them were darkened on 2026-10-01 (same hue and
-     saturation, lower lightness; the first six were under 3:1 against their own 14% tile on the
-     light rail, documents 2.27, presentations 2.43, edit 2.60, finance 2.67, market 2.84, data
-     2.96, and knowledge, usage and workspaces sat at the edge: 3.00, 3.00 and white ink 4.47).
-     Every mode now clears 3.5:1 on its rail and card tile, 3:1 on the hover and inset grounds,
-     and its white solid-tile ink clears 4.5:1. `lib/contrast-tokens.test.ts` holds that.
-     v3 (2026-12-08) moved the six violet, indigo and pink modes to the brand's own families, in both
-     themes and at the same contrast: research ocean blue, legal slate, meeting olive, images coral,
-     music sky, workspaces steel. */
   --mode-chat: #1559ff;
   --mode-documents: #0a78ac;
   --mode-research: #0f62a8;
@@ -324,13 +304,6 @@
   --scroll-thumb-hover: color-mix(in srgb, var(--text) 38%, transparent);
   --scroll-thumb-active: color-mix(in srgb, var(--text) 52%, transparent);
 
-  /* ===== v3 design system ("Brand line", docs/internal/ui-haul/v3/design-system.md) =====
-     One type scale, one spacing scale, one radius family, one set of control heights, one motion
-     set. Phase 7 flipped every palette token above to the live v3 warm-paper / deep-blue palette;
-     legacy aliases (`--text*`, `--surface-2`, `--rail-*`, `--space-*`, `--fs-*`) point here so
-     every surface reads one system (`lib/design-tokens.test.ts`, `lib/contrast-tokens.test.ts`). */
-
-  /* Type: size and line height. 13px is the floor. */
   --t-xs: 13px;
   --lh-xs: 20px;
   --t-sm: 14px;
@@ -350,7 +323,6 @@
   --track-tight: -0.022em;
   --track-snug: -0.012em;
 
-  /* Spacing: 4px steps. */
   --s1: 4px;
   --s2: 8px;
   --s3: 12px;
@@ -363,18 +335,15 @@
   --s12: 48px;
   --s16: 64px;
 
-  /* Radius family. xs inner chips and kbd, sm controls, md cards and popovers, lg sheets and modals. */
   --r-xs: 6px;
   --r-sm: 10px;
   --r-md: 14px;
   --r-lg: 20px;
 
-  /* Control heights; a phone raises them (the `max-width: 768px` block below). */
   --ctl: 40px;
   --ctl-sm: 32px;
   --ctl-lg: 48px;
 
-  /* Shell metrics: expanded and collapsed rail, topbar, page and reading widths. */
   --rail-x: 272px;
   --rail-c: 72px;
   --rail-w: var(--rail-x);
@@ -383,7 +352,6 @@
   --read-max: 780px;
   --gutter: 32px;
 
-  /* Motion. 1 hover colour, 2 press and small moves, 3 panels and messages, 4 choreography. */
   --dur-1: 120ms;
   --dur-2: 200ms;
   --dur-3: 320ms;
@@ -392,7 +360,6 @@
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 
-  /* Brand constants, the same in both themes. Status hues are fills only (dots, meters, checks). */
   --blue: #1559ff;
   --blue-ink: #0a3bc4;
   --sun: #ffb020;
@@ -400,7 +367,6 @@
   --mint: #13b385;
   --sky: #18b6e0;
 
-  /* Light roles. */
   --card: #ffffff;
   --wash: #e1e9f4;
   --line-strong: #8fa4c1;
@@ -456,7 +422,6 @@ html[data-shell="desktop"] {
   --scroll-thumb-active: color-mix(in srgb, var(--text) 48%, transparent);
 }
 
-/* The dark desk (v3 Direction C deep slate + electric brand blue). */
 .dark {
   color-scheme: dark;
   --bg: #090e1a;
@@ -526,11 +491,6 @@ html[data-shell="desktop"] {
   --nultron-blue-text: #5fb0f1;
   --nultron-cyan-text: #44e3eb;
 
-  /* v3 roles on the dark desk. `--accent-hover` is tuned from `#4775ff` (4.00:1 on `#ffffff`) to
-     `#3468ff` (4.60:1 on `#ffffff`, same brightening hover direction, hue 224.6°) so primary button
-     hover strictly clears WCAG 1.4.3 (4.5:1). `--wash` is tuned to `#1c2841` (hue 220.5°) so main
-     ink (`#f8faff`) clears 14:1, `--accent-ink` (`#92bbff`) clears 7:1, and `--accent` (`#2f64ff`)
-     clears 3:1 across every surface step. */
   --card: #162138;
   --wash: #1c2841;
   --line-strong: #445882;
@@ -557,7 +517,6 @@ html[data-shell="desktop"] {
   --skel-hi: #263559;
 }
 
-/* v3 shell: the collapsed rail, and a phone's larger controls, gutter and headings. */
 html[data-rail="collapsed"] {
   --rail-w: var(--rail-c);
 }
@@ -770,8 +729,6 @@ h6 {
   cursor: not-allowed;
 }
 
-/* Primary button ink is `--on-accent` (`#ffffff` in both themes: 5.38:1 on light `#1559ff`,
-   4.79:1 on dark `#2f64ff`). */
 .btn-primary {
   background: var(--accent);
   border-color: var(--accent);
@@ -1399,8 +1356,6 @@ textarea::placeholder {
   z-index: 1;
 }
 
-/* Chat paints crisp bright paper (`var(--card)`) in light mode and deep slate (`var(--bg)`) in dark mode,
-   with a clean subtle top brand-blue radial glow so Chat separates cleanly from the rail. */
 .desk-canvas:has([data-testid="chat-home"]:not([hidden] *)) {
   background-color: var(--card);
   background-image: radial-gradient(

@@ -1,8 +1,3 @@
-/**
- * Test-only zip builders. Small archives are built with JSZip and header rewriting; the large lying-header
- * bomb is hand-built while streaming repeated bytes through deflate, so constructing it never needs the
- * hundreds of megabytes it inflates to.
- */
 import { once } from "node:events";
 import { crc32, createDeflateRaw } from "node:zlib";
 import JSZip from "jszip";
@@ -104,7 +99,6 @@ async function deflateDocument(
   return { compressed: Buffer.concat(compressedChunks), crc, size };
 }
 
-/** Writes one deflated zip entry whose local and central headers declare `declaredBytes`, not the truth. */
 function lyingZipEntry(
   name: string,
   compressed: Buffer,

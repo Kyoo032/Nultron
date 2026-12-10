@@ -38,12 +38,29 @@ describe("default chat prompt", () => {
     }
   });
 
-  it("stays a short router", () => {
-    expect(DEFAULT_CHAT_PROMPT.split("\n").length).toBeLessThanOrEqual(40);
+  it("stays a single prompt a model can hold", () => {
+    expect(DEFAULT_CHAT_PROMPT.split("\n").length).toBeLessThanOrEqual(60);
+  });
+
+  it("says what Nultron is, so it cannot answer from stale memory", () => {
+    expect(DEFAULT_CHAT_PROMPT).toMatch(/hosted web app/);
+    expect(DEFAULT_CHAT_PROMPT).toMatch(/one-person company \(OPC\)/);
+    expect(DEFAULT_CHAT_PROMPT).toMatch(/Personal desktop app is retired/);
+    expect(DEFAULT_CHAT_PROMPT).toMatch(/Agents page/);
+  });
+
+  it("asks for understanding, research, building and checking before it claims", () => {
+    expect(DEFAULT_CHAT_PROMPT).toMatch(/Understand it first/);
+    expect(DEFAULT_CHAT_PROMPT).toMatch(/Research before you assert/);
+    expect(DEFAULT_CHAT_PROMPT).toMatch(/Build what was asked/);
+    expect(DEFAULT_CHAT_PROMPT).toMatch(/Check before you claim/);
+    expect(DEFAULT_CHAT_PROMPT).toMatch(/never invent a file, note, earlier chat or result/);
+    expect(DEFAULT_CHAT_PROMPT).toMatch(/do not describe the owner's earlier chats, data or files/);
+    expect(DEFAULT_CHAT_PROMPT).toMatch(/team member is created on the Agents page/);
   });
 
   it("says when to stop and not to call a tool for small talk", () => {
-    expect(DEFAULT_CHAT_PROMPT).toMatch(/as soon as the question is answered/);
+    expect(DEFAULT_CHAT_PROMPT).toMatch(/needs no work gets a direct answer/);
     expect(DEFAULT_CHAT_PROMPT).toMatch(/do not call a tool/);
   });
 

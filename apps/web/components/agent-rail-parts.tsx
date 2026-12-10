@@ -24,7 +24,6 @@ export type RailLinkProps = {
   collapsed: boolean;
   children: ReactNode;
   className?: string;
-  /** Trailing badge, preview tiles, or meta count rendered when expanded. */
   trailing?: ReactNode;
   conversation?: VirtualAgentConversation;
   tabIndex?: number;

@@ -2,8 +2,9 @@
 
 How an untrusted file is kept from taking the host down, and what the deployed container actually
 enforces. Written against `webapp-deploy/compose.yml` and `webapp-deploy/Dockerfile` line by line
-and verified against `c4e2167f` on 2026-12-07; these compose/Dockerfile controls are deployed in
-production on `43.165.195.135` (AC-7.4, live since the 2026-12-01 cutover).
+and verified against `32b29966` on 2026-12-10; these compose/Dockerfile controls are deployed in
+production on `43.165.195.135` (AC-7.4, live since the 2026-12-01 cutover). The compose and
+Dockerfile line citations below were checked again on that date.
 
 ## Parser isolation
 
@@ -53,3 +54,43 @@ process. A zip bomb, a broken PDF or a runaway napi conversion costs a disposabl
   the 384 MiB default child cap keeps a parse well inside the 768 MiB desk figure (AC-7.3).
 - `USER node`, `WORKDIR /app/apps/web`, `EXPOSE 3000` (`Dockerfile:242-244`): the app never runs as
   root; `VOLUME /opt/agentforge/components` (`Dockerfile:240`) matches the compose mount above.
+
+
+## Hardening landed since 2026-12-07
+
+### Parser and media caps
+
+- **Linear-time HTML extraction (SR-296).** The HTML text reader scans input in linear time instead
+  of using a quadratic regular-expression path, closing the extraction denial-of-service probe.
+- **Streaming measured DOCX inflation cap (SR-301).** DOCX unpacking measures decompressed bytes as
+  they stream, so a zip entry whose compressed or uncompressed header size lies cannot bypass the cap.
+- **PNG IDAT decompression cap in the Education reader (SR-295).** PNG page payloads are bounded while
+  inflating IDAT data rather than only by their outer file size.
+- **Hosted FFmpeg thread cap and lowered child priority (PR #372/#376).** `AGENTFORGE_FFMPEG_THREADS`
+  defaults to 1 on hosted runs, child processes are deprioritized, and `AGENTFORGE_MAX_FFMPEG` continues
+  to bound concurrent ffmpeg/ffprobe children.
+
+### Egress, edit, and SQL boundaries
+
+- **Attachment-only hosts stay untrusted after taint (SR-294).** A host introduced only by an attachment
+  is excluded from post-taint `web_fetch` trust expansion, so one attachment cannot turn its origin into
+  a general browsing allowance.
+- **Edit export containment (SR-298).** Canonical tenant/project scratch containment is enforced and
+  asset ids are validated again at the write boundary before Edit exports are materialized.
+- **Unified Edit generation spend admission (SR-302).** Edit agent generation goes through the same
+  spend admission path as other paid generation before work starts.
+- **Postgres SQL executor allowlist (SR-299).** The data-source SQL guard blocks SQL-text and relation-name
+  executors including `ts_rewrite`, `crosstab*`, and `connectby`, while preserving ordinary aliases and
+  column-list forms.
+
+### Auth, gateway keys, and rotation
+
+- **Device-code sign-in retired in production (SR-300).** The legacy device-code surface is refused in
+  production and blocked at Caddy; tests that need it opt in explicitly.
+- **Assigned-endpoint key isolation (SR-297).** Gateway keys for operator-assigned endpoints are sealed
+  per `(userId, assignedEndpoint)`, probes stay on the assigned endpoint, portal-issued keys supersede by
+  fingerprint, clear operations leave tombstones, and the invariant is pinned by the
+  `verify-gateway-key-isolation` formal proof.
+- **Resumable wrap-key rotation coverage (SR-304).** Rotation covers `auth_sessions` endpoint secrets and
+  MACs, can resume safely after interruption, and refuses Cloud Object Store configurations that would
+  make rotation incomplete.

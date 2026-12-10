@@ -191,13 +191,6 @@ function withTimeout<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
   return Promise.race([work, deadline]).finally(() => clearTimeout(timer)) as Promise<T>;
 }
 
-/**
- * Byte cap, then a declared-inflated-size pre-scan, then the parse itself under a deadline.
- *
- * The pre-scan reads only the zip directory, so a small archive claiming gigabytes of XML is refused
- * before `readDocx` inflates a single part. `readDocx` then measures the bytes it actually inflates and
- * stops at the same cap, because an archive can lie in its directory.
- */
 export async function readDocxUnderCaps(
   bytes: Buffer,
   opts: DocxExtractOptions,

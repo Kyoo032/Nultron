@@ -79,10 +79,12 @@ curl -s "$BASE/v1/chat/completions" -H "Authorization: Bearer $NK" \
 
 ## Notes
 
-- A key scoped to `["*"]` reaches every agent; an explicit id list is enforced on every
-  agent-scoped route with `403 forbidden`.
+- A key scoped to `["*"]` reaches every agent; an explicit `allowed_agents` id list is enforced across
+  org-wide routes and SQL-level thread listing as well as per-agent routes, with `403 forbidden` outside
+  the list.
 - Job results are sealed at rest (AES-256-GCM, same envelope as settings) and are readable
   only by the key that created the job.
 - Key-started runs carry a **service identity** (`apikey-<key id>`), never the owner's —
   they cannot approve pending actions.
-- Full per-key limit policies land in F9; today each key has one requests/minute bucket.
+- Each key has a requests/minute bucket and may also carry a spend cap; both are enforced independently
+  of organisation, desk and model limits.

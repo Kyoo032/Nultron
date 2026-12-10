@@ -21,25 +21,12 @@ import type { PortalLocale } from "./i18n";
  */
 export const LOGO_PATH = "/assets/logo.png";
 
-/**
- * Where the shell asks for the Plus Jakarta Sans latin face (the v3 "Brand line" typeface, SIL OFL 1.1 --
- * `assets/plus-jakarta-sans-OFL.txt`). The portal owns its copy in `assets/`, like the logo: it is the
- * backend team's service and reaches into no product package. One variable file covers 400-800.
- */
 export const FONT_PATH = "/assets/plus-jakarta-sans.woff2";
 
-/**
- * The v3 "Brand line" tokens (`docs/internal/ui-haul/v3/design-system.md`): warm paper, one brand
- * blue for action and focus, ink text at measured contrast, and status hues only for status. No
- * violet, lavender or pink anywhere, and no second hue in the backdrop -- one soft blue glow from the
- * top. Type never drops under 13px, and inputs stay at 16px so iOS never zooms into a field.
- *
- * The rhythm is compact on purpose: every screen fits one 1280x800 viewport with no scrolling, the
- * two-factor setup included (it widens to `main.wide` and splits into two columns instead of growing
- * tall).
- */
 /** The password-mode helper, served only when password sign-in is enabled. */
 export const PORTAL_SCRIPT_PATH = "/assets/portal.js";
+
+const FOOTER_RULE = "footer{margin:16px 0 0;font-size:13px;font-weight:500;line-height:20px;color:var(--ink-3);text-align:center}";
 
 const STYLE = `
 @font-face{font-family:"Plus Jakarta Sans";font-style:normal;font-weight:400 800;font-display:swap;src:url("${FONT_PATH}") format("woff2")}
@@ -98,11 +85,10 @@ a.sso:hover{border-color:color-mix(in srgb,var(--accent) 45%,var(--line-strong))
 a.sso svg{width:18px;height:18px;flex:0 0 18px}
 @media (prefers-reduced-motion:reduce){input,button,a.sso{transition:none}button:active:not(:disabled){transform:none}}
 @media (forced-colors:active){button,a.sso,input{border-color:ButtonText}}
-footer{margin:16px 0 0;font-size:13px;font-weight:500;line-height:20px;color:var(--ink-3);text-align:center}
+${FOOTER_RULE}
 `.trim();
 
-/** The last rule of the shared sheet. `extraStyle` is appended straight after it, so tests can pin the seam. */
-export const SHARED_STYLE_LAST_RULE = "footer{margin:16px 0 0;font-size:13px;font-weight:500;line-height:20px;color:var(--ink-3);text-align:center}";
+export const SHARED_STYLE_LAST_RULE = FOOTER_RULE;
 
 export interface PageOptions {
   readonly locale: PortalLocale;
@@ -116,11 +102,6 @@ export interface PageOptions {
    * ask for this -- every screen of the e-mailed-code sign-in -- is unchanged.
    */
   readonly extraStyle?: string;
-  /**
-   * Widens the card to `main.wide` (760px) for the screens that carry a two-column body -- the
-   * authenticator setup and the recovery codes -- so they grow sideways on a desktop instead of
-   * scrolling. Absent, `<main>` has no class and every other screen is unchanged.
-   */
   readonly wide?: boolean;
   /** External same-origin script path. Omitted, the shell is byte for byte unchanged. */
   readonly scriptSrc?: string;

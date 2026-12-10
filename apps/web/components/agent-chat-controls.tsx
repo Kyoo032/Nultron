@@ -55,15 +55,11 @@ export function AgentTile({ agent, size = 32 }: { agent: Pick<UnifiedAgentView, 
 type HeaderProps = {
   agent: Pick<UnifiedAgentView, "slug" | "mode" | "templateId" | "isDefault">;
   name: string;
-  /** True while a reply is streaming: shows the compact live status badge beside the title. */
   running?: boolean;
-  /** The model tier choice, drawn as a compact Answer Style picker. */
   tier?: ReactNode;
-  /** The quiet chips (context when near full, account). They give way first when the header is narrow. */
   chips?: ReactNode;
   /** New chat, Conversations, How it works. Always on screen. */
   controls?: ReactNode;
-  /** Compact Chat Details popover button (context meter %, sources, agent team sessions). */
   details?: ReactNode;
 };
 

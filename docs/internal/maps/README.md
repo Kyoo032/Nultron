@@ -43,7 +43,7 @@ Rules that keep these honest:
 - **Read-only.** `how` runs never change product code. A product bug a mapping run finds is a finding for `docs/internal/unreleased.md`, not a fix in the map PR.
 - **Cite a symbol, not just a number.** A bare `file:123` rots the next time anything above it moves. Name
   the function, constant or heading in the same sentence and let the line number be the hint that finds
-  it — `handlePostSettings` (`packages/host/src/handlers/settings.ts:209`), not `settings.ts:138` alone.
+  it — `handlePostSettings` (`packages/host/src/handlers/settings.ts:570`), not `settings.ts:138` alone.
   That is what makes the rot check below able to tell a moved line from a wrong claim, and what lets a
   reader recover when both have drifted.
 - **Line endings are LF.** Every file in this tree is committed with LF; an editor set to write CRLF turns
@@ -99,6 +99,7 @@ Every page names its product. The first line under the H1 says `Product: … · 
 |---|---|---|---|
 | [`channels.md`](channels.md) | both | Channels: Telegram bot token, desk channel store, send and poll, pinned egress | `features/channels.md` |
 | [`customer-inbox.md`](customer-inbox.md) | both | Customer inbox (WhatsApp), Phase 1: the signed public webhook, the desk-scoped store, the owner's Customers page and the 24-hour reply window, and the local sandbox that stands in for Meta | `features/customers.md` |
+| [`data-sources.md`](data-sources.md) | both | Read-only external data sources: destination allowlist, resolve-and-pin networking, S3/Postgres/MySQL connectors, tenant/org scoping, SQL guard and table allowlists, sync into Knowledge, and the desk API/UI | `features/data-sources.md`, `features/data.md` |
 | [`chat-send.md`](chat-send.md) | both | Chat send: composer → transport → run route → runtime → SSE → rendered message | `features/chat.md` |
 | [`chat-documents.md`](chat-documents.md) | both | Documents in the Chat composer: one format table, three doors, the local read route, the masked and cut text, the save on send with the host's notes, the private `uploads/~<user>/` desk copy, and the reload | `features/chat.md` |
 | [`model-policy.md`](model-policy.md) | both | How each gateway model is called: the policy table (wire, Thinking levels, Off, job knob, tier), the run's effort plan, and the one retry when a call's Thinking parameter is refused; since the second pass also the Responses `reasoning` block for GPT-6, Chat sending a level only once picked, and the dev-only `catalog-diff` and `probe` tools; since the third pass (2026-09-30) also the recommendation lists (Chat default `gpt-6-luna`, the Recommended set, per-mode and outage lists, the video order) | `features/models.md` |
@@ -108,6 +109,7 @@ Every page names its product. The first line under the H1 says `Product: … · 
 | [`knowledge-ingest-loop.md`](knowledge-ingest-loop.md) | both | Knowledge ingest, injection guard, embedding, retrieval, tenant scoping | `features/knowledge-ingest.md`, `features/knowledge.md` |
 | [`desktop-pack-routes.md`](desktop-pack-routes.md) | retired-desktop | Windows NSIS worktree route, macOS Docker route, release and updater | `features/desktop.md` |
 | [`release-and-sync-lanes.md`](release-and-sync-lanes.md) | both | How a fix on `main` reaches each downstream lane, and what must be true before a lane counts as fixed. Personal is retired (2026-10-14) | none (process) |
+| [`voice-mode.md`](voice-mode.md) | both | Live voice in Chat: browser WebSocket upgrade, talker/thinker/transcriber split, barge-in and turn trimming, feature flags, key scoping, spend metering, and the voice view | `features/voice.md` |
 | [`renderer-media.md`](renderer-media.md) | both | What a rendered answer may auto-load, and how remote media becomes host-served media | `features/images.md`, `features/videos.md`, `features/security.md` |
 | [`media-cost-estimate.md`](media-cost-estimate.md) | both | The price shown in the Images / Videos studio before generating | `features/images.md`, `features/videos.md` |
 | [`finance-parse-and-generate.md`](finance-parse-and-generate.md) | both | The Finance spine: routes and gates, file import, deterministic parse, compute → narrate → number guard, persist and export | `features/finance.md` |

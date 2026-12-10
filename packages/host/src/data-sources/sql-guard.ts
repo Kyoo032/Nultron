@@ -81,9 +81,6 @@ const FORBIDDEN = new Set([
   "uescape",
 ]);
 
-// Postgres functions that run a SQL string (or resolve a relation name) server-side, so the
-// table they read never appears after FROM/JOIN. Exported so the property test iterates the
-// same names instead of drifting on a copied list.
 export const SQL_TEXT_OR_RELATION_EXECUTORS = [
   "query_to_xml",
   "query_to_xmlschema",
@@ -373,31 +370,15 @@ export function tokenizeSql(sqlText: string, dialect?: SqlDialect): SqlToken[] {
   return tokens;
 }
 
-/**
- * Throw `sql_read_only` on anything but a single SELECT (or WITH…SELECT); return the text the
- * caller may send. `dialect` only relaxes what one server reads unambiguously (Postgres `#`).
- */
 export interface ReadOnlySelectOptions {
-  /**
-   * Token indexes the table scanner consumed as an **explicit `AS`** table alias. Postgres reads
-   * `FROM orders AS crosstab(order_id)` as an alias declaration with a column list, so an
-   * identifier here must not be mistaken for a call to a blocked function. A bare alias is not
-   * exempted: the scanner can misread a join keyword or a column name as a bare alias, and
-   * skipping the call then would let a blocked function through.
-   */
   aliasIndexes?: ReadonlySet<number>;
 }
 
-export function assertReadOnlySelect(
-  sqlText: string,
-  dialect?: SqlDialect,
-  options: ReadOnlySelectOptions = {},
+export function assertReadOnlyTokens(
+  trimmed: string,
+  tokens: readonly SqlToken[],
+  explicitAsAliasIndexes?: ReadonlySet<number>,
 ): string {
-  const trimmed = sqlText.trim();
-  if (!trimmed) {
-    throw REFUSED("Empty query");
-  }
-  const tokens = tokenizeSql(trimmed, dialect);
   const words = tokens.flatMap((t) => (t.kind === "word" ? [t.text] : []));
   const first = words[0];
   if (first !== "select" && first !== "with") {
@@ -416,8 +397,7 @@ export function assertReadOnlySelect(
   // paren shape, and whitespace is not a token, so `"set_config" (…)` is caught too.
   for (let t = 0; t < tokens.length - 1; t += 1) {
     const aliasPrefix = tokens[t - 1];
-    if (options.aliasIndexes?.has(t) && aliasPrefix?.kind === "word" && aliasPrefix.text === "as") {
-      // An explicit table alias with a column list (`AS crosstab(order_id)`), not a call.
+    if (explicitAsAliasIndexes?.has(t) && aliasPrefix?.kind === "word" && aliasPrefix.text === "as") {
       continue;
     }
     const token = tokens[t]!;
@@ -437,6 +417,23 @@ export function assertReadOnlySelect(
     throw REFUSED("Only SELECT queries are allowed");
   }
   return trimmed;
+}
+
+/**
+ * Throw `sql_read_only` on anything but a single SELECT (or WITH…SELECT); return the text the
+ * caller may send. `dialect` only relaxes what one server reads unambiguously (Postgres `#`).
+ */
+export function assertReadOnlySelect(
+  sqlText: string,
+  dialect?: SqlDialect,
+  options: ReadOnlySelectOptions = {},
+): string {
+  const trimmed = sqlText.trim();
+  if (!trimmed) {
+    throw REFUSED("Empty query");
+  }
+  const tokens = tokenizeSql(trimmed, dialect);
+  return assertReadOnlyTokens(trimmed, tokens, options.aliasIndexes);
 }
 
 const MAX_ROWS_DEFAULT = 500;

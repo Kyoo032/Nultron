@@ -1,15 +1,3 @@
-/**
- * Cheap zip-bomb screening for .docx uploads.
- *
- * `readDocx` inflates every part it needs, so a small archive that declares gigabytes of XML should be
- * refused before any parser sees it. This reads only the zip directory — JSZip's `loadAsync` parses
- * headers and defers inflation — and sums the *declared* uncompressed size of every entry, so a caller
- * can reject the file without decompressing a byte.
- *
- * Declared sizes come from the archive itself and a liar can understate them; this is a cheap first
- * gate, not a proof. `read.ts` closes that hole by measuring each stream as it inflates and stopping at
- * the same cap.
- */
 import JSZip from "jszip";
 import { docxError } from "./xml-utils";
 

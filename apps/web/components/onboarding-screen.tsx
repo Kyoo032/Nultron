@@ -184,12 +184,10 @@ export function OnboardingScreen({ onDone, gateway, onLater }: Props) {
     setError(null);
     setBusy(true);
     try {
-      // Onboarding sets the first key; there is no prior credential to re-prove.
-      const proof = {};
       const res = await apiFetch("/api/v1/settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...onboardingSaveBody({ openaiApiKey, gate, confirmReplace }), ...proof }),
+        body: JSON.stringify(onboardingSaveBody({ openaiApiKey, gate, confirmReplace })),
       });
       const saved = (await res.json().catch(() => null)) as Record<string, unknown> | null;
       const blocked = parseGatewayBlocked(saved);
