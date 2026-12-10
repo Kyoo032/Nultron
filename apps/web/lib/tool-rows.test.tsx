@@ -227,7 +227,7 @@ describe("file tool rows", () => {
     expect(html).toContain("Could not read gone.md");
     const refusal = part(html, "tool-row-refusal");
     expect(refusal).toContain("No file at gone.md.");
-    expect(refusal).toContain("text-[var(--text-3)]");
+    expect(refusal).toContain("text-[var(--ink-3)]");
     expect(html).not.toContain('role="alert"');
     expect(html).not.toContain("tool-row-budget");
   });
@@ -408,7 +408,7 @@ describe("run_code rows", () => {
     expect(part(html, "tool-row-code-stdout")).not.toContain("DeprecationWarning");
     const stderr = part(html, "tool-row-code-stderr");
     expect(stderr).toContain("DeprecationWarning: old call");
-    expect(stderr).toContain("text-[var(--text-3)]");
+    expect(stderr).toContain("text-[var(--ink-3)]");
     expect(stderr).not.toContain("text-[var(--text-2)]");
     expect(html).toContain(">Errors</p>");
   });

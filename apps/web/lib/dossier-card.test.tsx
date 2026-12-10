@@ -339,8 +339,8 @@ describe("the message bubbles", () => {
 
   it("styles both bubbles from their own stylesheet, with the radii and the accent the design asks for", () => {
     const css = source("../components/chat-turn-bubbles.css");
-    expect(css).toMatch(/\.chat-turn--user \{[^}]*border-radius: 20px 20px 6px 20px;[^}]*background: var\(--accent\)/s);
-    expect(css).toMatch(/\.chat-turn-bubble \{[^}]*border-radius: 20px 20px 20px 6px;/s);
+    expect(css).toMatch(/\.chat-turn--user \{[^}]*border-radius: var\(--r-lg\) var\(--r-lg\) var\(--r-xs\) var\(--r-lg\);[^}]*background: var\(--accent\)/s);
+    expect(css).toMatch(/\.chat-turn-bubble \{[^}]*border-radius: var\(--r-lg\) var\(--r-lg\) var\(--r-lg\) var\(--r-xs\);/s);
     expect(css).toContain("color-mix(in srgb, var(--text) 6%, var(--surface))");
     expect(css).toContain("max-width: min(80%, 46rem)");
     expect(css).toMatch(/\.chat-turn--user \.chat-embed \{[^}]*color: var\(--text\)/s);

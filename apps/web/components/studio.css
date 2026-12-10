@@ -637,3 +637,114 @@
     transform: none;
   }
 }
+
+/* Dashboard hub (moved here from the retired dashboard-page.css). */
+.dash-page {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--page-max);
+  margin: 0 auto;
+  padding: var(--s8) var(--s4) var(--s12);
+  color: var(--ink);
+}
+
+@media (min-width: 640px) {
+  .dash-page {
+    padding-inline: var(--s6);
+  }
+}
+
+@media (min-width: 1024px) {
+  .dash-page {
+    padding-inline: var(--s8);
+  }
+}
+
+.dash-section {
+  margin-top: var(--s10);
+}
+
+.dash-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  margin-bottom: var(--s4);
+}
+
+.dash-section-title {
+  margin: 0;
+  font-size: var(--t-2xl);
+  line-height: 1.34;
+  font-weight: 700;
+  letter-spacing: var(--track-tight);
+  color: var(--ink);
+}
+
+.dash-section-hint {
+  margin: 0 0 0 auto;
+  font-size: var(--t-sm);
+  line-height: var(--lh-sm);
+  color: var(--ink-3);
+}
+
+.dash-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+  gap: var(--s4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dash-card {
+  display: flex;
+  min-width: 0;
+  height: 100%;
+  flex-direction: column;
+  gap: var(--s3);
+}
+
+.dash-card-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.dash-card-title,
+.dash-card-desc {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.dash-card-open {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  margin-top: auto;
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  font-weight: 650;
+  color: var(--accent-ink);
+}
+
+.dash-card-open svg {
+  transition: transform var(--dur-2) var(--ease);
+}
+
+.dash-card:hover .dash-card-open svg,
+.dash-card:focus-visible .dash-card-open svg {
+  transform: translateX(2px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dash-card-open svg {
+    transition: none;
+  }
+
+  .dash-card:hover .dash-card-open svg,
+  .dash-card:focus-visible .dash-card-open svg {
+    transform: none;
+  }
+}

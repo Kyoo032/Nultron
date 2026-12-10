@@ -23,7 +23,6 @@ import { BOOT_DESK_KEY, nextDeskKey, type DeskKey } from "@/lib/desk-pane-key";
 import { t } from "@/lib/i18n";
 import { Link } from "@/lib/nav";
 import { useWorkspaceScope } from "@/lib/workspace-scope";
-import "@/components/dashboard-page.css";
 import "@/components/studio.css";
 
 export type DashboardStudioId = Exclude<ProductMode, "chat">;
