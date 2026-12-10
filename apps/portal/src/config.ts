@@ -66,6 +66,11 @@ export interface PortalConfig {
   readonly mfaRequired?: "off" | "owners" | "administrators";
   /** `PORTAL_SIGNIN_MODE`. In `password` mode SMTP is not needed, and is not required in production. */
   readonly signInMode: SignInMode;
+  /**
+   * The retired device-code sign-in surface. Off unless `PORTAL_DEVICE_AUTH=1`, and refused in
+   * production: the desktop client that used it is retired, so production never registers it.
+   */
+  readonly deviceAuth: boolean;
   readonly host: string;
   readonly port: number;
   readonly dataDir: string;
@@ -445,6 +450,7 @@ export function loadConfig(env: Env = process.env): PortalConfig {
     production,
     mfaRequired,
     signInMode,
+    deviceAuth: readFlag(env, "PORTAL_DEVICE_AUTH", problems),
     host: env.PORTAL_HOST?.trim() || DEFAULT_HOST,
     port: readPort(env, "PORTAL_PORT", DEFAULT_PORT, problems),
     dataDir: readDataDir(env, problems),
@@ -461,6 +467,11 @@ export function loadConfig(env: Env = process.env): PortalConfig {
 
   if (production && config.devOutbox) {
     problems.push("PORTAL_DEV_OUTBOX is a development switch and must not be set in production");
+  }
+  if (production && config.deviceAuth) {
+    problems.push(
+      "PORTAL_DEVICE_AUTH reopens the retired device-code sign-in surface and must not be set in production",
+    );
   }
   if (!production && config.mfaRequired !== "off" && !config.signingKey) {
     problems.push("PORTAL_SIGNING_KEY is required with PORTAL_TOTP_REQUIRED so authenticators survive restarts");

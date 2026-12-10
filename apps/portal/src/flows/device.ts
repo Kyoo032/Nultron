@@ -21,7 +21,7 @@ import { randomToken } from "../crypto";
 import type { PortalRuntime } from "./context";
 import { auditLoginDenied } from "./login";
 import type { PortalReason } from "./reasons";
-import { mintSession, type TokenResult } from "./token";
+import { mintSession, withoutGatewayKey, type TokenResult } from "./token";
 
 /** `devices_install_id_chk`: 8-128 characters. */
 export const MIN_INSTALL_ID = 8;
@@ -341,7 +341,7 @@ export async function pollDeviceToken(runtime: PortalRuntime, input: PollInput):
       if (!redeemed) {
         throw new LostRedeemRace();
       }
-      return minted;
+      return { ok: true as const, body: withoutGatewayKey(minted.body) };
     });
   } catch (error) {
     if (error instanceof LostRedeemRace) {

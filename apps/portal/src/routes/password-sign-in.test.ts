@@ -70,7 +70,7 @@ beforeAll(async () => {
   // count what the lock allows, and a ninth in flight would be answered `503` before it reached it.
   // The gate itself is driven, at its shipped size, in "when too many sign-ins are deriving".
   counting = countingHasher(createPasswordHasher({ maxInFlight: 64 }));
-  pilot = await startPasswordPilot({ passwords: counting });
+  pilot = await startPasswordPilot({ passwords: counting, config: { deviceAuth: true } });
 }, 180_000);
 
 afterAll(async () => {
@@ -1226,7 +1226,7 @@ describe("a person who is flagged to change their password after the password wa
 
   beforeAll(async () => {
     gated = gatedHasher(createPasswordHasher());
-    held = await startPasswordPilot({ passwords: gated, slug: "flagged" });
+    held = await startPasswordPilot({ passwords: gated, slug: "flagged", config: { deviceAuth: true } });
   }, 180_000);
 
   afterAll(async () => {

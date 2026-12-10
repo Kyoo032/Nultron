@@ -126,9 +126,9 @@ let portal: PortalHarness;
 let password: PortalHarness;
 
 beforeAll(async () => {
-  portal = await startTestPortal({ trustProxy: true });
+  portal = await startTestPortal({ trustProxy: true, config: { deviceAuth: true } });
   await setupPilot(portal);
-  password = await startTestPortal({ trustProxy: true, config: { signInMode: "password" } });
+  password = await startTestPortal({ trustProxy: true, config: { signInMode: "password", deviceAuth: true } });
 }, 180_000);
 
 afterAll(async () => {
