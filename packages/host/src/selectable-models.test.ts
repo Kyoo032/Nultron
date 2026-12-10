@@ -58,7 +58,7 @@ describe("modeCatalogPayload", () => {
       model("claude-sonnet-5"),
       model("claude-sonnet-5-5"),
       model("deepseek-v4-flash"),
-      model("deepseek-v4-1-flash"),
+      model("deepseek-v4.1-flash"),
       model("hy3"),
       model("glm-5.2-fast-preview"),
       model("glm-5.3-flash"),
@@ -83,7 +83,7 @@ describe("modeCatalogPayload", () => {
       "claude-sonnet-5",
       "glm-5.3-flash",
       "glm-5.2-fast-preview",
-      "deepseek-v4-1-flash",
+      "deepseek-v4.1-flash",
       "deepseek-v4-flash",
       "hy3",
     ]);
@@ -111,7 +111,7 @@ describe("modeCatalogPayload", () => {
       "text-embedding-3-large",
     ]);
 
-    expect(payload.defaults.chat).toBe("gpt-6-luna");
+    expect(payload.defaults.chat).toBe("deepseek-v4.1-flash");
     expect(payload.defaults.documents).toBe("hy3");
     expect(payload.defaults.research).toBe("gpt-6-luna");
     expect(payload.defaults.presentations).toBe("glm-5.3-flash");
@@ -123,29 +123,29 @@ describe("modeCatalogPayload", () => {
     expect(payload.defaults.image).toBe("gpt-image-2");
     expect(payload.defaults.video).toBe("seedance-2.0");
     expect(payload.defaults.embedding).toBe("text-embedding-3-small");
-    expect(payload.defaults.knowledgeBrain).toBe("gpt-6-luna");
+    expect(payload.defaults.knowledgeBrain).toBe("deepseek-v4.1-flash");
     expect(payload.defaults.knowledgeVerifier).toBe("gpt-6-luna");
   });
 
   it("keeps a catalogue without GPT 6 or hy3 on the stand-ins the lists name next", () => {
     const payload = modeCatalogPayload([
-      model("deepseek-v4-1-flash"),
+      model("deepseek-v4.1-flash"),
       model("claude-opus-5-5"),
       model("glm-5.2-fast-preview"),
       model("grok-imagine-video"),
     ]);
     // Chat takes the first live id of its list: GPT 6 Luna and Claude Sonnet 5.5 are absent, so DeepSeek
     // V4.1 Flash. The Documents, Finance and Market lists lose hy3 and land on it too.
-    expect(payload.defaults.chat).toBe("deepseek-v4-1-flash");
-    expect(payload.defaults.documents).toBe("deepseek-v4-1-flash");
-    expect(payload.defaults.finance).toBe("deepseek-v4-1-flash");
-    expect(payload.defaults.market).toBe("deepseek-v4-1-flash");
+    expect(payload.defaults.chat).toBe("deepseek-v4.1-flash");
+    expect(payload.defaults.documents).toBe("deepseek-v4.1-flash");
+    expect(payload.defaults.finance).toBe("deepseek-v4.1-flash");
+    expect(payload.defaults.market).toBe("deepseek-v4.1-flash");
     // Research and Data name GPT 6 Luna, GPT 6 Sol, Claude Haiku 5.5 and MiniMax M3, none live here.
-    expect(payload.defaults.research).toBe("deepseek-v4-1-flash");
-    expect(payload.defaults.data).toBe("deepseek-v4-1-flash");
+    expect(payload.defaults.research).toBe("deepseek-v4.1-flash");
+    expect(payload.defaults.data).toBe("deepseek-v4.1-flash");
     // Presentations and Legal lose their GLM 5.2 and 5.3 heads: the list is now GLM 5.3 Flash, Claude
     // Sonnet 5.5, GLM 5.3, Kimi K3.1 Pro and none is live here, so Presentations follows the Chat default.
-    expect(payload.defaults.presentations).toBe("deepseek-v4-1-flash");
+    expect(payload.defaults.presentations).toBe("deepseek-v4.1-flash");
     // Legal skips GPT 6 Sol and Claude Sonnet 5.5 and takes Claude Opus 5.5, the third id of its list.
     expect(payload.defaults.legal).toBe("claude-opus-5-5");
     expect(payload.defaults.video).toBe("grok-imagine-video");

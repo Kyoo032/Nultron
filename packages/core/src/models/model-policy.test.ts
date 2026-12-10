@@ -85,7 +85,11 @@ const CHANGED_ON_PURPOSE: Record<string, Partial<{ bestFor: string; tier: string
   // 2026-11-10: Gemini 3.8 Flash took its place in the Recommended set (superseded.ts).
   "gemini-3.5-flash": { tier: "advanced" },
   "claude-opus-5-5": { bestFor: "Deep reasoning" },
-  "deepseek-v4-1-flash": { bestFor: "Fast drafts", tier: "everyday", friendlyLabel: "DeepSeek V4.1 Flash" },
+  "deepseek-v4-1-flash": { bestFor: "Fast drafts", friendlyLabel: "DeepSeek V4.1 Flash" },
+  // 2026-12-10: the dotted gateway spelling joined the Recommended set in the hyphen id's place.
+  "deepseek-v4.1-flash": { bestFor: "Fast drafts", tier: "everyday" },
+  // 2026-12-10: the owner cut the Recommended set to three, so the rest left it.
+  "qwen3.7-plus": { tier: "advanced" },
   "glm-5": { friendlyLabel: "GLM 5" },
   "glm-5.2": { friendlyLabel: "GLM 5.2" },
   "glm-5.2-fast-preview": { friendlyLabel: "GLM 5.2 Fast" },
@@ -238,7 +242,7 @@ describe("known entries", () => {
     }
     expect(modelPolicy("gpt-6-luna").tier).toBe("everyday");
     expect(modelPolicy("gpt-6-luna").bestFor).toBe("Fast drafts");
-    expect(modelPolicy("gpt-6-sol").tier).toBe("everyday");
+    expect(modelPolicy("gpt-6-sol").tier).toBe("advanced");
     expect(modelPolicy("gpt-6-sol").bestFor).toBe("Everyday chat");
   });
 
@@ -271,7 +275,7 @@ describe("known entries", () => {
       expect(policy.jobThinking, id).toBeNull();
       expect(policy.verified, id).toMatch(/probe 2026-09-30/);
     }
-    expect(modelPolicy("claude-sonnet-5-5").tier).toBe("everyday");
+    expect(modelPolicy("claude-sonnet-5-5").tier).toBe("advanced");
     expect(modelPolicy("claude-sonnet-5-5").bestFor).toBe("Everyday chat");
     expect(modelPolicy("claude-opus-5-5").tier).toBe("advanced");
     expect(modelPolicy("claude-opus-5-5").bestFor).toBe("Deep reasoning");
@@ -282,16 +286,16 @@ describe("known entries", () => {
   });
 
   it("DeepSeek V4.1 Flash keeps the family's wire, levels and job knob, with a probe note", () => {
-    const policy = modelPolicy("deepseek-v4-1-flash");
-    expect(policy.key).toBe("deepseek-v4-1-flash");
+    const policy = modelPolicy("deepseek-v4.1-flash");
+    expect(policy.key).toBe("deepseek-v4");
     expect(policy.wire).toBe("chat_completions");
     expect(allowedEffortsFor(policy, "chat_completions", false)).toEqual([...TOKO_COMPLETIONS_EFFORTS]);
     expect(policy.jobThinking).toEqual({ reasoning_effort: "low" });
     expect(policy.tier).toBe("everyday");
     expect(policy.bestFor).toBe("Fast drafts");
-    expect(policy.verified).toMatch(/probe 2026-09-30/);
-    // The dotted spelling still matches the family.
-    expect(modelPolicy("deepseek-v4.1-flash").key).toBe("deepseek-v4");
+    expect(policy.verified).toMatch(/probe 2026-09-15/);
+    // The hyphen spelling keeps its own explicit entry.
+    expect(modelPolicy("deepseek-v4-1-flash").key).toBe("deepseek-v4-1-flash");
   });
 
   it("hy3 is known: Completions, none through high, nothing above, no job knob, not recommended", () => {
@@ -411,7 +415,6 @@ describe("what a family does not get for free", () => {
       "glm-5.4",
       "kimi-k4",
       "qwen3.9-plus",
-      "minimax-m4",
       "o5",
       "somebody-elses-model",
     ]) {

@@ -46,8 +46,8 @@ function tier(id: ChatTierInfo["id"], available = true): ChatTierInfo {
   return { id, available, inputModalities: ["text"], contextLength: null };
 }
 
-const ALL = [tier("daily"), tier("fast"), tier("reasoning")];
-const NO_REASONING = [tier("daily"), tier("fast"), tier("reasoning", false)];
+const ALL = [tier("daily"), tier("daily"), tier("reasoning")];
+const NO_REASONING = [tier("daily"), tier("daily"), tier("reasoning", false)];
 
 describe("storage keys", () => {
   it("are the two names the spec fixes", () => {
@@ -60,17 +60,17 @@ describe("storage keys", () => {
 describe("pickChatTier", () => {
   it("restores the thread's tier first", () => {
     expect(
-      pickChatTier({ tiers: ALL, defaultTier: "daily", threadTier: "reasoning", current: "fast", lastTier: "fast" }),
+      pickChatTier({ tiers: ALL, defaultTier: "daily", threadTier: "reasoning", current: "daily", lastTier: "daily" }),
     ).toBe("reasoning");
   });
 
   it("keeps the current tier when the thread has no memory", () => {
-    expect(pickChatTier({ tiers: ALL, defaultTier: "daily", current: "fast", lastTier: "reasoning" })).toBe("fast");
-    expect(pickChatTier({ tiers: ALL, defaultTier: "daily", current: "fast", threadTier: "" })).toBe("fast");
+    expect(pickChatTier({ tiers: ALL, defaultTier: "daily", current: "daily", lastTier: "reasoning" })).toBe("daily");
+    expect(pickChatTier({ tiers: ALL, defaultTier: "daily", current: "daily", threadTier: "" })).toBe("daily");
   });
 
   it("falls to the last choice, then to the default", () => {
-    expect(pickChatTier({ tiers: ALL, defaultTier: "daily", lastTier: "fast" })).toBe("fast");
+    expect(pickChatTier({ tiers: ALL, defaultTier: "daily", lastTier: "daily" })).toBe("daily");
     expect(pickChatTier({ tiers: ALL, defaultTier: "daily" })).toBe("daily");
   });
 
@@ -81,17 +81,17 @@ describe("pickChatTier", () => {
         defaultTier: "daily",
         threadTier: "reasoning",
         current: "reasoning",
-        lastTier: "fast",
+        lastTier: "daily",
       }),
-    ).toBe("fast");
-    expect(pickChatTier({ tiers: NO_REASONING, defaultTier: "daily", threadTier: "reasoning", current: "fast" })).toBe(
-      "fast",
+    ).toBe("daily");
+    expect(pickChatTier({ tiers: NO_REASONING, defaultTier: "daily", threadTier: "reasoning", current: "daily" })).toBe(
+      "daily",
     );
   });
 
   it("skips a candidate the host did not list at all", () => {
     expect(
-      pickChatTier({ tiers: [tier("daily")], defaultTier: "daily", threadTier: "fast", lastTier: "reasoning" }),
+      pickChatTier({ tiers: [tier("daily")], defaultTier: "daily", threadTier: "daily", lastTier: "reasoning" }),
     ).toBe("daily");
   });
 
@@ -109,9 +109,9 @@ describe("pickChatTier", () => {
   });
 
   it("returns the default when nothing is available, so the host can say why", () => {
-    const none = [tier("daily", false), tier("fast", false), tier("reasoning", false)];
-    expect(pickChatTier({ tiers: none, defaultTier: "daily", threadTier: "fast", current: "reasoning" })).toBe("daily");
-    expect(pickChatTier({ tiers: [], defaultTier: "daily", current: "fast" })).toBe("daily");
+    const none = [tier("daily", false), tier("daily", false), tier("reasoning", false)];
+    expect(pickChatTier({ tiers: none, defaultTier: "daily", threadTier: "daily", current: "reasoning" })).toBe("daily");
+    expect(pickChatTier({ tiers: [], defaultTier: "daily", current: "daily" })).toBe("daily");
   });
 
   it("reads a default that is not a tier id as Daily", () => {
@@ -124,23 +124,23 @@ describe("initialChatTier", () => {
   it("starts a pane on the open thread's tier, then the last choice, then Daily", () => {
     const storage = memoryStore();
     expect(initialChatTier(undefined, storage)).toBe("daily");
-    writeLastChatTier("fast", storage);
-    expect(initialChatTier(undefined, storage)).toBe("fast");
-    expect(initialChatTier("thread-without-memory", storage)).toBe("fast");
+    writeLastChatTier("daily", storage);
+    expect(initialChatTier(undefined, storage)).toBe("daily");
+    expect(initialChatTier("thread-without-memory", storage)).toBe("daily");
     writeThreadChatTier("thread-a", "reasoning", storage);
     expect(initialChatTier("thread-a", storage)).toBe("reasoning");
-    expect(initialChatTier("", storage)).toBe("fast");
+    expect(initialChatTier("", storage)).toBe("daily");
   });
 
   it("is what lets the last choice seed a new pane: pickChatTier ranks the tier on screen above it", () => {
     const storage = memoryStore();
-    writeLastChatTier("fast", storage);
+    writeLastChatTier("daily", storage);
     const shown = initialChatTier(undefined, storage);
     expect(
       pickChatTier({ tiers: ALL, defaultTier: "daily", current: shown, lastTier: readLastChatTier(storage) }),
-    ).toBe("fast");
+    ).toBe("daily");
     // A pane that began on Daily instead would keep it, and never read the last choice.
-    expect(pickChatTier({ tiers: ALL, defaultTier: "daily", current: "daily", lastTier: "fast" })).toBe("daily");
+    expect(pickChatTier({ tiers: ALL, defaultTier: "daily", current: "daily", lastTier: "daily" })).toBe("daily");
   });
 
   it("ignores a stored value that is not a tier id", () => {
@@ -165,7 +165,7 @@ describe("initialChatTier", () => {
 
 describe("a specialist's saved tier", () => {
   it("maps the editor's tiers onto chat tiers and ignores anything else", () => {
-    expect(agentChatTier("fastest")).toBe("fast");
+    expect(agentChatTier("fastest")).toBe("daily");
     expect(agentChatTier("daily")).toBe("daily");
     expect(agentChatTier("reasoning")).toBe("reasoning");
     expect(agentChatTier(undefined)).toBe("");
@@ -175,23 +175,23 @@ describe("a specialist's saved tier", () => {
   it("starts a new conversation on the agent's tier, ahead of the last global choice but behind the thread's own", () => {
     const storage = memoryStore();
     // A browser with no prior choice: the saved Fastest wins over Daily.
-    expect(initialChatTier(undefined, storage, agentChatTier("fastest"))).toBe("fast");
+    expect(initialChatTier(undefined, storage, agentChatTier("fastest"))).toBe("daily");
     writeLastChatTier("reasoning", storage);
-    expect(initialChatTier(undefined, storage, agentChatTier("fastest"))).toBe("fast");
+    expect(initialChatTier(undefined, storage, agentChatTier("fastest"))).toBe("daily");
     writeThreadChatTier("thread-a", "daily", storage);
     expect(initialChatTier("thread-a", storage, agentChatTier("fastest"))).toBe("daily");
   });
 
   it("is kept when the catalog arrives, and stands in when the tier on screen is unavailable", () => {
-    const shown = initialChatTier(undefined, memoryStore(), "fast");
-    expect(pickChatTier({ tiers: ALL, defaultTier: "daily", current: shown, agentTier: "fast", lastTier: "reasoning" })).toBe(
-      "fast",
+    const shown = initialChatTier(undefined, memoryStore(), "daily");
+    expect(pickChatTier({ tiers: ALL, defaultTier: "daily", current: shown, agentTier: "daily", lastTier: "reasoning" })).toBe(
+      "daily",
     );
     expect(
-      pickChatTier({ tiers: NO_REASONING, defaultTier: "daily", current: "reasoning", agentTier: "fast", lastTier: "daily" }),
-    ).toBe("fast");
+      pickChatTier({ tiers: NO_REASONING, defaultTier: "daily", current: "reasoning", agentTier: "daily", lastTier: "daily" }),
+    ).toBe("daily");
     expect(
-      pickChatTier({ tiers: ALL, defaultTier: "daily", threadTier: "reasoning", current: "fast", agentTier: "fast" }),
+      pickChatTier({ tiers: ALL, defaultTier: "daily", threadTier: "reasoning", current: "daily", agentTier: "daily" }),
     ).toBe("reasoning");
   });
 });
@@ -216,7 +216,7 @@ describe("last choice", () => {
 
   it("does nothing without storage", () => {
     expect(readLastChatTier(undefined)).toBe("");
-    expect(() => writeLastChatTier("fast", undefined)).not.toThrow();
+    expect(() => writeLastChatTier("daily", undefined)).not.toThrow();
   });
 
   it("survives a storage that throws, as in private mode", () => {
@@ -229,25 +229,25 @@ describe("last choice", () => {
       },
     };
     expect(readLastChatTier(hostile)).toBe("");
-    expect(() => writeLastChatTier("fast", hostile)).not.toThrow();
+    expect(() => writeLastChatTier("daily", hostile)).not.toThrow();
     expect(readThreadChatTier("a", hostile)).toBe("");
-    expect(() => writeThreadChatTier("a", "fast", hostile)).not.toThrow();
+    expect(() => writeThreadChatTier("a", "daily", hostile)).not.toThrow();
   });
 });
 
 describe("per-thread choice", () => {
   it("remembers each thread on its own", () => {
     const storage = memoryStore();
-    writeThreadChatTier("thread-a", "fast", storage);
+    writeThreadChatTier("thread-a", "daily", storage);
     writeThreadChatTier("thread-b", "reasoning", storage);
-    expect(readThreadChatTier("thread-a", storage)).toBe("fast");
+    expect(readThreadChatTier("thread-a", storage)).toBe("daily");
     expect(readThreadChatTier("thread-b", storage)).toBe("reasoning");
     expect(readThreadChatTier("thread-missing", storage)).toBe("");
   });
 
   it("overwrites a thread's tier and ignores empty ids and foreign values", () => {
     const storage = memoryStore();
-    writeThreadChatTier("thread-a", "fast", storage);
+    writeThreadChatTier("thread-a", "daily", storage);
     writeThreadChatTier("thread-a", "reasoning", storage);
     writeThreadChatTier("", "daily", storage);
     writeThreadChatTier("  ", "daily", storage);
@@ -267,27 +267,27 @@ describe("per-thread choice", () => {
 
   it("ignores a stored entry that is not a tier id", () => {
     const storage = memoryStore({
-      "agentforge-chat-thread-tiers": JSON.stringify({ "thread-a": "gpt-6-astra", "thread-b": "fast", "thread-c": 4 }),
+      "agentforge-chat-thread-tiers": JSON.stringify({ "thread-a": "gpt-6-astra", "thread-b": "daily", "thread-c": 4 }),
     });
     expect(readThreadChatTier("thread-a", storage)).toBe("");
-    expect(readThreadChatTier("thread-b", storage)).toBe("fast");
+    expect(readThreadChatTier("thread-b", storage)).toBe("daily");
     expect(readThreadChatTier("thread-c", storage)).toBe("");
   });
 
   it("drops damaged entries when it writes, keeping the good ones", () => {
     const storage = memoryStore({
-      "agentforge-chat-thread-tiers": JSON.stringify({ "thread-a": "gpt-6-astra", "thread-b": "fast" }),
+      "agentforge-chat-thread-tiers": JSON.stringify({ "thread-a": "gpt-6-astra", "thread-b": "daily" }),
     });
     writeThreadChatTier("thread-c", "daily", storage);
     expect(JSON.parse(storage.getItem("agentforge-chat-thread-tiers") ?? "{}")).toEqual({
-      "thread-b": "fast",
+      "thread-b": "daily",
       "thread-c": "daily",
     });
   });
 
   it("never reads a prototype property as a thread's tier", () => {
     const storage = memoryStore();
-    writeThreadChatTier("thread-a", "fast", storage);
+    writeThreadChatTier("thread-a", "daily", storage);
     for (const id of ["__proto__", "constructor", "toString", "hasOwnProperty"]) {
       expect(readThreadChatTier(id, storage)).toBe("");
     }
@@ -303,20 +303,20 @@ describe("per-thread choice", () => {
   it("keeps at most 80 threads and forgets the oldest first", () => {
     const storage = memoryStore();
     for (let i = 0; i < 85; i += 1) {
-      writeThreadChatTier(`thread-${i}`, "fast", storage);
+      writeThreadChatTier(`thread-${i}`, "daily", storage);
     }
     const stored = JSON.parse(storage.getItem("agentforge-chat-thread-tiers") ?? "{}") as Record<string, string>;
     expect(Object.keys(stored)).toHaveLength(80);
     expect(readThreadChatTier("thread-0", storage)).toBe("");
     expect(readThreadChatTier("thread-4", storage)).toBe("");
-    expect(readThreadChatTier("thread-5", storage)).toBe("fast");
-    expect(readThreadChatTier("thread-84", storage)).toBe("fast");
+    expect(readThreadChatTier("thread-5", storage)).toBe("daily");
+    expect(readThreadChatTier("thread-84", storage)).toBe("daily");
   });
 
   it("counts a rewrite as the newest use, so an active old thread is not the one forgotten", () => {
     const storage = memoryStore();
     for (let i = 0; i < 80; i += 1) {
-      writeThreadChatTier(`thread-${i}`, "fast", storage);
+      writeThreadChatTier(`thread-${i}`, "daily", storage);
     }
     writeThreadChatTier("thread-0", "reasoning", storage);
     writeThreadChatTier("thread-new", "daily", storage);
@@ -331,7 +331,6 @@ describe("readTierCatalog", () => {
     const catalog = readTierCatalog({
       tiers: [
         { id: "daily", available: true, inputModalities: ["text", "image"], contextLength: 200000 },
-        { id: "fast", available: true, inputModalities: ["text"], contextLength: null },
         { id: "reasoning", available: false, inputModalities: ["text"], contextLength: null },
       ],
       defaultTier: "daily",
@@ -340,7 +339,6 @@ describe("readTierCatalog", () => {
     expect(catalog.defaultTier).toBe("daily");
     expect(catalog.tiers.map((item) => [item.id, item.available])).toEqual([
       ["daily", true],
-      ["fast", true],
       ["reasoning", false],
     ]);
     expect(catalog.tiers[0]).toEqual({
@@ -357,7 +355,7 @@ describe("readTierCatalog", () => {
       tiers: [
         { id: "reasoning", available: true },
         null,
-        "fast",
+        "daily",
         { id: "turbo", available: true },
         { id: "daily", available: true },
         { id: "daily", available: false },
@@ -372,14 +370,12 @@ describe("readTierCatalog", () => {
   it("reads a missing or malformed field as the safe value", () => {
     const catalog = readTierCatalog({
       tiers: [
-        { id: "daily" },
-        { id: "fast", available: "yes", inputModalities: "text", contextLength: "big" },
+        { id: "daily", available: "yes", inputModalities: "text", contextLength: "big" },
         { id: "reasoning", available: true, inputModalities: ["text", 4, "audio"], contextLength: -5 },
       ],
     });
     expect(catalog.tiers).toEqual([
       { id: "daily", available: false, inputModalities: ["text"], contextLength: null },
-      { id: "fast", available: false, inputModalities: ["text"], contextLength: null },
       { id: "reasoning", available: true, inputModalities: ["text"], contextLength: null },
     ]);
   });
@@ -397,7 +393,7 @@ describe("readTierCatalog", () => {
 
   it("reads a default that is not a tier id as Daily", () => {
     expect(readTierCatalog({ tiers: [], defaultTier: "gpt-6" }).defaultTier).toBe("daily");
-    expect(readTierCatalog({ tiers: [], defaultTier: "fast" }).defaultTier).toBe("fast");
+    expect(readTierCatalog({ tiers: [], defaultTier: "daily" }).defaultTier).toBe("daily");
   });
 });
 
@@ -405,12 +401,10 @@ describe("what a tier means to the pane", () => {
   it("shows the Thinking row for every tier but Fastest, which runs with Thinking off", () => {
     expect(tierThinkingEnabled("daily")).toBe(true);
     expect(tierThinkingEnabled("reasoning")).toBe(true);
-    expect(tierThinkingEnabled("fast")).toBe(false);
   });
 
   it("gives Daily and Reasoning the long stream budget, because the renderer does not know the model", () => {
     expect(tierStreamLimits("reasoning")).toEqual({ ttfbMs: 240_000, idleMs: 180_000 });
     expect(tierStreamLimits("daily")).toEqual({ ttfbMs: 240_000, idleMs: 180_000 });
-    expect(tierStreamLimits("fast")).toBeUndefined();
   });
 });

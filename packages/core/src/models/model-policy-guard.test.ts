@@ -8,7 +8,7 @@ import { MODEL_POLICY_TABLE, modelPolicy } from "./model-policy";
 import { CHAT_DEFAULT_PREFERENCES } from "./preferred";
 import { bareModelId } from "./request-constraints";
 import { isSupersededModel, SUPERSEDED_MODELS } from "./superseded";
-import { FAST_TIER_GATEWAY_IDS, REASONING_TIER_GATEWAY_IDS } from "./tiers";
+import { DAILY_TIER_GATEWAY_IDS, REASONING_TIER_GATEWAY_IDS } from "./tiers";
 
 /**
  * Every id the product recommends, defaults to, or falls back on must be a model the policy table
@@ -27,7 +27,7 @@ const LISTS: Record<string, readonly string[]> = {
   // The Fastest and Reasoning tiers (Daily is CHAT_DEFAULT_PREFERENCES above) and the choice profiles, which
   // read the same two tier lists. Every profile, kind and provider is walked so a profile that later gets a
   // list of its own is covered without an edit here.
-  FAST_TIER_GATEWAY_IDS: [...FAST_TIER_GATEWAY_IDS],
+  DAILY_TIER_GATEWAY_IDS: [...DAILY_TIER_GATEWAY_IDS],
   REASONING_TIER_GATEWAY_IDS: [...REASONING_TIER_GATEWAY_IDS],
   ...Object.fromEntries(
     Object.values(CHOICE_PROFILES).flatMap((profile) =>
@@ -48,7 +48,6 @@ const PROBED_2026_09_30 = [
   "gpt-6-astra",
   "claude-sonnet-5-5",
   "claude-opus-5-5",
-  "deepseek-v4-1-flash",
   "hy3",
 ];
 
@@ -93,15 +92,15 @@ describe("the models probed on 2026-09-30 have an entry of their own", () => {
   });
 
   it("covers every new id the lists lead with: the Chat default, the Recommended set's newcomers and each mode head", () => {
-    const newIds = ["gpt-6-luna", "gpt-6-sol", "claude-sonnet-5-5", "deepseek-v4-1-flash", "hy3"];
+    const newIds = ["deepseek-v4.1-flash", "glm-5.3-flash", "gpt-6-luna"];
     const heads = [
-      ...CHAT_DEFAULT_PREFERENCES.slice(0, 7),
+      ...CHAT_DEFAULT_PREFERENCES,
       ...Object.values(JOB_MODE_PREFERENCES).map((ids) => ids[0] as string),
       JOB_FALLBACK_TAIL[0] as string,
     ];
     for (const id of newIds) {
       expect(heads, id).toContain(id);
-      expect(PROBED_2026_09_30, id).toContain(id);
+      expect(modelPolicy(id).verified, id).toMatch(/probe \d{4}-\d{2}-\d{2}/);
     }
   });
 });
@@ -178,8 +177,8 @@ describe("the Recommended set and the Chat default list agree", () => {
     }
   });
 
-  it("makes GPT 6 Luna the Chat default", () => {
-    expect(CHAT_DEFAULT_PREFERENCES[0]).toBe("gpt-6-luna");
+  it("makes DeepSeek V4.1 Flash the Chat default", () => {
+    expect(CHAT_DEFAULT_PREFERENCES[0]).toBe("deepseek-v4.1-flash");
   });
 });
 

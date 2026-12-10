@@ -37,7 +37,7 @@ export function modelFallbackNotice(from: string, to: string): JobModelFallbackN
  * the quality choice.
  * Nothing here is assumed live — every id is intersected with the workspace catalog before it is offered.
  */
-export const JOB_FALLBACK_TAIL = ["gpt-6-luna", "claude-sonnet-5-5", "gpt-6-sol", "deepseek-v4-1-flash"];
+export const JOB_FALLBACK_TAIL = ["gpt-6-luna", "claude-sonnet-5-5", "gpt-6-sol", "deepseek-v4.1-flash"];
 
 /**
  * The gateway could not answer at all, so the same prompt on another model is worth one try.
@@ -70,6 +70,30 @@ export function isGatewayUnavailableFailure(message: string): boolean {
     return false;
   }
   return GATEWAY_UNAVAILABLE.test(text);
+}
+
+/**
+ * A model that refused or filtered the task itself, rather than the gateway being unable to answer.
+ * The same prompt on another model may well be accepted, so a tier run or an unpinned job may move
+ * to the next candidate. Auth, key, context-length and unknown-model failures are not this class:
+ * another model would hit them the same way, and swapping would hide the real cause.
+ *
+ * A bare `403` is not enough on its own — the host answers `403 gateway_blocked` — so the message
+ * must name a content policy, filter or refusal.
+ */
+const MODEL_BLOCKED =
+  /content[ _]filter|content[ _]policy|moderation|safety[ _](?:filter|policy|block)|refus(?:ed|al)|blocked by (?:the )?(?:model|provider|policy)|menolak permintaan|diblokir|tidak diizinkan|kebijakan konten/i;
+
+const BLOCKED_NOT_A_MODEL_BLOCK =
+  /\b(401|404|422|429)\b|unauthorized|invalid api key|incorrect api key|model_not_found|unknown model|not a valid model|context length|maximum context|too many tokens|gateway_blocked/i;
+
+/** True when the model itself declined the task and another model is worth one try. */
+export function isModelBlockedFailure(message: string): boolean {
+  const text = message.trim();
+  if (!text || BLOCKED_NOT_A_MODEL_BLOCK.test(text)) {
+    return false;
+  }
+  return MODEL_BLOCKED.test(text);
 }
 
 /**

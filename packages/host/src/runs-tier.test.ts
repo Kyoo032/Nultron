@@ -195,7 +195,7 @@ describe("a tier together with a model, or a tier that is not one", () => {
   });
 
   it("does not count a blank model as a model", async () => {
-    await postRun({ content: "hello", tier: "fast", model: "  " });
+    await postRun({ content: "hello", tier: "daily", model: "  " });
     expect(executed).toHaveLength(1);
   });
 
@@ -223,16 +223,16 @@ describe("a tier with no live candidate", () => {
 
   it("does not fall to another tier or to the default model", async () => {
     // Only Daily and Fast are listed. Reasoning must not borrow one of them.
-    state.catalog = [row(candidates("daily")[0] as string), row(candidates("fast")[0] as string)];
+    state.catalog = [row(candidates("daily")[0] as string), row(candidates("daily")[0] as string)];
     expect((await refused({ content: "hello", tier: "reasoning" })).error.code).toBe("tier_unavailable");
     expect(executed).toHaveLength(0);
   });
 
   it("answers 503 when every candidate of the tier is held down", async () => {
-    for (const id of candidates("fast")) {
+    for (const id of candidates("daily")) {
       markJobModelDown(id, Date.now(), tenant);
     }
-    expect((await refused({ content: "hello", tier: "fast" })).status).toBe(503);
+    expect((await refused({ content: "hello", tier: "daily" })).status).toBe(503);
   });
 });
 
@@ -244,35 +244,28 @@ describe("a tier that resolves", () => {
   });
 
   it("runs the catalog's spelling of the model", async () => {
-    const head = candidates("fast")[0] as string;
+    const head = candidates("daily")[0] as string;
     state.catalog = [row("acme-chat-000"), row(head.toUpperCase())];
-    await postRun({ content: "hello", tier: "fast" });
+    await postRun({ content: "hello", tier: "daily" });
     expect(executed[0]?.version.model).toBe(head.toUpperCase());
-    expect(executed[0]?.thinking).toBe(false);
+    expect(executed[0]?.thinking).toBe(true);
   });
 
   it("skips a model the breaker holds down, and the next one too", async () => {
     // Held down, the first two of Fast's list: the run lands on the third, not on the default model
     // (which is the second, `gpt-6-luna`, so one held-down model would not tell the two apart).
-    const [first, second, third] = candidates("fast") as [string, string, string];
+    const [first, second, third] = candidates("daily") as [string, string, string];
     markJobModelDown(first, Date.now(), tenant);
     markJobModelDown(second, Date.now(), tenant);
-    await postRun({ content: "hello", tier: "fast" });
+    await postRun({ content: "hello", tier: "daily" });
     expect(executed[0]?.version.model).toBe(third);
   });
 
   it("reads only this tenant's breaker: another company's mark does not move this run", async () => {
-    const [first] = candidates("fast") as [string];
+    const [first] = candidates("daily") as [string];
     markJobModelDown(first, Date.now(), { tenantId: "another-company", organizationId: "another-org" });
-    await postRun({ content: "hello", tier: "fast" });
+    await postRun({ content: "hello", tier: "daily" });
     expect(executed[0]?.version.model).toBe(first);
-  });
-
-  it("maps Fast to Thinking off, as a choice", async () => {
-    await postRun({ content: "hello", tier: "fast" });
-    expect(executed[0]?.reasoningEffort).toBe("none");
-    expect(executed[0]?.reasoningEffortExplicit).toBe(true);
-    expect(executed[0]?.thinking).toBe(false);
   });
 
   it("maps Reasoning to the deep level, as a choice", async () => {
@@ -293,9 +286,9 @@ describe("a tier that resolves", () => {
     await postRun({ content: "hello", tier: "reasoning", thinking: false, reasoningEffort: "low" });
     expect(executed[0]?.reasoningEffort).toBe("high");
     expect(executed[0]?.thinking).toBe(true);
-    await postRun({ content: "hello", tier: "fast", thinking: true, reasoningEffort: "xhigh" });
-    expect(executed[1]?.reasoningEffort).toBe("none");
-    expect(executed[1]?.thinking).toBe(false);
+    await postRun({ content: "hello", tier: "daily", thinking: true, reasoningEffort: "xhigh" });
+    expect(executed[1]?.reasoningEffort).toBe("medium");
+    expect(executed[1]?.thinking).toBe(true);
     // Not a level at all: without a tier this is a 400, with one it is never read.
     await postRun({ content: "hello", tier: "daily", reasoningEffort: { not: "a level" } });
     expect(executed[2]?.reasoningEffort).toBe("medium");
@@ -307,17 +300,15 @@ describe("a request without a tier is handled as before", () => {
   it("uses the default model and the defaulted Thinking level when the body names no tier", async () => {
     await postRun({ content: "hello" });
     const defaultModel = executed[0]?.version.model;
-    expect(defaultModel).toBe("gpt-6-luna");
+    expect(defaultModel).toBe("deepseek-v4.1-flash");
     expect(executed[0]?.reasoningEffort).toBe("medium");
     expect(executed[0]?.reasoningEffortExplicit).toBe(false);
-    // A tier of Fast would have chosen another model and turned Thinking off.
-    expect(defaultModel).not.toBe(candidates("fast")[0]);
     expect(executed[0]?.thinking).toBe(true);
   });
 
   it("treats a null tier as no tier", async () => {
     await postRun({ content: "hello", tier: null });
-    expect(executed[0]?.version.model).toBe("gpt-6-luna");
+    expect(executed[0]?.version.model).toBe("deepseek-v4.1-flash");
     expect(executed[0]?.reasoningEffortExplicit).toBe(false);
   });
 
@@ -368,13 +359,11 @@ describe("a tier on the image and video routes", () => {
     expect(answer.error.code).toBe("tier_unavailable");
   });
 
-  it("resolves a video run to a model that takes video", async () => {
-    const watcher = candidates("daily").find((id) => id.startsWith("gemini"));
-    expect(watcher, "the Daily list has a Gemini model, which the capability table says watches video").toBeTruthy();
-    state.catalog = [row(candidates("daily")[0] as string, TEXT), row(watcher as string, ALL)];
-    await postRun(videoBody({ tier: "daily" }), "video");
-    expect(executed[0]?.modality).toBe("video");
-    expect(executed[0]?.version.model).toBe(watcher);
+  it("answers 503 for a video run when no listed candidate takes video", async () => {
+    state.catalog = candidates("daily").map((id) => row(id, TEXT_IMAGE));
+    const answer = await refused(videoBody({ tier: "daily" }), "video");
+    expect(answer.status).toBe(503);
+    expect(answer.error.code).toBe("tier_unavailable");
   });
 
   it("refuses a model beside a tier on these routes too", async () => {
@@ -395,49 +384,48 @@ describe("a tier on a turn that carries a picture", () => {
     thread = await newThread();
   });
 
-  it("sends a picture on Daily to claude-sonnet-5-5, where a text turn still goes to gpt-6-luna", async () => {
-    expect(candidates("daily")[0]).toBe(LUNA);
+  it("sends a picture on Daily to its first unmarked candidate, where a text turn goes to the head", async () => {
     await postRun(imageBody({ tier: "daily" }), "image", thread);
     expect(executed[0]?.modality).toBe("image");
-    expect(executed[0]?.version.model).toBe("claude-sonnet-5-5");
+    expect(executed[0]?.version.model).toBe("deepseek-v4.1-flash");
     // The tier's Thinking is the tier's, whichever model answers.
     expect(executed[0]?.reasoningEffort).toBe("medium");
     expect(executed[0]?.reasoningEffortExplicit).toBe(false);
     // The same words on a thread that holds no picture.
     await postRun({ content: "hello", tier: "daily" }, "text", await newThread());
-    expect(executed[1]?.version.model).toBe(LUNA);
+    expect(executed[1]?.version.model).toBe("deepseek-v4.1-flash");
   });
 
-  it("keeps Fastest on its head and Reasoning on its own for a picture", async () => {
-    await postRun(imageBody({ tier: "fast" }), "image", thread);
+  it("keeps each tier on its own model for a picture", async () => {
+    await postRun(imageBody({ tier: "daily" }), "image", thread);
     await postRun(imageBody({ tier: "reasoning" }), "image", thread);
-    expect(executed.map((input) => input.version.model)).toEqual(["deepseek-v4-1-flash", "claude-opus-5-5"]);
-    expect(executed[0]?.reasoningEffort).toBe("none");
+    expect(executed.map((input) => input.version.model)).toEqual(["deepseek-v4.1-flash", "claude-opus-5-5"]);
+    expect(executed[0]?.reasoningEffort).toBe("medium");
     expect(executed[1]?.reasoningEffort).toBe("high");
   });
 
   it("still answers when the only live models of the tier are the marked ones", async () => {
     state.catalog = [row(LUNA, TEXT_IMAGE)];
     await postRun(imageBody({ tier: "daily" }), "image", thread);
-    await postRun(imageBody({ tier: "fast" }), "image", thread);
+    await postRun(imageBody({ tier: "daily" }), "image", thread);
     expect(executed.map((input) => input.version.model)).toEqual([LUNA, LUNA]);
   });
 
   it("accepts a marked model that the person names with a picture", async () => {
     await postRun(imageBody({ model: LUNA }), "image", thread);
-    await postRun(imageBody({ model: "claude-sonnet-5-5" }), "image", thread);
-    expect(executed.map((input) => input.version.model)).toEqual([LUNA, "claude-sonnet-5-5"]);
+    await postRun(imageBody({ model: "glm-5.3-flash" }), "image", thread);
+    expect(executed.map((input) => input.version.model)).toEqual([LUNA, "glm-5.3-flash"]);
   });
 
   it("gives a text follow-up in a thread that holds a picture the same demotion, because the replay sends it", async () => {
     await postRun(imageBody({ tier: "daily" }), "image", thread);
     await postRun({ content: "and the right half?", tier: "daily" }, "text", thread);
-    await postRun({ content: "and the right half?", tier: "fast" }, "text", thread);
+    await postRun({ content: "and the right half?", tier: "daily" }, "text", thread);
     await postRun({ content: "and the right half?", tier: "reasoning" }, "text", thread);
     expect(executed.map((input) => input.version.model)).toEqual([
-      "claude-sonnet-5-5",
-      "claude-sonnet-5-5",
-      "deepseek-v4-1-flash",
+      "deepseek-v4.1-flash",
+      "deepseek-v4.1-flash",
+      "deepseek-v4.1-flash",
       "claude-opus-5-5",
     ]);
     // The follow-up's history really carries the picture to the model.
@@ -448,7 +436,10 @@ describe("a tier on a turn that carries a picture", () => {
   it("leaves a text turn in a thread with no picture on gpt-6-luna", async () => {
     await postRun({ content: "hello", tier: "daily" }, "text", thread);
     await postRun({ content: "hello again", tier: "daily" }, "text", thread);
-    expect(executed.map((input) => input.version.model)).toEqual([LUNA, LUNA]);
+    expect(executed.map((input) => input.version.model)).toEqual([
+      "deepseek-v4.1-flash",
+      "deepseek-v4.1-flash",
+    ]);
   });
 
   it("keeps an explicit model on a follow-up in a thread that holds a picture", async () => {

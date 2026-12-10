@@ -151,8 +151,8 @@ describe("legacyTierToChoice", () => {
     expect(legacyTierToChoice("daily")).toBe("auto");
   });
 
-  it("maps the saved fast tier to Everyday", () => {
-    expect(legacyTierToChoice("fast")).toBe("everyday");
+  it("maps the retired fast tier to Auto", () => {
+    expect(legacyTierToChoice("fast")).toBe("auto");
   });
 
   it("maps the saved reasoning tier to Reasoning", () => {

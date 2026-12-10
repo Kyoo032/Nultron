@@ -3,16 +3,7 @@ import { applyCuration, curateModel, friendlyModelLabel, isEverydayModel } from 
 
 describe("curateModel", () => {
   it("marks the Recommended set of 2026-09-30, with Gemini 3.8 Flash in 3.5 Flash's place since 2026-11-10", () => {
-    const everydayIds = [
-      "gpt-6-luna",
-      "openai/gpt-6-luna",
-      "claude-sonnet-5-5",
-      "deepseek-v4-1-flash",
-      "gemini-3.8-flash",
-      "gpt-6-sol",
-      "glm-5.3-flash",
-      "qwen3.7-plus",
-    ];
+    const everydayIds = ["deepseek-v4.1-flash", "glm-5.3-flash", "gpt-6-luna", "openai/gpt-6-luna"];
     for (const id of everydayIds) {
       expect(curateModel(id).tier, id).toBe("everyday");
       expect(isEverydayModel(id), id).toBe(true);
@@ -146,7 +137,7 @@ describe("curateModel", () => {
     expect(curateModel("gpt-6-astra").bestFor).toBe("Deep reasoning");
     expect(curateModel("claude-sonnet-5-5").bestFor).toBe("Everyday chat");
     expect(curateModel("claude-opus-5-5").bestFor).toBe("Deep reasoning");
-    expect(curateModel("deepseek-v4-1-flash").bestFor).toBe("Fast drafts");
+    expect(curateModel("deepseek-v4.1-flash").bestFor).toBe("Fast drafts");
     expect(curateModel("gemini-3.5-flash").bestFor).toBe("Everyday chat");
     expect(curateModel("MiniMax-M3").bestFor).toBe("Everyday chat");
     expect(curateModel("gpt-5.5-pro").bestFor).toBe("Deep reasoning");

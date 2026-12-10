@@ -268,7 +268,7 @@ function revisionModelCatalog(tenant: TenantContext): ReturnType<typeof listSele
 function modelForTier(tenant: TenantContext, tier: AgentModelTier): string {
   const catalog = listSelectableModels(tenant);
   try {
-    const resolved = chooseTierRun({ tier: tier === "fastest" ? "fast" : tier }, "text", catalog, tenant);
+    const resolved = chooseTierRun({ tier: tier === "fastest" ? "daily" : tier }, "text", catalog, tenant);
     if (resolved) {
       return resolved.model;
     }

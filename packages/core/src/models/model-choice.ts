@@ -32,7 +32,7 @@ export type ChoiceRequestResult =
 
 const LEGACY_TIER_CHOICES = new Map<string, PresetChoiceId>([
   ["daily", "auto"],
-  ["fast", "everyday"],
+  ["fast", "auto"],
   ["reasoning", "reasoning"],
 ]);
 

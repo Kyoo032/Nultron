@@ -32,7 +32,7 @@ const css = readFileSync(join(web, "app", "globals.css"), "utf8").replace(/\r\n/
 const launcher = readFileSync(join(web, "components", "chat-launcher.tsx"), "utf8");
 const session = readFileSync(join(web, "components", "chat-session.tsx"), "utf8");
 
-const TIERS: ChatTierInfo[] = (["daily", "fast", "reasoning"] as const).map((id) => ({
+const TIERS: ChatTierInfo[] = (["daily", "reasoning"] as const).map((id) => ({
   id,
   available: true,
   inputModalities: ["text"],

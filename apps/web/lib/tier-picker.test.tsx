@@ -24,20 +24,20 @@ function tier(id: ChatTierInfo["id"], available = true): ChatTierInfo {
   return { id, available, inputModalities: ["text"], contextLength: null };
 }
 
-const ALL: ChatTierInfo[] = [tier("daily"), tier("fast"), tier("reasoning")];
-const NO_REASONING: ChatTierInfo[] = [tier("daily"), tier("fast"), tier("reasoning", false)];
+const ALL: ChatTierInfo[] = [tier("daily"), tier("reasoning")];
+const NO_REASONING: ChatTierInfo[] = [tier("daily"), tier("reasoning", false)];
 
 afterEach(() => resetLocaleForTests());
 
 describe("the trigger, closed", () => {
   it("is a listbox button showing only the current tier's label", () => {
-    const html = renderToStaticMarkup(<TierPicker tiers={ALL} value="fast" onChange={() => {}} />);
+    const html = renderToStaticMarkup(<TierPicker tiers={ALL} value="daily" onChange={() => {}} />);
     expect(html).toContain('data-testid="tier-picker"');
     expect(html).toContain('aria-haspopup="listbox"');
     expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain('data-testid="tier-picker-panel"');
     const visible = /<button[^>]*data-testid="tier-picker"[^>]*>([\s\S]*?)<\/button>/.exec(html)?.[1] ?? "";
-    expect(visible.replace(/<[^>]*>/g, "").trim()).toBe("Fastest");
+    expect(visible.replace(/<[^>]*>/g, "").trim()).toBe("Daily");
   });
 
   it("names itself for assistive technology and keeps the visible words inside that name", () => {
@@ -48,8 +48,8 @@ describe("the trigger, closed", () => {
   });
 
   it("shows the label for each tier in both languages", () => {
-    const english = { daily: "Daily", fast: "Fastest", reasoning: "Reasoning" } as const;
-    const indonesian = { daily: "Harian", fast: "Tercepat", reasoning: "Penalaran" } as const;
+    const english = { daily: "Daily", reasoning: "Reasoning" } as const;
+    const indonesian = { daily: "Harian", reasoning: "Penalaran" } as const;
     for (const id of MODEL_TIERS) {
       const html = renderToStaticMarkup(<TierPicker tiers={ALL} value={id} onChange={() => {}} />);
       expect(html).toContain(`>${english[id]}<`);
@@ -105,7 +105,7 @@ describe("the options", () => {
 
   it("has one option per tier, each with its own testid", () => {
     const html = list("daily");
-    expect(html.match(/role="option"/g)).toHaveLength(3);
+    expect(html.match(/role="option"/g)).toHaveLength(2);
     for (const id of MODEL_TIERS) {
       expect(html).toContain(`data-testid="tier-option-${id}"`);
     }
@@ -113,22 +113,20 @@ describe("the options", () => {
   });
 
   it("marks the current tier selected and no other", () => {
-    const html = list("fast");
+    const html = list("daily");
     const options = html.match(/<li[^>]*>/g) ?? [];
     const selected = options.filter((li) => li.includes('aria-selected="true"'));
     expect(selected).toHaveLength(1);
-    expect(selected[0]).toContain('data-testid="tier-option-fast"');
+    expect(selected[0]).toContain('data-testid="tier-option-daily"');
   });
 
   it("says what each choice is for, from the catalog", () => {
     const html = list("daily");
     expect(html).toContain("Good answers at a sensible speed");
-    expect(html).toContain("Answers first, for short questions and drafts");
     expect(html).toContain("Thinks before it answers, for hard problems");
     applyLocale("id");
     const id = list("daily");
     expect(id).toContain("Harian");
-    expect(id).toContain("Tercepat");
     expect(id).toContain("Penalaran");
     expect(id).not.toContain("Good answers");
   });
@@ -146,7 +144,7 @@ describe("the options", () => {
   });
 
   it("points assistive technology at the highlighted option", () => {
-    expect(list("daily", ALL, 1)).toContain('aria-activedescendant="t-opt-fast"');
+    expect(list("daily", ALL, 1)).toContain('aria-activedescendant="t-opt-reasoning"');
     expect(list("daily", ALL, 2)).toContain('id="t-opt-reasoning"');
   });
 
@@ -162,27 +160,27 @@ describe("tierKeyAction", () => {
 
   it("moves down and wraps at the end", () => {
     expect(tierKeyAction("ArrowDown", state(0))).toEqual({ kind: "move", index: 1 });
-    expect(tierKeyAction("ArrowDown", state(2))).toEqual({ kind: "move", index: 0 });
+    expect(tierKeyAction("ArrowDown", state(1))).toEqual({ kind: "move", index: 0 });
   });
 
   it("moves up and wraps at the start", () => {
-    expect(tierKeyAction("ArrowUp", state(2))).toEqual({ kind: "move", index: 1 });
-    expect(tierKeyAction("ArrowUp", state(0))).toEqual({ kind: "move", index: 2 });
+    expect(tierKeyAction("ArrowUp", state(1))).toEqual({ kind: "move", index: 0 });
+    expect(tierKeyAction("ArrowUp", state(0))).toEqual({ kind: "move", index: 1 });
   });
 
   it("jumps to the ends", () => {
-    expect(tierKeyAction("Home", state(2))).toEqual({ kind: "move", index: 0 });
-    expect(tierKeyAction("End", state(0))).toEqual({ kind: "move", index: 2 });
+    expect(tierKeyAction("Home", state(1))).toEqual({ kind: "move", index: 0 });
+    expect(tierKeyAction("End", state(0))).toEqual({ kind: "move", index: 1 });
   });
 
   it("selects the highlighted tier on Enter or Space", () => {
     expect(tierKeyAction("Enter", state(1))).toEqual({ kind: "select", index: 1 });
-    expect(tierKeyAction(" ", state(2))).toEqual({ kind: "select", index: 2 });
+    expect(tierKeyAction(" ", state(1))).toEqual({ kind: "select", index: 1 });
   });
 
   it("does not select a tier that is unavailable", () => {
-    expect(tierKeyAction("Enter", state(2, NO_REASONING))).toEqual({ kind: "none" });
-    expect(tierKeyAction(" ", state(2, NO_REASONING))).toEqual({ kind: "none" });
+    expect(tierKeyAction("Enter", state(1, NO_REASONING))).toEqual({ kind: "none" });
+    expect(tierKeyAction(" ", state(1, NO_REASONING))).toEqual({ kind: "none" });
   });
 
   it("closes on Escape and on Tab", () => {
@@ -206,7 +204,7 @@ describe("tierKeyAction", () => {
   it("copes with a highlight that is out of range", () => {
     expect(tierKeyAction("Enter", state(9))).toEqual({ kind: "none" });
     expect(tierKeyAction("ArrowDown", state(9))).toEqual({ kind: "move", index: 0 });
-    expect(tierKeyAction("ArrowUp", state(-3))).toEqual({ kind: "move", index: 2 });
+    expect(tierKeyAction("ArrowUp", state(-3))).toEqual({ kind: "move", index: 1 });
   });
 });
 

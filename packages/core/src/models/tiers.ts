@@ -3,25 +3,24 @@ import type { ProviderId } from "../providers/registry";
 import { CHAT_DEFAULT_PREFERENCES } from "./preferred";
 
 /**
- * The three model choices a person sees (tester code, chat-first plan, track M0).
+ * The two model choices a person sees (owner, 2026-12-10).
  *
  * A person picks a tier. The host turns it into a real model with `resolveTier`, and by default the
  * screen never learns which model answered. This file is pure: it holds the lists and the walk, and
  * knows nothing about the catalog, the breaker or a request. The caller passes those in as
  * `TierLiveness`, which keeps the walk testable and keeps this file free of host imports.
  *
- * - `daily` is the default and behaves like Chat does today: its gateway list is exactly
- *   `CHAT_DEFAULT_PREFERENCES`, imported rather than copied, so a change to the published default list
- *   reaches Daily on the next sync with no edit here.
- * - `fast` runs with Thinking off and answers first.
- * - `reasoning` thinks at a deep level before it answers.
+ * - `daily` is the default: DeepSeek V4.1 Flash, GLM 5.3 Flash, GPT 6 Luna, in that order. Its list is
+ *   exactly `CHAT_DEFAULT_PREFERENCES`, imported rather than copied.
+ * - `reasoning` thinks at a deep level before it answers: Claude Opus 5.5 (the design pick), Gemini 4
+ *   Neon, MiniMax M4, Qwen 4 Max.
  *
  * `ModelTier` in `model-policy.ts` ("everyday" or "advanced") is a different thing: a curation label
  * for the Recommended group. It is left alone on purpose, because renaming an exported type in a file
  * the published code also edits would cost a conflict at every sync. Rename it at promotion time.
  */
 
-export const MODEL_TIERS = Object.freeze(["daily", "fast", "reasoning"] as const);
+export const MODEL_TIERS = Object.freeze(["daily", "reasoning"] as const);
 
 export type ModelTierId = (typeof MODEL_TIERS)[number];
 
@@ -87,37 +86,27 @@ function define(
  * Only the pinned gateway has lists. Enterprise key providers get theirs in M4.
  */
 /**
- * Fastest and Reasoning, gateway lists (2026-11-10, owner: newest and cheapest, nothing superseded).
- * Prices are the gateway's public list that day, USD per 1M input / output.
+ * Daily and Reasoning, gateway lists (owner, 2026-12-10). Two tiers only. Every tier keeps at least
+ * three live candidates across different vendors, so a 503, a key that cannot see a model, or a model
+ * that refuses the task moves the turn to the next one instead of failing it.
  *
- * - Fastest: DeepSeek V4.1 Flash ($0.03 / $1.20 peak, half off-peak) and GPT 6 Luna ($0.10 / $0.50), both
- *   probed; then Claude Haiku 5.5 ($0.10 / $0.50) and Qwen3.8 Flash ($0.15 / $0.47), not yet probed. Four
- *   vendors, so one vendor's outage never empties the tier. GPT 5.6 Luna and DeepSeek V4 Flash left.
- * - Reasoning: Claude Opus 5.5 ($4 / $20, probed) heads it and GPT 6 Astra ($10 / $50, probed) is next,
- *   because a tier run's one failover lands on the second place and must be on a model already seen to
- *   take Deep. Then DeepSeek V4 Pro ($1.33 / $4.00, not yet probed, text only), the cheapest deep model,
- *   which moves up to second once eval:models:probe passes on it, and Qwen3.8 Max ($1.71 / $5.14).
- *   GPT 5.6 Sol and Kimi K3 left.
+ * - Daily: DeepSeek V4.1 Flash (the dotted gateway id), GLM 5.3 Flash and GPT 6 Luna — three vendors.
+ * - Reasoning: Claude Opus 5.5 (the design pick), Gemini 4 Neon, MiniMax M4 and Qwen 4 Max — four
+ *   vendors.
  *
- * `choice-profiles.ts` reads these two lists rather than keeping copies.
+ * `choice-profiles.ts` reads these lists rather than keeping copies.
  */
-export const FAST_TIER_GATEWAY_IDS: readonly string[] = Object.freeze([
-  "deepseek-v4-1-flash",
-  "gpt-6-luna",
-  "claude-haiku-5-5",
-  "qwen3.8-flash",
-]);
+export const DAILY_TIER_GATEWAY_IDS: readonly string[] = Object.freeze([...CHAT_DEFAULT_PREFERENCES]);
 
 export const REASONING_TIER_GATEWAY_IDS: readonly string[] = Object.freeze([
   "claude-opus-5-5",
-  "gpt-6-astra",
-  "deepseek-v4-pro",
-  "qwen3.8-max",
+  "gemini-4-neon",
+  "MiniMax-M4",
+  "qwen4-max",
 ]);
 
 export const TIER_DEFINITIONS: TierDefinitions = Object.freeze({
   daily: define("daily", "default", { [GATEWAY_PROVIDER_ID]: CHAT_DEFAULT_PREFERENCES }),
-  fast: define("fast", "off", { [GATEWAY_PROVIDER_ID]: FAST_TIER_GATEWAY_IDS }),
   reasoning: define("reasoning", "deep", { [GATEWAY_PROVIDER_ID]: REASONING_TIER_GATEWAY_IDS }),
 });
 

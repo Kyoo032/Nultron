@@ -143,7 +143,7 @@ describe("F8d allowlist enforced across every model-choosing path", () => {
     expect(resolveChatModel(allowed, defaults.documents, catalog)).toBe(allowed);
 
     // Tier runs: cannot pick any model outside the allowlist.
-    for (const tier of ["daily", "fast", "reasoning"] as const) {
+    for (const tier of ["daily", "reasoning"] as const) {
       try {
         const picked = await resolveTierRun({ body: { tier }, modality: "text", tenant });
         if (picked) {

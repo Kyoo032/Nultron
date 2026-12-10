@@ -1,7 +1,7 @@
 import { GATEWAY_PROVIDER_ID } from "../providers/gateway-id";
 import type { ProviderId } from "../providers/registry";
 import { CHAT_DEFAULT_PREFERENCES } from "./preferred";
-import { FAST_TIER_GATEWAY_IDS, REASONING_TIER_GATEWAY_IDS } from "./tiers";
+import { REASONING_TIER_GATEWAY_IDS } from "./tiers";
 import type { ReasoningEffort } from "./reasoning-effort";
 
 export const CHOICE_KINDS = Object.freeze(["everyday", "reasoning"] as const);
@@ -19,10 +19,6 @@ export type ChoiceProfile = Readonly<{
   lists: Readonly<Record<ChoiceKind, Readonly<Partial<Record<ProviderId, readonly CandidateRef[]>>>>>;
 }>;
 
-const EVERYDAY_FAST_IDS = FAST_TIER_GATEWAY_IDS;
-
-const EVERYDAY_HEAD_LENGTH = 3;
-
 const REASONING_IDS = REASONING_TIER_GATEWAY_IDS;
 
 function withoutRepeats(refs: readonly CandidateRef[]): CandidateRef[] {
@@ -38,13 +34,12 @@ function withoutRepeats(refs: readonly CandidateRef[]): CandidateRef[] {
 }
 
 const EVERYDAY_GATEWAY: readonly CandidateRef[] = Object.freeze(
-  withoutRepeats([
-    ...EVERYDAY_FAST_IDS.map((model) => ({ model, effort: "none" as const })),
-    ...CHAT_DEFAULT_PREFERENCES.slice(0, EVERYDAY_HEAD_LENGTH).map((model) => ({
+  withoutRepeats(
+    CHAT_DEFAULT_PREFERENCES.map((model) => ({
       model,
-      effort: "medium" as const,
+      effort: "none" as const,
     })),
-  ]),
+  ),
 );
 
 const REASONING_GATEWAY: readonly CandidateRef[] = Object.freeze(

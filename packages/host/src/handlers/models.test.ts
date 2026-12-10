@@ -105,7 +105,7 @@ describe("GET /api/v1/models sends the catalogue once", () => {
 
   it("carries the model tiers beside the catalogue and takes nothing away", async () => {
     const { body } = await json("GET", "/api/v1/models");
-    expect((body.tiers as Array<{ id: string }>).map((tier) => tier.id)).toEqual(["daily", "fast", "reasoning"]);
+    expect((body.tiers as Array<{ id: string }>).map((tier) => tier.id)).toEqual(["daily", "reasoning"]);
     expect(body.defaultTier).toBe("daily");
     expect(Array.isArray(body.models)).toBe(true);
     expect(typeof body.defaultModel).toBe("string");

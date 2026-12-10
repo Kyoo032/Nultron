@@ -54,9 +54,10 @@ beforeAll(async () => {
   const { resetCatalogMemo } = await import("../selectable-models");
   saveModelCache({
     openai: [
+      { id: "deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", provider: "openai", inputModalities: ["text"] },
+      { id: "glm-5.3-flash", label: "GLM 5.3 Flash", provider: "openai", inputModalities: ["text", "image"] },
       { id: "gpt-6-luna", label: "GPT 6 Luna", provider: "openai", inputModalities: ["text"] },
       { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", provider: "openai", inputModalities: ["text", "image"] },
-      { id: "deepseek-v4-1-flash", label: "DeepSeek V4.1 Flash", provider: "openai", inputModalities: ["text"] },
     ],
     anthropic: [{ id: "claude-fixture", label: "Claude Fixture", provider: "anthropic", inputModalities: ["text"] }],
     google: [{ id: "gemini-fixture", label: "Gemini Fixture", provider: "google", inputModalities: ["text"] }],
@@ -106,7 +107,6 @@ describe.each(SURFACES)("$name carries the tiers", ({ path }) => {
   it("marks the tiers whose candidates are listed available, and the one with none unavailable", async () => {
     const byId = new Map((await payload()).tiers.map((tier) => [tier.id, tier]));
     expect(byId.get("daily")?.available).toBe(true);
-    expect(byId.get("fast")?.available).toBe(true);
     expect(byId.get("reasoning")).toEqual({
       id: "reasoning",
       available: false,
@@ -124,13 +124,9 @@ describe.each(SURFACES)("$name carries the tiers", ({ path }) => {
     );
   });
 
-  it("keeps Fast to text, since nothing it can resolve to takes an image", async () => {
-    expect((await payload()).tiers.find((tier) => tier.id === "fast")?.inputModalities).toEqual(["text"]);
-  });
-
   it("takes a tier's context length from the model it resolves to", async () => {
     const body = await payload();
-    const head = body.models.find((model) => model.id === "gpt-6-luna");
+    const head = body.models.find((model) => model.id === "deepseek-v4.1-flash");
     expect(body.tiers.find((tier) => tier.id === "daily")?.contextLength).toBe(head?.contextLength ?? null);
   });
 

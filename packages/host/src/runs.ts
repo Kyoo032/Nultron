@@ -238,7 +238,7 @@ export async function prepareChatRun(options: {
   if (!tierRun && !requestedModel && agentPolicy?.preferredTier) {
     try {
       tierRun = chooseTierRun(
-        { tier: agentPolicy.preferredTier === "fastest" ? "fast" : agentPolicy.preferredTier },
+        { tier: agentPolicy.preferredTier === "fastest" ? "daily" : agentPolicy.preferredTier },
         options.modality,
         catalog,
         options.tenant,
