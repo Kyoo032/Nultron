@@ -238,9 +238,11 @@ doing that silently seals new secrets under a key the existing payloads were not
 
 **Decrypt everything before writing anything.** The rotation is a two-phase commit over tenants:
 every payload is opened with the old key and re-sealed in memory first, and only if all of them
-opened does anything get written. A key that is wrong for tenant 7 therefore costs nothing, rather
-than leaving tenants 1 to 6 under the new key and 7 to 40 under the old one — a state no single key
-can read and no second run can repair. **Verify after writing:** every payload is read back and
+opened does anything get written. A key that is wrong for tenant 7 therefore costs nothing.
+**A run that stops while writing is finished by running it again** (DFIND-240): the writes go store
+by store, so a failure partway leaves some payloads under the new key and the rest under the old.
+A payload that already opens with the new key is left as it is, so the same command, with the same
+`--from` and `--to`, re-seals only what is left. **Verify after writing:** every payload is read back and
 opened with the new key before the run reports success.
 
 The gate verdict is not rotated and does not need to be: it is plain JSON carrying a key
@@ -278,7 +280,9 @@ AGENTFORGE_DATA_DIR=/srv/agentforge/data AGENTFORGE_SERVER=1 \
 argument, which is what an operator should use: a key passed as an argument is in the shell history
 and in `ps` output for as long as the process runs. Nothing in the script prints a key, and no error
 message carries one. Exit codes: `0` rotated (or would have), `1` refused before writing anything,
-`2` called wrongly.
+`2` called wrongly, `3` stopped after it had started writing: fix the cause the message names and run
+the same command again before starting the app. Under `AGENTFORGE_STORAGE=cos` the drill refuses
+(exit `1`) when any desk file version exists, because it cannot re-seal COS objects.
 
 `AGENTFORGE_SERVER` decides which store is rotated, exactly as it decides which one the app uses.
 Rotating the wrong store reports 0 tenants; it is a no-op, not a loss.

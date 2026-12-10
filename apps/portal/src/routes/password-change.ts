@@ -53,7 +53,8 @@ async function change(runtime: PortalRuntime, request: PortalRequest): Promise<P
   const currentPassword = passwordField(body.fields.currentPassword);
   const newPassword = passwordField(body.fields.newPassword);
   const confirmPassword = passwordField(body.fields.confirmPassword);
-  if (currentPassword === null || newPassword === null || confirmPassword === null) {
+  const code = body.fields.code ?? "";
+  if (currentPassword === null || newPassword === null || confirmPassword === null || typeof code !== "string" || code.length > 64) {
     return invalid();
   }
 
@@ -73,6 +74,7 @@ async function change(runtime: PortalRuntime, request: PortalRequest): Promise<P
     currentPassword,
     newPassword,
     confirmPassword,
+    code,
     ip: context.ip,
     userAgent: context.userAgent,
     source,
@@ -86,6 +88,10 @@ async function change(runtime: PortalRuntime, request: PortalRequest): Promise<P
       return answer(403, { error: "password_mode_only" });
     case "wrong_current":
       return answer(403, { error: "password_refused" });
+    case "factor_required":
+      return answer(403, { error: "password_factor_required" });
+    case "factor_refused":
+      return answer(403, { error: "password_factor_refused" });
     case "refused":
       return answer(400, { error: "password_invalid", reason: result.reason });
     case "busy":

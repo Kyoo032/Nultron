@@ -19,6 +19,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import {
+  keyFingerprintOrNull,
   normalizeAssignedGatewayEndpoint,
   registerAssignedGatewayEndpointReader,
   registerAssignedGatewayKeyReader,
@@ -27,6 +28,7 @@ import {
 type AssignedGatewayScope = {
   readonly endpoint: string | null;
   readonly key: string | null;
+  readonly portalKeyFingerprint: string | null;
 };
 
 const storage = new AsyncLocalStorage<AssignedGatewayScope>();
@@ -43,13 +45,25 @@ export function currentAssignedGatewayKey(): string | null {
   return storage.getStore()?.key ?? null;
 }
 
+/** Non-secret fingerprint of the portal-issued key bound in this scope, or null for none. */
+export function currentAssignedPortalKeyFingerprint(): string | null {
+  return storage.getStore()?.portalKeyFingerprint ?? null;
+}
+
 export function withAssignedGatewayEndpoint<T>(
   endpoint: string | null | undefined,
   fn: () => T,
   key: string | null = null,
+  portalKeyFingerprint?: string | null,
 ): T {
   const normalized = normalizeAssignedGatewayEndpoint(endpoint ?? null);
-  return storage.run({ endpoint: normalized, key: normalized ? key : null }, fn);
+  const effectiveKey = normalized ? (key?.trim() || null) : null;
+  const effectivePortalFp = normalized
+    ? (portalKeyFingerprint !== undefined
+        ? (portalKeyFingerprint?.trim() || null)
+        : (effectiveKey ? keyFingerprintOrNull(effectiveKey) : null))
+    : null;
+  return storage.run({ endpoint: normalized, key: effectiveKey, portalKeyFingerprint: effectivePortalFp }, fn);
 }
 
 /** Short deterministic slot suffix for isolating per-endpoint gate verdicts and model caches. */
