@@ -54,8 +54,15 @@ const EMPTY_PARENS_RE = /\s*\(\s*[,;:\s]*\)\s*/g;
  * Portion`), and separate heading-level investment qualifiers (`; Held to Maturity`) stay intact.
  */
 function cleanStrippedSegment(value: string): string {
-  return value
-    .replace(EMPTY_PARENS_RE, " ")
+  let withoutEmptyParens = value;
+  for (;;) {
+    const next = withoutEmptyParens.replace(EMPTY_PARENS_RE, " ");
+    if (next === withoutEmptyParens) {
+      break;
+    }
+    withoutEmptyParens = next;
+  }
+  return withoutEmptyParens
     .replace(/,(?:\s*,)+/g, ",")
     .replace(/(?:,\s*)+(?=[);–—]|$)/g, "")
     .replace(/\s+/g, " ")
