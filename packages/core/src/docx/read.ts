@@ -8,6 +8,7 @@ import { detectDefinedTerms, detectHeading, detectNumber } from "./paragraph-ana
 import { type RawParagraph, anchorOf, readBody } from "./read-body";
 import type { DocxComment, DocxDocument, DocxParagraph, DocxTable, ParagraphAnchor } from "./types";
 import { attr, childElements, descendants, docxError, firstChild, localName, parseXml, textOf } from "./xml-utils";
+import { DOCX_MAX_INFLATED_BYTES, DocxInflatedSizeError } from "./zip-limits";
 
 const DOCUMENT_PART = "word/document.xml";
 const COMMENTS_PART = "word/comments.xml";
@@ -16,15 +17,23 @@ const CORE_PART = "docProps/core.xml";
 const COMMENT_PARAGRAPH_SEPARATOR = "\n";
 const WHITESPACE_RE = /\s+/;
 
-export async function readDocx(bytes: Uint8Array): Promise<DocxDocument> {
+export type ReadDocxOptions = {
+  /** Total inflated bytes allowed across the XML parts read from this package. */
+  maxInflatedBytes?: number;
+};
+
+type InflationBudget = { used: number; maxBytes: number };
+
+export async function readDocx(bytes: Uint8Array, opts: ReadDocxOptions = {}): Promise<DocxDocument> {
   const zip = await openZip(bytes);
-  const documentXml = await requiredPart(zip, DOCUMENT_PART);
+  const budget = { used: 0, maxBytes: opts.maxInflatedBytes ?? DOCX_MAX_INFLATED_BYTES };
+  const documentXml = await requiredPart(zip, DOCUMENT_PART, budget);
   const body = findBody(parseXml(documentXml, DOCUMENT_PART).documentElement);
-  const validNumIds = readNumberingIds(await optionalPart(zip, NUMBERING_PART));
+  const validNumIds = readNumberingIds(await optionalPart(zip, NUMBERING_PART, budget));
   const raw = readBody(body, validNumIds);
   const paragraphs = raw.paragraphs.map((paragraph, index) => analyseParagraph(paragraph, index));
-  const comments = readComments(await optionalPart(zip, COMMENTS_PART), raw.commentRanges);
-  const meta = readMeta(await optionalPart(zip, CORE_PART));
+  const comments = readComments(await optionalPart(zip, COMMENTS_PART, budget), raw.commentRanges);
+  const meta = readMeta(await optionalPart(zip, CORE_PART, budget));
   const definedTerms = paragraphs.flatMap((paragraph) => detectDefinedTerms(paragraph.text, paragraph.anchor));
   return {
     paragraphs,
@@ -53,17 +62,72 @@ async function openZip(bytes: Uint8Array): Promise<JSZip> {
   }
 }
 
-async function requiredPart(zip: JSZip, name: string): Promise<string> {
-  const part = await optionalPart(zip, name);
+async function requiredPart(zip: JSZip, name: string, budget: InflationBudget): Promise<string> {
+  const part = await optionalPart(zip, name, budget);
   if (part === null) {
     throw docxError(`missing ${name}`);
   }
   return part;
 }
 
-async function optionalPart(zip: JSZip, name: string): Promise<string | null> {
+type ZipPartStream = {
+  on(event: "data", listener: (data: Uint8Array) => void): ZipPartStream;
+  on(event: "error", listener: (error: Error) => void): ZipPartStream;
+  on(event: "end", listener: () => void): ZipPartStream;
+  pause(): ZipPartStream;
+  resume(): ZipPartStream;
+};
+
+function partStream(file: JSZip.JSZipObject): ZipPartStream {
+  return (file as unknown as { internalStream(type: "uint8array"): ZipPartStream }).internalStream("uint8array");
+}
+
+/**
+ * Inflates one part in chunks and measures the bytes that actually come out. The archive's declared
+ * uncompressed size is attacker-controlled, so crossing the budget pauses inflation and rejects immediately.
+ */
+async function inflatePart(file: JSZip.JSZipObject, name: string, budget: InflationBudget): Promise<string> {
+  const stream = partStream(file);
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  return await new Promise<string>((resolve, reject) => {
+    let settled = false;
+    const fail = (error: Error): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      stream.pause();
+      reject(error);
+    };
+    stream
+      .on("data", (data) => {
+        if (settled) {
+          return;
+        }
+        budget.used += data.byteLength;
+        if (budget.used > budget.maxBytes) {
+          fail(new DocxInflatedSizeError(budget.maxBytes));
+          return;
+        }
+        chunks.push(decoder.decode(data, { stream: true }));
+      })
+      .on("error", (error) => fail(error instanceof Error ? error : docxError(`${name} could not be inflated`)))
+      .on("end", () => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        chunks.push(decoder.decode());
+        resolve(chunks.join(""));
+      })
+      .resume();
+  });
+}
+
+async function optionalPart(zip: JSZip, name: string, budget: InflationBudget): Promise<string | null> {
   const file = zip.file(name);
-  return file ? file.async("string") : null;
+  return file ? inflatePart(file, name, budget) : null;
 }
 
 function findBody(root: Element | null): Element {

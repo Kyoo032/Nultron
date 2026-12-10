@@ -74,6 +74,7 @@ describe("redactSecrets", () => {
     "session 9f86d081-884c-7d65-9a2f-eaa0c55ad015 done",
     "event file_extract_native_converter_unavailable",
     "event knowledge_extract_document_conversion_failed",
+    "event knowledge_extract_docx_measured_too_large",
     "version 1.2.3-alpha.4+build56789abcdef",
   ])("keeps ordinary diagnostic text: %s", (input) => {
     expect(redactSecrets(input)).toBe(input);
