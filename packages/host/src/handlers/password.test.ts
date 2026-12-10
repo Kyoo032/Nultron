@@ -193,6 +193,8 @@ describe("POST /api/v1/settings/password", () => {
     [401, { error: "session_required" }, 401, "session_required"],
     [403, { error: "password_refused" }, 403, "password_refused"],
     [403, { error: "password_mode_only" }, 403, "password_mode_only"],
+    [403, { error: "password_factor_required" }, 403, "password_factor_required"],
+    [403, { error: "password_factor_refused" }, 403, "password_factor_refused"],
     [400, { error: "password_invalid", reason: "too_short" }, 400, "password_too_short"],
     [400, { error: "password_invalid", reason: "mismatch" }, 400, "password_mismatch"],
     [400, { error: "password_invalid", reason: "unexpected" }, 400, "password_invalid"],
@@ -235,6 +237,54 @@ describe("POST /api/v1/settings/password", () => {
     // The caller's own session and an unrelated user's session stay live.
     expect((await store.find(session.id))?.revokedAt).toBeNull();
     expect((await store.find(stranger.id))?.revokedAt).toBeNull();
+  });
+
+  it("rejects the person's other host sessions even when the local revocation cannot be written", async () => {
+    const userId = "password-user-revoke-fails";
+    const session = await provision("owner", "revoke-fails-caller", userId);
+    const other = await provision("owner", "revoke-fails-other", userId);
+    const auth = await import("../auth");
+    await auth.hostTokenVault().put(other.id, {
+      accessToken: "fixture-other-access-token",
+      refreshToken: "fixture-other-refresh-token",
+      deviceId: null,
+    });
+    const revoke = vi.spyOn(store, "revokeOtherSessionsForUser").mockRejectedValue(new Error("SQLITE_IOERR"));
+    // The portal revoked every other portal session in the change's own transaction, so the other
+    // session's refresh token is dead there.
+    mockPortal((url) =>
+      url.endsWith("/auth/token")
+        ? portalJson(401, { error: "invalid_grant", reason: "session_revoked" })
+        : portalJson(200, { changed: true }),
+    );
+    try {
+      const response = await json(dispatch(request(session, "POST", "/api/v1/settings/password", VALID)));
+      expect(response.status).toBe(200);
+      expect(revoke).toHaveBeenCalled();
+    } finally {
+      revoke.mockRestore();
+    }
+
+    const afterwards = await json(dispatch(request(other, "GET", "/api/v1/settings/mfa")));
+    expect(afterwards.status).toBe(401);
+    expect(afterwards.body).toMatchObject({ error: { code: "session_revoked" } });
+    expect((await store.find(other.id))?.revokedAt).not.toBeNull();
+  });
+
+  it("forwards an authenticator or recovery code to the portal", async () => {
+    const session = await provision("owner", "factor-code");
+    const bodies: unknown[] = [];
+    mockPortal((_url, init) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return portalJson(200, { changed: true });
+    });
+    const response = await json(dispatch(request(session, "POST", "/api/v1/settings/password", { ...VALID, code: "123456" })));
+    expect(response.status).toBe(200);
+    expect(bodies).toEqual([{ ...VALID, code: "123456" }]);
+
+    const tooLong = await json(dispatch(request(session, "POST", "/api/v1/settings/password", { ...VALID, code: "1".repeat(65) })));
+    expect(tooLong.status).toBe(400);
+    expect(bodies).toHaveLength(1);
   });
 
   it("refuses service API-key actors with 403 before the proxy", async () => {

@@ -1,10 +1,40 @@
 # Unreleased changes (web / OPC desk)
 
+### Wrap-key rotation finishes on a re-run and carries session endpoint secrets (SR-304, 2026-12-10, target `nultron-enterprise`)
+
+Lanes: enterprise, tester
+
+- **Resumable rotation (DFIND-240).** `scripts/rotate-wrap-key.ts` now exits `3` with an `Incomplete:` message when a run fails after it began writing, instead of exit `1` and "nothing written". Running the same command again finishes it: payloads already sealed under the new key are left as they are. Under `AGENTFORGE_STORAGE=cos` the drill refuses before writing when desk file versions exist, rather than skip them.
+- **Session endpoint secrets (DFIND-239).** The rotation now re-seals `auth_sessions.endpoint_key_sealed` and recomputes `gateway_endpoint_mac` under the new key, refusing before writing if either does not open. Before this, every assigned-endpoint session lost its endpoint and key after a rotation.
+
+### Hosted assigned-endpoint self-service gateway keys and formal key-isolation proof (SR-297, 2026-12-09, target `nultron-enterprise`)
+
+Lanes: enterprise, tester
+
+- **Self-service keys on assigned endpoints (Option 1a).** A hosted user whose account is assigned to a second gateway group (e.g. `pusat01`–`pusat05` on Pusat Token AI) can now paste, rotate, roll back, and clear their own gateway key in Onboarding/Settings. Keys live per `(userId, assignedEndpoint)` in sealed settings (`users[userId].endpointKeys`), never in org-shared `settings.openaiApiKey`, so coworkers on the same org and endpoint stay strictly isolated. A newer operator-issued Portal key supersedes a stale user record by fingerprint, clearing writes a tombstone so a stale Portal key never revives, and the first-key probe race fails closed with `403 reauth_required`.
+- **Probe fix.** Pre-save key probes, rollback probes, and live gate checks now always target the assigned endpoint (`gatewayEndpointFor`) and never redirect back to the pinned default gateway — a pasted Pusat key is no longer sent to the wrong gateway group for validation.
+- **Settings metadata.** Assigned-endpoint sessions report truthful `hasOpenai`, key fingerprints, previous-key availability, and rollback state in `GET /api/v1/settings`; the core resolver never counts org `settings.openaiApiKey` or env `OPENAI_API_KEY` as live on an assigned endpoint, and never borrows an assigned key as a direct Anthropic/Google/Volcengine key.
+- **Wiring.** The router, voice upgrade/ask paths, and the email channel bind the resolved per-user endpoint key (plus its non-secret portal fingerprint) into every `withAssignedGatewayEndpoint` scope.
+- **Formal proof.** New `verify-gateway-key-isolation` skill (`pnpm verify:gateway-key`): core key-isolation properties plus hosted invariants I1–I14 (multi-user/multi-endpoint fast-check cross-leak property, AST scan of every `withAssignedGatewayEndpoint` call site), with `--teeth` mutation proof (10/10 breaks caught), wired into `pnpm ci:local --formal` as `formal:gateway-key`.
+
+### Education PNG reader decompression cap (SR-295, target `nultron-enterprise`)
+
+Lanes: enterprise, tester
+
+- The Education book reader now rejects accumulated PNG IDAT input above zlib's deflate bound for the largest supported bitmap and caps zlib output at the declared image's exact scanline length, so a crafted small-dimension decompression bomb fails closed to the existing local empty result instead of allocating unbounded memory. Regression coverage builds a 1×1 PNG whose IDAT inflates to 200 MiB and asserts bounded time and RSS growth.
+
 ### Egress attachment trust boundary (SR-294, 2026-12-09, target `nultron-enterprise`)
 
 Lanes: enterprise, tester
 
 - The live and stub runtimes no longer treat hosts named only inside attached files as person-approved `web_fetch` destinations after a run is tainted. Attachment text remains private material for the outbound guard, but only typed user text or same-run search results can authorize post-taint fetches. Regression coverage includes direct unit tests, a `fast-check` trust-boundary property test, and a real AI SDK run proving the attachment-named host is refused without executing.
+
+### Close HTML extraction regex denial of service (SR-296, target `nultron-enterprise`)
+
+Lanes: enterprise, tester
+
+- `packages/core/src/content/html-text.ts` now extracts HTML with bounded forward scans instead of lazy cross-tag regular expressions. Pages or uploaded HTML full of unclosed openings no longer make `web_fetch`, Research page reads, or Knowledge ingestion rescan the remaining input once per opening; normal title, main/article/body selection, chrome removal, entity decoding, and truncation behavior are preserved.
+- Regression coverage compares the linear parser with the legacy extraction oracle in `html-text.property.test.ts` and requires a 1.5 MB hostile page of repeated `<script ` starts to finish in under 200 ms in `html-text.test.ts`.
 
 ### Nultron v3 Direction C ("Brand line") UI/UX overhaul (Phases 1–7, target `nultron-enterprise`)
 
