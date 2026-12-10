@@ -4,6 +4,7 @@
  * survives, and every other portal session dies with the change.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { newRecoveryCodes, newTotpSecret, recoveryCodeDigest, sealTotp, totpCode } from "../security/totp";
 import {
   auditActions,
   exchangeCode,
@@ -178,6 +179,98 @@ describe("POST /auth/password/change", () => {
     const replay = await exchangeCode(pilot.portal, pilot.fixture.clientSecret, pendingCode);
     expect(replay.status).toBe(400);
     expect(replay.json<{ reason?: string }>().reason).toBe("invalid_grant");
+  }, 90_000);
+
+  /** A confirmed authenticator for `userId`, as if enrolled after this session signed in. */
+  async function enrolTotp(userId: string): Promise<{ code(): string; wrong(): string; recovery: readonly string[] }> {
+    const seed = newTotpSecret();
+    const recovery = newRecoveryCodes();
+    const tenantId = pilot.fixture.tenant.id;
+    await pilot.portal.store.store.tx(tenantId, (ops) =>
+      ops.totp.put(userId, {
+        sealed: sealTotp(seed, pilot.portal.runtime.keys.current, tenantId, userId),
+        pendingUntil: null,
+        lastCounter: -1,
+        recoveryDigests: recovery.flatMap((value) => recoveryCodeDigest(value) ?? []),
+        failures: 0,
+        lockedUntil: null,
+      }),
+    );
+    const code = () => totpCode(seed, Math.floor(pilot.portal.runtime.clock.now().getTime() / 30_000));
+    return { code, wrong: () => (code() === "000000" ? "000001" : "000000"), recovery };
+  }
+
+  it("requires an authenticator or recovery code from a person with confirmed TOTP", async () => {
+    const original = "fixture-original-password-totp";
+    const replacement = "fixture-replacement-password-totp";
+    const person = await makePerson(pilot, { chosen: original });
+    const access = await passwordAccess(pilot, person, "change-totp");
+    const factor = await enrolTotp(person.userId);
+    const body = { currentPassword: original, newPassword: replacement, confirmPassword: replacement };
+
+    const missing = await change(access, body);
+    expect(missing.status).toBe(403);
+    expect(missing.json()).toEqual({ error: "password_factor_required" });
+
+    const wrong = await change(access, { ...body, code: factor.wrong() });
+    expect(wrong.status).toBe(403);
+    expect(wrong.json()).toEqual({ error: "password_factor_refused" });
+
+    // Neither refusal changed anything: the original still proves the change, with the code.
+    const accepted = await change(access, { ...body, code: factor.code() });
+    expect(accepted.status).toBe(200);
+    expect(accepted.json()).toEqual({ changed: true });
+
+    const recovered = await change(access, {
+      currentPassword: replacement,
+      newPassword: original,
+      confirmPassword: original,
+      code: factor.recovery[0],
+    });
+    expect(recovered.status).toBe(200);
+    const spent = await change(access, {
+      currentPassword: original,
+      newPassword: replacement,
+      confirmPassword: replacement,
+      code: factor.recovery[0],
+    });
+    expect(spent.status).toBe(403);
+    expect(spent.json()).toEqual({ error: "password_factor_refused" });
+  }, 90_000);
+
+  it("counts wrong codes against the sign-in factor lockout", async () => {
+    const original = "fixture-original-password-lock";
+    const replacement = "fixture-replacement-password-lock";
+    const person = await makePerson(pilot, { chosen: original });
+    const access = await passwordAccess(pilot, person, "change-totp-lock");
+    const factor = await enrolTotp(person.userId);
+    const body = { currentPassword: original, newPassword: replacement, confirmPassword: replacement };
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const wrong = await change(access, { ...body, code: factor.wrong() });
+      expect(wrong.status).toBe(403);
+    }
+    const locked = await change(access, { ...body, code: factor.code() });
+    expect(locked.status).toBe(403);
+    expect(locked.json()).toEqual({ error: "password_factor_refused" });
+    const state = await pilot.portal.store.store.tx(pilot.fixture.tenant.id, (ops) => ops.totp.get(person.userId));
+    expect(state?.lockedUntil?.getTime()).toBeGreaterThan(pilot.portal.runtime.clock.now().getTime());
+  }, 90_000);
+
+  it("leaves a person without confirmed TOTP exactly as before, code or no code", async () => {
+    const original = "fixture-original-password-nototp";
+    const replacement = "fixture-replacement-password-nototp";
+    const person = await makePerson(pilot, { chosen: original });
+    const access = await passwordAccess(pilot, person, "change-no-totp");
+    const reply = await change(access, { currentPassword: original, newPassword: replacement, confirmPassword: replacement });
+    expect(reply.status).toBe(200);
+    const again = await change(access, {
+      currentPassword: replacement,
+      newPassword: original,
+      confirmPassword: original,
+      code: "123456",
+    });
+    expect(again.status).toBe(200);
   }, 90_000);
 
   it("answers 401 without a live bearer session and never leaks a password in the response", async () => {

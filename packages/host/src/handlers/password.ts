@@ -21,10 +21,15 @@ export async function handlePostSettingsPassword(request: HostRequest): Promise<
     const body = request.body && typeof request.body === "object" && !Array.isArray(request.body)
       ? request.body as Record<string, unknown>
       : {};
+    const code = body.code;
+    if (code !== undefined && (typeof code !== "string" || code.length > 64)) {
+      throw new ApiError("invalid_request", "The authenticator or recovery code is not valid.", 400);
+    }
     const result = await changeAccountPassword(request, {
       currentPassword: passwordField(body, "currentPassword"),
       newPassword: passwordField(body, "newPassword"),
       confirmPassword: passwordField(body, "confirmPassword"),
+      ...(code === undefined ? {} : { code }),
     });
     return jsonOk(result, 200, undefined, { ...NO_STORE });
   } catch (error) {

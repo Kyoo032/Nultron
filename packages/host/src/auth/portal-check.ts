@@ -130,6 +130,12 @@ export interface PortalSessionCheck {
   refresh(session: SessionRecord, context: PortalCheckContext): Promise<PortalRefreshOutcome>;
   /** The gate: ask only when due and not backing off, and wait on the answer for a bounded time. */
   gate(session: SessionRecord, context: PortalCheckContext): Promise<PortalGateVerdict>;
+  /**
+   * The portal ended every session of `userId` but `keepSessionId` at `at` (a password change) and
+   * the host could not record that itself: each of the others is due at its next request, not at
+   * the interval. Process memory, like the vault; past the interval every one of them is due anyway.
+   */
+  recheckOthers(userId: string, keepSessionId: string, at: number): void;
 }
 
 export type PortalSessionCheckOptions = {
@@ -230,6 +236,26 @@ export function createPortalSessionCheck(options: PortalSessionCheckOptions): Po
   /** Keyed by the cookie's id, process memory only, like the vault beside it. */
   const inFlight = new Map<string, Promise<PortalRefreshOutcome>>();
   const retryAt = new Map<string, number>();
+  /** Keyed by user id: the session to spare, and when the portal ended the rest. */
+  const endedOthers = new Map<string, { readonly keep: string; readonly at: number }>();
+
+  function recheckOthers(userId: string, keepSessionId: string, at: number): void {
+    endedOthers.delete(userId);
+    endedOthers.set(userId, { keep: keepSessionId, at });
+    while (endedOthers.size > MAX_BACKOFF_ENTRIES) {
+      const oldest = endedOthers.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      endedOthers.delete(oldest);
+    }
+  }
+
+  /** Last vouched for before the portal ended it, by `recheckOthers`. */
+  function endedSince(session: SessionRecord): boolean {
+    const ended = endedOthers.get(session.userId);
+    return ended !== undefined && session.id !== ended.keep && (session.portalCheckedAt ?? 0) <= ended.at;
+  }
 
   function backOff(sessionId: string, now: number, refusal: PortalError): void {
     const hinted = (refusal.retryAfter ?? 0) * 1000;
@@ -426,7 +452,7 @@ export function createPortalSessionCheck(options: PortalSessionCheckOptions): Po
 
   async function gate(session: SessionRecord, context: PortalCheckContext): Promise<PortalGateVerdict> {
     const now = (context.now ?? Date.now)();
-    if (!portalCheckDue(session, now) || backingOff(session.id, now)) {
+    if ((!portalCheckDue(session, now) && !endedSince(session)) || backingOff(session.id, now)) {
       return { ok: true };
     }
     const outcome = await within(refresh(session, context), waitMs);
@@ -450,5 +476,5 @@ export function createPortalSessionCheck(options: PortalSessionCheckOptions): Po
     }
   }
 
-  return { refresh, gate };
+  return { refresh, gate, recheckOthers };
 }
