@@ -236,7 +236,6 @@ export function createPortalSessionCheck(options: PortalSessionCheckOptions): Po
   /** Keyed by the cookie's id, process memory only, like the vault beside it. */
   const inFlight = new Map<string, Promise<PortalRefreshOutcome>>();
   const retryAt = new Map<string, number>();
-  /** Keyed by user id: the session to spare, and when the portal ended the rest. */
   const endedOthers = new Map<string, { readonly keep: string; readonly at: number }>();
 
   function recheckOthers(userId: string, keepSessionId: string, at: number): void {
@@ -251,7 +250,6 @@ export function createPortalSessionCheck(options: PortalSessionCheckOptions): Po
     }
   }
 
-  /** Last vouched for before the portal ended it, by `recheckOthers`. */
   function endedSince(session: SessionRecord): boolean {
     const ended = endedOthers.get(session.userId);
     return ended !== undefined && session.id !== ended.keep && (session.portalCheckedAt ?? 0) <= ended.at;

@@ -16,7 +16,8 @@ Without a key, Chat still works in offline demo mode.
 - **Chat** — send a message, switch models, open a second thread
 - **Settings** — save gateway key, confirm the UI does not echo the raw key back
 - **Documents / Research / Images / Videos / Presentation** — one happy-path generate each (live key required for media)
-- **Workspaces** — create a desk, switch tabs, return to Default
+- **Agents** — open unified **Agents** (`/agents`), review a specialist, and confirm `/workspaces` redirects there
+- **Settings → Security & Privacy** — review optional two-factor authentication, password change, and any per-user assigned-endpoint gateway key controls
 
 ## Notes
 

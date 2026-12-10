@@ -1,8 +1,3 @@
-/**
- * The v3 design-system primitives (docs/internal/ui-haul/v3/design-system.md, section 5).
- * Styled by `ui.css` through `data-ui` attributes only, so they never collide with the legacy classes
- * in `app/globals.css` while screens migrate one at a time.
- */
 export { Badge, type BadgeProps, type BadgeTone } from "./badge";
 export { Button, type ButtonProps, type ButtonSize, type ButtonVariant } from "./button";
 export {

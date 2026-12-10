@@ -182,9 +182,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  // A throw past `main`'s own handler is a bug, not a refusal; it exits 1 like any other failure to
-  // rotate, but with its stack. Nothing has been written at that point either: `rotateWrapKey`
-  // reports every failure after its first write as a `WrapKeyRotationError` with `written` set.
   console.error(error);
   process.exit(1);
 });

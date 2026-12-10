@@ -21,10 +21,6 @@ export type TabHeaderProps = {
   actions?: ReactNode;
 };
 
-/**
- * Shared sticky hub header with v3 typography, hairline divider, solid opaque surface, and horizontal route
- * tabs carrying a 2px brand-blue active indicator (`design-system.md` §5 Tabs / §6 Shell).
- */
 export function TabHeader({
   title,
   description,

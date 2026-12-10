@@ -169,8 +169,6 @@ export async function changeAccountPassword(
   try {
     await store.revokeOtherSessionsForUser(session.userId, session.id, Date.now());
   } catch (error) {
-    // The password has changed and the portal has already ended every other portal session. Their
-    // host sessions ask the portal on their next request instead of waiting out the interval.
     hostPortalCheck().recheckOthers(session.userId, session.id, Date.now());
     log.error("password_change_sessions_not_revoked", { tenantId: session.tenantId, fault: faultOf(error) });
   }

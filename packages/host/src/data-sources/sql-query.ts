@@ -11,7 +11,7 @@
 import { ApiError } from "@agentforge/core";
 import type { DataSourceRow } from "./store";
 import { openTableAllowlist } from "./store";
-import { assertReadOnlySelect, dataSourceLimits, type SqlDialect, type SqlToken, tokenizeSql } from "./sql-guard";
+import { assertReadOnlyTokens, dataSourceLimits, type SqlDialect, type SqlToken, tokenizeSql } from "./sql-guard";
 import { runPostgresSelect } from "./postgres";
 import { mysqlConfig, runMysqlSelect } from "./mysql";
 
@@ -401,16 +401,10 @@ export function tableScan(
   return { refs, consumedAliases };
 }
 
-/** Every table the statement reads, as name parts. */
 export function tableReferences(tokens: SqlToken[], dialect: SqlDialect): string[][] {
   return tableScan(tokens, dialect).refs;
 }
 
-/**
- * Tokenize once, run the FROM/JOIN table scan, then the read-only guard — handing the guard the
- * alias token indexes the scan recognised so `FROM orders AS crosstab(order_id)` is read as an
- * alias declaration, not a call to the blocked `crosstab` relation reader.
- */
 export function guardedSelect(
   sqlText: string,
   dialect: SqlDialect,
@@ -422,13 +416,16 @@ export function guardedSelect(
   try {
     ({ refs, consumedAliases } = tableScan(tokens, dialect));
   } catch (error) {
-    // Read-only precedence: if the table scan cannot read the shape because a blocked function
-    // is used as a row source, the caller must still see `sql_read_only`, not a table 403. Re-run
-    // the guard without alias exemptions; its refusal wins, otherwise the table error stands.
-    assertReadOnlySelect(trimmed, dialect);
+    assertReadOnlyTokens(trimmed, tokens);
     throw error;
   }
-  const checked = assertReadOnlySelect(trimmed, dialect, { aliasIndexes: consumedAliases });
+  const explicitAsAliases = new Set(
+    [...consumedAliases].filter((idx) => {
+      const previous = tokens[idx - 1];
+      return previous?.kind === "word" && previous.text === "as";
+    }),
+  );
+  const checked = assertReadOnlyTokens(trimmed, tokens, explicitAsAliases);
   return { checked, refs };
 }
 

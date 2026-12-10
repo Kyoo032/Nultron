@@ -17,6 +17,8 @@ type TabsState = {
   value: string;
   select: (value: string) => void;
   baseId: string;
+  registerTab: (value: string, node: HTMLButtonElement | null) => void;
+  getTab: (value: string) => HTMLButtonElement | undefined;
 };
 
 const TabsContext = createContext<TabsState | null>(null);
@@ -31,15 +33,12 @@ const tabId = (baseId: string, value: string) => `${baseId}-tab-${value}`;
 const panelId = (baseId: string, value: string) => `${baseId}-panel-${value}`;
 
 export type TabsProps = {
-  /** Controlled value. */
   value?: string;
-  /** Uncontrolled starting value. */
   defaultValue?: string;
   onValueChange?: (value: string) => void;
   children: ReactNode;
 };
 
-/** Tabs follow a page header: 44px tabs, a 2px indicator that slides, counts as pills, arrow keys. */
 export function Tabs({ value, defaultValue = "", onValueChange, children }: TabsProps) {
   const [own, setOwn] = useState(defaultValue);
   const baseId = useId();
@@ -51,39 +50,54 @@ export function Tabs({ value, defaultValue = "", onValueChange, children }: Tabs
     },
     [value, onValueChange],
   );
-  return <TabsContext.Provider value={{ value: current, select, baseId }}>{children}</TabsContext.Provider>;
+  const tabNodesRef = useRef(new Map<string, HTMLButtonElement>());
+  const registerTab = useCallback((tabValue: string, node: HTMLButtonElement | null) => {
+    if (node) {
+      tabNodesRef.current.set(tabValue, node);
+    } else {
+      tabNodesRef.current.delete(tabValue);
+    }
+  }, []);
+  const getTab = useCallback((tabValue: string) => tabNodesRef.current.get(tabValue), []);
+  return (
+    <TabsContext.Provider value={{ value: current, select, baseId, registerTab, getTab }}>{children}</TabsContext.Provider>
+  );
 }
 
 export type TabListProps = HTMLAttributes<HTMLDivElement> & {
-  /** Names the set of tabs for assistive tech. */
   "aria-label": string;
 };
 
 export function TabList({ className, children, onKeyDown, ...rest }: TabListProps) {
-  const { value } = useTabs("TabList");
+  const { value, getTab } = useTabs("TabList");
   const listRef = useRef<HTMLDivElement>(null);
   const indicatorRef = useRef<HTMLSpanElement>(null);
+  const placeRef = useRef<() => void>(() => {});
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `value` is the trigger; the selected tab is read from the DOM
+  const place = useCallback(() => {
+    const indicator = indicatorRef.current;
+    if (!indicator) return;
+    const selected = getTab(value);
+    if (!selected) {
+      indicator.style.setProperty("--ui-ind-w", "0");
+      return;
+    }
+    indicator.style.setProperty("--ui-ind-x", `${selected.offsetLeft}px`);
+    indicator.style.setProperty("--ui-ind-w", String(selected.offsetWidth));
+  }, [getTab, value]);
+  placeRef.current = place;
+
+  useLayoutEffect(() => {
+    place();
+  }, [place]);
+
   useLayoutEffect(() => {
     const list = listRef.current;
-    const indicator = indicatorRef.current;
-    if (!list || !indicator) return;
-    const place = () => {
-      const selected = list.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
-      if (!selected) {
-        indicator.style.setProperty("--ui-ind-w", "0");
-        return;
-      }
-      indicator.style.setProperty("--ui-ind-x", `${selected.offsetLeft}px`);
-      indicator.style.setProperty("--ui-ind-w", String(selected.offsetWidth));
-    };
-    place();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(place);
+    if (!list || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => placeRef.current());
     observer.observe(list);
     return () => observer.disconnect();
-  }, [value]);
+  }, []);
 
   const onKeys = (event: KeyboardEvent<HTMLDivElement>) => {
     onKeyDown?.(event);
@@ -117,20 +131,23 @@ export function TabList({ className, children, onKeyDown, ...rest }: TabListProp
 
 export type TabProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "value"> & {
   value: string;
-  /** A count shown as a pill after the label. */
   count?: ReactNode;
 };
 
 export function Tab({ value, count, className, children, onClick, ...rest }: TabProps) {
-  const { value: current, select, baseId } = useTabs("Tab");
+  const { value: current, select, baseId, registerTab } = useTabs("Tab");
   const selected = current === value;
+  const tabRef = useCallback(
+    (node: HTMLButtonElement | null) => registerTab(value, node),
+    [registerTab, value],
+  );
   return (
     <button
+      ref={tabRef}
       type="button"
       role="tab"
       id={tabId(baseId, value)}
       aria-selected={selected}
-      // Only the shown panel is certain to be in the document (others unmount unless `keepMounted`).
       aria-controls={selected ? panelId(baseId, value) : undefined}
       tabIndex={selected ? 0 : -1}
       data-ui="tab"
@@ -149,7 +166,6 @@ export function Tab({ value, count, className, children, onClick, ...rest }: Tab
 
 export type TabPanelProps = HTMLAttributes<HTMLDivElement> & {
   value: string;
-  /** Keep the panel's content mounted while another tab is shown (it is hidden, not removed). */
   keepMounted?: boolean;
 };
 

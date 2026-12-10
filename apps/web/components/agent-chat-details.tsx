@@ -17,7 +17,6 @@ export function contextNearlyFull(usedTokens: number, contextLength?: number): b
   return Boolean(contextLength && contextLength > 0 && usedTokens / contextLength >= CONTEXT_NEAR_FULL);
 }
 
-/** Context usage as a whole percentage (0–100). Never displays a dollar figure. */
 export function contextUsagePercent(usedTokens: number, contextLength?: number): number {
   if (!contextLength || contextLength <= 0) {
     return 0;
@@ -76,10 +75,6 @@ export type ChatDetailsContentProps = {
   onNavigate?: () => void;
 };
 
-/**
- * The v3 Chat Details body: context window meter as a percentage (never dollars), retrieved sources,
- * and active/completed agent team sessions. Exported on its own so SSR tests can inspect it directly.
- */
 export function ChatDetailsContent({
   usedTokens,
   contextLength,
@@ -95,13 +90,12 @@ export function ChatDetailsContent({
     parts.length > 0
       ? parts
       : [{ label: t("chat.context.conversation"), detail: t("chat.context.conversationDetail"), tokens: used }];
-  // The stored parts may be labelled in either locale (host payload vs. this renderer), so the
-  // source rows are matched against both catalogs' labels.
   const sourceKeys = ["chat.context.knowledge", "chat.context.sources", "chat.context.memories"] as const;
   const sourceLabels = new Set(sourceKeys.flatMap((key) => [t(key), translate("en", key), translate("id", key)]));
   const sources = parts.filter((part) => part.tokens > 0 && sourceLabels.has(part.label));
 
   const meterParts = rows.slice(0, 3).map((row) => ({
+    id: `${row.label}:${row.detail ?? ""}`,
     value: Math.max(0, row.tokens),
     label: row.label,
     detail: row.detail,
@@ -189,10 +183,6 @@ export function ChatDetailsContent({
   );
 }
 
-/**
- * Compact topbar button that opens the v3 Chat Details popover (context window as %, sources,
- * and agent team sessions).
- */
 export function ChatDetailsPopover({
   usedTokens,
   contextLength,

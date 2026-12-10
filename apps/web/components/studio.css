@@ -1,18 +1,3 @@
-/*
- * Shared v3 Direction C ("Brand line") layout and surface styles for Dashboard and all 13 Studios.
- * Replaces legacy `dashboard-page.css` and `studio-minimal.css`.
- *
- * Rules:
- *   - Tokens only: type scale (`--t-xs` 13px floor), 4px spacing (`--s1`..`--s12`),
- *     radius family (`--r-xs`..`--r-lg`, `--r-pill`), v3 ink/surface/card/wash roles,
- *     and motion tokens (`--dur-1`..`--dur-4`, `--ease`, `--spring`).
- *   - Zero violet, lavender, or pink anywhere.
- *   - Single scrollport per studio (the outer pane owns scrolling; Edit owns its full-height timeline).
- *   - `prefers-reduced-motion: reduce` rests every transition and hover lift.
- */
-
-/* == Dashboard hub ================================================================================ */
-
 .dash-page {
   box-sizing: border-box;
   width: 100%;
@@ -116,8 +101,6 @@
 .dash-card:focus-visible .dash-card-open svg {
   transform: translateX(2px);
 }
-
-/* == Dashboard studio shell & sticky switcher bar ================================================= */
 
 .dash-studio-shell {
   display: flex;
@@ -254,8 +237,6 @@
   font-weight: 650;
 }
 
-/* == Shared StudioFrame shell ===================================================================== */
-
 .studio-shell {
   box-sizing: border-box;
   width: 100%;
@@ -346,8 +327,6 @@
   align-items: center;
   gap: var(--s2);
 }
-
-/* == Prompt-first composer card =================================================================== */
 
 .studio-composer {
   display: flex;
@@ -450,8 +429,6 @@
   color: var(--ink-3);
 }
 
-/* == Starter chip bar ============================================================================= */
-
 .studio-chips-row {
   display: flex;
   flex-wrap: wrap;
@@ -508,8 +485,6 @@
   opacity: 1;
   cursor: not-allowed;
 }
-
-/* == Collapsible drawer, disclosure, panels & alerts ============================================== */
 
 .studio-drawer {
   border: 1px solid var(--line);
@@ -622,8 +597,6 @@
   color: var(--info);
 }
 
-/* == Segmented pill control (e.g. Market depth Quick / Team) ====================================== */
-
 .studio-segmented {
   display: inline-flex;
   align-items: center;
@@ -670,8 +643,6 @@
   color: var(--ink-3);
   cursor: not-allowed;
 }
-
-/* == Gallery grid with hover caption reveal ======================================================= */
 
 .studio-gallery-grid {
   display: grid;
@@ -746,8 +717,6 @@
   }
 }
 
-/* == Guardrail footnote =========================================================================== */
-
 .studio-guardrail {
   margin: 0;
   font-size: var(--t-xs);
@@ -755,8 +724,6 @@
   font-weight: 450;
   color: var(--ink-3);
 }
-
-/* == Reduced motion =============================================================================== */
 
 @media (prefers-reduced-motion: reduce) {
   .dash-card-open svg,

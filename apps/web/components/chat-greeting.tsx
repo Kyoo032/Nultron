@@ -1,6 +1,6 @@
 "use client";
 
-import { type CSSProperties, useEffect, useReducer, useState } from "react";
+import { type CSSProperties, useEffect, useReducer, useRef, useState } from "react";
 import "./agent-harness.css";
 import { ChatKeyStatus } from "@/components/chat-key-status";
 import { Confetti } from "@/components/confetti";
@@ -16,7 +16,6 @@ import { useDeskNeedsKey } from "@/lib/use-desk-needs-key";
 export const CHAT_IDEAS = ["plan", "summarise", "rewrite", "decide"] as const;
 type ChatIdeaId = (typeof CHAT_IDEAS)[number];
 
-/** How long the mascot celebrates after a click before settling back to idle (~1.4 s). */
 const CHEER_MS = 1400;
 const CONFETTI_MS = 1600;
 
@@ -56,26 +55,19 @@ function IdeaChipIcon({ id }: { id: ChatIdeaId }) {
   );
 }
 
-/**
- * Clean single-viewport empty state for Chat: centered interactive mascot (`wave` on hover,
- * `celebrating` ~1.4 s on click), friendly greeting, connection status dot, and quiet team link.
- * Designed so the greeting + composer + 4 idea chips fit comfortably on 1440×900 and 390×844
- * without vertical scrolling.
- */
 export function ChatGreeting() {
   const brand = useProductBrand();
   const needsKey = useDeskNeedsKey();
   const [mood, dispatch] = useReducer(reduceHeroMood, INITIAL_HERO_MOOD);
   const [burst, setBurst] = useState(0);
+  const settleTimerRef = useRef<number | null>(null);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a second tap increments `burst` and re-arms the settle timer
-  useEffect(() => {
-    if (!mood.celebrating) {
-      return;
-    }
-    const timer = window.setTimeout(() => dispatch("settle"), CHEER_MS);
-    return () => window.clearTimeout(timer);
-  }, [mood.celebrating, burst]);
+  useEffect(
+    () => () => {
+      if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (burst === 0) {
@@ -112,6 +104,11 @@ export function ChatGreeting() {
           onClick={() => {
             dispatch("tap");
             setBurst((count) => count + 1);
+            if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current);
+            settleTimerRef.current = window.setTimeout(() => {
+              settleTimerRef.current = null;
+              dispatch("settle");
+            }, CHEER_MS);
           }}
         >
           <NultronMascot state={state} variant="full" size={96} decorative next={HERO_NEXT} />

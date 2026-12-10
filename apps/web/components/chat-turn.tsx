@@ -37,7 +37,6 @@ export type LiveTool = {
   output?: unknown;
   /** The latest progress line of a started tool (a worker's phase), drawn in its live row. */
   progress?: string;
-  /** Client timestamps for the Thinking cascade's per-step tabular mono duration. */
   startedAt?: number;
   finishedAt?: number;
 };
@@ -56,7 +55,6 @@ type Props = {
     failed?: boolean;
     /** The thread has no assistant reply yet: this is the first turn of a new chat. */
     firstTurn?: boolean;
-    /** Client timestamp (ms) when this live turn started, for the live tabular elapsed timer. */
     startedAt?: number;
   };
   /** Sends the word the step-limit sentence asks for. Absent, Continue is shown disabled. */
@@ -77,7 +75,6 @@ function PulseDots() {
   );
 }
 
-/** Classify a tool row for the Thinking cascade's status glyph (`run` spinner -> `done` check -> `error`). */
 export function toolStepState(tool: LiveTool): StepState {
   if (tool.status === "started") {
     return "run";

@@ -64,13 +64,11 @@ export type PasswordChangeBody = {
   readonly currentPassword: string;
   readonly newPassword: string;
   readonly confirmPassword: string;
-  /** An authenticator or recovery code, sent once the host has asked for one. */
   readonly code?: string;
 };
 
 export type PasswordChangeSubmission =
   | { readonly kind: "success" }
-  /** `needsCode`: the account has a confirmed authenticator, so the card shows the code field. */
   | { readonly kind: "error"; readonly message: string; readonly needsCode?: true };
 
 const FACTOR_ERRORS: ReadonlySet<string> = new Set(["password_factor_required", "password_factor_refused"]);

@@ -14,24 +14,13 @@ export type StudioFrameProps = {
   title: ReactNode;
   outcome?: ReactNode;
   outcomeTestId?: string;
-  /** Actions on the right of the header (Download, Reopen saved, Templates toggle). */
   actions?: ReactNode;
-  /** Optional status badge shown beside the title in compact header mode. */
   statusBadge?: ReactNode;
-  /**
-   * "compact" draws the streamlined v3 studio header (`IconTile` + title + outcome + actions);
-   * "mode" draws `ModeHeader` (preserving header art / `BuddyStage` where studios expect it).
-   */
   headerVariant?: StudioHeaderVariant;
-  /** Passed through to `ModeHeader` when `headerVariant="mode"`. */
   headerShapes?: boolean;
-  /** Container width recipe. `"full"` is reserved for full-height timeline workbenches (Edit). */
   width?: StudioFrameWidth;
-  /** Alert / error / cost-confirm banners rendered directly beneath the header. */
   alerts?: ReactNode;
-  /** Optional guardrail or scope note at the end of the studio. */
   guardrail?: ReactNode;
-  /** Forwarded ref to `<main>` (used by Edit for pane-visibility shortcut gating). */
   ref?: Ref<HTMLElement>;
   mainRef?: Ref<HTMLElement>;
   testId?: string;
@@ -47,13 +36,6 @@ const WIDTH_CLASS: Record<StudioFrameWidth, string> = {
   full: "studio-shell studio-shell-full",
 };
 
-/**
- * Shared v3 Direction C studio shell for all 13 built-in studios.
- *
- * Sets `data-ui="studio-frame"` on `<main>` so every studio inherits the v3 semantic palette
- * (including `--warn` / `--warn-soft`) without leaking onto unmigrated surfaces, keeps one
- * scrollport per pane, and unifies header, alerts, prompt-first body, and guardrail copy.
- */
 export function StudioFrame({
   mode,
   title,
@@ -142,7 +124,6 @@ const ALERT_TONE_CLASS: Record<StudioAlertTone, string> = {
   neutral: "studio-alert",
 };
 
-/** Inline alert banner for studio errors, cost confirmations, and notices. */
 export function StudioAlert({
   tone = "neutral",
   role = "alert",
@@ -164,7 +145,6 @@ export function StudioAlert({
   );
 }
 
-/** Collapsible disclosure for secondary studio controls so upfront setup forms stay hidden by default. */
 export function StudioDisclosure({
   summary,
   summaryTestId,

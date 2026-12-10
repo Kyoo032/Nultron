@@ -1,35 +1,3 @@
-/**
- * Phase 4 — rotating the key that every tenant's secrets and encrypted stores are sealed under.
- *
- * One wrap key (`AGENTFORGE_SECRETS_KEY`, or `.master-key` on a desk) encrypts every tenant's
- * `settings` payload, the per-session secrets on `auth_sessions` (`refresh_sealed`,
- * `endpoint_key_sealed`, and the `gateway_endpoint_mac` keyed from it), and all at-rest
- * encrypted columns/objects (`messages.content`, `tool_invocations.input/output`,
- * `agent_versions.system_prompt`, `artifacts.body`, `threads.title`, `knowledge_sources.name` on
- * thread cards, `knowledge_graph_nodes.label`, `customer_conversations`, `customer_messages`, and
- * `desk_files` objects) through `packages/core/src/crypto/envelope.ts`.
- *
- * **Decrypt everything before writing anything.** Every sealed payload across every store is opened
- * and re-sealed in memory first, and only if ALL of them opened does anything get written. A key
- * that is wrong for any single row or file therefore costs nothing.
- *
- * **A run that stops while writing is finished by running it again.** The writes go store by store,
- * so a failure partway (a full disk, a busy database) leaves some payloads under the new key and the
- * rest under the old. A payload that already opens with the new key is therefore left as it is: it
- * is already where the rotation would put it, and only a holder of the new key could have sealed it
- * (the envelope is authenticated), so the same command run again re-seals only what is left and
- * needs no journal. A failure after writing began is reported as
- * `WrapKeyRotationError.written`, never as a refusal that wrote nothing.
- *
- * **Verify after writing.** Each stored payload is read back and opened with the new key before the
- * run reports success.
- *
- * Desk file objects in COS (`AGENTFORGE_STORAGE=cos`) are not reachable from this synchronous drill,
- * so a run that finds one refuses before writing rather than strand it under the retired key.
- *
- * What is NOT rotated, and does not need to be: the gate verdict (`gateway_gate`) is plain JSON
- * carrying a key fingerprint, never a key, so no wrap key opens or closes it.
- */
 import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -118,18 +86,14 @@ function defaultSessionTokens(): SealedSessionTokens {
   return isServerMode() ? sqlSessionTokens(registeredTenantStateSql()) : NO_SESSION_TOKENS;
 }
 
-/** A live session's assigned endpoint, its MAC, and its sealed bearer key (migration 0025). */
 export type SessionEndpointSecrets = {
   readonly endpoint: string | null;
   readonly mac: string | null;
   readonly keySealed: string | null;
 };
 
-/** The endpoint MACs and sealed endpoint keys on `auth_sessions`, as the rotation reads and rewrites them. */
 export interface SealedSessionEndpoints {
-  /** Every live session holding a MAC or a sealed endpoint key. */
   list(): Array<{ readonly id: string } & SessionEndpointSecrets>;
-  /** Write `next` only if the row still holds exactly `expected` and is live. Whether it did. */
   replace(id: string, expected: SessionEndpointSecrets, next: Omit<SessionEndpointSecrets, "endpoint">): boolean;
   read(id: string): SessionEndpointSecrets | null;
 }
@@ -140,7 +104,6 @@ const NO_SESSION_ENDPOINTS: SealedSessionEndpoints = {
   read: () => null,
 };
 
-/** The session endpoint secrets over the hosted store's own connection. */
 export function sqlSessionEndpoints(sql: TenantStateSql): SealedSessionEndpoints {
   type Row = { gateway_endpoint: string | null; gateway_endpoint_mac: string | null; endpoint_key_sealed: string | null };
   const secrets = (row: Row): SessionEndpointSecrets => ({
@@ -292,7 +255,6 @@ export type RotateWrapKeyInput = {
   backend?: TenantStateBackend;
   /** Injected by the tests; defaults to `auth_sessions` in server mode and to nothing on a desk. */
   sessionTokens?: SealedSessionTokens;
-  /** Injected by the tests; defaults to `auth_sessions` in server mode and to nothing on a desk. */
   sessionEndpoints?: SealedSessionEndpoints;
   /** Injected by the tests; defaults to `registeredTenantStateSql()` for db backend or local sqlite file when present. */
   sql?: TenantStateSql | null;
@@ -408,13 +370,8 @@ function tableExists(sql: TenantStateSql, name: string): boolean {
   return Boolean(row?.found);
 }
 
-/** A payload that opens with the new key: an earlier run of this rotation wrote it before it stopped. */
 const ALREADY_ROTATED: unique symbol = Symbol("already-rotated");
 
-/**
- * The payload sealed in `envelope`, opened with the old key, or `ALREADY_ROTATED` when only the new
- * key opens it. Throws `refusal()` when neither does.
- */
 function openForRotation(
   envelope: EncryptedEnvelope,
   oldKey: Buffer,
@@ -424,7 +381,6 @@ function openForRotation(
   try {
     return { payload: decryptJson<unknown>(envelope, oldKey) };
   } catch {
-    // Not sealed under the old key; the new key is the only other one allowed.
   }
   try {
     decryptJson<unknown>(envelope, newKey);
@@ -466,10 +422,6 @@ function resealEnvelopeString(
   return opened === ALREADY_ROTATED ? ALREADY_ROTATED : JSON.stringify(encryptJson(opened.payload, newKey));
 }
 
-/**
- * A live session's endpoint MAC and sealed endpoint key under the new key, or `ALREADY_ROTATED`.
- * A null MAC stays null: it marks an endpoint nobody authenticated, and the rotation must not.
- */
 function resealSessionEndpoint(
   id: string,
   row: SessionEndpointSecrets,
@@ -749,7 +701,6 @@ export function rotateWrapKey(input: RotateWrapKeyInput): RotateWrapKeyResult {
       dataSources: 0,
       apiJobs: 0,
     };
-    /** The re-sealed string, or null for a value to leave as it is: plaintext, or already rotated. */
     const reseal = (raw: unknown, label: string): string | null => {
       const next = resealEnvelopeString(raw, oldKey, newKey, label);
       if (next === ALREADY_ROTATED) {
@@ -922,7 +873,6 @@ export function rotateWrapKey(input: RotateWrapKeyInput): RotateWrapKeyResult {
       };
     }
 
-    /** Phase two: write, then prove every write can be opened with the new key. */
     const writeAndVerify = (): { sessions: number; endpoints: number; changed: number } => {
       for (const entry of resealed) {
         backend.write(entry.tenantId, SETTINGS_KEY, entry.value);

@@ -43,8 +43,6 @@ const config: Config = {
         "3xl": ["32px", { lineHeight: "1.15" }],
         "4xl": ["40px", { lineHeight: "1.1" }],
         "5xl": ["48px", { lineHeight: "1.05" }],
-        // v3 semantic steps (docs/internal/ui-haul/v3/design-system.md), read from the tokens in globals.css.
-        // The numbered steps above keep today's values until the cleanup phase.
         label: ["var(--t-xs)", { lineHeight: "var(--lh-xs)" }],
         control: ["var(--t-sm)", { lineHeight: "var(--lh-sm)" }],
         body: ["var(--t-md)", { lineHeight: "var(--lh-md)" }],
@@ -74,7 +72,6 @@ const config: Config = {
         "2xl": "20px",
         "3xl": "28px",
         pill: "999px",
-        // v3 radius family.
         chip: "var(--r-xs)",
         control: "var(--r-sm)",
         card: "var(--r-md)",

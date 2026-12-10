@@ -144,11 +144,6 @@ export const addAssetPayloadSchema = z
   })
   .strict();
 
-/**
- * Write-time `add_asset` payload: same as `addAssetPayloadSchema` but the new asset id must be a
- * safe token. Replay keeps using the permissive schema so a project saved before the token rule
- * still opens.
- */
 export const addAssetWritePayloadSchema = z
   .object({
     asset: assetWriteSchema,
