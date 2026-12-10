@@ -64,7 +64,7 @@ import { PASSWORD_GRACE_ATTEMPTS, PASSWORD_LOCK_MS, PASSWORD_MAX_FAILED_ATTEMPTS
 import type { Account, Clock, Credential, PortalOps, PortalStore, User } from "../store/types";
 import type { AccessClaims } from "../jwt/sign";
 import type { PortalRuntime } from "./context";
-import { liveMfaUser, liveMfaUserInTx, type FactorResult } from "./totp";
+import { checkPasswordFactor, liveMfaUser, liveMfaUserInTx, type FactorResult } from "./totp";
 import { revokeWebSessions, ssoStandsInForChange } from "./web-session";
 
 /** What the steps need. `PortalRuntime` has all of it, so a route passes the runtime itself. */
@@ -552,6 +552,10 @@ export type OwnPasswordChangeResult =
   | { readonly kind: "refused"; readonly reason: PasswordRefusal }
   /** The current password did not prove, or the account is locked. No password was changed. */
   | { readonly kind: "wrong_current" }
+  /** A confirmed authenticator is enrolled and no code came with the change. */
+  | { readonly kind: "factor_required" }
+  /** The code did not prove, or the factor is locked. Counted like a sign-in's wrong code. */
+  | { readonly kind: "factor_refused" }
   /** Too many password operations are deriving already. */
   | { readonly kind: "busy" };
 
@@ -565,6 +569,9 @@ export type OwnPasswordChangeResult =
  * sign-in, costs the same derivation whether the account exists or not, and the replacement is
  * guarded by the hash that proof verified so a concurrent reset cannot be overwritten.
  *
+ * A person with a confirmed authenticator also proves it, with a code or a recovery code, through the
+ * sign-in's own factor step and its lockout (`checkPasswordFactor`). Without one, nothing is asked.
+ *
  * The write, the second liveness check, the other-session revocations and the audit row are one
  * transaction. A revocation that cannot commit means no password was changed either.
  */
@@ -575,6 +582,8 @@ export async function changeOwnPassword(
     readonly currentPassword: string;
     readonly newPassword: string;
     readonly confirmPassword: string;
+    /** An authenticator or recovery code; asked for only when a confirmed authenticator is enrolled. */
+    readonly code: string;
     readonly ip: string | null;
     readonly userAgent: string | null;
     readonly source: string;
@@ -602,10 +611,14 @@ export async function changeOwnPassword(
       return { kind: "unauthorized" };
     }
 
-    const credentialState = await runtime.store.tx(user.tenantId, async (ops) => ({
-      credential: await ops.credentials.findByUserId(user.id),
-      ssoOnly: await ssoStandsInForChange(ops, user),
-    }));
+    const credentialState = await runtime.store.tx(user.tenantId, async (ops) => {
+      const factor = await ops.totp.get(user.id);
+      return {
+        credential: await ops.credentials.findByUserId(user.id),
+        ssoOnly: await ssoStandsInForChange(ops, user),
+        factorEnrolled: !!factor?.sealed && factor.pendingUntil === null,
+      };
+    });
     if (!credentialState.credential || credentialState.ssoOnly) {
       return { kind: "password_mode_only" };
     }
@@ -636,6 +649,17 @@ export async function changeOwnPassword(
     });
     if (unacceptable) {
       return { kind: "refused", reason: unacceptable };
+    }
+    if (credentialState.factorEnrolled) {
+      const factor = await checkPasswordFactor(runtime, verified.user, {
+        code: input.code,
+        ip: input.ip,
+        userAgent: input.userAgent,
+        passwordHash: verified.currentHash,
+      });
+      if (factor !== "proved") {
+        return factor?.kind === "factor_required" ? { kind: "factor_required" } : { kind: "factor_refused" };
+      }
     }
 
     const fresh = await runtime.passwords.hash(input.newPassword);

@@ -78,6 +78,7 @@ async function main(): Promise<void> {
   const portalCheck = {
     refresh: async () => ({ kind: "no_tokens" as const }),
     gate: async () => ({ ok: true as const }),
+    recheckOthers: () => {},
   };
 
   for await (const line of iterator) {

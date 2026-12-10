@@ -207,6 +207,7 @@ const portalCheck: PortalSessionCheck = {
   async gate() {
     return { ok: true };
   },
+  recheckOthers() {},
 };
 
 function transcribeOk(): Transcriber {
