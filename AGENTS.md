@@ -158,6 +158,21 @@ pnpm ci:local                       # Full local CI suite
 - **`Kyoo032/Nultron-Desktop` (archived).** Retired Personal desktop releases (`0.15.1` final).
 - **`webapp-deploy/`.** Source Dockerfile, Compose stack, K8s manifests (`k8s/`), and backup/restore scripts. Do not invent a third deploy path.
 
+## Deploy targets and rollouts
+
+Three stacks, each isolated (own volumes, own `.env`). Never point one at another's data.
+
+| Target | Where | Serves | Image tag |
+|---|---|---|---|
+| Local pilot | Dell G15, `nultron-pilot-local` compose stack | CI preview: `https://nultron.localhost` and `https://portal.nultron.localhost` (Caddy on `127.0.0.1:443`) | `pilot-local` |
+| Dev preview (hypsme) | Lighthouse `43.165.195.135`, `/opt/nultron-dev-preview` | `https://hypsme.nultron-ai.xyz` | `dev-<sha8>` |
+| Production | Lighthouse, `/opt/nultron` | `https://app.nultron-ai.xyz` and `https://portal.nultron-ai.xyz` | full `<sha>` |
+
+- **The `Hosted deploy` workflow.** On a push to `dev` it runs `Preview rollout`; on a push to `main` it runs `Production rollout`. The `preview` environment currently targets the **local pilot** (`DEPLOY_HOST=127.0.0.1`, `DEPLOY_USER=nultron-preview`), so **merging to `dev` does not update hypsme**. The `production` environment targets the Lighthouse receiver.
+- **`dev` → hypsme (dev preview).** Use the stack's own rollout on the Lighthouse; do not invent a second path. In `/srv/nultron-deploy/source`, fetch `origin dev` and verify the full SHA is the branch tip, `git archive` it to a temp dir, build `nultron-web:dev-<sha8>` (`webapp-deploy/Dockerfile`) and `nultron-portal:dev-<sha8>` (`webapp-deploy/portal.Dockerfile`), set `NULTRON_IMAGE_TAG=dev-<sha8>` and `NULTRON_DEV_SHA=<full sha>` in `/opt/nultron-dev-preview/.env`, then `docker compose -f /opt/nultron-dev-preview/compose.yml up -d --remove-orphans`. Wait for `nultron-dev-preview-app-1` and `nultron-dev-preview-portal-1` to report healthy, then confirm `https://hypsme.nultron-ai.xyz` returns 200 and `NULTRON_DEV_SHA` is the commit. Isolated volumes: `nultron-dev-preview_nultron-dev-preview-{app-data,app-components,portal-pgdata}`; portal helper `sudo /opt/nultron-dev-preview/portal.sh`.
+- **`dev` → `main` (production).** Open a `dev` → `main` PR only after the exact candidate commit passed the hypsme preview and `pnpm ci:local --formal`, then merge with a **merge commit** (never squash/rebase) on Rizky's explicit go. The push to `main` triggers `Hosted deploy (Production rollout)` → `scripts/hosted-deploy-ssh.sh main <sha>` → the Lighthouse `nultron-deploy` receiver (`/opt/nultron-deploy`, forced command `receive-hosted-deploy.sh production`). It fetches `origin main`, refuses a SHA that is not the branch tip, builds `<sha>` images, repoints `NULTRON_IMAGE_TAG` in `/opt/nultron/.env`, recreates `app`, `portal`, `portal-prepare` and `portal-db`, and rolls back to the previous tag on a failed health check. It is the only production path; never deploy production from `dev` or a topic branch.
+- **Promotion budget.** `pnpm lane-guard` prints `NOTE promotion` when the `dev → main` diff exceeds the Devin Review budget (15,000 reviewed lines). Promote `dev` to `main` before merging more into `dev`; the note clears only when that promotion lands.
+
 ## Known traps
 
 - **Stage explicitly by path.** Never run `git add -A` or `git add .`. Local checkouts may hold untracked directories (such as `evidence/`, leftover retired `apps/desktop/` artifacts, or other local folders).
