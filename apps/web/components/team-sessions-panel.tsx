@@ -1,19 +1,20 @@
 "use client";
 
 import { useState } from "react";
+import { Badge, type BadgeTone, Button, Card, List } from "@/components/ui";
 import { t } from "@/lib/i18n";
 import { Link } from "@/lib/nav";
-import { unifiedAgentHref } from "@/lib/unified-agents";
 import type { DelegatedSessionInfo, DelegatedSessionStatus } from "@/lib/team-sessions";
+import { unifiedAgentHref } from "@/lib/unified-agents";
 
-function statusBadgeClass(status: DelegatedSessionStatus): string {
+function statusTone(status: DelegatedSessionStatus): BadgeTone {
   switch (status) {
     case "running":
-      return "bg-[var(--accent)]/15 text-[var(--accent)]";
+      return "accent";
     case "completed":
-      return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300";
+      return "ok";
     default:
-      return "bg-[var(--danger)]/15 text-[var(--danger)]";
+      return "danger";
   }
 }
 
@@ -63,7 +64,7 @@ export function TeamSessionsToggle({
       </svg>
       {count > 0 ? (
         <span
-          className="absolute -right-0.5 -top-0.5 inline-flex min-w-[16px] items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[10px] font-semibold leading-4 text-white"
+          className="absolute -right-1 -top-1 inline-flex min-w-[18px] items-center justify-center rounded-full bg-[var(--accent)] px-1 text-label font-semibold leading-none text-[var(--on-accent)]"
           data-testid="team-sessions-badge"
         >
           {count}
@@ -93,9 +94,11 @@ export function TeamSessionsPanel({
         <div>
           <h2 className="agent-harness-title">{t("agents.teamSessions.title")}</h2>
         </div>
-        <button
-          type="button"
-          className="btn btn-ghost btn-icon agent-harness-close"
+        <Button
+          variant="ghost"
+          size="sm"
+          iconOnly
+          className="agent-harness-close"
           onClick={onClose}
           aria-label={t("harness.panel.close")}
           title={t("harness.panel.close")}
@@ -113,85 +116,93 @@ export function TeamSessionsPanel({
           >
             <path d="M18 6 6 18M6 6l12 12" />
           </svg>
-        </button>
+        </Button>
       </header>
 
       <div className="agent-harness-body">
-        <p className="text-xs text-[var(--text-3)]" data-testid="team-sessions-hint">
+        <p className="text-label text-[var(--ink-3)]" data-testid="team-sessions-hint">
           {t("agents.teamSessions.hint")}
         </p>
 
         {sessions.length === 0 ? (
-          <p className="text-sm text-[var(--text-3)]" data-testid="team-sessions-empty">
-            {t("agents.teamSessions.empty")}
-          </p>
+          <Card padded>
+            <p className="text-control text-[var(--ink-3)]" data-testid="team-sessions-empty">
+              {t("agents.teamSessions.empty")}
+            </p>
+          </Card>
         ) : (
-          <ul className="space-y-2.5" data-testid="team-sessions-list">
+          <List className="gap-3" data-testid="team-sessions-list">
             {sessions.map((session) => {
               const expanded = expandedId === session.id;
               return (
-                <li
+                <Card
+                  as="li"
+                  padded
                   key={session.id}
-                  className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3"
                   data-testid="team-session-item"
                   data-status={session.status}
                   data-agent={session.agentKey}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-[var(--text)]">{session.agentName}</p>
-                      <p className="mt-0.5 text-xs text-[var(--text-2)]">{session.task}</p>
+                      <p className="truncate text-control font-semibold text-[var(--ink)]">{session.agentName}</p>
+                      <p className="mt-1 text-label text-[var(--ink-2)]">{session.task}</p>
                     </div>
-                    <span
-                      className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${statusBadgeClass(session.status)}`}
+                    <Badge
+                      size="sm"
+                      tone={statusTone(session.status)}
+                      dot
+                      live={session.status === "running"}
                       data-testid="team-session-status"
                     >
                       {t(`agents.teamSessions.status.${session.status}`)}
-                    </span>
+                    </Badge>
                   </div>
 
                   {session.toolsUsed.length > 0 ? (
-                    <p className="mt-1.5 text-[11px] text-[var(--text-3)]">
+                    <p className="mt-2 font-mono text-label text-[var(--ink-3)]">
                       {t("agents.teamSessions.tools", { tools: session.toolsUsed.join(" · ") })}
                     </p>
                   ) : null}
 
                   {session.error ? (
-                    <p className="mt-1.5 text-xs text-[var(--danger)]">{session.error}</p>
+                    <p className="mt-2 text-label text-[var(--danger)]">{session.error}</p>
                   ) : null}
 
                   {expanded && session.summary ? (
                     <p
-                      className="mt-2 break-words whitespace-pre-wrap border-t border-[var(--line)] pt-2 text-xs text-[var(--text-2)]"
+                      className="mt-3 break-words whitespace-pre-wrap border-t border-[var(--line)] pt-2 text-label text-[var(--ink-2)]"
                       data-testid="team-session-summary"
                     >
                       {session.summary}
                     </p>
                   ) : null}
 
-                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
                     {session.summary ? (
-                      <button
-                        type="button"
-                        className="btn btn-secondary text-xs"
+                      <Button
+                        variant="secondary"
+                        size="sm"
                         onClick={() => setExpandedId(expanded ? null : session.id)}
                         data-testid="team-session-toggle-summary"
                       >
                         {expanded ? t("agents.delegate.hide") : t("agents.delegate.show")}
-                      </button>
+                      </Button>
                     ) : null}
                     <Link
                       href={sessionHref(session)}
-                      className="text-xs font-medium text-[var(--accent)] hover:underline"
+                      data-ui="button"
+                      data-variant="ghost"
+                      data-size="sm"
                       data-testid="team-session-direct-link"
                     >
                       {t("agents.teamSessions.openDirect")}
                     </Link>
                   </div>
-                </li>
+                </Card>
               );
             })}
-          </ul>
+          </List>
         )}
       </div>
     </aside>

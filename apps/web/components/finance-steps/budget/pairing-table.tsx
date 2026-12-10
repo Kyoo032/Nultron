@@ -27,16 +27,17 @@ import {
   type BudgetProposal,
   type BudgetProposalState,
 } from "@/lib/finance-budget";
+import { Badge, type BadgeTone } from "@/components/ui";
 import { t } from "@/lib/i18n";
 
-const CHIP: Record<BudgetConfidence, string> = {
-  high: "bg-[var(--ok,var(--surface-2))] text-[var(--text)]",
-  medium: "bg-[var(--surface-2,var(--surface))] text-[var(--text-2)]",
-  low: "bg-[var(--warn,var(--surface))] text-[var(--text)]",
-  none: "bg-[var(--surface)] text-[var(--text-3)]",
+const CHIP_TONE: Record<BudgetConfidence, BadgeTone> = {
+  high: "ok",
+  medium: "neutral",
+  low: "warn",
+  none: "neutral",
 };
 
-const CELL = "border-b border-[var(--line)] px-2 py-1 align-top text-[var(--text)]";
+const CELL = "border-b border-[var(--line)] px-2 py-1.5 align-top text-[var(--ink)]";
 
 function Chip({ pair }: { pair: BudgetProposal }) {
   const level = budgetConfidence(pair);
@@ -49,13 +50,9 @@ function Chip({ pair }: { pair: BudgetProposal }) {
           score: Math.round(pair.score * 100),
         });
   return (
-    <span
-      className={`inline-block rounded px-1.5 py-0.5 text-[10px] ${CHIP[level]}`}
-      data-testid="budget-pair-chip"
-      data-stage={group}
-    >
+    <Badge tone={CHIP_TONE[level]} size="sm" data-testid="budget-pair-chip" data-stage={group}>
       {label}
-    </span>
+    </Badge>
   );
 }
 
@@ -77,13 +74,13 @@ function Candidates({
   }
   const budgetLabel = pair.budgetLabel;
   return (
-    <div className="mt-1 flex flex-wrap gap-1" data-testid={`budget-candidates-${budgetLabel}`}>
-      <span className="text-[10px] text-[var(--text-3)]">{t("finance.budget.pairing.didYouMean")}</span>
+    <div className="mt-1 flex flex-wrap items-center gap-1" data-testid={`budget-candidates-${budgetLabel}`}>
+      <span className="text-[length:var(--t-xs)] text-[var(--ink-3)]">{t("finance.budget.pairing.didYouMean")}</span>
       {offered.map((candidate) => (
         <button
           key={candidate.label}
           type="button"
-          className="rounded border border-[var(--line)] px-1.5 py-0.5 text-[10px] text-[var(--text-2)] hover:text-[var(--text)]"
+          className="rounded-[var(--r-xs)] border border-[var(--line-strong)] bg-[var(--card)] px-2 py-0.5 text-[length:var(--t-xs)] text-[var(--ink-2)] hover:border-[var(--accent)] hover:text-[var(--ink)]"
           onClick={() => onPairs(repairBudgetPair(state.pairs, budgetLabel, candidate.label))}
           disabled={locked}
           title={t("finance.budget.pairing.candidateTitle", {

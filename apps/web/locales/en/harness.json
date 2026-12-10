@@ -188,6 +188,7 @@
     "contextUsage": "Context and usage",
     "ownHarness": "The {name} harness",
     "runsInChat": "Runs in this chat, with its checks.",
-    "runsInStudio": "Runs in the {name} Dashboard. Open it when you want extra controls to customize your prompt and run dedicated checks."
+    "runsInStudio": "Runs in the {name} Dashboard. Open it when you want extra controls to customize your prompt and run dedicated checks.",
+    "technicalToggle": "Tools, limits & harness details"
   }
 }

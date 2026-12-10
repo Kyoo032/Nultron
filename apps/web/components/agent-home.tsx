@@ -2,6 +2,7 @@
 
 import "./agent-harness.css";
 import { ModeIcon, isModeIconName } from "@/components/mode-icons";
+import { Badge, Button, Card, IconTile } from "@/components/ui";
 import { skillLabel } from "@/lib/harness-copy";
 import { t } from "@/lib/i18n";
 import type { UnifiedAgentView } from "@agentforge/core";
@@ -35,17 +36,21 @@ export function AgentHome({
 
   return (
     <section className="agent-home" data-testid="agent-home" data-mode={modeKey}>
-      <div className="agent-home-tile" aria-hidden="true">
-        <ModeIcon name={isModeIconName(modeKey) ? modeKey : "chat"} size={30} strokeWidth={1.75} />
-      </div>
+      <IconTile size="lg" solid className="agent-home-tile">
+        <ModeIcon name={isModeIconName(modeKey) ? modeKey : "chat"} size={24} strokeWidth={1.8} />
+      </IconTile>
       <h1 className="agent-home-greeting">{t("agents.home.greeting", { name })}</h1>
       <p className="agent-home-tagline">{agent.role}</p>
-      {promptExcerpt ? <p className="agent-home-tagline" data-testid="agent-home-prompt">{promptExcerpt}</p> : null}
+      {promptExcerpt ? (
+        <p className="agent-home-prompt" data-testid="agent-home-prompt">
+          {promptExcerpt}
+        </p>
+      ) : null}
       {/* Only true of an agent whose own harness is a tool of this chat; the studio note says the rest. */}
       {agent.conversation === "harness" ? (
-        <span className="agent-home-badge" data-testid="agent-home-badge">
+        <Badge tone="accent" dot data-testid="agent-home-badge">
           {t("agents.home.badge")}
-        </span>
+        </Badge>
       ) : null}
 
       {shown.length > 0 ? (
@@ -53,11 +58,15 @@ export function AgentHome({
           <h2 className="agent-home-skills-title">{t("agents.home.skills")}</h2>
           <ul className="agent-harness-chips agent-home-chips" data-testid="agent-home-skills">
             {shown.map((skill) => (
-              <li key={skill.id} className="agent-harness-chip">
-                {skillLabel(modeKey, skill)}
+              <li key={skill.id}>
+                <Badge tone="neutral">{skillLabel(modeKey, skill)}</Badge>
               </li>
             ))}
-            {hidden > 0 ? <li className="agent-harness-chip agent-harness-chip-more">{`+${hidden}`}</li> : null}
+            {hidden > 0 ? (
+              <li>
+                <Badge tone="neutral">{`+${hidden}`}</Badge>
+              </li>
+            ) : null}
           </ul>
         </div>
       ) : null}
@@ -67,13 +76,13 @@ export function AgentHome({
       </p>
 
       {offersStudio ? (
-        <div className="agent-home-studio" data-testid="agent-home-studio">
+        <Card padded className="agent-home-studio" data-testid="agent-home-studio">
           <h2 className="agent-home-studio-title">{t("agents.home.studioTitle", { name })}</h2>
           <p className="agent-home-studio-note">{t("agents.home.studioNote", { name })}</p>
-          <button type="button" className="btn btn-secondary" onClick={onOpenStudio} data-testid="agent-open-studio">
+          <Button variant="secondary" onClick={onOpenStudio} data-testid="agent-open-studio">
             {t("agents.home.openStudio", { name })}
-          </button>
-        </div>
+          </Button>
+        </Card>
       ) : null}
     </section>
   );

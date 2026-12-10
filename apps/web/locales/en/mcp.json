@@ -1,6 +1,7 @@
 {
   "title": "Connectors (MCP)",
   "intro": "Connect Gmail, Google Drive, OneDrive, and Notion as read-only sources for this desk.",
+  "connectedCount": "{count} connected",
   "loading": "Loading connectors…",
   "boundaries": {
     "title": "Sandbox & Agent Boundaries",

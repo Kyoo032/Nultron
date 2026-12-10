@@ -59,7 +59,7 @@ export function JobProgressList({ progress, busy, mode, testId = "job-progress",
   const active = progress.phases.find((phase) => phase.status === "active");
   return (
     <div
-      className="flex items-start gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-sm"
+      className="flex items-start gap-3 rounded-[var(--r-md)] border border-[var(--line)] bg-[var(--card)] px-4 py-3 text-[length:var(--t-sm)] shadow-[var(--e1)]"
       data-testid={testId}
       aria-live="polite"
     >
@@ -78,7 +78,7 @@ export function JobProgressList({ progress, busy, mode, testId = "job-progress",
         ) : null}
         {elapsed && busy ? <ElapsedLine testId={testId} /> : null}
         {progress.round ? (
-          <p className="mb-1 text-xs font-medium text-[var(--accent)]" data-testid={`${testId}-round`}>
+          <p className="mb-1 text-xs font-medium text-[var(--accent-ink)]" data-testid={`${testId}-round`}>
             {t("common.jobProgress.round", {
               round: progress.round.round,
               total: progress.round.total,
@@ -92,7 +92,7 @@ export function JobProgressList({ progress, busy, mode, testId = "job-progress",
             const count = last?.total ? ` ${last.current ?? phase.steps.length}/${last.total}` : "";
             const iconClass =
               phase.status === "active"
-                ? "text-[var(--accent)]"
+                ? "text-[var(--accent-ink)]"
                 : phase.status === "failed"
                   ? "text-[var(--danger)]"
                   : "text-[var(--text-3)]";

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { formatBytes } from "@agentforge/core/format-bytes";
+import { Button, Card, CardBody, CardHead, Progress } from "@/components/ui";
 import { apiFetch } from "@/lib/api-client";
 import { useHostCapabilities } from "@/lib/host-capabilities";
 import { t } from "@/lib/i18n";
@@ -91,8 +92,6 @@ export function largestFrom(payload: unknown): MediaItem[] {
     .filter((item) => item.id !== "" && item.sizeBytes > 0);
 }
 
-const rowButtonClass = "rounded-md px-2 py-1 text-sm text-[var(--danger)] underline disabled:opacity-50";
-
 export function SettingsStorageCard() {
   const capabilities = useHostCapabilities();
   const [usage, setUsage] = useState<StorageUsage | null>(null);
@@ -148,84 +147,92 @@ export function SettingsStorageCard() {
   }
 
   const percent = usage?.percent ?? 0;
-  const barTone = usage?.blocked ? "var(--danger)" : usage?.warning ? "var(--warn, var(--danger))" : "var(--accent)";
+  const progressTone = usage?.blocked ? "danger" : usage?.warning ? "warn" : undefined;
 
   return (
-    <section
-      className="mt-6 space-y-4 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4"
-      data-testid="settings-storage"
-    >
-      <div>
-        <h2 className="font-medium text-[var(--text)]">{t("settings.storage.heading")}</h2>
-        <p className="mt-1 text-xs text-[var(--text-3)]">{t("settings.storage.help")}</p>
-      </div>
-
-      {!loaded ? (
-        <p className="text-sm text-[var(--text-3)]">{t("settings.storage.loading")}</p>
-      ) : usage === null ? (
-        <p className="text-sm text-[var(--danger)]" data-testid="settings-storage-error">
-          {t("settings.storage.failed")}
-        </p>
-      ) : (
-        <div className="space-y-2">
-          <p className="text-sm text-[var(--text)]" data-testid="settings-storage-used">
-            {usage.limitBytes === null
-              ? t("settings.storage.usedNoLimit", { used: formatBytes(usage.usedBytes) })
-              : t("settings.storage.used", {
-                  used: formatBytes(usage.usedBytes),
-                  limit: formatBytes(usage.limitBytes),
-                  percent: String(usage.percent ?? 0),
-                })}
+    <Card as="section" data-testid="settings-storage">
+      <CardHead level={2} title={t("settings.storage.heading")} sub={t("settings.storage.help")} />
+      <CardBody className="space-y-4">
+        {!loaded ? (
+          <p className="text-control text-[var(--ink-3)]">{t("settings.storage.loading")}</p>
+        ) : usage === null ? (
+          <p className="text-control font-medium text-[var(--danger)]" data-testid="settings-storage-error">
+            {t("settings.storage.failed")}
           </p>
-          <div className="h-2 w-full overflow-hidden rounded-pill bg-[var(--line)]">
-            <div
-              className="h-full rounded-pill"
-              style={{ width: `${Math.min(100, Math.max(0, percent))}%`, background: barTone }}
-            />
-          </div>
-          {usage.blocked ? (
-            <p className="text-sm text-[var(--danger)]" data-testid="settings-storage-full">
-              {t("settings.storage.full")}
-            </p>
-          ) : usage.warning ? (
-            <p className="text-sm text-[var(--text-2)]" data-testid="settings-storage-low">
-              {t("settings.storage.low")}
-            </p>
-          ) : null}
-        </div>
-      )}
-
-      <div className="space-y-1 border-t border-[var(--line)] pt-4">
-        <p className="text-sm text-[var(--text)]">{t("settings.storage.biggest")}</p>
-        {items.length === 0 ? (
-          <p className="text-xs text-[var(--text-3)]">{t("settings.storage.empty")}</p>
         ) : (
-          <ul className="space-y-1" data-testid="settings-storage-items">
-            {items.map((item) => (
-              <li key={item.id} className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-sm text-[var(--text-2)]">
-                  {item.kind} · {formatBytes(item.sizeBytes)}
-                </span>
-                <button
-                  type="button"
-                  className={rowButtonClass}
-                  data-testid={`settings-storage-delete-${item.id}`}
-                  disabled={busyId !== null}
-                  onClick={() => void onDelete(item.id)}
-                >
-                  {t("settings.storage.delete")}
-                </button>
-              </li>
-            ))}
-          </ul>
+          <div className="space-y-2">
+            <p className="text-control font-medium tabular-nums text-[var(--ink)]" data-testid="settings-storage-used">
+              {usage.limitBytes === null
+                ? t("settings.storage.usedNoLimit", { used: formatBytes(usage.usedBytes) })
+                : t("settings.storage.used", {
+                    used: formatBytes(usage.usedBytes),
+                    limit: formatBytes(usage.limitBytes),
+                    percent: String(usage.percent ?? 0),
+                  })}
+            </p>
+            <Progress
+              value={Math.min(100, Math.max(0, percent))}
+              tone={progressTone}
+              aria-label={t("settings.storage.heading")}
+            />
+            {usage.blocked ? (
+              <p
+                className="rounded-control bg-[var(--danger-soft)] px-3 py-2 text-label font-medium text-[var(--danger)]"
+                data-testid="settings-storage-full"
+              >
+                {t("settings.storage.full")}
+              </p>
+            ) : usage.warning ? (
+              <p
+                className="rounded-control bg-[var(--warn-soft)] px-3 py-2 text-label font-medium text-[var(--warn)]"
+                data-testid="settings-storage-low"
+              >
+                {t("settings.storage.low")}
+              </p>
+            ) : null}
+          </div>
         )}
-      </div>
 
-      {error ? (
-        <p className="text-sm text-[var(--danger)]" data-testid="settings-storage-delete-error">
-          {error}
-        </p>
-      ) : null}
-    </section>
+        <div className="space-y-2 border-t border-[var(--line)] pt-4">
+          <p className="text-control font-semibold text-[var(--ink)]">{t("settings.storage.biggest")}</p>
+          {items.length === 0 ? (
+            <p className="text-label text-[var(--ink-3)]">{t("settings.storage.empty")}</p>
+          ) : (
+            <ul className="divide-y divide-[var(--line)]" data-testid="settings-storage-items">
+              {items.map((item) => (
+                <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
+                  <span className="text-control text-[var(--ink-2)]">
+                    <span className="font-medium text-[var(--ink)]">{item.kind}</span>
+                    <span className="mx-1.5 text-[var(--ink-3)]">·</span>
+                    <span className="font-mono text-label tabular-nums">{formatBytes(item.sizeBytes)}</span>
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    tone="danger"
+                    size="sm"
+                    busy={busyId === item.id}
+                    data-testid={`settings-storage-delete-${item.id}`}
+                    disabled={busyId !== null}
+                    onClick={() => void onDelete(item.id)}
+                  >
+                    {t("settings.storage.delete")}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        {error ? (
+          <p
+            className="rounded-control border border-[color-mix(in_srgb,var(--danger)_35%,var(--line))] bg-[var(--danger-soft)] px-3 py-2 text-label font-medium text-[var(--danger)]"
+            data-testid="settings-storage-delete-error"
+          >
+            {error}
+          </p>
+        ) : null}
+      </CardBody>
+    </Card>
   );
 }

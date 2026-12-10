@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { FormattedText } from "@/components/formatted-text";
+import { Button } from "@/components/ui";
 import { getArtifact } from "@/lib/artifacts-client";
 import { t } from "@/lib/i18n";
 import {
@@ -76,35 +77,49 @@ export function DossierCard({ model, defaultOpen = false, initialMarkdown }: Car
   const headings = model.sections.slice(0, OUTLINE_SHOWN);
   const showView = open && artifactId !== null;
 
+  useEffect(() => {
+    if (!showView) {
+      return;
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setOpen(false);
+      }
+    }
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [showView]);
+
   return (
     <section
-      className={`${showView ? "" : "max-w-[24rem] "}min-w-0 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-3 shadow-elev-1`}
+      className="chat-result-card min-w-0 p-4"
+      data-ui="card"
       data-testid="chat-dossier-card"
       data-artifact-id={artifactId ?? undefined}
       data-open={showView ? "true" : "false"}
     >
       <div className="min-w-0">
-        <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-[var(--text-3)]">
+        <p className="text-[var(--t-xs)] font-semibold uppercase tracking-[0.08em] text-[var(--ink-3)]">
           {t("agents.dossier.label")}
         </p>
         <h4
-          className="mt-0.5 break-words text-sm font-semibold text-[var(--text)] [overflow-wrap:anywhere]"
+          className="mt-1 break-words text-[var(--t-md)] font-semibold text-[var(--ink)] [overflow-wrap:anywhere]"
           data-testid="chat-dossier-title"
         >
           {title}
         </h4>
         <p
-          className="mt-0.5 min-w-0 text-xs text-[var(--text-2)] [overflow-wrap:anywhere]"
+          className="mt-1 min-w-0 text-[var(--t-xs)] text-[var(--ink-2)] [overflow-wrap:anywhere]"
           data-testid="chat-dossier-meta"
         >
           {sourcesLabel(model.sourceCount)} · {sectionsLabel(model.sections.length)}
         </p>
         {model.checksPassed ? (
-          <p className="mt-0.5 text-xs text-[var(--text-2)]" data-testid="chat-dossier-checks">
+          <p className="mt-1 text-[var(--t-xs)] text-[var(--ink-2)]" data-testid="chat-dossier-checks">
             {t("agents.dossier.checksPassed")}
           </p>
         ) : (
-          <p className="mt-0.5 text-xs text-[var(--danger)]" data-testid="chat-dossier-checks" data-failed="true">
+          <p className="mt-1 text-[var(--t-xs)] text-[var(--danger)]" data-testid="chat-dossier-checks" data-failed="true">
             {checksLabel(model.failedChecks)}
           </p>
         )}
@@ -112,14 +127,14 @@ export function DossierCard({ model, defaultOpen = false, initialMarkdown }: Car
 
       {headings.length > 0 ? (
         <ol
-          className="mt-2 space-y-0.5 text-xs text-[var(--text-2)]"
+          className="mt-3 space-y-1 text-[var(--t-xs)] text-[var(--ink-2)]"
           aria-label={t("agents.dossier.outlineAria")}
           data-testid="chat-dossier-outline"
         >
           {headings.map((heading, index) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: headings and dossier cards have no id; the index keeps repeated entries distinct
             <li key={`${index}-${heading}`} className="flex min-w-0 gap-2">
-              <span className="shrink-0 tabular-nums text-[var(--text-3)]">{index + 1}</span>
+              <span className="shrink-0 font-mono tabular-nums text-[var(--ink-3)]">{index + 1}</span>
               <span className="min-w-0 truncate" title={heading}>
                 {heading}
               </span>
@@ -129,45 +144,71 @@ export function DossierCard({ model, defaultOpen = false, initialMarkdown }: Car
       ) : null}
 
       {artifactId === null ? (
-        <p className="mt-2 text-xs text-[var(--text-3)]" data-testid="chat-dossier-not-saved">
+        <p className="mt-2 text-[var(--t-xs)] text-[var(--ink-3)]" data-testid="chat-dossier-not-saved">
           {t("agents.dossier.notSaved")}
         </p>
       ) : null}
 
       {artifactId ? (
         <div className="mt-3 flex gap-2">
-          <button
-            type="button"
-            className="btn btn-secondary flex-1"
+          <Button
+            variant="secondary"
+            size="sm"
+            className="flex-1"
             onClick={onToggle}
             aria-expanded={open}
             aria-label={t(open ? "agents.dossier.closeAria" : "agents.dossier.openAria", { title })}
             data-testid="chat-dossier-open"
           >
             {open ? t("agents.dossier.close") : t("agents.dossier.open")}
-          </button>
+          </Button>
         </div>
       ) : null}
 
       {showView ? (
-        <div
-          className="mt-3 max-h-[32rem] min-w-0 overflow-auto border-t border-[var(--line)] pt-3"
-          role="region"
-          aria-label={t("agents.dossier.viewAria", { title })}
-          data-testid="chat-dossier-view"
-        >
-          {body.status === "loaded" ? (
-            <FormattedText text={body.markdown} className="text-sm" testId="chat-dossier-text" />
-          ) : body.status === "failed" ? (
-            <p className="text-xs text-[var(--danger)]" role="alert" data-testid="chat-dossier-error">
-              {t("agents.dossier.loadFailed")}
-            </p>
-          ) : (
-            <p className="text-xs text-[var(--text-3)]" data-testid="chat-dossier-loading">
-              {t("agents.dossier.loading")}
-            </p>
-          )}
-        </div>
+        <>
+          <div className="chat-dossier-scrim" aria-hidden="true" onClick={() => setOpen(false)} />
+          <div
+            className="chat-dossier-sheet"
+            role="dialog"
+            aria-label={t("agents.dossier.viewAria", { title })}
+            data-testid="chat-dossier-view"
+          >
+            <div className="chat-dossier-sheet-head">
+              <div className="min-w-0">
+                <p className="text-[var(--t-xs)] font-semibold uppercase tracking-[0.08em] text-[var(--ink-3)]">
+                  {t("agents.dossier.label")}
+                </p>
+                <h4 className="truncate text-[var(--t-lg)] font-bold text-[var(--ink)]">{title}</h4>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                iconOnly
+                onClick={() => setOpen(false)}
+                aria-label={t("agents.dossier.closeAria", { title })}
+                data-testid="chat-dossier-sheet-close"
+              >
+                <svg data-ui="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M6 6l12 12M18 6 6 18" />
+                </svg>
+              </Button>
+            </div>
+            <div className="chat-dossier-sheet-body">
+              {body.status === "loaded" ? (
+                <FormattedText text={body.markdown} className="text-sm" testId="chat-dossier-text" />
+              ) : body.status === "failed" ? (
+                <p className="text-[var(--t-xs)] text-[var(--danger)]" role="alert" data-testid="chat-dossier-error">
+                  {t("agents.dossier.loadFailed")}
+                </p>
+              ) : (
+                <p className="text-[var(--t-xs)] text-[var(--ink-3)]" data-testid="chat-dossier-loading">
+                  {t("agents.dossier.loading")}
+                </p>
+              )}
+            </div>
+          </div>
+        </>
       ) : null}
     </section>
   );

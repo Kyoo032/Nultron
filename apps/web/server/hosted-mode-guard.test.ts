@@ -165,3 +165,10 @@ describe("the hosted compose file pins the flag rather than relying on the optio
     expect(composeSource).toContain("required: false");
   });
 });
+
+describe("production SPA shell serves root-relative assets in both hosted and standalone modes", () => {
+  it("rewrites ./assets/... for standalone production servers as well as hosted ones", () => {
+    expect(serverSource).toContain("const appShell = hosted ? hostedShell(rawShell) : rootRelativeAssets(rawShell);");
+    expect(serverSource).not.toContain('res.sendFile("index.html"');
+  });
+});

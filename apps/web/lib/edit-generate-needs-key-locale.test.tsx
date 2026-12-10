@@ -44,7 +44,7 @@ describe("the Edit Generate tab's needs-key line", () => {
     const line = note(generate(true));
 
     expect(line).toContain("Add a Toko Token gateway key in");
-    expect(line).toContain('<a class="underline" href="/settings"');
+    expect(line).toMatch(/<a[^>]*\bunderline\b[^>]*href="\/settings"/);
     expect(line).toContain(`>${t("rail.settings")}</a>`);
     expect(line.endsWith(" to generate.")).toBe(true);
   });

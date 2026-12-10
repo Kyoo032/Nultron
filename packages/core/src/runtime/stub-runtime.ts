@@ -2,7 +2,7 @@ import { getTool } from "../tools/registry";
 import { summarizeParts } from "../content/parse-run-input";
 import type { AgentRuntime, RuntimeEvent } from "./types";
 import { invokeToolGuarded } from "./invoke-guarded";
-import { attachedTextsOf, createEgressGuard, userTextOf } from "./egress-guard";
+import { createEgressGuard, userTextOf } from "./egress-guard";
 import { currentOutboundGuard } from "../security/outbound-guard";
 import { createToolBudget } from "./tool-budget";
 import { resolveRequestReasoningEffort } from "../models/reasoning-effort";
@@ -58,7 +58,6 @@ export class StubRuntime implements AgentRuntime {
     const toolBudget = createToolBudget(input.budget);
     const egressGuard = createEgressGuard({
       userText: input.egress?.userText ?? userTextOf(input.history),
-      attachedText: input.egress ? undefined : attachedTextsOf(input.history),
       outbound: currentOutboundGuard(),
       tainted: input.egress?.tainted,
     });

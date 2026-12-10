@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { Badge, Button, Card, CardBody, CardHead, Input } from "@/components/ui";
 import { apiFetch } from "@/lib/api-client";
 import { t } from "@/lib/i18n";
 
@@ -110,115 +111,127 @@ export function SettingsApiKeysCard() {
   };
 
   return (
-    <section
-      className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-5 py-4"
-      data-testid="settings-api-keys"
-    >
-      <h2 className="font-medium text-[var(--text)]">{t("settings.apiKeys.heading")}</h2>
-      <p className="mt-1 text-xs text-[var(--text-3)]">{t("settings.apiKeys.help")}</p>
-      {error ? <p className="mt-2 text-sm text-[var(--danger)]">{error}</p> : null}
-      {shownKey ? (
-        <div
-          className="mt-3 rounded-xl border border-[var(--accent)] bg-[var(--surface-2)] p-3"
-          data-testid="api-key-shown-once"
-        >
-          <p className="text-sm text-[var(--text)]">{t("settings.apiKeys.shownOnce")}</p>
-          <div className="mt-2 flex items-center gap-2">
-            <code className="flex-1 break-all text-xs text-[var(--text)]">{shownKey}</code>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => {
-                void navigator.clipboard.writeText(shownKey).then(() => setCopied(true));
-              }}
-            >
-              {copied ? t("settings.apiKeys.copied") : t("settings.apiKeys.copy")}
-            </button>
-          </div>
-        </div>
-      ) : null}
-      <div className="mt-3 grid gap-2 sm:grid-cols-2">
-        <input
-          className="input"
-          placeholder={t("settings.apiKeys.namePlaceholder")}
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          data-testid="api-key-name"
-        />
-        <input
-          className="input"
-          placeholder={t("settings.apiKeys.agentsPlaceholder")}
-          value={agents}
-          onChange={(e) => setAgents(e.target.value)}
-          data-testid="api-key-agents"
-        />
-        <input
-          className="input"
-          placeholder={t("settings.apiKeys.expiresPlaceholder")}
-          value={expiresDays}
-          onChange={(e) => setExpiresDays(e.target.value)}
-          inputMode="numeric"
-        />
-        <input
-          className="input"
-          placeholder={t("settings.apiKeys.rpmPlaceholder")}
-          value={rpm}
-          onChange={(e) => setRpm(e.target.value)}
-          inputMode="numeric"
-        />
-      </div>
-      <button
-        type="button"
-        className="btn btn-primary mt-3"
-        disabled={busy || !name.trim()}
-        onClick={() => void create()}
-        data-testid="api-key-create"
-      >
-        {t("settings.apiKeys.create")}
-      </button>
-      <ul className="mt-4 space-y-2" data-testid="api-key-list">
-        {keys.map((k) => (
-          <li
-            key={k.id}
-            className="flex items-center justify-between gap-3 rounded-xl border border-[var(--line)] px-3 py-2"
+    <Card as="section" data-testid="settings-api-keys">
+      <CardHead level={2} title={t("settings.apiKeys.heading")} sub={t("settings.apiKeys.help")} />
+      <CardBody className="space-y-4">
+        {error ? (
+          <p
+            className="rounded-control border border-[color-mix(in_srgb,var(--danger)_35%,var(--line))] bg-[var(--danger-soft)] px-3 py-2 text-label font-medium text-[var(--danger)]"
+            role="alert"
           >
-            <div className="min-w-0">
-              <p className="truncate text-sm font-medium text-[var(--text)]">
-                {k.name}{" "}
-                <span className="text-[var(--text-3)]">
-                  {k.prefix}…{k.last4}
-                </span>
-              </p>
-              <p className="text-xs text-[var(--text-3)]">
-                {k.status === "revoked"
-                  ? t("settings.apiKeys.revoked")
-                  : `${t("settings.apiKeys.lastUsed")}: ${fmt(k.lastUsedAt)} · ${t("settings.apiKeys.expires")}: ${fmt(k.expiresAt)}`}
-              </p>
+            {error}
+          </p>
+        ) : null}
+
+        {shownKey ? (
+          <div
+            className="rounded-control border border-[color-mix(in_srgb,var(--accent)_40%,var(--line))] bg-[var(--accent-soft)] p-3.5"
+            data-testid="api-key-shown-once"
+          >
+            <p className="text-control font-semibold text-[var(--ink)]">{t("settings.apiKeys.shownOnce")}</p>
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <code className="min-w-0 flex-1 break-all rounded-chip border border-[var(--line)] bg-[var(--card)] px-2.5 py-1.5 font-mono text-label text-[var(--ink)]">
+                {shownKey}
+              </code>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  void navigator.clipboard.writeText(shownKey).then(() => setCopied(true));
+                }}
+              >
+                {copied ? t("settings.apiKeys.copied") : t("settings.apiKeys.copy")}
+              </Button>
             </div>
-            {k.status === "active" ? (
-              <div className="flex shrink-0 gap-2">
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={busy}
-                  onClick={() => void act(k.id, "rotate")}
-                >
-                  {t("settings.apiKeys.rotate")}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={busy}
-                  onClick={() => void act(k.id, "revoke")}
-                >
-                  {t("settings.apiKeys.revoke")}
-                </button>
+          </div>
+        ) : null}
+
+        <div className="space-y-3 rounded-control border border-[var(--line)] bg-[var(--surface)] p-3.5">
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            <Input
+              aria-label={t("settings.apiKeys.namePlaceholder")}
+              placeholder={t("settings.apiKeys.namePlaceholder")}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              data-testid="api-key-name"
+            />
+            <Input
+              aria-label={t("settings.apiKeys.agentsPlaceholder")}
+              placeholder={t("settings.apiKeys.agentsPlaceholder")}
+              value={agents}
+              onChange={(e) => setAgents(e.target.value)}
+              data-testid="api-key-agents"
+            />
+            <Input
+              aria-label={t("settings.apiKeys.expiresPlaceholder")}
+              placeholder={t("settings.apiKeys.expiresPlaceholder")}
+              value={expiresDays}
+              onChange={(e) => setExpiresDays(e.target.value)}
+              inputMode="numeric"
+            />
+            <Input
+              aria-label={t("settings.apiKeys.rpmPlaceholder")}
+              placeholder={t("settings.apiKeys.rpmPlaceholder")}
+              value={rpm}
+              onChange={(e) => setRpm(e.target.value)}
+              inputMode="numeric"
+            />
+          </div>
+          <Button
+            type="button"
+            variant="primary"
+            busy={busy}
+            disabled={busy || !name.trim()}
+            onClick={() => void create()}
+            data-testid="api-key-create"
+          >
+            {t("settings.apiKeys.create")}
+          </Button>
+        </div>
+
+        <ul className="divide-y divide-[var(--line)] border-t border-[var(--line)]" data-testid="api-key-list">
+          {keys.map((k) => (
+            <li key={k.id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-3 last:pb-0">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="truncate text-control font-semibold text-[var(--ink)]">{k.name}</p>
+                  <code className="font-mono text-label text-[var(--ink-3)]">
+                    {k.prefix}…{k.last4}
+                  </code>
+                  {k.status === "revoked" ? <Badge tone="neutral" size="sm">{t("settings.apiKeys.revoked")}</Badge> : null}
+                </div>
+                {k.status !== "revoked" ? (
+                  <p className="mt-0.5 text-label text-[var(--ink-3)]">
+                    {t("settings.apiKeys.lastUsed")}: {fmt(k.lastUsedAt)} · {t("settings.apiKeys.expires")}:{" "}
+                    {fmt(k.expiresAt)}
+                  </p>
+                ) : null}
               </div>
-            ) : null}
-          </li>
-        ))}
-        {keys.length === 0 ? <li className="text-sm text-[var(--text-3)]">{t("settings.apiKeys.empty")}</li> : null}
-      </ul>
-    </section>
+              {k.status === "active" ? (
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => void act(k.id, "rotate")}>
+                    {t("settings.apiKeys.rotate")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    tone="danger"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => void act(k.id, "revoke")}
+                  >
+                    {t("settings.apiKeys.revoke")}
+                  </Button>
+                </div>
+              ) : null}
+            </li>
+          ))}
+          {keys.length === 0 ? (
+            <li className="pt-3 text-control text-[var(--ink-3)]">{t("settings.apiKeys.empty")}</li>
+          ) : null}
+        </ul>
+      </CardBody>
+    </Card>
   );
 }

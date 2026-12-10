@@ -25,6 +25,7 @@ import { JobProgressList } from "@/components/job-progress";
 import type { JobRegenSubmit } from "@/components/job-regen-panel";
 import { ModeIllustration } from "@/components/mode-illustration";
 import { NeedsKeyNote } from "@/components/needs-key-note";
+import { Button } from "@/components/ui";
 import { WorkingStatus } from "@/components/working-status";
 import { canWriteUp, financeAutoStreamBody, joinFigures } from "@/lib/finance-auto-client";
 import { readFinanceFileForAuto, type FinanceAutoSource } from "@/lib/finance-auto-io";
@@ -175,7 +176,7 @@ export function FinanceAuto({ workspaceId, needsKey, models, model, modelPinned,
       {needsKey || keyRefused ? (
         <NeedsKeyNote testId="finance-needs-key" className="text-sm text-[var(--text-2)]" />
       ) : null}
-      <section className="space-y-4 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4">
+      <section className="studio-composer studio-composer-body">
         <div>
           <label htmlFor="finance-auto-prompt" className="panel-label">
             {t("finance.auto.promptLabel")}
@@ -185,12 +186,13 @@ export function FinanceAuto({ workspaceId, needsKey, models, model, modelPinned,
             rows={3}
             value={prompt}
             onChange={(event) => setPrompt(event.target.value)}
-            className="input mt-2 text-[13px]"
+            data-ui="textarea"
+            className="mt-2"
             placeholder={t("finance.auto.promptPlaceholder")}
             disabled={locked}
             data-testid="finance-auto-prompt"
           />
-          <p className="mt-1 text-xs text-[var(--text-3)]">{t("finance.auto.promptHint")}</p>
+          <p className="mt-1.5 text-[length:var(--t-xs)] text-[var(--ink-3)]">{t("finance.auto.promptHint")}</p>
         </div>
         <AutoDrop
           fileName={reading ? pendingName : (file?.fileName ?? null)}
@@ -216,13 +218,13 @@ export function FinanceAuto({ workspaceId, needsKey, models, model, modelPinned,
       <AutoNotes answer={answer} file={file} lines={lines} />
       <div className="space-y-1" data-testid="finance-auto-write-row">
         <div className="flex flex-wrap items-center gap-2">
-          <button type="submit" className="btn btn-primary" disabled={!writable} data-testid="finance-auto-write">
+          <Button type="submit" variant="primary" disabled={!writable} data-testid="finance-auto-write">
             {job.busy ? <WorkingStatus label={t("finance.auto.writing")} /> : t("finance.auto.write")}
-          </button>
+          </Button>
           {job.busy ? (
-            <button type="button" className="btn" onClick={job.cancel} data-testid="finance-auto-cancel">
+            <Button variant="secondary" onClick={job.cancel} data-testid="finance-auto-cancel">
               {t("finance.auto.cancel")}
-            </button>
+            </Button>
           ) : null}
         </div>
         <p className="text-xs text-[var(--text-3)]" data-testid="finance-auto-write-note">

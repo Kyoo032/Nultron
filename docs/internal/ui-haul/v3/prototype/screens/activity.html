@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-rail="expanded">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nultron · Activity log</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;750;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../system.css">
+  <script src="../shell.js"></script>
+  <script src="../mascot.js"></script>
+</head>
+<body data-page="activity">
+  <div class="app">
+    <main class="pane">
+      <div class="topbar">
+        <div class="topbar-title"><h1>Activity log</h1></div>
+        <button class="btn btn-secondary btn-sm"><svg class="i i-sm"><use href="#i-doc"/></svg>Export</button>
+      </div>
+
+      <div class="page">
+        <div class="page-wrap">
+          <header class="page-head">
+            <h1 class="h1">Activity log</h1>
+            <p class="page-desc">Everything this desk did, in order: agent runs, connector fetches, approvals and setting changes. Every entry names who did it and on which scope.</p>
+          </header>
+
+          <div class="cluster" style="margin-bottom:var(--s4)">
+            <button class="chip" aria-pressed="true">All</button>
+            <button class="chip" aria-pressed="false">Chat</button>
+            <button class="chip" aria-pressed="false">Agents</button>
+            <button class="chip" aria-pressed="false">Connectors</button>
+            <button class="chip" aria-pressed="false">Settings</button>
+            <span class="spacer"></span>
+            <div class="search" style="width:260px"><svg class="i i-sm"><use href="#i-search"/></svg><input type="search" placeholder="Search the log" aria-label="Search the log"></div>
+          </div>
+
+          <div class="card table-wrap">
+            <table class="table">
+              <thead><tr><th>Time</th><th>Event</th><th>Where</th><th>Who</th><th>Scope</th></tr></thead>
+              <tbody>
+                <tr><td class="muted mono" style="white-space:nowrap">10:42</td><td><span class="cell-main"><span class="icon-tile icon-tile-sm"><svg class="i i-sm"><use href="#i-research"/></svg></span><b>Dossier finished: second-outlet options</b><span class="muted">14 sources · 6 sections</span></span></td><td>Chat</td><td>Research Analyst</td><td><span class="badge badge-sm">agent</span></td></tr>
+                <tr><td class="muted mono" style="white-space:nowrap">10:41</td><td><span class="cell-main"><b>Lease PDF read and masked</b><span class="muted">2 personal details hidden before sending</span></span></td><td>Chat</td><td>You</td><td><span class="badge badge-sm">document</span></td></tr>
+                <tr><td class="muted mono" style="white-space:nowrap">10:12</td><td><span class="cell-main"><b>WhatsApp draft approved and sent</b><span class="muted">to Dewi Hartono · order #1042</span></span></td><td>Customers</td><td>You</td><td><span class="badge badge-sm" data-tone="ok">approved</span></td></tr>
+                <tr><td class="muted mono" style="white-space:nowrap">09:58</td><td><span class="cell-main"><b>Connector fetch: Gmail</b><span class="muted">3 messages · read-only · injection scan clean</span></span></td><td>Connectors</td><td>Finance Analyst</td><td><span class="badge badge-sm">mcp</span></td></tr>
+                <tr><td class="muted mono" style="white-space:nowrap">09:40</td><td><span class="cell-main"><b>Support drafter hired</b><span class="muted">from the team proposal</span></span></td><td>Team</td><td>You</td><td><span class="badge badge-sm" data-tone="accent">team</span></td></tr>
+                <tr><td class="muted mono" style="white-space:nowrap">08:15</td><td><span class="cell-main"><b>Monthly close computed</b><span class="muted">figures from sales_2026.csv · 0 rows outside scope</span></span></td><td>Finance</td><td>Finance Analyst</td><td><span class="badge badge-sm">agent</span></td></tr>
+                <tr><td class="muted mono" style="white-space:nowrap">07:30</td><td><span class="cell-main"><b>Knowledge reindex finished</b><span class="muted">1,284 chunks · 12 sources</span></span></td><td>Knowledge</td><td>System</td><td><span class="badge badge-sm">system</span></td></tr>
+                <tr><td class="muted mono" style="white-space:nowrap">Yesterday</td><td><span class="cell-main"><b>Denied: external write through Notion connector</b><span class="muted">blocked by read-only boundary · no data left the desk</span></span></td><td>Connectors</td><td>Data Analyst</td><td><span class="badge badge-sm" data-tone="danger">blocked</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="muted t-xs" style="margin-top:var(--s3)">The log keeps 90 days on this desk. Exports include the same columns plus the run id.</p>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script>Nx.ready(function () {
+    document.querySelectorAll('.chip[aria-pressed]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        document.querySelectorAll('.chip[aria-pressed]').forEach(function (x) { x.setAttribute('aria-pressed', 'false'); });
+        b.setAttribute('aria-pressed', 'true');
+      });
+    });
+  });</script>
+</body>
+</html>

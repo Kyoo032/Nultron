@@ -2,6 +2,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { BuddyStage } from "@/components/buddy-stage";
 import { FloatingShapes } from "@/components/floating-shapes";
 import { ModeIcon, type ModeIconName } from "@/components/mode-icons";
+import { IconTile } from "@/components/ui";
 
 /** Nultron's box in the header's art column. The body is about 77% of it, so it stands about 100 px tall. */
 const HEADER_BUDDY_SIZE = 116;
@@ -39,16 +40,16 @@ export function ModeHeader({
     <header className="mode-header relative flex gap-4 pb-2" data-testid="mode-header" data-mode={icon}>
       <div className="flex min-w-0 flex-1 flex-wrap items-end justify-between gap-4">
         <div className="mode-header-title enter-rise relative flex min-w-0 items-start gap-4">
-          <span className="icon-orb icon-orb-lg icon-orb-solid tile-bounce">
-            <ModeIcon name={icon} size={26} strokeWidth={2} />
-          </span>
+          <IconTile size="lg" solid className="tile-bounce">
+            <ModeIcon name={icon} size={24} strokeWidth={2} />
+          </IconTile>
           <div className="min-w-0">
-            <h1 className="font-heading text-[length:var(--fs-24)] font-bold leading-[var(--lh-tight)] tracking-[var(--track)] text-[var(--text)]">
+            <h1 className="font-heading text-[length:var(--t-3xl)] font-bold leading-[var(--lh-3xl)] tracking-[var(--track-tight)] text-[var(--ink)]">
               {title}
             </h1>
             {outcome ? (
               <p
-                className="mt-1.5 max-w-[var(--content-narrow)] text-sm text-[var(--text-2)]"
+                className="mt-1.5 max-w-[68ch] text-[length:var(--t-sm)] leading-[var(--lh-sm)] text-[var(--ink-2)]"
                 data-testid={outcomeTestId}
               >
                 {outcome}
