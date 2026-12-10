@@ -13,7 +13,6 @@ import { useSession } from "@/lib/session";
 // The host owns the word (`@agentforge/core` once it exports it); this copy is the same literal.
 import { parseResetResult, RESET_CONFIRM_WORD } from "@/lib/reset-app";
 import { SettingsEraseAccount } from "./settings-erase-account";
-import { useActionStepUp } from "./action-step-up";
 
 /**
  * Start over — the two destructive doors out of a configured install.
@@ -39,7 +38,6 @@ const panelClass =
   "mt-3 space-y-3 rounded-control border border-[color-mix(in_srgb,var(--danger)_35%,var(--line))] bg-[var(--danger-soft)] p-3.5";
 
 export function SettingsResetCard({ resetPending = false }: SettingsResetCardProps = {}) {
-  const stepUp = useActionStepUp();
   const navigate = useNavigate();
   const { productName } = useProductBrand();
   /*
@@ -72,7 +70,7 @@ export function SettingsResetCard({ resetPending = false }: SettingsResetCardPro
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [reauthAction, setReauthAction] = useState<"key" | "all" | null>(null);
+  const [reauthAction, setReauthAction] = useState<"all" | null>(null);
   const [reauthPassword, setReauthPassword] = useState("");
   const [outcome, setOutcome] = useState<Outcome>("none");
   const [restartReason, setRestartReason] = useState<string | null>(null);
@@ -134,21 +132,13 @@ export function SettingsResetCard({ resetPending = false }: SettingsResetCardPro
     setError(null);
     setBusy(true);
     try {
-      const proof = capabilities.sessions ? await stepUp.ask("gateway_key_delete") : {};
-      if (!proof) return;
+      // Owner ruling 2026-12-10: forgetting the key is the confirm click only, no step-up prompt.
       const res = await apiFetch("/api/v1/settings/reset", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scope: "key", confirmKeyReplace: true, ...proof }),
+        body: JSON.stringify({ scope: "key", confirmKeyReplace: true }),
       });
       const body = await res.json().catch(() => null);
-      if (res.status === 403 && isReauthCode(body)) {
-        if (!capabilities.sessions) {
-          setReauthAction("key");
-        }
-        setError(t("settings.reauthRequired"));
-        return;
-      }
       const result = parseResetResult(res.status, body, "key");
       if (!result.ok) {
         setError(result.error ?? t("settings.reset.failed"));
@@ -208,7 +198,6 @@ export function SettingsResetCard({ resetPending = false }: SettingsResetCardPro
     if (!reauthAction || !reauthPassword) {
       return;
     }
-    const target = reauthAction;
     setError(null);
     setBusy(true);
     try {
@@ -223,11 +212,7 @@ export function SettingsResetCard({ resetPending = false }: SettingsResetCardPro
       }
       setReauthPassword("");
       setReauthAction(null);
-      if (target === "key") {
-        await onSignOut();
-      } else {
-        await onFreshInstall();
-      }
+      await onFreshInstall();
     } catch {
       setError(t("settings.reauthFailed"));
     } finally {
@@ -248,7 +233,6 @@ export function SettingsResetCard({ resetPending = false }: SettingsResetCardPro
       className="border-[color-mix(in_srgb,var(--danger)_35%,var(--line))]"
       data-testid="settings-reset"
     >
-      {stepUp.dialog}
       <CardHead
         level={2}
         title={<span className="text-[var(--danger)]">{t("settings.reset.heading")}</span>}
