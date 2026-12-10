@@ -1,5 +1,22 @@
 # Unreleased changes (web / OPC desk)
 
+### Wrap-key rotation finishes on a re-run and carries session endpoint secrets (SR-304, 2026-12-10, target `nultron-enterprise`)
+
+Lanes: enterprise, tester
+
+- **Resumable rotation (DFIND-240).** `scripts/rotate-wrap-key.ts` now exits `3` with an `Incomplete:` message when a run fails after it began writing, instead of exit `1` and "nothing written". Running the same command again finishes it: payloads already sealed under the new key are left as they are. Under `AGENTFORGE_STORAGE=cos` the drill refuses before writing when desk file versions exist, rather than skip them.
+- **Session endpoint secrets (DFIND-239).** The rotation now re-seals `auth_sessions.endpoint_key_sealed` and recomputes `gateway_endpoint_mac` under the new key, refusing before writing if either does not open. Before this, every assigned-endpoint session lost its endpoint and key after a rotation.
+
+### Hosted assigned-endpoint self-service gateway keys and formal key-isolation proof (SR-297, 2026-12-09, target `nultron-enterprise`)
+
+Lanes: enterprise, tester
+
+- **Self-service keys on assigned endpoints (Option 1a).** A hosted user whose account is assigned to a second gateway group (e.g. `pusat01`–`pusat05` on Pusat Token AI) can now paste, rotate, roll back, and clear their own gateway key in Onboarding/Settings. Keys live per `(userId, assignedEndpoint)` in sealed settings (`users[userId].endpointKeys`), never in org-shared `settings.openaiApiKey`, so coworkers on the same org and endpoint stay strictly isolated. A newer operator-issued Portal key supersedes a stale user record by fingerprint, clearing writes a tombstone so a stale Portal key never revives, and the first-key probe race fails closed with `403 reauth_required`.
+- **Probe fix.** Pre-save key probes, rollback probes, and live gate checks now always target the assigned endpoint (`gatewayEndpointFor`) and never redirect back to the pinned default gateway — a pasted Pusat key is no longer sent to the wrong gateway group for validation.
+- **Settings metadata.** Assigned-endpoint sessions report truthful `hasOpenai`, key fingerprints, previous-key availability, and rollback state in `GET /api/v1/settings`; the core resolver never counts org `settings.openaiApiKey` or env `OPENAI_API_KEY` as live on an assigned endpoint, and never borrows an assigned key as a direct Anthropic/Google/Volcengine key.
+- **Wiring.** The router, voice upgrade/ask paths, and the email channel bind the resolved per-user endpoint key (plus its non-secret portal fingerprint) into every `withAssignedGatewayEndpoint` scope.
+- **Formal proof.** New `verify-gateway-key-isolation` skill (`pnpm verify:gateway-key`): core key-isolation properties plus hosted invariants I1–I14 (multi-user/multi-endpoint fast-check cross-leak property, AST scan of every `withAssignedGatewayEndpoint` call site), with `--teeth` mutation proof (10/10 breaks caught), wired into `pnpm ci:local --formal` as `formal:gateway-key`.
+
 ### Education PNG reader decompression cap (SR-295, target `nultron-enterprise`)
 
 Lanes: enterprise, tester

@@ -7,12 +7,13 @@
  */
 import { STATUS_CODES, type IncomingMessage, type Server } from "node:http";
 import type { Duplex } from "node:stream";
-import { ApiError, canUseAgents, isServerMode, trustedOrigins } from "@agentforge/core";
+import { ApiError, canUseAgents, isServerMode, keyFingerprintOrNull, trustedOrigins } from "@agentforge/core";
 import { VOICE_MAX_AUDIO_FRAME_BYTES, VOICE_STREAM_PATH_PATTERN } from "@agentforge/core/voice";
 import { WebSocketServer } from "ws";
 import { hostPortalCheck, hostSessionStore, requireSessionFor, type PortalSessionCheck, type SessionStore } from "../auth";
 import { sessionCookieName } from "../auth/session";
 import { withAssignedGatewayEndpoint } from "../gateway-endpoint-scope";
+import { resolveStoredAssignedGatewayKey } from "../settings-store";
 import { requireGatewayAllowedFor } from "../gateway-gate";
 import {
   FILTERED_EVENT,
@@ -186,8 +187,16 @@ async function accept(
         });
         // The issued key is opened per request like the router's gate does, bound to the
         // endpoint this session uses (DFIND-155); without it a voice upgrade 403s on its own key.
-        const gatewayEndpointKey = record.gatewayEndpoint
+        const portalGatewayKey = record.gatewayEndpoint
           ? await (options.sessionStore ?? hostSessionStore()).readEndpointKey(record.id, record.gatewayEndpoint)
+          : null;
+        const gatewayPortalKeyFingerprint = keyFingerprintOrNull(portalGatewayKey ?? undefined);
+        const gatewayEndpointKey = record.gatewayEndpoint
+          ? resolveStoredAssignedGatewayKey(
+              { tenantId: record.tenantId, userId: record.userId },
+              record.gatewayEndpoint,
+              portalGatewayKey,
+            )
           : null;
         request.session = {
           id: record.id,
@@ -196,6 +205,7 @@ async function accept(
           userId: record.userId,
           ...(record.gatewayEndpoint ? { gatewayEndpoint: record.gatewayEndpoint } : {}),
           gatewayEndpointKey,
+          gatewayPortalKeyFingerprint,
         };
       } catch (error) {
         refuse(socket, { status: 401, code: error instanceof ApiError ? error.code : "session_invalid" }, context);
@@ -229,6 +239,7 @@ async function accept(
         tenant.gatewayEndpoint ?? null,
         () => requireGatewayAllowedFor(tenant),
         tenant.gatewayEndpointKey ?? null,
+        request.session?.gatewayPortalKeyFingerprint ?? null,
       );
     } catch {
       refuse(socket, { status: 403, code: "gateway_blocked" }, context);
@@ -242,6 +253,7 @@ async function accept(
           void relay.start();
         },
         tenant.gatewayEndpointKey ?? null,
+        request.session?.gatewayPortalKeyFingerprint ?? null,
       );
     });
   } catch {

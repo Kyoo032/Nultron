@@ -44,6 +44,7 @@ test("the formal profile adds proof runs without adding them to default CI", () 
     { group: "formal", name: "formal:settle", required: true },
     { group: "formal", name: "formal:settle:hazard", required: true },
     { group: "formal", name: "formal:paid-gate", required: true },
+    { group: "formal", name: "formal:gateway-key", required: true },
   ];
   assert.deepEqual(names(selectSteps(formal, parseArgs([]))), ["formal:sync-check"]);
   assert.deepEqual(names(selectSteps(formal, parseArgs(["--formal"]))), names(formal));

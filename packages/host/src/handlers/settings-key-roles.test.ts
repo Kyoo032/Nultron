@@ -468,28 +468,19 @@ describe("forgetting the key, hosted", () => {
     expect(companyKey()).toBe(KEY);
   });
 
-  it("lets an admin forget it with confirmation and fresh action proof", async () => {
+  // Owner ruling 2026-12-10 09:31 WIB: forgetting the key is the confirm click only, no step-up.
+  it("lets an admin forget it with the confirmation alone", async () => {
     await ownerHasSaved();
-    const response = await reset("admin", { scope: "key", confirmKeyReplace: true, ...PROOF });
+    const response = await reset("admin", { scope: "key", confirmKeyReplace: true });
 
     expect(response.status).toBe(200);
     expect(response.body).toMatchObject({ ok: true, scope: "key" });
     expect(companyKey()).toBeUndefined();
   });
 
-  it("lets an owner forget it with confirmation and fresh action proof, not session age alone", async () => {
+  it("lets an owner on a fresh session forget it with the confirmation alone", async () => {
     await ownerHasSaved();
-    const stale = await reset(
-      "owner",
-      { scope: "key", confirmKeyReplace: true },
-      HOSTED,
-      { createdAt: Date.now() },
-    );
-    expect(stale.status).toBe(403);
-    expect(errorOf(stale).code).toBe("reauth_required");
-    expect(companyKey()).toBe(KEY);
-
-    const response = await reset("owner", { scope: "key", confirmKeyReplace: true, ...PROOF });
+    const response = await reset("owner", { scope: "key", confirmKeyReplace: true }, HOSTED, { createdAt: Date.now() });
     expect(response.status).toBe(200);
     expect(companyKey()).toBeUndefined();
   });
