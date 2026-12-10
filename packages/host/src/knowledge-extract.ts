@@ -17,7 +17,13 @@
  * the number of characters that reach the chunker.
  */
 import { ApiError, htmlToText } from "@agentforge/core";
-import { DOCX_MAX_INFLATED_BYTES, bodyOrder, declaredInflatedBytes, readDocx } from "@agentforge/core/docx";
+import {
+  DOCX_MAX_INFLATED_BYTES,
+  DocxInflatedSizeError,
+  bodyOrder,
+  declaredInflatedBytes,
+  readDocx,
+} from "@agentforge/core/docx";
 import { PDF_MAX_BYTES, PdfExtractError, extractPdfText, type PdfExtractOptions } from "@agentforge/core/pdf";
 import { FileExtractError, extractFile } from "./file-extract";
 import { containerOf } from "./file-extract/detect";
@@ -189,7 +195,8 @@ function withTimeout<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
  * Byte cap, then a declared-inflated-size pre-scan, then the parse itself under a deadline.
  *
  * The pre-scan reads only the zip directory, so a small archive claiming gigabytes of XML is refused
- * before `readDocx` inflates a single part. `read.ts` is untouched: Legal keeps its current behaviour.
+ * before `readDocx` inflates a single part. `readDocx` then measures the bytes it actually inflates and
+ * stops at the same cap, because an archive can lie in its directory.
  */
 export async function readDocxUnderCaps(
   bytes: Buffer,
@@ -206,15 +213,20 @@ export async function readDocxUnderCaps(
     log.warn("knowledge_extract_docx_directory_unreadable", { detail: detailOf(error) });
     throw docxFailure("invalid");
   }
-  if (declared > (opts.maxInflatedBytes ?? DOCX_MAX_INFLATED_BYTES)) {
+  const maxInflatedBytes = opts.maxInflatedBytes ?? DOCX_MAX_INFLATED_BYTES;
+  if (declared > maxInflatedBytes) {
     log.warn("knowledge_extract_docx_too_large", { declaredBytes: declared });
     throw docxFailure("too_large");
   }
   try {
-    return await withTimeout(readDocx(data), opts.timeoutMs ?? DOCX_TIMEOUT_MS);
+    return await withTimeout(readDocx(data, { maxInflatedBytes }), opts.timeoutMs ?? DOCX_TIMEOUT_MS);
   } catch (error) {
     if (error instanceof ApiError) {
       throw error;
+    }
+    if (error instanceof DocxInflatedSizeError) {
+      log.warn("knowledge_extract_docx_measured_too_large", { maxBytes: error.maxBytes });
+      throw docxFailure("too_large");
     }
     log.warn("knowledge_extract_docx_parse_failed", { detail: detailOf(error) });
     throw docxFailure("invalid");

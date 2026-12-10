@@ -7,6 +7,7 @@ import {
   computeInverse,
   moveClipPayloadSchema,
   parseOpPayload,
+  parseOpPayloadForWrite,
   type EditOp,
 } from "./ops";
 
@@ -136,6 +137,12 @@ describe("applyOp catalog", () => {
     const removed = applyOp(extra, { type: "remove_asset", payload: { assetId: "orphan" } });
     expect(removed.assets.orphan).toBeUndefined();
   });
+
+  it("rejects a non-token asset id at the write boundary, not on replay", () => {
+    // Replay must still open a project saved before the safe-token rule existed.
+    expect(withAsset(baseDoc(), videoAsset("/etc/hostname")).assets["/etc/hostname"]).toBeDefined();
+    expect(() => parseOpPayloadForWrite("add_asset", { asset: videoAsset("/etc/hostname") })).toThrow(/safe token/);
+  });
 });
 
 describe("op guards", () => {
@@ -212,5 +219,19 @@ describe("op guards", () => {
       false,
     );
     expect(parseOpPayload("move_clip", { clipId: "c", trackId: "v1", timelineStartFrame: 10 }).timelineStartFrame).toBe(10);
+  });
+});
+
+describe("asset id write boundary", () => {
+  const legacyAsset = { id: "intro.v1", kind: "video", storagePath: "media/a.mp4", durationFrames: 600 };
+
+  it("refuses a non-token asset id on a new write", () => {
+    expect(() => parseOpPayloadForWrite("add_asset", { asset: legacyAsset })).toThrow(ApiError);
+  });
+
+  it("accepts a safe-token asset id on a new write", () => {
+    expect(parseOpPayloadForWrite("add_asset", { asset: { ...legacyAsset, id: "intro-v1" } })).toMatchObject({
+      asset: { id: "intro-v1" },
+    });
   });
 });

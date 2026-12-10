@@ -33,6 +33,7 @@ import { getTenant } from "../tenant";
 import { rangedFileResult } from "../file-bytes";
 import { mediaRelativePath } from "../media-root";
 import { materializeTenantObject, putTenantObject, removeTenantObject } from "../tenant-storage";
+import { isInside, realPathOrNull } from "../tenant-paths";
 import type { HostRequest, HostResult } from "../types";
 import { getEditDoctorAsync, withoutBinaryPath } from "../edit/doctor";
 import { createEditProject, getEditProjectBundle, listEditProjects, mapJob, mapUnplaced } from "../edit/projects";
@@ -54,6 +55,7 @@ import { reviewGateOpen } from "../edit/review";
 import { foldEditMetrics } from "../edit/metrics";
 import { renderParityFrame } from "../edit/parity";
 import { probe } from "../edit/ffmpeg/recipes";
+import { assertExistingInput, editAllowlist, editScratchRoot } from "../edit/ffmpeg/paths";
 import { importedClipDurationFrames, STILL_IMAGE_SECONDS } from "../edit/import-duration";
 import { unusableProbeReason } from "../edit/probe-usable";
 import { log } from "../log";
@@ -618,17 +620,33 @@ export async function handlePostEditExport(request: HostRequest): Promise<HostRe
   }
 }
 
+function serverOwnedRenderOutput(file: string, tenantId: string, projectId: string): string | null {
+  const scope = { tenantId, projectId };
+  try {
+    const real = assertExistingInput(file, editAllowlist(scope));
+    const scratch = editScratchRoot(scope);
+    const realScratch = realPathOrNull(scratch) ?? path.resolve(scratch);
+    return isInside(realScratch, real) ? real : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function handleGetEditExportFile(request: HostRequest): Promise<HostResult> {
   try {
     const tenant = await getTenant(request);
     await foldProject(request.params.projectId, tenant.workspaceId);
     const job = await getEditJob(request.params.jobId, request.params.projectId);
     const file = job.outputAssetIdsJson?.[0];
-    if (!file || job.status !== "succeeded") {
+    if (!file || job.status !== "succeeded" || job.kind !== "render") {
+      return jsonOk({ error: { code: "not_found", message: "Export is not ready" } }, 404);
+    }
+    const output = serverOwnedRenderOutput(file, tenant.tenantId, request.params.projectId);
+    if (!output) {
       return jsonOk({ error: { code: "not_found", message: "Export is not ready" } }, 404);
     }
     // Ranged, so a video element can seek; the mime and the name follow the file the job wrote.
-    return await rangedFileResult(file, request.headers.range, `export${path.extname(file) || ".mp4"}`);
+    return await rangedFileResult(output, request.headers.range, `export${path.extname(output) || ".mp4"}`);
   } catch (error) {
     return jsonError(error);
   }

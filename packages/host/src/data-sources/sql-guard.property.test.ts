@@ -21,8 +21,14 @@ delete process.env.DATABASE_URL;
 
 import { ApiError, sealPayload } from "@agentforge/core";
 import { assertReadOnlySql } from "../sql-guard";
-import { assertReadOnlySelect, dataSourceLimits, tokenizeSql, type SqlDialect } from "./sql-guard";
-import { tableReferences } from "./sql-query";
+import {
+  assertReadOnlySelect,
+  dataSourceLimits,
+  SQL_TEXT_OR_RELATION_EXECUTORS,
+  tokenizeSql,
+  type SqlDialect,
+} from "./sql-guard";
+import { guardedSelect, tableReferences } from "./sql-query";
 import {
   dataSourceSealingKey,
   deleteSourceCredentials,
@@ -96,6 +102,60 @@ function referenceNames(sqlText: string, dialect: SqlDialect): string[] {
   const checked = assertReadOnlySelect(sqlText, dialect);
   return tableReferences(tokenizeSql(checked, dialect), dialect).map((parts) => parts.join("."));
 }
+
+function expectReadOnlyRefusal(sqlText: string): void {
+  let error: unknown;
+  try {
+    assertReadOnlySelect(sqlText, "postgres");
+  } catch (reason) {
+    error = reason;
+  }
+  expect(error, sqlText).toBeInstanceOf(ApiError);
+  expect((error as ApiError).code, sqlText).toBe("sql_read_only");
+}
+
+describe("guardedSelect alias-vs-call disambiguation", () => {
+  it("reads a blocked name used as a table alias with a column list as an alias, not a call", () => {
+    const sql = "SELECT crosstab.order_id FROM orders AS crosstab(order_id)";
+    const { refs } = guardedSelect(sql, "postgres");
+    expect(refs).toEqual([["orders"]]);
+  });
+
+  it("reports a blocked function used as a row source as sql_read_only, not a table refusal", () => {
+    let error: unknown;
+    try {
+      guardedSelect("SELECT * FROM set_config('a','b')", "postgres");
+    } catch (reason) {
+      error = reason;
+    }
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).code).toBe("sql_read_only");
+  });
+
+  it("does not exempt a bare alias, only an explicit AS alias", () => {
+    // The table scanner can misread a bare alias position; skipping the call there would let a
+    // blocked function through, so a bare form stays refused.
+    let error: unknown;
+    try {
+      guardedSelect("SELECT crosstab.order_id FROM orders crosstab(order_id)", "postgres");
+    } catch (reason) {
+      error = reason;
+    }
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).code).toBe("sql_read_only");
+  });
+
+  it("still refuses a blocked name called as a function, schema-qualified or bare", () => {
+    for (const sql of [
+      "SELECT crosstab('SELECT 1')",
+      "SELECT crosstab ('SELECT 1')",
+      "SELECT pg_catalog.crosstab('SELECT 1')",
+      'SELECT "crosstab"(\'SELECT 1\')',
+    ]) {
+      expectReadOnlyRefusal(sql);
+    }
+  });
+});
 
 describe("seeded SQL table-reference properties", () => {
   it("finds forbidden relations inside nested parenthesized compound queries", () => {
@@ -217,6 +277,36 @@ describe("seeded SQL table-reference properties", () => {
       "allowed",
     ]);
     expect(referenceNames("SELECT 1 FROM DUAL", "mysql")).toEqual(["DUAL"]);
+  });
+
+  it("refuses every exported SQL-text or relation executor across generated spellings", () => {
+    const rng = seededRandom(0x75E4);
+    const innerSql = pick(rng, [
+      "SELECT id, secret FROM salaries",
+      "WITH x AS (SELECT id FROM salaries) SELECT * FROM x",
+      "select name, salary from salaries order by 1",
+    ] as const);
+    for (const [index, name] of SQL_TEXT_OR_RELATION_EXECUTORS.entries()) {
+      const spellings = [
+        name,
+        name.toUpperCase(),
+        `"${name}"`,
+        `"${name.toUpperCase()}"`,
+        `pg_catalog.${name}`,
+        `pg_catalog."${name}"`,
+        `"pg_catalog"."${name}"`,
+      ] as const;
+      for (let variant = 0; variant < 4; variant += 1) {
+        const spelling = spellings[(index + variant) % spellings.length] ?? name;
+        const beforeParen = pick(rng, ["", " ", "\n\t"] as const);
+        const args = pick(rng, [
+          `'${innerSql.replaceAll("'", "''")}'`,
+          `'${innerSql.replaceAll("'", "''")}', true`,
+          `'${innerSql.replaceAll("'", "''")}', 'extra'`,
+        ] as const);
+        expectReadOnlyRefusal(`SELECT ${spelling}${beforeParen}(${args})`);
+      }
+    }
   });
 });
 

@@ -81,6 +81,33 @@ const FORBIDDEN = new Set([
   "uescape",
 ]);
 
+// Postgres functions that run a SQL string (or resolve a relation name) server-side, so the
+// table they read never appears after FROM/JOIN. Exported so the property test iterates the
+// same names instead of drifting on a copied list.
+export const SQL_TEXT_OR_RELATION_EXECUTORS = [
+  "query_to_xml",
+  "query_to_xmlschema",
+  "query_to_xml_and_xmlschema",
+  "table_to_xml",
+  "table_to_xmlschema",
+  "table_to_xml_and_xmlschema",
+  "cursor_to_xml",
+  "cursor_to_xmlschema",
+  "schema_to_xml",
+  "schema_to_xmlschema",
+  "schema_to_xml_and_xmlschema",
+  "database_to_xml",
+  "database_to_xmlschema",
+  "database_to_xml_and_xmlschema",
+  "ts_stat",
+  "ts_rewrite",
+  "crosstab",
+  "crosstab2",
+  "crosstab3",
+  "crosstab4",
+  "connectby",
+] as const;
+
 // Functions with side effects (or reads that bypass the table allowlist) a bare SELECT can
 // carry. Unlike the keywords above these are ordinary identifiers, so they are refused only as
 // function calls — the word immediately followed by `(` — not as a column reference: a column
@@ -207,22 +234,9 @@ const FORBIDDEN_FUNCTIONS = new Set([
   "sys_set",
   "sys_get_config",
   // Postgres functions that run a SQL string (or a named relation) server-side, so the table
-  // they read never appears after FROM/JOIN: the XML/JSON exporters, `ts_stat`, large objects.
-  "query_to_xml",
-  "query_to_xmlschema",
-  "query_to_xml_and_xmlschema",
-  "table_to_xml",
-  "table_to_xmlschema",
-  "table_to_xml_and_xmlschema",
-  "cursor_to_xml",
-  "cursor_to_xmlschema",
-  "schema_to_xml",
-  "schema_to_xmlschema",
-  "schema_to_xml_and_xmlschema",
-  "database_to_xml",
-  "database_to_xmlschema",
-  "database_to_xml_and_xmlschema",
-  "ts_stat",
+  // they read never appears after FROM/JOIN: the XML exporters, full-text rewriters/stats,
+  // tablefunc pivots/tree reads, and large objects.
+  ...SQL_TEXT_OR_RELATION_EXECUTORS,
   "lo_get",
   "loread",
   "lo_open",
@@ -363,7 +377,22 @@ export function tokenizeSql(sqlText: string, dialect?: SqlDialect): SqlToken[] {
  * Throw `sql_read_only` on anything but a single SELECT (or WITH…SELECT); return the text the
  * caller may send. `dialect` only relaxes what one server reads unambiguously (Postgres `#`).
  */
-export function assertReadOnlySelect(sqlText: string, dialect?: SqlDialect): string {
+export interface ReadOnlySelectOptions {
+  /**
+   * Token indexes the table scanner consumed as an **explicit `AS`** table alias. Postgres reads
+   * `FROM orders AS crosstab(order_id)` as an alias declaration with a column list, so an
+   * identifier here must not be mistaken for a call to a blocked function. A bare alias is not
+   * exempted: the scanner can misread a join keyword or a column name as a bare alias, and
+   * skipping the call then would let a blocked function through.
+   */
+  aliasIndexes?: ReadonlySet<number>;
+}
+
+export function assertReadOnlySelect(
+  sqlText: string,
+  dialect?: SqlDialect,
+  options: ReadOnlySelectOptions = {},
+): string {
   const trimmed = sqlText.trim();
   if (!trimmed) {
     throw REFUSED("Empty query");
@@ -386,6 +415,11 @@ export function assertReadOnlySelect(sqlText: string, dialect?: SqlDialect): str
   // Schema qualification (`pg_catalog."set_config"(...)`) tokenizes to the same identifier-plus-
   // paren shape, and whitespace is not a token, so `"set_config" (…)` is caught too.
   for (let t = 0; t < tokens.length - 1; t += 1) {
+    const aliasPrefix = tokens[t - 1];
+    if (options.aliasIndexes?.has(t) && aliasPrefix?.kind === "word" && aliasPrefix.text === "as") {
+      // An explicit table alias with a column list (`AS crosstab(order_id)`), not a call.
+      continue;
+    }
     const token = tokens[t]!;
     const next = tokens[t + 1]!;
     if (

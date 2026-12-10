@@ -6,7 +6,7 @@ import {
   computeInverse,
   emptyProject,
   foldOps,
-  parseOpPayload,
+  parseOpPayloadForWrite,
   type ApplyableOp,
   type EditOp,
   type EditProject,
@@ -263,7 +263,7 @@ export async function appendOps(
   let doc = await foldProject(projectId, options.workspaceId);
 
   for (const input of inputs) {
-    parseOpPayload(input.type as OpType, input.payload);
+    parseOpPayloadForWrite(input.type as OpType, input.payload);
     const staged: EditOp = {
       id: "validate",
       projectId,

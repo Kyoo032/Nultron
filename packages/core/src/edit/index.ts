@@ -28,6 +28,7 @@ export {
   computeInverse,
   assertAgentOpHasCard,
   parseOpPayload,
+  parseOpPayloadForWrite,
   OP_TYPES,
   editOpSchema,
 } from "./ops";

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Document, Packer, Paragraph, TextRun } from "docx";
 import { ApiError } from "@agentforge/core";
 import { buildGarbagePdf, buildTextPdf } from "@agentforge/core/pdf/test-fixtures";
-import { buildZipBomb } from "@agentforge/core/docx/test-fixtures";
+import { buildLyingHeaderDocx, buildZipBomb } from "@agentforge/core/docx/test-fixtures";
 import { docxFixture, pptxFixture, rtfFixture, xlsxFixture } from "./file-extract/test-fixtures";
 import {
   KNOWLEDGE_DOCUMENT_EXTENSIONS,
@@ -168,6 +168,12 @@ describe("extractText", () => {
   it("rejects a zip that declares more inflated bytes than the cap", async () => {
     const bomb = Buffer.from(await buildZipBomb(900 * 1024 * 1024));
     expect(await codeOf(extractText("bomb.docx", DOCX_MIME, bomb))).toBe("docx_too_large");
+  });
+
+  it("rejects a lying zip when measured inflation crosses the cap", async () => {
+    const bomb = Buffer.from(await buildLyingHeaderDocx(150 * 1024, 1024));
+    const code = await codeOf(extractText("lying.docx", DOCX_MIME, bomb, { docx: { maxInflatedBytes: 100 * 1024 } }));
+    expect(code).toBe("docx_too_large");
   });
 
   it("still accepts a normal docx after the bomb pre-scan", async () => {

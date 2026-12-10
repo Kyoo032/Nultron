@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ApiError, summarizeIssues } from "../errors";
 import {
   assetSchema,
+  assetWriteSchema,
   clipSchema,
   ingredientSchema,
   projectSchema,
@@ -143,6 +144,17 @@ export const addAssetPayloadSchema = z
   })
   .strict();
 
+/**
+ * Write-time `add_asset` payload: same as `addAssetPayloadSchema` but the new asset id must be a
+ * safe token. Replay keeps using the permissive schema so a project saved before the token rule
+ * still opens.
+ */
+export const addAssetWritePayloadSchema = z
+  .object({
+    asset: assetWriteSchema,
+  })
+  .strict();
+
 export const removeAssetPayloadSchema = z
   .object({
     assetId: z.string().min(1),
@@ -252,6 +264,24 @@ export function assertAgentOpHasCard(op: Pick<EditOp, "actor" | "cardId">): void
 
 export function parseOpPayload<T extends OpType>(type: T, payload: unknown): z.infer<(typeof OP_PAYLOAD_SCHEMAS)[T]> {
   const parsed = OP_PAYLOAD_SCHEMAS[type].safeParse(payload);
+  if (!parsed.success) {
+    throw new ApiError("invalid_op", summarizeIssues(parsed.error.issues), 400);
+  }
+  return parsed.data as z.infer<(typeof OP_PAYLOAD_SCHEMAS)[T]>;
+}
+
+/**
+ * Parse an incoming op payload with the stricter write-time rules. Replay (`foldOps`) and
+ * `applyOp` keep the permissive schemas, so only new writes are held to the safe asset-id token.
+ */
+export function parseOpPayloadForWrite<T extends OpType>(
+  type: T,
+  payload: unknown,
+): z.infer<(typeof OP_PAYLOAD_SCHEMAS)[T]> {
+  if (type !== "add_asset") {
+    return parseOpPayload(type, payload);
+  }
+  const parsed = addAssetWritePayloadSchema.safeParse(payload);
   if (!parsed.success) {
     throw new ApiError("invalid_op", summarizeIssues(parsed.error.issues), 400);
   }

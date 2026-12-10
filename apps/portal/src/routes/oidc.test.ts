@@ -128,6 +128,7 @@ let fixture: Fixture & { readonly clientSecret: string };
 beforeAll(async () => {
   portal = await startTestPortal({
     config: {
+      deviceAuth: true,
       oidc: {
         google: { clientId: "g-client", clientSecret: "g-secret" },
         microsoft: { clientId: "m-client", clientSecret: "m-secret", tenant: "tenant-1" },
@@ -509,6 +510,7 @@ describe("sso_required under the password sign-in", () => {
   it("keeps an OIDC-minted cookie live for a non-owner still owed a forced change", async () => {
     const pilot = await startPasswordPilot({
       config: {
+        deviceAuth: true,
         oidc: {
           google: { clientId: "g-client", clientSecret: "g-secret" },
           microsoft: null,

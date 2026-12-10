@@ -2,6 +2,8 @@
 
 Product: both · Instance: hosted (review :3443 for live proof; no :3000 drive)
 
+Last verified: 2026-12-09 on `devin/1796787660-edit-export-traversal` for the SR-298 export-containment paragraph only; `export-file-route.test.ts` is green. Every other line is as verified next.
+
 Last verified: 2026-10-01 (working tree over 0b61a29) for the locale bullet only (the hosted default from `Accept-Language`, and its citations); every other line is as verified next. Before that, 2026-09-23 at d4561b8 + uncommitted tree for "Requests, and work that outlives them" (the
 `ops.ts` citations, `workerTenant` and the per-tenant Edit metrics file) and the metrics row of the layout table.
 Everything else was last verified 2026-09-20 at a053245 + the Phase 4 branch
@@ -88,7 +90,9 @@ checks denials **first**, so a denial always beats a root.
 
 That matters most for ffmpeg, whose input paths come out of a project document an agent can write:
 `editAllowlist({ tenantId, projectId })` (`paths.ts:63-74`) is that tenant's media root plus that
-project's scratch dir, with the denial list attached.
+project's scratch dir, with the denial list attached. The Edit export download is narrower than the ffmpeg
+allow-list (SR-298): `handleGetEditExportFile` accepts only a succeeded `render` job and then requires the
+canonical output to sit inside that same tenant and project's scratch directory before serving a byte.
 
 ### Requests, and work that outlives them
 
