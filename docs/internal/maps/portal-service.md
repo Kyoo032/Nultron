@@ -1,5 +1,7 @@
 # Map — Portal service (`apps/portal`)
 
+Last verified: 2026-12-09 on `devin/1796787674-retire-device-auth` (SR-300): the retired device-code sign-in surface is off unless `PORTAL_DEVICE_AUTH=1`, is a boot refusal in production, and is blocked as `/auth/device*` at both Caddy edges. Integration suites opt in through `startTestPortal({ config: { deviceAuth: true } })`; production serves neither `/auth/device/code` nor `/auth/device/token`, and no `/activate*` or `/auth/device/approve` route exists while the switch is off. A legacy device poll or unauthenticated refresh that is explicitly enabled in a test never returns `gateway_key`; the confidential hosted `/auth/token` grant and refresh still do. Tests: `src/routes/device-auth-disabled.test.ts`, `src/routes/api.test.ts`, `src/config.test.ts`, `scripts/pilot-deploy.test.mjs`.
+
 Last verified: 2026-12-08 on `haul/ui-v3-gtm` (v3 Direction C UI overhaul): Portal chrome (`apps/portal/src/views/layout.ts`, `apps/portal/src/views/pages.ts`, `apps/portal/src/routes/assets.ts`) adopts the v3 "Brand line" tokens (`#fbfaf6` warm paper / `#0a0f1c` dark slate, `#1559ff` / `#2f64ff` brand blue, 13px floor, 16px inputs, zero violet/pink), serves self-hosted variable Plus Jakarta Sans at `GET /assets/plus-jakarta-sans.woff2` (`apps/portal/assets/plus-jakarta-sans-latin.woff2`, retiring `dm-sans-400-latin.woff2`), and keeps sign-in zero-scroll on 1280×800 while widening 2FA setup to a two-column `main.wide` card (`apps/portal/src/views/v3-shell.test.ts`).
 Last verified: 2026-12-08 on `fix/login-and-tester2` (SR-165/SR-287): password sign-in now gives distinct unknown-identifier, wrong-password, locked and inactive feedback at constant scrypt cost; `PORTAL_TOTP_REQUIRED` unset defaults to `off` even in production password mode; authenticated `POST /auth/password/change` validates policy, proves the current password under the same lockout, re-checks liveness/SSO in the write transaction, preserves the caller session, revokes other Portal/web sessions, and audits `password.changed`. Password-mode pages use localized show/hide toggles from same-origin immutable `assets/portal.js` under `script-src 'self'`. Tests: `src/flows/password-sign-in.test.ts`, `src/routes/password-change.test.ts`, `src/views/password-views.test.ts`, `src/routes/code-mode-unchanged.test.ts`.
 
@@ -66,9 +68,12 @@ This page is the portal side of the wire and nothing else.
 ### 1. The wire contract
 
 Frozen 2026-09-21 and documented from the other side in
-`packages/host/src/auth/portal-client.ts:15-48`. Twenty routes, all static paths, registered
-onto the server through `registerPortalRoutes` (`apps/portal/src/routes/index.ts:28`). Two of
-them — `GET` and `POST /logout` — are fix pass X's, and the four `…/invite` and `…/invite/resend` posts are
+`packages/host/src/auth/portal-client.ts:15-48`. The legacy device-enabled code-mode table below is twenty
+routes, all static paths, registered onto the server through `registerPortalRoutes`
+(`apps/portal/src/routes/index.ts:28`). Since SR-300 those eight `/activate*` and `/auth/device*` rows exist only
+when `PORTAL_DEVICE_AUTH=1` outside production; a production portal answers them as unregistered paths and the
+Caddy edge answers `/auth/device*` 404 before proxying. Two of them — `GET` and `POST /logout` — are fix pass X's,
+and the four `…/invite` and `…/invite/resend` posts are
 the invite pass's: none of the six is part of the frozen host contract, because the host names the
 `/authorize` URL, the browser follows it, and nothing server-to-server calls them.
 
@@ -79,13 +84,13 @@ the invite pass's: none of the six is part of the frozen host contract, because 
 | POST | `/authorize/invite` | the same fields + `email`, `invite_code` | HTML: the e-mailed-code screen after a valid invite, or the invite screen / a dead end |
 | POST | `/authorize/invite/resend` | the same + `email` | HTML: the invite screen with a notice |
 | POST | `/authorize/verify` | the same + `email`, `code` | HTML on failure, `302` on success |
-| GET | `/activate` | `?code=<user_code>`, from the app's link or from the code screen's own form (`method="get"`, field `code`, no CSRF field: the read is the link's) | HTML (the sign-in screen, or the device screens with "You are signed in as …") |
-| POST | `/activate/email`, `/activate/invite`, `/activate/invite/resend`, `/activate/verify` | the same four, with `user_code` in place of the OAuth fields | HTML (the approve screen after verify) |
-| POST | `/auth/device/approve` | form **or** JSON: `csrf_token`, `user_code`, `decision` | HTML, or `{status, device_label}` |
+| GET | `/activate` *(legacy device switch only)* | `?code=<user_code>`, from the app's link or from the code screen's own form (`method="get"`, field `code`, no CSRF field: the read is the link's) | HTML (the sign-in screen, or the device screens with "You are signed in as …") |
+| POST | `/activate/email`, `/activate/invite`, `/activate/invite/resend`, `/activate/verify` *(legacy device switch only)* | the same four, with `user_code` in place of the OAuth fields | HTML (the approve screen after verify) |
+| POST | `/auth/device/approve` *(legacy device switch only)* | form **or** JSON: `csrf_token`, `user_code`, `decision` | HTML, or `{status, device_label}` |
 | GET | `/logout` | `?client_id&post_logout_redirect_uri` (both optional) | HTML, or `302` to a registered origin — always clears the session cookie |
 | POST | `/logout` | form: `csrf_token`, the same two | the same |
-| POST | `/auth/device/code` | `{install_id, tenant_hint?, platform?, app_version?, label?}` | `{device_code, user_code, verification_uri, verification_uri_complete, expires_in, interval}` |
-| POST | `/auth/device/token` | `{device_code, install_id}` | the token body below |
+| POST | `/auth/device/code` *(legacy device switch only)* | `{install_id, tenant_hint?, platform?, app_version?, label?}` | `{device_code, user_code, verification_uri, verification_uri_complete, expires_in, interval}` |
+| POST | `/auth/device/token` *(legacy device switch only)* | `{device_code, install_id}` | the token body below, minus `gateway_key` |
 | POST | `/auth/token` | `{grant_type, …}` — see below | the token body below |
 | POST | `/auth/logout` | Bearer + `{all_devices}` | `204`, always |
 | GET | `/auth/session` | Bearer | `{user, org, tenant, device, session}` |
@@ -100,7 +105,9 @@ are optional and all three are sent. Since 2026-10-01 the body also carries **`r
 first-time sign-in's membership from it once a host worker wires it, and must not default a missing one
 to `owner`. The same value is the access token's `role` claim and `/auth/session`'s `user.role`. Built once in `mintSession`
 (`apps/portal/src/flows/token.ts:161`), and the exact key set is pinned by
-`apps/portal/src/routes/api.test.ts`.
+`apps/portal/src/routes/api.test.ts`. `gateway_endpoint` and the plaintext `gateway_key` are for the hosted app's
+confidential `/auth/token` exchange and refresh only; when the legacy device flow is enabled in a test,
+`pollDeviceToken` strips `gateway_key` before returning the otherwise shared token body, and an unauthenticated refresh receives the same narrowed body.
 
 **Every error body** is `{ error, reason, message_en, message_id, retry_after? }`
 (`errorBody`, `apps/portal/src/flows/reasons.ts:124`). `error` is the RFC 6749/8628 family,
@@ -341,6 +348,8 @@ max-age=3600`.
 | "e-mail me my invite again" is a re-issue (new code, old retired, same expiry and role), a minute apart and four an hour per address, never for a spent or locked invite | `resendInvite`, `flows/sign-in.ts:383` | `routes/sign-in-states.test.ts` "can have the invite e-mailed again…", "never extends the invite…"; `routes/sign-in-limits.test.ts` "'e-mail me my invite again', per address" |
 | the invite e-mail carries the code, names the address it is bound to and the expiry, has no link and keeps the code out of the subject; it goes through the portal's own mailer, in the language the operator chose | `inviteMessage`, `mail/templates.ts`; `mailInvite`, `invites/deliver.ts` | `invites/deliver.test.ts` (7) |
 | a role rides every invite (`owner`, `admin` or `member`, default `member`), is copied onto the member at redemption, and is in the access token claim `role`, the token response `role` and `/auth/session` `user.role`, read at every mint and refresh; a tenant always keeps an owner and its last owner cannot be demoted (the owner rows are locked `FOR UPDATE`, so two operators cannot race past it); a role changes only through the operator CLI | `store/postgres/invites.ts:136`, `flows/token.ts:168,237`, `jwt/sign.ts:76`, `invites/issue.ts:142`, `invites/role.ts:44` | `routes/roles.test.ts` (8), `invites/role.test.ts` (7), `invites/issue.test.ts` "issueInvite and roles", `jwt/sign.test.ts`, `routes/api.test.ts` "answers exactly the fields the host's toTokens reads" |
+| the retired device surface is unregistered in production: `PORTAL_DEVICE_AUTH` is off by default and a boot refusal when set in production, so `/auth/device/code`, `/auth/device/token`, `/activate*` and `/auth/device/approve` answer 404; both Caddy configurations also answer `/auth/device*` 404 before proxying | `config.ts`, `routes/tokens.ts`, `routes/activate.ts`, `webapp-deploy/Caddyfile`, `webapp-deploy/k8s/base/caddy/Caddyfile` | `routes/device-auth-disabled.test.ts`, `config.test.ts`, `scripts/pilot-deploy.test.mjs` |
+| a legacy device token body and every unauthenticated refresh body never carry `gateway_key`, even for a member whose operator-assigned endpoint key unseals correctly; the confidential `/auth/token` contract is unchanged | `withoutGatewayKey`, `flows/token.ts`; `routes/tokens.ts` | `routes/api.test.ts` "completes: pending, approve in the browser, then a session" |
 | a cookie is a session on the portal's own screens only while its member still exists and is `active`; a removed or disabled member's old cookie shows the sign-in form and cannot approve a device | `liveWebSessionUser`, `flows/web-session.ts:86`; `routes/activate.ts` | `routes/sign-in-states.test.ts` "9. a member who was removed" |
 | the device screens greet a signed-in person by address with "Not you? Sign out" (`POST /logout`) | `accountBanner`, `views/pages.ts`; `routes/activate.ts` | `routes/sign-in-states.test.ts` "5. already signed in", `views/views.test.ts` |
 | a code typed by hand on `/activate` lands where the `?code=` link does, and an unknown one gets the `approve.unknownCode` page (400, HTML). There is no `POST /activate`: the form is a GET, so it costs one `authorizeIp` hit like the link and puts no CSRF token in a URL | `userCodePage`, `views/pages.ts`; `getActivate`, `routes/activate.ts` | `routes/api.test.ts` "takes a code typed by hand on /activate to the same screen the ?code= link shows", "answers an unknown typed code with the unknown-code page, not JSON" |
@@ -509,14 +518,14 @@ unknown `kid`.
 | `apps/portal/src/routes/index.ts` | the route table; `registerPortalRoutes` is the whole surface |
 | `apps/portal/src/routes/assets.ts` | the same-origin logo and DM Sans font routes, bytes read once at module load and cached immutably |
 | `apps/portal/src/routes/authorize.ts` | `GET /authorize` and the two browser form posts |
-| `apps/portal/src/routes/activate.ts` | `/activate`, its two posts, and `POST /auth/device/approve` |
-| `apps/portal/src/routes/tokens.ts` | every JSON endpoint, including `/auth/token` and JWKS |
+| `apps/portal/src/routes/activate.ts` | the retired `/activate` door and `POST /auth/device/approve`, registered only with `PORTAL_DEVICE_AUTH=1` outside production |
+| `apps/portal/src/routes/tokens.ts` | every JSON endpoint, including `/auth/token` and JWKS; `/auth/device/code` and `/auth/device/token` only with the legacy switch |
 | `apps/portal/src/routes/logout.ts` | `GET` / `POST /logout` — the way out of the portal's own session |
 | `apps/portal/src/routes/support.ts` | per-request context, the four response shapes, CSRF, limiters |
 | `apps/portal/src/flows/context.ts` | `PortalRuntime` — mailer, keyring, limiters, issuer, proxy flag |
 | `apps/portal/src/flows/authorize.ts` | client + redirect validation, the authorization code, the two redirects |
 | `apps/portal/src/flows/token.ts` | both grants and `mintSession`, the one place a session is born |
-| `apps/portal/src/flows/device.ts` | the device-code state machine, the platform mapping table |
+| `apps/portal/src/flows/device.ts` | the retired device-code state machine and the platform mapping table; public token bodies lose `gateway_key` in `flows/token.ts` and `routes/tokens.ts` |
 | `apps/portal/src/flows/session.ts` | Bearer verification, `/auth/session`, logout, `/tenant/config` |
 | `apps/portal/src/flows/login.ts` | the browser `devices` row and `login_precheck` |
 | `apps/portal/src/flows/web-session.ts` | mint the browser cookie with its version, check it is live, revoke it |
@@ -544,7 +553,7 @@ unknown `kid`.
 | `apps/portal/src/store/postgres/web-sessions.ts` | the counter: no row means version 1 |
 | `apps/portal/src/testing/{pg,server}.ts` | the `portal_app_test` role, and a real portal on an ephemeral port |
 | `apps/portal/src/flows/password-sign-in.ts` | the password sign-in as steps: identify, verify (take a place, charge first), the forced change; the audit rows |
-| `apps/portal/src/routes/password-flow.ts` | the two password posts and pages, shared by `/authorize` and `/activate`; the 20 / 10 budgets, per source; `503` when busy |
+| `apps/portal/src/routes/password-flow.ts` | the two password posts and pages, shared by `/authorize` and, only when the legacy device surface is enabled, `/activate`; the 20 / 10 budgets, per source; `503` when busy |
 | `apps/portal/src/routes/signin-mode.ts` | `GET /auth/signin-mode`, registered only in password mode |
 | `apps/portal/src/password/{hash,policy,generate}.ts` | scrypt and its stored parameters, the gate of eight derivation places (`admit`), the 12 to 200 policy and the username pattern, the generated initial password |
 | `apps/portal/src/security/password-attempts.ts` | in this process: which sources have attempted which person, and the order one person's attempts are charged in |
@@ -772,15 +781,14 @@ Read before editing `apps/portal`. Lanes: Enterprise. The Nultron Enterprise bun
 
 ## Verify
 
-Counts below were re-run on 2026-10-01 after the sign-in-codes pass (the invite / sign-in-states / roles pass before it) —
-`pnpm --filter @agentforge/portal test`: **36 files, 551 tests, all passed** (it was 34 files, 512 tests before the
-sign-in-codes pass; 39 tests and two files added), exit code 0; `tsc --noEmit` clean. (On this Windows desk
-`embedded-postgres` refuses to start under an administrator token, and the run now fails with that
-explanation and a non-zero exit instead of "No test files found" and 0. The run that
-produced these counts was started through `runas /trustlevel:0x20000`, which drops the admin token so the
-embedded server starts as designed. A Docker Postgres through `PORTAL_TEST_DATABASE_URL` also works, but
-the Docker VM's clock ran about three seconds behind the host and failed four tests that compare database
-time with the host's, so prefer the embedded one.)
+Counts below were re-run on 2026-12-09 on `devin/1796787674-retire-device-auth` —
+`pnpm --filter @agentforge/portal test`: **64 files, 906 tests, all passed**, exit code 0; `tsc --noEmit` clean.
+The older Windows embedded-Postgres note stays useful: on that desk `embedded-postgres` refuses to start
+under an administrator token, and the run fails with that explanation and a non-zero exit instead of
+"No test files found" and 0. Start it through `runas /trustlevel:0x20000`, which drops the admin token. A
+Docker Postgres through `PORTAL_TEST_DATABASE_URL` also works, but the Docker VM's clock ran about three
+seconds behind the host and failed four tests that compare database time with the host's, so prefer the
+embedded one.
 
 | Suite | Proves |
 |---|---|
@@ -792,7 +800,8 @@ time with the host's, so prefer the embedded one.)
 | `apps/portal/src/routes/roles.test.ts` (8) | an invite's role from `issueInvite` through a real browser sign-in and the code exchange to the claim, the response and `/auth/session`, and through a refresh after the operator changes it |
 | `apps/portal/src/invites/*.test.ts` (36) | issuing (refusals, the owner rule, org choice, roles), the invite e-mail (both languages, no link, audit), changing a role (last owner, same role, not active), the CLI's arguments |
 | `apps/portal/src/store/postgres/invites.test.ts` (22) | hash only, bound to the address, 5 attempts under concurrency, expiry, single use, the role copied at redemption, one live invite by the index, the resend history |
-| `apps/portal/src/routes/api.test.ts` (36) | the exact token key set, replay, wrong secret, redirect mismatch, refresh reuse, refresh without a `device_id`, the full device flow, a device code typed by hand (known and unknown), `slow_down`, the Bearer endpoints, and behind a proxy the right-most `X-Forwarded-For`, the poll limit, and the per-client refresh bucket |
+| `apps/portal/src/routes/api.test.ts` (37) | the exact token key set, replay, wrong secret, redirect mismatch, refresh reuse, refresh without a `device_id`, the full legacy device flow with no `gateway_key` even for an operator-assigned member, a device code typed by hand (known and unknown), `slow_down`, the Bearer endpoints, and behind a proxy the right-most `X-Forwarded-For`, the poll limit, and the per-client refresh bucket |
+| `apps/portal/src/routes/device-auth-disabled.test.ts` (2) | a production-configured portal answers 404 for device-code creation, device polling and approval, and every `/activate*` route while the retired surface is off |
 | `apps/portal/src/routes/logout.test.ts` (11) | the way out: the cookie cleared on every answer, the origin-exact `post_logout_redirect_uri`, the CSRF-protected post, the server-side revocation, the audit row |
 | `apps/portal/src/security/rls.test.ts` (19) | the connection is a non-superuser `portal_app` member; tenant A reads and writes none of tenant B's `users`, `sessions`, `refresh_tokens`, `login_otps`, `auth_codes`, `invites` (and cannot redeem another tenant's invite); the pre-auth window |
 | `apps/portal/src/security/security.test.ts` (57) | cookie prefixes, the web session, CSRF, rate limits, their eviction and the refresh buckets, client IP from the last hop, the password sign-in's source bucket (an IPv6 /56, IPv4 untouched, `rateLimitKey` still the whole address), headers, body caps, and `form-action` on an authorize page |

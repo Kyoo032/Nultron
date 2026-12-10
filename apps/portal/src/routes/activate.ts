@@ -78,6 +78,11 @@ const APPROVE_PATH = "/auth/device/approve";
 const MAX_USER_CODE_LENGTH = 9;
 
 export function activateRoutes(runtime: PortalRuntime): readonly PortalRoute[] {
+  if (!runtime.config.deviceAuth) {
+    // `/activate` exists only to approve a device code. With the retired device flow off there is
+    // no sign-in door to register, so every `/activate*` and `/auth/device/approve` path is a 404.
+    return [];
+  }
   if (runtime.config.signInMode === "password") {
     // The e-mail, invite and verify posts are not registered at all: they answer as any other path
     // that does not exist. The approval post is the same in both modes.

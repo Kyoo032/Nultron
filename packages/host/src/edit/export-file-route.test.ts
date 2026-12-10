@@ -4,7 +4,7 @@
  * route answers 200 for a whole file, 206 for a range and 416 for one past the end. The mime and the
  * download name come from the file the job actually wrote, not from a fixed MP4 label.
  */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -21,6 +21,7 @@ import { db, editJobs } from "@agentforge/db";
 import { dispatch } from "../router";
 import type { HostBytesResult, HostResult } from "../types";
 import { seedEditProject } from "./harness";
+import { editScratchRoot } from "./ffmpeg/paths";
 
 const RENDER_BYTES = "0123456789";
 
@@ -34,12 +35,17 @@ function exportFile(projectId: string, jobId: string, range?: string): Promise<H
   });
 }
 
-async function finishedRender(projectId: string, file: string | null, status: "succeeded" | "running") {
+async function finishedRender(
+  projectId: string,
+  file: string | null,
+  status: "succeeded" | "running",
+  kind: "render" | "ffmpeg_op" = "render",
+) {
   const id = crypto.randomUUID();
   await db.insert(editJobs).values({
     id,
     projectId,
-    kind: "render",
+    kind,
     status,
     targetClipIdsJson: [],
     requestJson: {},
@@ -56,7 +62,9 @@ describe("GET …/export/:jobId/file", () => {
   beforeAll(async () => {
     const seeded = await seedEditProject("export-file-route");
     projectId = seeded.project.id;
-    renderFile = join(dataDir, "export.mp4");
+    const scratch = editScratchRoot({ tenantId: seeded.tenant.tenantId, projectId });
+    mkdirSync(scratch, { recursive: true });
+    renderFile = join(scratch, "export.mp4");
     writeFileSync(renderFile, RENDER_BYTES);
   });
 
@@ -96,6 +104,26 @@ describe("GET …/export/:jobId/file", () => {
 
   it("answers 404 while the render is not finished", async () => {
     const jobId = await finishedRender(projectId, null, "running");
+    const result = await exportFile(projectId, jobId);
+    expect(result.type).toBe("json");
+    expect(result.type === "json" && result.status).toBe(404);
+  });
+
+  it.each(["ffmpeg_op", "render"] as const)("answers 404 when a %s output names /etc/hostname", async (kind) => {
+    const jobId = await finishedRender(projectId, "/etc/hostname", "succeeded", kind);
+    const result = await exportFile(projectId, jobId);
+    expect(result.type).toBe("json");
+    expect(result.type === "json" && result.status).toBe(404);
+  });
+
+  it("answers 404 when a render output is inside another project's scratch directory", async () => {
+    const other = await seedEditProject("export-file-route-other");
+    const foreignScratch = editScratchRoot({ tenantId: other.tenant.tenantId, projectId: other.project.id });
+    mkdirSync(foreignScratch, { recursive: true });
+    const foreignFile = join(foreignScratch, "export.mp4");
+    writeFileSync(foreignFile, RENDER_BYTES);
+
+    const jobId = await finishedRender(projectId, foreignFile, "succeeded");
     const result = await exportFile(projectId, jobId);
     expect(result.type).toBe("json");
     expect(result.type === "json" && result.status).toBe(404);

@@ -23,6 +23,13 @@ Lanes: enterprise, tester
 
 - The Education book reader now rejects accumulated PNG IDAT input above zlib's deflate bound for the largest supported bitmap and caps zlib output at the declared image's exact scanline length, so a crafted small-dimension decompression bomb fails closed to the existing local empty result instead of allocating unbounded memory. Regression coverage builds a 1×1 PNG whose IDAT inflates to 200 MiB and asserts bounded time and RSS growth.
 
+### Edit export containment and asset-id validation (SR-298, target `nultron-enterprise`)
+
+Lanes: enterprise, tester
+
+- New edit asset ids are limited to safe tokens at the write boundary (replay of older projects still opens), `matchLook` no longer copies a client-controlled asset id into job outputs, and zero-output ffmpeg jobs restore pending clips without inventing an asset.
+- The export file route serves only successful render outputs after canonical tenant-and-project scratch containment validation; `/etc/hostname`, non-render outputs, and another project's scratch output answer 404 while valid render downloads keep 200/206/416 behavior.
+
 ### Egress attachment trust boundary (SR-294, 2026-12-09, target `nultron-enterprise`)
 
 Lanes: enterprise, tester
@@ -41,6 +48,26 @@ Lanes: enterprise, tester
 
 - Live, stub, and harness Edit agent generation now carries the run's `TurnBudget` through `EditToolContext` and admits every paid image/video job through one host seam before enqueueing. The seam resolves the exact model/count/seconds/resolution once, refuses unpriced or stale prices, stops over-turn-cap jobs, routes high-cost generation into a plan card instead of running it, charges the turn before the row exists, rolls back failed enqueue attempts, and holds the tenant daily/monthly spend reservation until job settlement. Storyboard image generation and animation through the shared `startJob` path get the same treatment, with unstarted placeholder clips removed and unstarted stills restored when admission refuses the turn.
 - Regression coverage includes repeated live-agent video calls, shared `startJob` generation calls, in-flight reservation release on job settlement, unknown pricing, an over-$1 generation, daily-cap refusal with no new `edit_jobs` row, storyboard/animation cleanup after refusal, and fast-check invariants for cap accounting and rollback.
+
+### Measured DOCX inflation cap for lying zip headers (SR-301, target `nultron-enterprise`)
+
+Lanes: enterprise, tester
+
+- `readDocx` now streams each needed XML part through JSZip `internalStream`, counts actual inflated bytes across the parts it reads, and aborts with `DocxInflatedSizeError` as soon as the total passes `DOCX_MAX_INFLATED_BYTES`; the zip directory's declared-size scan remains only the cheap first gate. Knowledge and Legal uploads pass their configured cap through and keep the owner-facing `docx_too_large` refusal. The measured-overflow warning event is explicitly kept readable by the host log redactor's diagnostic-label allowlist.
+- Regression coverage builds a valid deflated archive whose headers declare 1 KB while `word/document.xml` inflates to 500 MB, proves refusal without full inflation, adds exact-boundary `fast-check` coverage in `packages/core/src/docx/read-inflation.property.test.ts`, and proves the host maps the lying-header archive to `docx_too_large`.
+
+### External data-source SQL executor allowlist fix (SR-299, 2026-12-09, target `nultron-enterprise`)
+
+Lanes: enterprise, tester
+
+- Blocked Postgres `ts_rewrite` and tablefunc `crosstab`/`crosstab2`/`crosstab3`/`crosstab4`/`connectby` as external SQL connector function calls because they execute SQL text or resolve relation names outside the table allowlist. Added deterministic and seeded property coverage for direct, quoted, schema-qualified and whitespace-separated spellings; same-named columns and table aliases with column lists remain readable.
+
+### Retire the anonymous device-code sign-in surface (SR-300, target `nultron-enterprise`)
+
+Lanes: enterprise
+
+- `/auth/device/code`, `/auth/device/token`, `/auth/device/approve`, and every `/activate*` route are unregistered unless `PORTAL_DEVICE_AUTH=1` outside production; production refuses to boot with the switch, and both Caddy portal edges answer `/auth/device*` 404 before proxying. Legacy device integration tests opt in explicitly.
+- Device-token and unauthenticated refresh responses never contain `gateway_key`, while the confidential hosted `/auth/token` authorization-code and refresh contracts are unchanged.
 
 ### Nultron v3 Direction C ("Brand line") UI/UX overhaul (Phases 1–7, target `nultron-enterprise`)
 
