@@ -26,7 +26,7 @@ Lanes: enterprise, tester
 - `packages/core/src/content/html-text.ts` now extracts HTML with bounded forward scans instead of lazy cross-tag regular expressions. Pages or uploaded HTML full of unclosed openings no longer make `web_fetch`, Research page reads, or Knowledge ingestion rescan the remaining input once per opening; normal title, main/article/body selection, chrome removal, entity decoding, and truncation behavior are preserved.
 - Regression coverage compares the linear parser with the legacy extraction oracle in `html-text.property.test.ts` and requires a 1.5 MB hostile page of repeated `<script ` starts to finish in under 200 ms in `html-text.test.ts`.
 
-### Measured DOCX inflation cap for lying zip headers (SR-297, target `nultron-enterprise`)
+### Measured DOCX inflation cap for lying zip headers (SR-301, target `nultron-enterprise`)
 
 Lanes: enterprise, tester
 

@@ -8753,7 +8753,7 @@ What goes wrong if ignored: a desk user, or a site a desk user asks Nultron to r
 
 Gate: `packages/core/src/content/html-text.test.ts` includes the required 1.5 MB repeated-`<script ` regression under 200 ms; `packages/core/src/content/html-text.property.test.ts` compares the parser with the legacy extraction oracle on bounded hostile markup and checks deterministic capped output; targeted Vitest, `tsc`, and Biome pass.
 
-### SR-297 {#sr-297}
+### SR-301 {#sr-301}
 
 **A .docx zip bomb could bypass the declared-size gate by lying in its own zip headers.** Low. Status: fixed on `devin/1796787656-docx-inflation-cap` (`nultron-enterprise`); not deployed.
 
