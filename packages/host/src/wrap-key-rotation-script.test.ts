@@ -12,7 +12,7 @@
  * out the other side. It is the slowest test in the package, and worth it once.
  */
 import { execFile } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -347,6 +347,35 @@ describe("scripts/rotate-wrap-key.ts against the hosted store", () => {
     expect(result.out).toContain("Refused");
     expect(storedValue()).toBe(before);
   }, 60_000);
+
+  it("says a run that failed after it began writing is incomplete, exits 3, and a re-run finishes (DFIND-240)", async () => {
+    const delegations = path.join(dataDir, "delegations");
+    const delegationFile = path.join(delegations, "thread-1.json");
+    const delegated = [{ id: "del-1", task: "secret delegated task" }];
+    mkdirSync(delegations, { recursive: true });
+    writeFileSync(delegationFile, JSON.stringify(encryptJson(delegated, wrappingKeyFromSecret(OLD_KEY))), "utf8");
+    // The delegation files are written last, through `<file>.tmp`. A directory in that spot makes
+    // the write fail after the settings row has already been re-sealed.
+    mkdirSync(`${delegationFile}.tmp`);
+    try {
+      const stopped = await run(["--from", OLD_KEY, "--to", NEW_KEY]);
+
+      expect(stopped.status).toBe(3);
+      expect(stopped.out).not.toMatch(/Refused|NOTHING has been rotated|nothing has been written/i);
+      expect(stopped.out).toMatch(/same --from and --to/);
+      expect(decryptJson<unknown>(JSON.parse(storedValue()), wrappingKeyFromSecret(NEW_KEY))).toEqual(PAYLOAD);
+
+      rmSync(`${delegationFile}.tmp`, { recursive: true, force: true });
+      const finished = await run(["--from", OLD_KEY, "--to", NEW_KEY]);
+
+      expect(finished.status).toBe(0);
+      expect(decryptJson<unknown>(JSON.parse(storedValue()), wrappingKeyFromSecret(NEW_KEY))).toEqual(PAYLOAD);
+      const delegationAfter = JSON.parse(readFileSync(delegationFile, "utf8"));
+      expect(decryptJson<unknown>(delegationAfter, wrappingKeyFromSecret(NEW_KEY))).toEqual(delegated);
+    } finally {
+      rmSync(delegations, { recursive: true, force: true });
+    }
+  }, 120_000);
 
   it("prints neither key, whatever happens", async () => {
     const rotated = await run(["--from", OLD_KEY, "--to", NEW_KEY]);
