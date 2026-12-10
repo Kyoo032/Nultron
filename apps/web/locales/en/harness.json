@@ -2,6 +2,10 @@
   "skills": {
     "chat": {
       "answer-this-turn": "Answer this turn",
+      "understand-the-request": "Understand the problem first",
+      "research-the-world": "Research before asserting",
+      "build-the-deliverable": "Build what was asked",
+      "check-before-claiming": "Check before claiming",
       "ground-in-desk": "Use your desk, only offered sources",
       "say-the-result": "Do small jobs and say the result",
       "look-not-make": "Look at attachments, refuse the wrong kind",

@@ -31,14 +31,14 @@ describe("chat harness spec", () => {
 
   it("sizes the budget for read, edit and re-read loops", () => {
     expect(chatHarnessSpec.budget).toEqual({
-      maxSteps: 12,
-      maxToolCalls: 40,
+      maxSteps: 16,
+      maxToolCalls: 60,
       perTool: {
         write_file: 20,
         edit_file: 20,
         delete_file: 10,
-        web_fetch: 8,
-        run_code: 6,
+        web_fetch: 10,
+        run_code: 8,
         self_check: 4,
         build_deck: 4,
         query_data_source: 8,
