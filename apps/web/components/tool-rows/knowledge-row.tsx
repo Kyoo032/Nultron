@@ -21,7 +21,7 @@ export function KnowledgeToolRow({ tool }: { tool: RowTool }) {
         {detail ? <RowDetail text={detail} /> : null}
       </div>
       {titles ? (
-        <p className="mt-1 truncate text-[var(--text-3)]" title={titles.all} data-testid="tool-row-knowledge-sources">
+        <p className="mt-1 truncate text-[var(--ink-3)]" title={titles.all} data-testid="tool-row-knowledge-sources">
           {titles.shown}
         </p>
       ) : null}
