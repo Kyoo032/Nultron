@@ -1530,7 +1530,7 @@ export async function handleResetApp(request: HostRequest, deps: ResetDeps = {})
           400,
         );
       }
-      await requireActionProof(request, tenant, serverMode, "gateway_key_delete", deps.verifyStepUp);
+      // Owner ruling 2026-12-10: clearing the gateway key needs the confirm click only, no step-up.
       return await resetGatewayKey(request, tenant, serverMode);
     }
     if (scope === "all") {
