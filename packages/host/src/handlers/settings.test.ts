@@ -1061,15 +1061,6 @@ describe("SEC-02 rollback, PreviewGate re-auth, SEC-03/D8 policy, SEC-07/13 trim
     );
     expect(declinedRollback.type === "json" && errorCode(declinedRollback.body)).toBe("reauth_required");
     expect(verifyStepUp).toHaveBeenLastCalledWith(expect.anything(), "gateway_key_change", { totp: "123456" });
-    const declinedDelete = await handleResetApp(
-      request("POST", "/api/v1/settings/reset", {
-        body: { scope: "key", confirmKeyReplace: true, password: "fixture-password" },
-        session: staleSession,
-      }),
-      hosted,
-    );
-    expect(declinedDelete.type === "json" && errorCode(declinedDelete.body)).toBe("reauth_required");
-    expect(verifyStepUp).toHaveBeenLastCalledWith(expect.anything(), "gateway_key_delete", { password: "fixture-password" });
     const declinedErase = await handleResetApp(
       request("POST", "/api/v1/settings/reset", {
         body: { scope: "tenant", confirm: TENANT_ERASE_CONFIRM_WORD, totp: "234567" },
@@ -1101,6 +1092,31 @@ describe("SEC-02 rollback, PreviewGate re-auth, SEC-03/D8 policy, SEC-07/13 trim
     expect(await save({ openaiApiKey: KEY_B, confirmKeyReplace: true, emailCode: "318205" })).toMatchObject({ status: 403 });
     expect(await save({ openaiApiKey: KEY_B, confirmKeyReplace: true, emailCode: "318204" })).toMatchObject({ status: 200 });
     expect(verifyStepUp).toHaveBeenLastCalledWith(expect.anything(), "gateway_key_change", { emailCode: "318204" });
+  });
+
+  // Owner ruling (2026-12-10 09:31 WIB): clearing the gateway key is the confirm click only, no step-up.
+  it("clears the gateway key without a step-up proof, hosted or local, but still wants the confirm", async () => {
+    stubFetch(200);
+    const { handlePostSettings, handleResetApp } = await import("./settings");
+    const verifyStepUp = vi.fn(async () => false);
+    for (const serverMode of [true, false]) {
+      const deps = { isServerMode: () => serverMode, verifyStepUp };
+      const first = await handlePostSettings(request("POST", "/api/v1/settings", { body: { openaiApiKey: KEY_A } }), deps);
+      expect(first, `serverMode=${serverMode}`).toMatchObject({ status: 200, body: { hasOpenai: true } });
+
+      const unconfirmed = await handleResetApp(request("POST", "/api/v1/settings/reset", { body: { scope: "key" } }), deps);
+      expect(unconfirmed.type === "json" && unconfirmed.status).toBe(400);
+      expect(unconfirmed.type === "json" && errorCode(unconfirmed.body)).toBe("confirmation_required");
+      expect((await json("GET", "/api/v1/settings")).body.hasOpenai).toBe(true);
+
+      const cleared = await handleResetApp(
+        request("POST", "/api/v1/settings/reset", { body: { scope: "key", confirmKeyReplace: true } }),
+        deps,
+      );
+      expect(cleared.type === "json" && cleared.status, `serverMode=${serverMode}`).toBe(200);
+      expect((await json("GET", "/api/v1/settings")).body.hasOpenai).toBe(false);
+    }
+    expect(verifyStepUp).not.toHaveBeenCalled();
   });
 
   it("refuses a first key that turns into a replacement while the gateway probe runs", async () => {
