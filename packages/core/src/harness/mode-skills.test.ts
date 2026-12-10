@@ -3,18 +3,19 @@ import { PRODUCT_MODE_IDS } from "../agents/product-modes";
 import { MODE_HARNESSES, harnessFor, wiredSkillIds } from "./mode-skills";
 
 describe("mode harnesses", () => {
-  it("packs five skills for every live mode, plus knowledge and education", () => {
+  it("packs at least five skills for every live mode, plus knowledge and education", () => {
     expect(MODE_HARNESSES.map((harness) => harness.id)).toEqual([...PRODUCT_MODE_IDS, "knowledge"]);
     for (const harness of MODE_HARNESSES) {
-      expect(harness.skills, harness.id).toHaveLength(5);
+      expect(harness.skills.length, harness.id).toBeGreaterThanOrEqual(5);
     }
   });
 
   it("wires only the skills the list marked new", () => {
     expect(wiredSkillIds()).toEqual([
-      "chat:ground-in-desk",
-      "chat:say-the-result",
-      "chat:look-not-make",
+      "chat:understand-the-request",
+      "chat:research-the-world",
+      "chat:build-the-deliverable",
+      "chat:check-before-claiming",
       "documents:check-against-source",
       "images:write-brief",
       "images:choose-frame",
@@ -60,7 +61,17 @@ describe("mode harnesses", () => {
       "render-retry",
       "keep-clip",
     ]);
-    expect(harnessFor("chat")?.skills.map((skill) => skill.status)).toEqual(["has", "new", "new", "new", "has"]);
+    expect(harnessFor("chat")?.skills.map((skill) => skill.status)).toEqual([
+      "has",
+      "new",
+      "new",
+      "new",
+      "new",
+      "has",
+      "has",
+      "has",
+      "has",
+    ]);
   });
 
   it("keeps campus nouns out of the catalog", () => {
