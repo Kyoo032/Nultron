@@ -97,6 +97,29 @@ describe("SettingsPasswordCard", () => {
     expect(offline.kind === "error" ? offline.message : "").toBe("Could not change your password. Try again in a moment.");
   });
 
+  it("asks for the code field when the account has an authenticator, and sends the code", async () => {
+    applyLocale("en");
+    const seen: unknown[] = [];
+    const asked = await submitPasswordChange(
+      { currentPassword: "current-secret", newPassword: "new-secret", confirmPassword: "new-secret" },
+      async () => new Response(JSON.stringify({ error: { code: "password_factor_required" } }), { status: 403 }),
+    );
+    expect(asked).toEqual({
+      kind: "error",
+      message: "Enter a code from your authenticator app, or a recovery code.",
+      needsCode: true,
+    });
+    const sent = await submitPasswordChange(
+      { currentPassword: "current-secret", newPassword: "new-secret", confirmPassword: "new-secret", code: "123456" },
+      async (_path, init) => {
+        seen.push(JSON.parse(String(init?.body)));
+        return new Response(JSON.stringify({ changed: true }), { status: 200 });
+      },
+    );
+    expect(sent).toEqual({ kind: "success" });
+    expect(seen).toEqual([{ currentPassword: "current-secret", newPassword: "new-secret", confirmPassword: "new-secret", code: "123456" }]);
+  });
+
   it("maps every password error code to localized copy", () => {
     applyLocale("en");
     for (const code of [
@@ -109,6 +132,8 @@ describe("SettingsPasswordCard", () => {
       "password_same_as_current",
       "password_refused",
       "password_mode_only",
+      "password_factor_required",
+      "password_factor_refused",
       "session_required",
       "password_rate_limited",
       "password_busy",

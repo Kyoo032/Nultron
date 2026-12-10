@@ -1,6 +1,6 @@
 # Unreleased changes (web / OPC desk)
 
-### Wrap-key rotation finishes on a re-run and carries session endpoint secrets (SR-TBD, 2026-12-10, target `nultron-enterprise`)
+### Wrap-key rotation finishes on a re-run and carries session endpoint secrets (SR-304, 2026-12-10, target `nultron-enterprise`)
 
 Lanes: enterprise, tester
 

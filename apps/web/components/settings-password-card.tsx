@@ -41,6 +41,10 @@ export function passwordErrorCopy(payload: unknown): string {
       return t("settings.password.errorWrongCurrent");
     case "password_mode_only":
       return t("settings.password.errorModeOnly");
+    case "password_factor_required":
+      return t("settings.password.errorFactorRequired");
+    case "password_factor_refused":
+      return t("settings.password.errorFactorRefused");
     case "session_required":
       return t("settings.password.errorSessionRequired");
     case "password_rate_limited":
@@ -60,11 +64,16 @@ export type PasswordChangeBody = {
   readonly currentPassword: string;
   readonly newPassword: string;
   readonly confirmPassword: string;
+  /** An authenticator or recovery code, sent once the host has asked for one. */
+  readonly code?: string;
 };
 
 export type PasswordChangeSubmission =
   | { readonly kind: "success" }
-  | { readonly kind: "error"; readonly message: string };
+  /** `needsCode`: the account has a confirmed authenticator, so the card shows the code field. */
+  | { readonly kind: "error"; readonly message: string; readonly needsCode?: true };
+
+const FACTOR_ERRORS: ReadonlySet<string> = new Set(["password_factor_required", "password_factor_refused"]);
 
 type PasswordChangeFetch = (path: string, init?: RequestInit) => Promise<Response>;
 
@@ -81,7 +90,8 @@ export async function submitPasswordChange(
     });
     const payload: unknown = await response.json().catch(() => null);
     if (!response.ok) {
-      return { kind: "error", message: passwordErrorCopy(payload) };
+      const needsCode = FACTOR_ERRORS.has(errorCode(payload) ?? "");
+      return { kind: "error", message: passwordErrorCopy(payload), ...(needsCode ? { needsCode: true } : {}) };
     }
     return { kind: "success" };
   } catch {
@@ -96,6 +106,8 @@ export function SettingsPasswordCard({ initialOpen = false }: { readonly initial
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [needsCode, setNeedsCode] = useState(false);
+  const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
@@ -109,6 +121,7 @@ export function SettingsPasswordCard({ initialOpen = false }: { readonly initial
     setCurrentPassword("");
     setNewPassword("");
     setConfirmPassword("");
+    setCode("");
   }
 
   function close() {
@@ -122,9 +135,16 @@ export function SettingsPasswordCard({ initialOpen = false }: { readonly initial
     setBusy(true);
     setError(null);
     setSuccess(false);
-    const result = await submitPasswordChange({ currentPassword, newPassword, confirmPassword });
+    const compactCode = code.replace(/\s+/g, "");
+    const result = await submitPasswordChange({
+      currentPassword,
+      newPassword,
+      confirmPassword,
+      ...(needsCode && compactCode ? { code: compactCode } : {}),
+    });
     if (result.kind === "error") {
       setError(result.message);
+      if (result.needsCode) setNeedsCode(true);
     } else {
       clearFields();
       setOpen(false);
@@ -217,11 +237,26 @@ export function SettingsPasswordCard({ initialOpen = false }: { readonly initial
             />
           </label>
           <p className="text-xs text-[var(--text-3)]">{t("settings.password.hint")}</p>
+          {needsCode ? (
+            <label className="block text-sm text-[var(--text-2)]">
+              {t("settings.password.codeLabel")}
+              <input
+                className={`${inputClass} mt-1.5`}
+                type="text"
+                value={code}
+                required
+                maxLength={64}
+                autoComplete="one-time-code"
+                onChange={(event) => setCode(event.currentTarget.value)}
+                data-testid="settings-password-code"
+              />
+            </label>
+          ) : null}
           <div className="flex flex-wrap gap-2">
             <button
               type="submit"
               className={primaryButtonClass}
-              disabled={busy || !currentPassword || !newPassword || !confirmPassword}
+              disabled={busy || !currentPassword || !newPassword || !confirmPassword || (needsCode && !code.trim())}
               data-testid="settings-password-submit"
             >
               {busy ? t("settings.password.changing") : t("settings.password.submit")}
