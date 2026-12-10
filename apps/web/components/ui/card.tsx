@@ -1,40 +1,30 @@
-import { type AnchorHTMLAttributes, forwardRef, type HTMLAttributes, type ReactNode } from "react";
+import { type AnchorHTMLAttributes, createElement, forwardRef, type HTMLAttributes, type ReactNode } from "react";
 import { cx, flag } from "./cx";
 
 type CardElement = "div" | "section" | "article" | "li";
 
 export type CardProps = HTMLAttributes<HTMLElement> & {
   as?: CardElement;
-  /** Pads the whole card (20px) instead of using head / body / foot. */
   padded?: boolean;
-  /** Lifts 2px and takes an accent-tinged border on hover, for a card that opens something. */
   interactive?: boolean;
 };
 
-/**
- * The one card recipe: card ground, 1px line, radius 14, resting elevation. One level deep: a card
- * inside a card must be a surface panel, not another card.
- */
 export const Card = forwardRef<HTMLElement, CardProps>(function Card(
   { as: Tag = "div", padded, interactive, className, ...rest },
   ref,
 ) {
-  return (
-    <Tag
-      // A union of intrinsic tags cannot share one ref type; every option is an HTMLElement.
-      ref={ref as never}
-      data-ui="card"
-      data-padded={flag(padded)}
-      data-interactive={flag(interactive)}
-      className={cx(className)}
-      {...rest}
-    />
-  );
+  return createElement(Tag, {
+    ref,
+    "data-ui": "card",
+    "data-padded": flag(padded),
+    "data-interactive": flag(interactive),
+    className: cx(className),
+    ...rest,
+  });
 });
 
 export type CardLinkProps = AnchorHTMLAttributes<HTMLAnchorElement> & { padded?: boolean };
 
-/** A whole card that is a link. With React Router, put `data-ui="card" data-interactive` on a `<Link>` instead. */
 export const CardLink = forwardRef<HTMLAnchorElement, CardLinkProps>(function CardLink(
   { padded, className, ...rest },
   ref,
@@ -54,9 +44,7 @@ export const CardLink = forwardRef<HTMLAnchorElement, CardLinkProps>(function Ca
 export type CardHeadProps = Omit<HTMLAttributes<HTMLDivElement>, "title"> & {
   title: ReactNode;
   sub?: ReactNode;
-  /** Right-aligned actions (ghost or secondary buttons). */
   actions?: ReactNode;
-  /** Heading level of the title; cards inside a page section are usually h3. */
   level?: 2 | 3 | 4;
 };
 

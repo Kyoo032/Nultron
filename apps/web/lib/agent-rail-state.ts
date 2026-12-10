@@ -74,7 +74,6 @@ export function writeStoredRailAgentsOpen(open: boolean, storage: RailStorage | 
   }
 }
 
-/** Sync `html[data-rail="expanded|collapsed"]` for the v3 shell token `--rail-w`. */
 export function applyRailAttribute(collapsed: boolean, phone = false): void {
   if (typeof document === "undefined" || !document.documentElement) {
     return;

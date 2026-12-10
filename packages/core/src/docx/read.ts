@@ -82,10 +82,6 @@ function partStream(file: JSZip.JSZipObject): ZipPartStream {
   return (file as unknown as { internalStream(type: "uint8array"): ZipPartStream }).internalStream("uint8array");
 }
 
-/**
- * Inflates one part in chunks and measures the bytes that actually come out. The archive's declared
- * uncompressed size is attacker-controlled, so crossing the budget pauses inflation and rejects immediately.
- */
 async function inflatePart(file: JSZip.JSZipObject, name: string, budget: InflationBudget): Promise<string> {
   const stream = partStream(file);
   const decoder = new TextDecoder();

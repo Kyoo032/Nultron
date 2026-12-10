@@ -132,7 +132,6 @@ export function SettingsResetCard({ resetPending = false }: SettingsResetCardPro
     setError(null);
     setBusy(true);
     try {
-      // Owner ruling 2026-12-10: forgetting the key is the confirm click only, no step-up prompt.
       const res = await apiFetch("/api/v1/settings/reset", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

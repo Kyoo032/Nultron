@@ -7,10 +7,6 @@ export type WorkingStatusProps = {
   elapsedSeconds?: number;
 };
 
-/**
- * In-flight status as one v3 pill: pulsing dots, shimmer label while busy, and optional step count
- * and tabular-nums elapsed timer. Studios pass `{ label, testId }` directly.
- */
 export function WorkingStatus({ label, testId, steps, elapsedSeconds }: WorkingStatusProps) {
   return (
     <span className="chat-working-pill" data-ui="working-status" data-busy="" data-testid={testId}>

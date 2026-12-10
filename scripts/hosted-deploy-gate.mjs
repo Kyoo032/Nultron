@@ -59,12 +59,6 @@ async function findPreviewRun(api, sha) {
   );
 }
 
-/**
- * The preview deploy for `sha`, waiting while it is missing or still running. A push to dev starts the
- * preview deploy and the promotion PR's validation at the same moment; without the wait the gate read
- * the deploy before it finished and failed "No successful preview deploy run", and every merge into
- * dev cost a manual re-run (2026-12-07). A run that finished in anything but success fails at once.
- */
 export async function verifiedPreview(api, sha, { waitMs = 0, pollMs = 30_000, sleep = defaultSleep, now = Date.now } = {}) {
   requireSha(sha);
   const deadline = now() + waitMs;
@@ -126,7 +120,6 @@ async function main() {
     return response.json();
   };
   if (mode !== "preview" && mode !== "promotion") throw new Error("Expected ancestry, preview, or promotion mode");
-  // PREVIEW_WAIT_SECONDS: how long PR validation waits for the preview deploy it raced (0 keeps the old behaviour).
   const waitMs = Math.max(0, Number.parseInt(process.env.PREVIEW_WAIT_SECONDS ?? "0", 10) || 0) * 1000;
   const runId = await (mode === "preview" ? verifiedPreview(api, sha, { waitMs }) : verifiedPromotion(api, repository, sha));
   console.log(`Verified successful preview rollout in GitHub Actions run ${runId}`);

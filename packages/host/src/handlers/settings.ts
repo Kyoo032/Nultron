@@ -617,9 +617,6 @@ export async function handlePostSettings(request: HostRequest, deps: ServerModeD
         );
       }
     }
-    // Owner decision (2026-12-08): setting the FIRST gateway key is onboarding, not a credential
-    // swap -- the person authenticated moments ago and there is no prior secret to protect. Only
-    // replacing a key that already exists asks for fresh proof (and only a hosted desk has one).
     if (candidateOpenaiKey !== undefined && isReplacingExistingKey) {
       await requireActionProof(request, tenant, serverMode, "gateway_key_change", deps.verifyStepUp);
     }
@@ -1530,7 +1527,6 @@ export async function handleResetApp(request: HostRequest, deps: ResetDeps = {})
           400,
         );
       }
-      // Owner ruling 2026-12-10: clearing the gateway key needs the confirm click only, no step-up.
       return await resetGatewayKey(request, tenant, serverMode);
     }
     if (scope === "all") {

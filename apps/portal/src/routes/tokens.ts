@@ -1,12 +1,3 @@
-/**
- * The JSON endpoints the app and the host call: `/auth/token`, `/auth/logout`, `/auth/session`,
- * `/tenant/config`, `/.well-known/jwks.json`. The retired `/auth/device/code` and
- * `/auth/device/token` pair is registered only for a test that explicitly enables it outside production.
- *
- * Every refusal on `/auth/token` and `/auth/logout` goes through `tokenError`, which narrows the
- * reason to the vocabulary `packages/host/src/auth/session.ts` understands. Everything else uses
- * the full portal vocabulary, because the app -- not the host -- is the reader.
- */
 import { publishedJwks } from "../jwt/keys";
 import type { PortalRuntime } from "../flows/context";
 import { pollDeviceToken, requestDeviceCode } from "../flows/device";
@@ -69,9 +60,6 @@ async function postToken(runtime: PortalRuntime, request: PortalRequest): Promis
   const clientId = boundedField(body.fields, "client_id", MAX_TOKEN_FIELD);
   const clientSecret = boundedField(body.fields, "client_secret", MAX_TOKEN_FIELD);
 
-  // A refresh from a confidential client is counted against the client. Every other request here
-  // is counted against the address, before anything is looked up. A public refresh still rotates for
-  // the legacy device contract, but its answer is narrowed before it leaves this route.
   if (grantType === "refresh_token" && clientId && clientSecret) {
     return postConfidentialRefresh(runtime, context, body.fields, { clientId, clientSecret });
   }
@@ -135,7 +123,6 @@ async function postConfidentialRefresh(
   return refresh(runtime, context, fields, { confidentialClient: true });
 }
 
-/** The refresh itself, once the caller's rate-limit bucket and audience have been decided. */
 async function refresh(
   runtime: PortalRuntime,
   context: RequestContext,

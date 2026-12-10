@@ -23,14 +23,14 @@ Nultron is an AI workspace where each kind of work has its own screen in one app
 | **Presentation** | A prompt, optionally with source material | A slide outline, downloadable as `.pptx` |
 | **Education** | A lesson topic or source material | A lesson deck, an exam built from your Knowledge Base, local page reading, and a presenter plan |
 
-Alongside the modes, every desk has a Knowledge Base, Workspaces with presets (Legal, Marketing, Students), Telegram Channels, Usage, and Settings. The whole app, and everything it writes, is available in English and Bahasa Indonesia.
+Alongside the modes, every desk has a Knowledge Base, unified Agents (`/agents`) alongside workspace presets (Legal, Marketing, Students), Telegram Channels, Usage, and Settings. The whole app, and everything it writes, is available in English and Bahasa Indonesia.
 
 ## Signing in
 
 - **Password or one-time code.** The deploy bundle signs people in with a username and password (`PORTAL_SIGNIN_MODE=password`, the bundle default). Alternatively, the portal's own default sends a one-time code to the person's work email (`code` mode). Optional OIDC SSO can be wired to your organisation's identity provider.
-- **Two-factor authentication.** A TOTP authenticator app is required for owners by default (configurable for administrators), with single-use recovery codes as a backup. Sensitive key and account actions additionally ask for fresh step-up verification — a recent sign-in alone is not enough.
+- **Two-factor authentication.** TOTP is opt-in by default (`PORTAL_TOTP_REQUIRED=off`) and can be configured for `owners` or `administrators`; once an account is enrolled, sign-in always requires its authenticator code, with single-use recovery codes as a backup. Sensitive key and account actions additionally ask for fresh step-up verification — a recent sign-in alone is not enough.
 - **Your organisation manages access.** Seats, plans and access are managed centrally. When a sign-in is refused, the app shows the reason in plain words, such as *all seats are taken*.
-- **A gateway key still works.** Pasting a Toko Token gateway key from [api.tokotokenai.com](https://api.tokotokenai.com) runs the models directly. Optional multi-provider keys (BYOK) can be set per company or per person on the server.
+- **A gateway key still works.** Pasting a Toko Token gateway key from [api.tokotokenai.com](https://api.tokotokenai.com) runs the models directly. Optional multi-provider keys (BYOK) can be set per company or per person on the server, and an operator-assigned gateway endpoint can use a self-service per-user key without sharing it across the organisation.
 
 ## Security
 

@@ -66,7 +66,6 @@ type Props = {
   /** The desk's modes. The agents come from the host's own list, so this is only kept for the shell's signature. */
   visibleModes: ProductMode[];
   modesSource?: ShellModesSource;
-  /** Optional workspace name passed from AppShell (falls back to WorkspaceScope). */
   workspaceName?: string;
 };
 
@@ -98,21 +97,15 @@ export type AgentRailViewProps = {
   logoSrc: string;
   /** `usesBundledMark(brand)`: draw the mark that ships with the renderer instead of `logoSrc`. */
   bundledMark: boolean;
-  /** `usesNultronWordmark(brand)`: paint the Nultron brand wordmark on the public product name only. */
   nultronWordmark?: boolean;
-  /** Account/workspace identity, plan badge and percentage quota for the footer block and popover. */
   account?: RailAccountSummary;
-  /** Optional extra controls rendered in the account popover preferences slot. */
   footer?: ReactNode;
   collapsed?: boolean;
   menu?: boolean;
-  /** Controlled expanded state for the folded specialist agents disclosure (uncontrolled if omitted). */
   agentsOpen?: boolean;
   onToggleAgents?: () => void;
-  /** Optional initial popover state for deep-links or deterministic tests. */
   initialPopover?: "account" | "sessions" | "agents";
   onToggle?: () => void;
-  /** A phone only: the expanded rail is a bottom sheet over the page, and this is what closes it. */
   onDismiss?: () => void;
 };
 
@@ -323,7 +316,6 @@ export function AgentRailView({
 
   useEffect(() => clearTipTimer, []);
 
-  // Global Cmd+K / Ctrl+K opens the session search popover.
   useEffect(() => {
     if (typeof document === "undefined") {
       return;
@@ -338,7 +330,6 @@ export function AgentRailView({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  // Reset search query when the sessions popover closes.
   useEffect(() => {
     if (!sessionsOpen && sessionQuery) {
       setSessionQuery("");
@@ -641,7 +632,6 @@ export function AgentRailView({
           data-tour="rail-modes"
           onScroll={onTipEnd}
         >
-          {/* Work */}
           <div className="agent-rail-group" role="group" aria-label={t("rail.groupWork")}>
             {collapsed ? null : (
               <div className="agent-rail-group-head">
@@ -899,7 +889,6 @@ export function AgentRailView({
             ) : null}
           </div>
 
-          {/* Recent */}
           {!collapsed && sessions.length > 0 ? (
             <div
               className="agent-rail-group agent-rail-recent"
@@ -936,7 +925,6 @@ export function AgentRailView({
             </div>
           ) : null}
 
-          {/* Organisation */}
           <div className="agent-rail-group" role="group" aria-label={t("rail.groupOrg")}>
             {collapsed ? null : (
               <div className="agent-rail-group-head">
@@ -990,7 +978,6 @@ export function AgentRailView({
             </RailLink>
           </div>
 
-          {/* Connect */}
           <div className="agent-rail-group" role="group" aria-label={t("rail.groupConnect")}>
             {collapsed ? null : (
               <div className="agent-rail-group-head">

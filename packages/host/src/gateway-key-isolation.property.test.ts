@@ -13,7 +13,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { wrappingKeyFromSecret } from "@agentforge/core";
+import { PINNED_GATEWAY_BASE_URL, wrappingKeyFromSecret } from "@agentforge/core";
 import fc from "fast-check";
 import ts from "typescript";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -976,7 +976,7 @@ describe("hosted assigned-endpoint self-service gateway key invariants (SR-297 /
     }
   });
 
-  it("I13: AST scan proves every production withAssignedGatewayEndpoint call binds its paired key and resolveKeyProbeEndpoint never reroutes to pinnedGatewayBaseUrl", () => {
+  it("I13: AST scan proves every production withAssignedGatewayEndpoint call binds its paired key and resolveKeyProbeEndpoint never reroutes to the pinned gateway base URL", () => {
     const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
     const hostSrc = join(repoRoot, "packages", "host", "src");
 
@@ -1022,7 +1022,7 @@ describe("hosted assigned-endpoint self-service gateway key invariants (SR-297 /
     expect(totalCalls).toBeGreaterThanOrEqual(5);
     expect(unkeyedCalls).toEqual([]);
 
-    // Verify `resolveKeyProbeEndpoint` in `handlers/settings.ts` never redirects assigned endpoints to `pinnedGatewayBaseUrl()`.
+    // Verify `resolveKeyProbeEndpoint` in `handlers/settings.ts` never redirects assigned endpoints to the pinned gateway base URL.
     const settingsPath = join(hostSrc, "handlers", "settings.ts");
     const settingsSource = readFileSync(settingsPath, "utf8");
     const settingsSf = ts.createSourceFile(settingsPath, settingsSource, ts.ScriptTarget.Latest, true);
@@ -1032,7 +1032,11 @@ describe("hosted assigned-endpoint self-service gateway key invariants (SR-297 /
       if (ts.isFunctionDeclaration(node) && node.name?.text === "resolveKeyProbeEndpoint") {
         foundProbeFn = true;
         const bodyText = node.getText(settingsSf);
-        if (bodyText.includes("pinnedGatewayBaseUrl")) {
+        if (
+          bodyText.includes("pinnedGatewayBaseUrl") ||
+          bodyText.includes("resolvedGatewayBaseUrl") ||
+          bodyText.includes(PINNED_GATEWAY_BASE_URL)
+        ) {
           callsPinned = true;
         }
       }

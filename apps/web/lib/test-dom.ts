@@ -123,12 +123,24 @@ class MiniText extends MiniNode {
   }
 }
 
+class MiniStyle {
+  [property: string]: unknown;
+
+  setProperty(name: string, value: string): void {
+    this[name] = value;
+  }
+
+  removeProperty(name: string): void {
+    delete this[name];
+  }
+}
+
 class MiniElement extends MiniNode {
   readonly tagName: string;
   readonly localName: string;
   readonly namespaceURI = "http://www.w3.org/1999/xhtml";
   readonly attributes = new Map<string, string>();
-  style: Record<string, string> = {};
+  style = new MiniStyle();
   value = "";
   checked = false;
   disabled = false;

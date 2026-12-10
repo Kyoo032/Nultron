@@ -26,8 +26,15 @@ before working here. It is the plan of record and it names the lanes.
    `0014_user_gateway_endpoint.sql` (an operator-assigned gateway endpoint per member),
    `0015_auditor_role.sql` (widening the role checks for `auditor`) and
    `0017_oidc_identities.sql` (OIDC identity bindings, the single-use login states and
-   `orgs.sso_required`), and `0019_legacy_password_hash.sql` (legacy bcrypt hashes imported
-   from the preview edge and transparently upgraded to scrypt at first sign-in).
+   `orgs.sso_required`), `0018_gateway_endpoint_key.sql` (the write-only sealed bearer key for a
+   member's assigned gateway endpoint), `0019_legacy_password_hash.sql` (legacy bcrypt hashes imported
+   from the preview edge and transparently upgraded to scrypt at first sign-in),
+   `0020_totp.sql` (the first password-account TOTP state and recovery digests),
+   `0021_action_otps.sql` (single-use action step-up OTP purposes),
+   `0022_user_totp.sql` (TOTP state independent of password credentials),
+   `0023_user_totp_rollback_sync.sql` (the trigger that keeps rollback-era credential TOTP writes
+   synchronized), and `0024_password_epoch.sql` (the monotonic password epoch that closes the
+   rotation/exchange race).
    Same style: one transaction per file,
    `IF NOT EXISTS`, `DROP POLICY` before `CREATE POLICY`, and every new table placed explicitly
    into one of the three RLS shapes `0004_rls.sql` defines.

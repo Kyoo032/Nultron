@@ -15,7 +15,6 @@ import { BUDDY_PRIORITY } from "@/lib/desk-buddy-state";
 import { flashBuddy, useBuddyStaged, useBuddyTakesStatus } from "@/lib/desk-buddy-store";
 import { useBuddyClaim } from "@/lib/use-buddy-claim";
 
-/** How long an empty desk waves or a completed run celebrates before settling back to idle (~1.4 s). */
 const WAVE_MS = 1400;
 const CELEBRATE_MS = 1400;
 /** Empty and untouched long enough that the character nods off. */

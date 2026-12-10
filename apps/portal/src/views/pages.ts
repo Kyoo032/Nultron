@@ -149,16 +149,6 @@ ${sso.map((link) => html`<a class="sso" href="${link.href}">${ssoIcon(link.provi
 // Password sign-in (PORTAL_SIGNIN_MODE=password): in place of the e-mail step and its second steps
 // ---------------------------------------------------------------------------
 
-/**
- * What the password screens add to the shared sheet: the hint line, the credential row, and the
- * authenticator setup / recovery-code panes. Code-mode screens never carry it (their bytes are pinned by
- * `routes/code-mode-unchanged.test.ts`).
- *
- * On a desktop (>= 640px) the two-factor screens widen to `main.wide` and lay out as two columns -- QR and
- * setup key beside the steps, code field and button; recovery codes beside the code field and button --
- * so a 1280x800 window shows the whole step without scrolling. Under 640px everything is one column with
- * 44px controls.
- */
 const MULTI_FIELD_STYLE = [
   "p.hint{margin:0;font-size:13px;line-height:20px;color:var(--ink-3)}",
   ".fields-row{display:grid;gap:12px;min-width:0}",
@@ -187,7 +177,6 @@ const MULTI_FIELD_STYLE = [
   "@media (min-width:640px){main.wide .fields-row{grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}.mfa-grid{grid-template-columns:15rem minmax(0,1fr)}.mfa-grid.mfa-codes{grid-template-columns:fit-content(31rem) minmax(11rem,1fr)}.recovery-grid{grid-template-columns:repeat(2,max-content)}}",
 ].join("");
 
-/** The two factor states whose body is a two-column grid on a desktop, so the card widens to fit it. */
 function wideFactor(factor: FactorResult | undefined): boolean {
   return factor?.kind === "factor_setup" || factor?.kind === "factor_enrolled";
 }
@@ -221,10 +210,6 @@ function factorCodeField(t: ScreenBase["t"], required: boolean, autofocus = fals
 </div>`;
 }
 
-/**
- * The second-factor part of a password form, followed by its submit button. The button rides in here
- * because on the two wide states it belongs in the right-hand pane, next to the code it submits.
- */
 function factorFieldsAndSubmit(
   t: ScreenBase["t"],
   factor: FactorResult | undefined,

@@ -1,22 +1,3 @@
-/*
- * v3 Chat surface ("Brand line", docs/internal/ui-haul/v3/design-system.md §4 & §5, screens.md §Chat).
- *
- * Covers:
- *  - Decluttered 60px topbar polish & Chat Details popover (context window as %, sources, agent team sessions)
- *  - Clean single-viewport empty state (centered mascot, greeting, connection dot, 4 staggered idea chips)
- *  - First-class Thinking cascade (collapsible shimmer pill, vertical rail fill, spinner -> check-draw pop,
- *    tabular mono timer)
- *  - Prompting / Composer motion (focus glow + orbiting conic border while focused/busy, send morph empty ->
- *    ready -> busy stop square with orbiting ring, send kick, rising user bubbles)
- *  - v3 Result cards (--card, --line, --r-md, --e1 -> --e2) and slide-over Dossier side sheet
- *
- * Motion contract (`lib/motion-tokens.test.ts`):
- *  - All durations and easings come strictly from CSS custom properties (no literal ms/s or curves).
- *  - Every looping animation is scoped to `[data-busy]` and uses `var(--ease-busy-move)`, pauses under
- *    `html[data-ambient="paused"][data-ambient-reason="hidden"]`, and stops under `prefers-reduced-motion: reduce`.
- *  - Zero violet, lavender, or pink anywhere.
- */
-
 @property --nx-angle {
   syntax: "<angle>";
   inherits: false;
@@ -132,8 +113,6 @@
     opacity: 1;
   }
 }
-
-/* == Topbar details popover ====================================================================== */
 
 .chat-details-sections {
   display: flex;
@@ -252,8 +231,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-/* == Single-viewport empty state ================================================================= */
 
 .chat-empty-greeting {
   display: flex;
@@ -446,12 +423,10 @@
   white-space: nowrap;
 }
 
-/* Active chat composer ledge keeps bottom breathing room so "Enter to send" never crowds the viewport edge. */
 .chat-composer-ledge {
   padding-bottom: var(--s3);
 }
 
-/* Keep the empty state vertically compact so mascot + greeting + composer + 4 chips fit on one screen. */
 .chat-pane-empty > div:has(> [data-testid="message-list"]) {
   flex: 1 0 auto;
 }
@@ -520,8 +495,6 @@
     line-height: var(--lh-xs);
   }
 }
-
-/* == Thinking cascade & WorkingStatus ============================================================ */
 
 .chat-thinking-details {
   width: fit-content;
@@ -658,7 +631,6 @@
   color: var(--ink-2);
 }
 
-/* Cascading steps with vertical progress rail */
 .chat-steps {
   position: relative;
   display: flex;
@@ -774,7 +746,6 @@
   color: var(--ink-3);
 }
 
-/* Standalone WorkingStatus pill (used by Chat + studios) */
 .chat-working-pill {
   display: inline-flex;
   align-items: center;
@@ -805,8 +776,6 @@ button .chat-working-pill[data-busy] .chat-thinking-shimmer {
   color: inherit;
   animation: none;
 }
-
-/* == Conversation thread polish ================================================================== */
 
 .agent-chat-pane .chat-turn--user {
   border-radius: 18px 18px 6px 18px;
@@ -885,8 +854,6 @@ button .chat-working-pill[data-busy] .chat-thinking-shimmer {
   color: var(--ok);
 }
 
-/* == Prompting / Composer motion ================================================================= */
-
 .composer-bare {
   position: relative;
 }
@@ -897,7 +864,6 @@ button .chat-working-pill[data-busy] .chat-thinking-shimmer {
   font-weight: 450;
 }
 
-/* Orbiting conic border overlay: stays inside the bar border without clipping the upward `+` menu. */
 .composer-orbit-ring {
   position: absolute;
   inset: -1.5px;
@@ -1024,8 +990,6 @@ button .chat-working-pill[data-busy] .chat-thinking-shimmer {
   }
 }
 
-/* == v3 Result cards & Dossier slide-over side sheet ============================================= */
-
 .chat-result-card {
   width: 100%;
   max-width: min(100%, 38rem);
@@ -1103,8 +1067,6 @@ button .chat-working-pill[data-busy] .chat-thinking-shimmer {
     border-radius: var(--r-lg) var(--r-lg) 0 0;
   }
 }
-
-/* == Ambient hidden pause & Reduced motion ======================================================= */
 
 html[data-ambient="paused"][data-ambient-reason="hidden"]
   :is(

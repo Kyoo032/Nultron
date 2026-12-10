@@ -1,19 +1,3 @@
-/*
-  v3 design-system primitives (docs/internal/ui-haul/v3/design-system.md section 5; the prototype's
-  `prototype/system.css` is the visual reference, not code). Every rule here is scoped to a `data-ui`
-  attribute, so nothing in this file can restyle a legacy class (`.btn`, `.chip`, `.field`, `.tag` in
-  `app/globals.css`) while screens migrate one at a time.
-
-  Rules of this file, held by `lib/design-tokens.test.ts` and `lib/contrast-tokens.test.ts`:
-    - Sizes, spacing, radii, colours, durations and easings are read from the tokens in `app/globals.css`.
-      Font sizes come only from the type scale (13px floor); radii only from the radius family.
-    - No violet, lavender or pink, as a literal or otherwise.
-    - A loop is status (`[data-busy]`) and reads a busy easing token the desktop shell can step.
-    - `prefers-reduced-motion: reduce` rests everything (the universal reset in `globals.css`, plus the
-      block at the end of this file for hover lifts and the busy loops).
-*/
-
-/* == Shared icon (inline SVG drawn by the primitives) ============================================== */
 [data-ui="icon"],
 [data-ui="search-icon"],
 [data-ui="menu-check"] {
@@ -27,7 +11,6 @@
   stroke-linejoin: round;
 }
 
-/* == Button ======================================================================================== */
 [data-ui="button"] {
   position: relative;
   display: inline-flex;
@@ -190,7 +173,6 @@
   }
 }
 
-/* == Card ========================================================================================== */
 [data-ui="card"] {
   position: relative;
   min-width: 0;
@@ -278,7 +260,6 @@
   border-top: 1px solid var(--line);
 }
 
-/* == Field ========================================================================================= */
 [data-ui="field"] {
   display: grid;
   gap: 6px;
@@ -435,7 +416,6 @@
   display: none;
 }
 
-/* == Segmented control ============================================================================= */
 [data-ui="segmented"] {
   display: inline-flex;
   gap: 2px;
@@ -486,7 +466,6 @@
   font-size: var(--t-xs);
 }
 
-/* == Tabs ========================================================================================== */
 [data-ui="tabs"] {
   position: relative;
   display: flex;
@@ -547,7 +526,6 @@
   color: var(--accent-ink);
 }
 
-/* The indicator is 1px wide and scaled to the selected tab, so it slides on the compositor. */
 [data-ui="tabs-indicator"] {
   position: absolute;
   bottom: 0;
@@ -561,7 +539,6 @@
   pointer-events: none;
 }
 
-/* == Badge ========================================================================================= */
 [data-ui="badge"] {
   display: inline-flex;
   align-items: center;
@@ -657,7 +634,6 @@
   }
 }
 
-/* == List rows ===================================================================================== */
 [data-ui="list"] {
   display: flex;
   flex-direction: column;
@@ -781,9 +757,10 @@
   }
 }
 
-/* == Popover, menu, sheet, modal =================================================================== */
 [data-ui="popover"] {
   position: fixed;
+  left: var(--ui-pop-x, auto);
+  top: var(--ui-pop-y, auto);
   z-index: 70;
   display: flex;
   flex-direction: column;
@@ -847,6 +824,7 @@
 }
 
 [data-ui="popover"][data-place="side"] {
+  left: auto;
   top: 0;
   right: 0;
   bottom: 0;
@@ -1056,7 +1034,6 @@
   color: var(--ink-3);
 }
 
-/* == Stat ========================================================================================== */
 [data-ui="card"][data-stat] {
   display: grid;
   gap: var(--s1);
@@ -1151,7 +1128,6 @@
   vector-effect: non-scaling-stroke;
 }
 
-/* == Switch ======================================================================================== */
 [data-ui="switch"] {
   position: relative;
   display: inline-flex;
@@ -1219,7 +1195,6 @@
   opacity: 0.5;
 }
 
-/* == Progress, meter, ring ========================================================================= */
 [data-ui="progress"] {
   position: relative;
   height: 8px;
@@ -1354,7 +1329,6 @@
   stroke: var(--danger-fill);
 }
 
-/* == Chip ========================================================================================== */
 [data-ui="chip"] {
   display: inline-flex;
   align-items: center;
@@ -1424,7 +1398,6 @@ button[data-ui="chip"]:active {
   height: 14px;
 }
 
-/* == Avatar, icon tile ============================================================================= */
 [data-ui="avatar"] {
   position: relative;
   display: inline-grid;
@@ -1536,7 +1509,6 @@ button[data-ui="chip"]:active {
   transform: scale(1.06) rotate(-3deg);
 }
 
-/* == Page header =================================================================================== */
 [data-ui="page-header"] {
   display: grid;
   gap: var(--s2);
@@ -1589,7 +1561,6 @@ button[data-ui="chip"]:active {
   gap: var(--s2);
 }
 
-/* == Stepper ======================================================================================= */
 [data-ui="stepper"] {
   display: flex;
   gap: var(--s2);
@@ -1711,7 +1682,6 @@ button[data-ui="chip"]:active {
   display: none;
 }
 
-/* == Empty state =================================================================================== */
 [data-ui="empty-state"] {
   display: flex;
   flex-direction: column;
@@ -1748,7 +1718,6 @@ button[data-ui="chip"]:active {
   margin-top: var(--s3);
 }
 
-/* == Skeleton ====================================================================================== */
 [data-ui="skeleton"] {
   position: relative;
   display: block;
@@ -1781,7 +1750,6 @@ button[data-ui="chip"]:active {
   }
 }
 
-/* == Kbd =========================================================================================== */
 [data-ui="kbd"] {
   display: inline-grid;
   place-items: center;
@@ -1800,7 +1768,6 @@ button[data-ui="chip"]:active {
   line-height: 1;
 }
 
-/* == Toasts ======================================================================================== */
 [data-ui="toasts"] {
   position: fixed;
   right: var(--s5);
@@ -1889,18 +1856,13 @@ button[data-ui="chip"]:active {
   }
 }
 
-/* == Ambient pause ================================================================================= */
-/* Busy loops are status: they keep moving while the desk is idle or blurred, and stop only when the
-   window is hidden (`lib/ambient-motion.ts` writes these attributes on <html>). */
 html[data-ambient="paused"][data-ambient-reason="hidden"] [data-ui][data-busy],
 html[data-ambient="paused"][data-ambient-reason="hidden"] [data-ui][data-busy] *,
 html[data-ambient="paused"][data-ambient-reason="hidden"] [data-ui][data-busy]::after,
 html[data-ambient="paused"][data-ambient-reason="hidden"] [data-ui][data-busy] *::after {
-  /* biome-ignore lint/complexity/noImportantStyles: a pause must beat any running rule, as in globals.css */
-  animation-play-state: paused !important;
+  animation-play-state: paused;
 }
 
-/* == Phone ========================================================================================= */
 @media (max-width: 768px) {
   [data-ui="segmented"] > button {
     height: 38px;
@@ -1929,15 +1891,12 @@ html[data-ambient="paused"][data-ambient-reason="hidden"] [data-ui][data-busy] *
     max-width: none;
   }
 
-  /* Every popover is a bottom sheet with a grab handle. The anchored ones carry inline coordinates. */
   [data-ui="popover"],
   [data-ui="popover"][data-place] {
-    /* biome-ignore lint/complexity/noImportantStyles: the anchored placements carry inline coordinates */
-    top: auto !important;
+    top: auto;
     right: 0;
     bottom: 0;
-    /* biome-ignore lint/complexity/noImportantStyles: the anchored placements carry inline coordinates */
-    left: 0 !important;
+    left: 0;
     width: 100%;
     max-width: none;
     max-height: 88dvh;
@@ -1986,10 +1945,6 @@ html[data-ambient="paused"][data-ambient-reason="hidden"] [data-ui][data-busy] *
   }
 }
 
-/* == Reduced motion ================================================================================ */
-/* The universal reset in `globals.css` already stops every transition and animation. This block puts
-   hover lifts back at rest and switches the busy loops off by name, so none is left parked mid-cycle;
-   a busy button keeps its still spinner ring and an indeterminate bar shows as a full, quiet track. */
 @media (prefers-reduced-motion: reduce) {
   [data-ui="button"]:hover:not(:disabled),
   [data-ui="button"]:active:not(:disabled),

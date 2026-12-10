@@ -225,11 +225,6 @@ export function KnowledgeLoop({ sources, retrievals, graph, verified, onRefresh 
   );
 }
 
-/**
- * One compact surface panel tile (max two boxes deep: panel inside card, not a nested card).
- * The root carries the loop stage it replaced (testid, `data-value`, `data-state`); the number
- * carries the summary testid the old counters row used.
- */
 function StatTile({ tile }: { tile: HealthTile }) {
   return (
     <div

@@ -2,30 +2,24 @@ import type { ReactNode } from "react";
 import { Card, type CardProps } from "./card";
 
 export type StatDelta = {
-  /** The change as written, e.g. "+12%". */
   value: ReactNode;
   dir: "up" | "down" | "flat";
-  /** When falling is the good direction (cost, errors), pass "down". */
   good?: "up" | "down";
 };
 
 export type StatCardProps = Omit<CardProps, "children"> & {
   label: ReactNode;
   icon?: ReactNode;
-  /** The figure, already formatted for the locale. */
   value: ReactNode;
   unit?: ReactNode;
   delta?: StatDelta;
-  /** Text after the delta, e.g. "vs last week". */
   foot?: ReactNode;
-  /** Points for a sparkline (2px accent stroke); drawn only with two or more points. */
   spark?: readonly number[];
 };
 
 const SPARK_W = 100;
 const SPARK_H = 40;
 
-/** A polyline through `points`, scaled into the sparkline's box with a pixel of headroom. */
 export function sparkPath(points: readonly number[]): string {
   const min = Math.min(...points);
   const max = Math.max(...points);
@@ -40,7 +34,6 @@ export function sparkPath(points: readonly number[]): string {
     .join(" ");
 }
 
-/** Label, a tabular value with an optional unit, a delta, an optional sparkline. */
 export function StatCard({ label, icon, value, unit, delta, foot, spark, ...rest }: StatCardProps) {
   const line = spark && spark.length > 1 ? sparkPath(spark) : null;
   return (

@@ -474,7 +474,7 @@ async function spendRefusalWithPlan(
   return { ...result, plan: plan.card };
 }
 
-async function rollbackAgentOps(
+async function tryRollbackAgentOps(
   backend: EditToolBackend,
   tenant: TenantContext,
   ops: ApplyableOp[],
@@ -486,7 +486,6 @@ async function rollbackAgentOps(
     await backend.applyAgentOps(tenant, ops);
     return true;
   } catch {
-    // Cleanup failure must not hide the spend refusal or invite the model to retry it.
     return false;
   }
 }
@@ -735,7 +734,7 @@ export const generateStoryboardTool = defineTool({
         tier: args.tier,
       });
       if ("refused" in started) {
-        const rollbackApplied = await rollbackAgentOps(
+        const rollbackApplied = await tryRollbackAgentOps(
           backend,
           tenant,
           clipIds.slice(index).map((clipId) => ({ type: "delete_clip" as const, payload: { clipId } })),
@@ -800,7 +799,7 @@ export const animateStoryboardTool = defineTool({
         tier,
       });
       if ("refused" in started) {
-        const rollbackApplied = await rollbackAgentOps(
+        const rollbackApplied = await tryRollbackAgentOps(
           backend,
           tenant,
           candidates.slice(index).map(({ clip: candidate }) => ({

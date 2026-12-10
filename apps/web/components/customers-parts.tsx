@@ -40,7 +40,6 @@ import type { BadgeTone } from "@/components/ui";
 
 /* ------------------------------------------------------------------------------------ Today */
 
-/** The start of the owner's day: four v3 StatCard metrics showing what is waiting and how today is going. */
 export function TodayStrip({ summary }: { summary: InboxSummary | null }) {
   const reply = summary ? replyTime(summary.medianFirstReplySeconds) : null;
   const dash = "–";

@@ -31,12 +31,10 @@ type PopoverApi = { close: (restoreFocus?: boolean) => void };
 
 const PopoverContext = createContext<PopoverApi | null>(null);
 
-/** Close the popover that holds this component, from inside it (a menu item, a form's cancel). */
 export function usePopover(): PopoverApi | null {
   return useContext(PopoverContext);
 }
 
-/** One popover open at a time, app-wide: opening one closes the last. */
 let closeActive: (() => void) | null = null;
 
 const GAP = 6;
@@ -47,21 +45,14 @@ const FOCUSABLE =
 const ITEMS = '[role="menuitem"]:not(:disabled), [role="option"]:not(:disabled)';
 
 export type PopoverProps = {
-  /** Renders the control that opens the popover; spread the props onto it. */
   trigger: (props: PopoverTriggerProps) => ReactNode;
   children: ReactNode | ((api: PopoverApi) => ReactNode);
-  /** below (right-aligned), below-start, above, rail, rail-end, side (slide-over sheet), center (modal). */
   placement?: PopoverPlacement;
-  /** sm 260, default 320, md 380, lg 480. */
   size?: PopoverSize;
   role?: PopoverRole;
-  /** Names the panel when it has no `title`. */
   "aria-label"?: string;
-  /** Heading at the top of the panel. */
   title?: ReactNode;
-  /** Label for the close button in the head; the button is drawn only when this is given. */
   closeLabel?: string;
-  /** Actions at the bottom of the panel. */
   footer?: ReactNode;
   open?: boolean;
   defaultOpen?: boolean;
@@ -69,11 +60,6 @@ export type PopoverProps = {
   className?: string;
 };
 
-/**
- * The one popover / menu / sheet / modal controller. Opens on click, closes on an outside click and on
- * Escape, one at a time; focus moves in and returns to the trigger; `aria-expanded` follows. On a phone
- * every placement becomes a bottom sheet with a grab handle (`ui.css`).
- */
 export function Popover({
   trigger,
   children,
@@ -120,7 +106,6 @@ export function Popover({
     [setOpen],
   );
 
-  // Latest close, behind a stable function, for the app-wide one-at-a-time slot.
   const closeRef = useRef(close);
   closeRef.current = close;
   const closeFromOutside = useRef(() => closeRef.current(false)).current;
@@ -135,7 +120,6 @@ export function Popover({
     };
   }, [open, closeFromOutside]);
 
-  // Mount first, then flip `data-open` on the next frame so the panel animates in.
   useEffect(() => {
     if (!open || !mounted) {
       setShown(false);
@@ -163,8 +147,8 @@ export function Popover({
       const [x, y] = at[placement as keyof typeof at];
       const left = Math.max(EDGE, Math.min(x, window.innerWidth - width - EDGE));
       const top = Math.max(EDGE, Math.min(y, window.innerHeight - height - EDGE));
-      panel.style.left = `${Math.round(left)}px`;
-      panel.style.top = `${Math.round(top)}px`;
+      panel.style.setProperty("--ui-pop-x", `${Math.round(left)}px`);
+      panel.style.setProperty("--ui-pop-y", `${Math.round(top)}px`);
     };
     place();
     window.addEventListener("resize", place);
@@ -175,7 +159,6 @@ export function Popover({
     };
   }, [open, mounted, modal, placement]);
 
-  // Focus moves in once the panel is visible.
   useEffect(() => {
     if (!shown) return;
     const panel = panelRef.current;
@@ -190,7 +173,6 @@ export function Popover({
     target.focus();
   }, [shown, role]);
 
-  // Escape and an outside press close it.
   useEffect(() => {
     if (!open) return;
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -202,7 +184,7 @@ export function Popover({
       const target = event.target as Node | null;
       if (!target) return;
       if (panelRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
-      if (modal) return; // the scrim handles a press outside a sheet or modal
+      if (modal) return;
       closeRef.current(false);
     };
     document.addEventListener("keydown", onKey);
@@ -325,18 +307,13 @@ export function Popover({
 
 export type MenuItemProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   icon?: ReactNode;
-  /** A second line under the label. */
   description?: ReactNode;
-  /** Right-hand meta or a key hint. */
   meta?: ReactNode;
   tone?: "danger";
-  /** The page this item leads to is the current one. */
   current?: boolean;
-  /** Leave the menu open after the item runs. */
   keepOpen?: boolean;
 };
 
-/** An item in a `role="menu"` popover. Running it closes the menu unless `keepOpen`. */
 export function MenuItem({
   icon,
   description,
@@ -383,11 +360,9 @@ export type MenuOptionProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onS
   selected: boolean;
   onSelect: () => void;
   description?: ReactNode;
-  /** Leave the listbox open after a choice. */
   keepOpen?: boolean;
 };
 
-/** A choice in a `role="listbox"` popover; the selected one carries a check. */
 export function MenuOption({
   selected,
   onSelect,
@@ -424,12 +399,10 @@ export function MenuOption({
   );
 }
 
-/** A hairline between groups of menu items. */
 export function MenuSeparator() {
   return <div role="separator" data-ui="menu-sep" />;
 }
 
-/** A small heading over a group of menu items. */
 export function MenuGroupLabel({ children }: { children: ReactNode }) {
   return (
     <div data-ui="menu-group" role="presentation">

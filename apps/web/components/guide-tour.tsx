@@ -36,7 +36,6 @@ import { useProductBrand } from "@/lib/product-brand";
  * NOTHING HERE LOOPS. The timer runs only while the tour is open, and no animation repeats.
  */
 
-/** Theme-aware v3 scrim token (`--scrim` in `app/globals.css`). */
 const SCRIM = "var(--scrim)";
 const CARD_MAX_WIDTH = 352;
 const RING_PAD = 4;
