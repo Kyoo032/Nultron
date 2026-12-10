@@ -193,8 +193,8 @@ describe("a tier run whose model cannot be reached", () => {
 
   it("moves at most once: when the next model fails too, that failure is the answer", async () => {
     script = async (input) => failWith(input, unreachable(input.version.model));
-    const frames = await postTurn("fast");
-    expect(executed.map((run) => run.version.model)).toEqual(candidates("fast").slice(0, 2));
+    const frames = await postTurn("daily");
+    expect(executed.map((run) => run.version.model)).toEqual(candidates("daily").slice(0, 2));
     expect(frames.filter((frame) => frame.event === "run.failed")).toHaveLength(1);
   });
 
@@ -217,7 +217,7 @@ describe("a tier run whose model cannot be reached", () => {
 
   it("never moves to another tier: Reasoning with nothing else live fails rather than run a fast model", async () => {
     const [head] = candidates("reasoning");
-    state.catalog = [head as string, ...candidates("fast"), ...candidates("daily")]
+    state.catalog = [head as string, ...candidates("daily"), ...candidates("daily")]
       .filter((id, index, all) => all.indexOf(id) === index)
       .map((id) => row(id));
     script = headUnreachable();

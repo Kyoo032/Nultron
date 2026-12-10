@@ -35,7 +35,7 @@ const KEYS = [
 
 describe("tier copy", () => {
   it("covers every tier in the registry, so a new tier cannot ship without words", () => {
-    expect([...MODEL_TIERS]).toEqual(["daily", "fast", "reasoning"]);
+    expect([...MODEL_TIERS]).toEqual(["daily", "reasoning"]);
     expect(KEYS).toHaveLength(MODEL_TIERS.length * 2 + 3);
   });
 

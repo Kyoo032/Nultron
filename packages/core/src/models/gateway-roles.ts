@@ -88,6 +88,7 @@ export const GATEWAY_BEST_FOR: Record<string, string> = {
   "gemini-embedding-2-preview": "Embedding",
   "gemini-2.5-flash-lite": "Fast drafts",
   "deepseek-v4-1-flash": "Fast drafts",
+  "deepseek-v4.1-flash": "Fast drafts",
   "deepseek-v4-flash": "Fast drafts",
   "deepseek-v4-pro": "Deep reasoning",
   "glm-5.2": "Coding",
@@ -185,6 +186,10 @@ export const GATEWAY_BEST_FOR: Record<string, string> = {
   "qwen3.8-flash": "Fast drafts",
   "gemini-3.8-flash": "Everyday chat",
   "kimi-k3.1-pro": "Deep reasoning",
+  // 2026-12-10: the Reasoning tier's candidates.
+  "gemini-4-neon": "Deep reasoning",
+  "minimax-m4": "Deep reasoning",
+  "qwen4-max": "Deep reasoning",
 };
 
 /**
@@ -197,12 +202,8 @@ export const GATEWAY_BEST_FOR: Record<string, string> = {
  * replaces Gemini 3.5 Flash ($1.50 / $9.00) in the same place. `superseded.ts` names every id that left.
  */
 export const EVERYDAY_MODEL_IDS: ReadonlySet<string> = new Set([
-  "gpt-6-luna",
-  "claude-sonnet-5-5",
-  "deepseek-v4-1-flash",
-  "gemini-3.8-flash",
-  "gpt-6-sol",
+  "deepseek-v4.1-flash",
   "glm-5.3-flash",
-  "qwen3.7-plus",
+  "gpt-6-luna",
 ]);
 

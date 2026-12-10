@@ -3,7 +3,7 @@ import { ApiError } from "../errors";
 import { DEFAULT_CHAT_MODEL } from "../agents/default-chat";
 import { JOB_FALLBACK_TAIL } from "./job-fallback";
 import { CHAT_DEFAULT_PREFERENCES } from "./preferred";
-import { FAST_TIER_GATEWAY_IDS, REASONING_TIER_GATEWAY_IDS } from "./tiers";
+import { DAILY_TIER_GATEWAY_IDS, REASONING_TIER_GATEWAY_IDS } from "./tiers";
 import {
   getChatModel,
   intersectModalities,
@@ -48,7 +48,7 @@ describe("offline fill-in catalogue", () => {
     const ids = new Set(listChatModels().map((model) => model.id));
     const named = [
       ...CHAT_DEFAULT_PREFERENCES,
-      ...FAST_TIER_GATEWAY_IDS,
+      ...DAILY_TIER_GATEWAY_IDS,
       ...REASONING_TIER_GATEWAY_IDS,
       ...JOB_FALLBACK_TAIL,
     ];

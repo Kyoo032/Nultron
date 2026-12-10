@@ -66,14 +66,14 @@ export const EFFECTIVE_JOB_MODEL = "hy3";
  * 5.5, Qwen3.8 Flash, Gemini 3.8 Flash, Kimi K3.1 Pro) are not yet probed and sit behind probed ones.
  */
 export const JOB_MODE_PREFERENCES: Record<JobMode, string[]> = {
-  documents: ["hy3", "deepseek-v4-1-flash", "qwen3.8-flash"],
+  documents: ["hy3", "deepseek-v4.1-flash", "qwen3.8-flash"],
   /** GPT 6 Luna ($0.10 / $0.50 per 1M) first, then Sol; MiniMax keeps both spellings the gateway has used. */
   research: ["gpt-6-luna", "gpt-6-sol", "claude-haiku-5-5", "MiniMax-M3", "minimax-m3"],
   /** GLM 5.3 Flash made the demo decks on 2026-09-30 (111 s), at $0.075 / $0.25 per 1M. */
   presentations: ["glm-5.3-flash", "claude-sonnet-5-5", "glm-5.3", "kimi-k3.1-pro"],
-  finance: ["hy3", "deepseek-v4-1-flash", "qwen3.8-flash"],
+  finance: ["hy3", "deepseek-v4.1-flash", "qwen3.8-flash"],
   data: ["gpt-6-luna", "gpt-6-sol", "claude-haiku-5-5", "MiniMax-M3", "minimax-m3"],
-  market: ["hy3", "deepseek-v4-1-flash", "qwen3.8-flash"],
+  market: ["hy3", "deepseek-v4.1-flash", "qwen3.8-flash"],
   /** Long contracts and strict JSON: prefer the larger everyday models. */
   legal: ["gpt-6-sol", "claude-sonnet-5-5", "claude-opus-5-5", "kimi-k3.1-pro"],
   /**

@@ -391,8 +391,8 @@ describe("unified agents", () => {
       modality: "text",
       body: { content: [{ type: "text", text: "Hi" }] },
     });
-    expect(preparedFast.reasoningEffort).toBe("none");
-    expect(preparedFast.thinkingEnabled).toBe(false);
+    expect(preparedFast.reasoningEffort).toBe("medium");
+    expect(preparedFast.thinkingEnabled).toBe(true);
   });
 
   it("validates brief and builder role before spending SEC-05 RPM quota on propose routes", async () => {

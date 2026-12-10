@@ -65,14 +65,14 @@ describe("resolveTierRun and the thread's pictures", () => {
     const asked = vi.fn(async () => true);
     const resolved = await run("text", { content: "and the right half?", tier: "daily" }, asked);
     expect(asked).toHaveBeenCalledTimes(1);
-    expect(resolved?.model).toBe("claude-sonnet-5-5");
+    expect(resolved?.model).toBe("deepseek-v4.1-flash");
   });
 
   it("keeps the head of Daily when the thread replays no picture, and when nobody can say", async () => {
     const no = vi.fn(async () => false);
-    expect((await run("text", { content: "hi", tier: "daily" }, no))?.model).toBe("gpt-6-luna");
+    expect((await run("text", { content: "hi", tier: "daily" }, no))?.model).toBe("deepseek-v4.1-flash");
     expect(no).toHaveBeenCalledTimes(1);
-    expect((await run("text", { content: "hi", tier: "daily" }))?.model).toBe("gpt-6-luna");
+    expect((await run("text", { content: "hi", tier: "daily" }))?.model).toBe("deepseek-v4.1-flash");
   });
 
   it("does not ask when the body names no tier, and returns null", async () => {
@@ -86,9 +86,9 @@ describe("resolveTierRun and the thread's pictures", () => {
   it("does not ask for an image run, which carries its picture by its route, or for a video run", async () => {
     const asked = vi.fn(async () => false);
     const image = await run("image", { content: [], tier: "daily" }, asked);
-    expect(image?.model).toBe("claude-sonnet-5-5");
+    expect(image?.model).toBe("deepseek-v4.1-flash");
     const video = await run("video", { content: [], tier: "daily" }, asked);
-    expect(video?.model).toBe("gpt-6-luna");
+    expect(video?.model).toBe("deepseek-v4.1-flash");
     expect(asked).not.toHaveBeenCalled();
   });
 
@@ -98,9 +98,9 @@ describe("resolveTierRun and the thread's pictures", () => {
     markJobModelDown("claude-opus-5-5", Date.now(), tenant);
     markJobModelDown("gpt-6-astra", Date.now(), tenant);
     const resolved = await run("text", { content: "and the right half?", tier: "reasoning" }, async () => true);
-    expect(resolved?.model).toBe("qwen3.8-max");
+    expect(resolved?.model).toBe("gemini-4-neon");
     const noPicture = await run("text", { content: "hi", tier: "reasoning" }, async () => false);
-    expect(noPicture?.model).toBe("deepseek-v4-pro");
+    expect(noPicture?.model).toBe("gemini-4-neon");
   });
 
   it("still refuses a model beside a tier, and a name that is not a tier", async () => {

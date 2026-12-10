@@ -37,32 +37,28 @@ describe("choice profiles seed", () => {
     expect(CHOICE_KINDS).toEqual(["everyday", "reasoning"]);
   });
 
-  it("seeds Everyday with the fast list first, then the head of the chat default list, each id once", () => {
+  it("seeds Everyday with the Chat default list, each id once", () => {
     expect(gatewayRefs(CHOICE_PROFILES.opc, "everyday").map((ref) => ref.model)).toEqual([
-      "deepseek-v4-1-flash",
+      "deepseek-v4.1-flash",
+      "glm-5.3-flash",
       "gpt-6-luna",
-      "claude-haiku-5-5",
-      "qwen3.8-flash",
-      "claude-sonnet-5-5",
     ]);
   });
 
-  it("gives every Everyday candidate an explicit effort: Off for the fast list, medium for the chat default head", () => {
+  it("gives every Everyday candidate an explicit effort of Off", () => {
     expect(gatewayRefs(CHOICE_PROFILES.opc, "everyday").map((ref) => [ref.model, ref.effort])).toEqual([
-      ["deepseek-v4-1-flash", "none"],
+      ["deepseek-v4.1-flash", "none"],
+      ["glm-5.3-flash", "none"],
       ["gpt-6-luna", "none"],
-      ["claude-haiku-5-5", "none"],
-      ["qwen3.8-flash", "none"],
-      ["claude-sonnet-5-5", "medium"],
     ]);
   });
 
   it("seeds Reasoning with the reasoning list, each candidate at high", () => {
     expect(gatewayRefs(CHOICE_PROFILES.opc, "reasoning").map((ref) => [ref.model, ref.effort])).toEqual([
       ["claude-opus-5-5", "high"],
-      ["gpt-6-astra", "high"],
-      ["deepseek-v4-pro", "high"],
-      ["qwen3.8-max", "high"],
+      ["gemini-4-neon", "high"],
+      ["MiniMax-M4", "high"],
+      ["qwen4-max", "high"],
     ]);
   });
 

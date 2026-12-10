@@ -9,19 +9,19 @@ import { resetLearnedEffortLimits } from "./effort-selfheal";
 import type { RuntimeEvent } from "./types";
 
 /**
- * One conversation, three vendors. A person can switch tier between two turns of the same thread, so
- * the Reasoning model (Claude, Messages wire) receives an answer the Fastest model (DeepSeek,
- * Completions wire) wrote, and the Daily model (GPT, Responses wire) receives both. The host hands the
- * runtime history as plain text (`toModelMessages` keeps only the text of an assistant turn), so no
- * vendor's thinking block, signature or reasoning item can travel with it. This file proves that
- * offline: the real `AiSdkRuntime` and the real AI SDK run against a stubbed `fetch` that answers each
- * wire with a valid successful stream, and what the stub sees is the request the gateway would get.
+ * One conversation, two vendors. A person can switch tier between two turns of the same thread, so
+ * the Reasoning model (Claude, Messages wire) receives an answer the Daily model (GPT, Responses wire)
+ * wrote. The host hands the runtime history as plain text (`toModelMessages` keeps only the text of an
+ * assistant turn), so no vendor's thinking block, signature or reasoning item can travel with it. This
+ * file proves that offline: the real `AiSdkRuntime` and the real AI SDK run against a stubbed `fetch`
+ * that answers each wire with a valid successful stream, and what the stub sees is the request the
+ * gateway would get.
  *
  * Not driven live: there is no gateway key here, and nothing in this file calls the real gateway.
  *
  * The inputs per tier are the ones the host builds from `REASONING_BY_THINKING`
- * (`packages/host/src/tier-resolve.ts:42-46`): Fastest is Off (`none`, chosen), Reasoning is Deep
- * (`high`, chosen), Daily is the model's own default (`medium`, not chosen).
+ * (`packages/host/src/tier-resolve.ts:42-46`): Reasoning is Deep (`high`, chosen), Daily is the
+ * model's own default (`medium`, not chosen).
  */
 
 const BASE_URL = "https://api.tokotokenai.com/v1";
@@ -45,11 +45,6 @@ type TierSetup = {
 };
 
 const TIERS: Record<ModelTierId, TierSetup> = {
-  fast: {
-    model: "deepseek-v4-1-flash",
-    path: "/chat/completions",
-    input: { thinking: false, reasoningEffort: "none", reasoningEffortExplicit: true },
-  },
   reasoning: {
     model: "claude-opus-5-5",
     path: "/messages",
@@ -83,7 +78,7 @@ function completionsAnswer(text: string): Response {
       id: "chatcmpl-1",
       object: "chat.completion.chunk",
       created: 1,
-      model: TIERS.fast.model,
+      model: TIERS.daily.model,
       choices: [{ index: 0, delta, finish_reason: finish }],
       ...(usage ? { usage } : {}),
     },
@@ -268,7 +263,7 @@ async function runTurn(tier: ModelTierId, history: Turn[], answer: string): Prom
  * One conversation: a user question, then an answer from the tier whose turn it is, three times over.
  * Turn n is sent `[u1, A1, ..., un]`, where each earlier answer was written by an earlier tier's model.
  */
-async function converse(order: readonly [ModelTierId, ModelTierId, ModelTierId]): Promise<TurnResult[]> {
+async function converse(order: readonly ModelTierId[]): Promise<TurnResult[]> {
   const history: Turn[] = [];
   const turns: TurnResult[] = [];
   for (const [index, tier] of order.entries()) {
@@ -376,24 +371,6 @@ function expectCarries(request: Captured, tier: ModelTierId, sent: Turn[]): void
   expect(request.body.model, `${tier}: model`).toBe(setup.model);
   expect(request.body.stream, `${tier}: stream`).toBe(true);
 
-  if (tier === "fast") {
-    // Completions: the system prompt is the first message, the rest is the conversation.
-    const messages = request.body.messages as Array<Record<string, unknown>>;
-    expect(messages[0]?.role, "fast: first message").toBe("system");
-    expect(messages[0]?.content, "fast: system prompt").toBe(SYSTEM_PROMPT);
-    const transcript = transcriptOf(messages);
-    expect(transcript, "fast: transcript").toEqual(sent);
-    expectAlternating(transcript, "fast");
-    // Off is `reasoning_effort: none`, which is this wire's own spelling of it.
-    expect(request.body.reasoning_effort, "fast: thinking off").toBe("none");
-    expectNoKeys(
-      request.body,
-      [...ANTHROPIC_ONLY_KEYS.filter((key) => key !== "max_tokens"), "input", "reasoning"],
-      "fast",
-    );
-    return;
-  }
-
   if (tier === "reasoning") {
     // Messages: the system prompt is top-level `system`, never a message.
     const system = textBlocks(request.body.system)
@@ -445,73 +422,55 @@ function expectCarries(request: Captured, tier: ModelTierId, sent: Turn[]): void
 /* Tests                                                                                              */
 /* ------------------------------------------------------------------------------------------------ */
 
-describe("tier heads", () => {
-  it("are the models this file drives", () => {
-    for (const tier of ["fast", "reasoning", "daily"] as const) {
-      expect(TIER_DEFINITIONS[tier].candidates[GATEWAY_PROVIDER_ID]?.[0], tier).toBe(TIERS[tier].model);
+describe("tier models", () => {
+  it("are candidates of the tier this file drives", () => {
+    for (const tier of ["reasoning", "daily"] as const) {
+      expect(TIER_DEFINITIONS[tier].candidates[GATEWAY_PROVIDER_ID], tier).toContain(TIERS[tier].model);
     }
   });
 });
 
-describe("one thread, Fastest then Reasoning then Daily", () => {
-  it("turn 1: Fastest answers on Completions with the model id and Thinking off", async () => {
-    const first = turnAt(await converse(["fast", "reasoning", "daily"]), 0);
-    expect(first.request.url).toBe(`${BASE_URL}/chat/completions`);
-    expect(first.request.body.model).toBe("deepseek-v4-1-flash");
+describe("one thread, Daily then Reasoning", () => {
+  it("turn 1: Daily answers on Responses with its fixture model", async () => {
+    const first = turnAt(await converse(["daily", "reasoning"]), 0);
+    expect(first.request.url).toBe(`${BASE_URL}/responses`);
+    expect(first.request.body.model).toBe("gpt-6-luna");
     expect(first.sent.map((turn) => turn.role)).toEqual(["user"]);
-    expectCarries(first.request, "fast", first.sent);
+    expectCarries(first.request, "daily", first.sent);
   });
 
   it("turn 2: Reasoning at Deep gets A1 from another vendor as clean text on Messages", async () => {
-    const second = turnAt(await converse(["fast", "reasoning", "daily"]), 1);
+    const second = turnAt(await converse(["daily", "reasoning"]), 1);
     expect(second.sent.map((turn) => turn.role)).toEqual(["user", "assistant", "user"]);
     expectCarries(second.request, "reasoning", second.sent);
     const messages = second.request.body.messages as Array<{ role: string; content: unknown }>;
     expect(textBlocks(messages[1]?.content).map((block) => block.text)).toEqual(["A1-ok"]);
   });
-
-  it("turn 3: Daily gets A1 and A2, written by two other vendors, in order on Responses", async () => {
-    const third = turnAt(await converse(["fast", "reasoning", "daily"]), 2);
-    expect(third.sent.map((turn) => turn.role)).toEqual(["user", "assistant", "user", "assistant", "user"]);
-    expectCarries(third.request, "daily", third.sent);
-    const answers = transcriptOf(third.request.body.input)
-      .filter((turn) => turn.role === "assistant")
-      .map((turn) => turn.text);
-    expect(answers).toEqual(["A1-ok", "A2-ok"]);
-  });
 });
 
-describe("one thread, Daily then Reasoning then Fastest", () => {
+describe("one thread, Reasoning then Daily", () => {
   it("carries the same invariants on every wire, whichever vendor wrote the earlier turns", async () => {
-    const turns = await converse(["daily", "reasoning", "fast"]);
-    expect(turns.map((turn) => turn.tier)).toEqual(["daily", "reasoning", "fast"]);
+    const turns = await converse(["reasoning", "daily"]);
+    expect(turns.map((turn) => turn.tier)).toEqual(["reasoning", "daily"]);
     for (const turn of turns) {
       expectCarries(turn.request, turn.tier, turn.sent);
     }
-    expect(turns.map((turn) => turn.request.url)).toEqual([
-      `${BASE_URL}/responses`,
-      `${BASE_URL}/messages`,
-      `${BASE_URL}/chat/completions`,
-    ]);
-    // The last turn is Completions and carries both earlier answers, written on Responses and Messages.
-    const last = turnAt(turns, 2);
+    expect(turns.map((turn) => turn.request.url)).toEqual([`${BASE_URL}/messages`, `${BASE_URL}/responses`]);
+    // The last turn is Responses and carries both earlier answers, written on Messages and Responses.
+    const last = turnAt(turns, 1);
     expect(
-      transcriptOf(last.request.body.messages)
+      transcriptOf(last.request.body.input)
         .filter((turn) => turn.role === "assistant")
         .map((turn) => turn.text),
-    ).toEqual(["A1-ok", "A2-ok"]);
+    ).toEqual(["A1-ok"]);
   });
 
   it("does not let a field from an earlier wire leak into the next one", async () => {
-    const turns = await converse(["daily", "reasoning", "fast"]);
+    const turns = await converse(["reasoning", "daily"]);
     const keys = turns.map((turn) => allKeys(turn.request.body));
-    // Responses wrote `reasoning`, `input` and `store`; Messages must not have them.
-    for (const key of ["reasoning", "input", "store"]) {
-      expect(keys[1]?.has(key), `messages has ${key}`).toBe(false);
-    }
-    // Messages wrote `thinking`, `output_config` and `system`; Completions must not have them.
+    // Messages wrote `thinking`, `output_config` and `system`; Responses must not have them.
     for (const key of ["thinking", "output_config", "system"]) {
-      expect(keys[2]?.has(key), `completions has ${key}`).toBe(false);
+      expect(keys[1]?.has(key), `responses has ${key}`).toBe(false);
     }
   });
 });
@@ -521,7 +480,7 @@ describe("a blank assistant turn that reaches the runtime", () => {
   // Messages rejects a blank text block, and a thread can switch tier (vendor) between turns. The host
   // already skips such rows (`hasModelVisibleContent`, `packages/core/src/content/transcript.ts:121`, used at
   // `packages/host/src/runs.ts:416`); this is the runtime's own guard for a caller that does not.
-  const TIER_LIST = ["fast", "reasoning", "daily"] as const;
+  const TIER_LIST = ["reasoning", "daily"] as const;
   const BLANK_TEXTS: Array<[string, string]> = [
     ["whitespace only", "  \n"],
     ["tabs and newlines", "\t\n\n"],

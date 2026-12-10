@@ -712,6 +712,7 @@ export {
   JOB_FALLBACK_TAIL,
   MODEL_FALLBACK_NOTICE,
   isGatewayUnavailableFailure,
+  isModelBlockedFailure,
   jobFallbackChain,
   modelFallbackNotice,
   nextJobFallbackModel,

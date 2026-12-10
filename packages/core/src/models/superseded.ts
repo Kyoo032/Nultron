@@ -70,7 +70,7 @@ export const SUPERSEDED_MODELS: Readonly<Record<string, SupersededModel>> = Obje
     why: "Claude Haiku 5.5 is a generation newer at a tenth of the price.",
   },
   "deepseek-v4-flash": {
-    successor: "deepseek-v4-1-flash",
+    successor: "deepseek-v4.1-flash",
     was: [0.44, 1.32],
     now: [0.03, 1.2],
     why: "DeepSeek V4.1 Flash is the newer version and cheaper (both peak-hour prices; off-peak halves each).",

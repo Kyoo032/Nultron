@@ -216,7 +216,11 @@ export async function runDelegation(args: DelegateArgs, tenant: TenantContext): 
   const locale = localeForRun();
   const configuredTier = target.version.config?.tier;
   const preferredTier =
-    configuredTier === "fastest" ? "fast" : configuredTier === "daily" || configuredTier === "reasoning" ? configuredTier : undefined;
+    configuredTier === "fastest" || configuredTier === "fast"
+      ? "daily"
+      : configuredTier === "daily" || configuredTier === "reasoning"
+        ? configuredTier
+        : undefined;
   const { model, effort, explicit } = delegateModel(tenant, preferredTier);
   const message = delegatedTaskMessage(args.task, args.context);
   const knownSites = await personText(tenant, asking.threadId);

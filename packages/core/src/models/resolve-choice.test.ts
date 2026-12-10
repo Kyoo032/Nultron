@@ -4,11 +4,11 @@ import type { InputModality } from "../tenancy/types";
 import { CHOICE_PROFILES, type ChoiceProfile } from "./choice-profiles";
 import { type ChoiceCatalogModel, type ResolveChoiceInput, type ResolveRequest, resolveChoice } from "./resolve-choice";
 
-const EVERYDAY_IDS = ["deepseek-v4-1-flash", "gpt-6-luna", "gpt-5.6-luna", "deepseek-v4-flash", "claude-sonnet-5-5"];
+const EVERYDAY_IDS = ["deepseek-v4.1-flash", "glm-5.3-flash", "gpt-6-luna"];
 
-const FAST_IDS = ["deepseek-v4-1-flash", "gpt-6-luna", "gpt-5.6-luna", "deepseek-v4-flash"];
+const FAST_IDS = ["deepseek-v4.1-flash", "glm-5.3-flash", "gpt-6-luna"];
 
-const REASONING_IDS = ["claude-opus-5-5", "gpt-6-astra", "gpt-5.6-sol", "kimi-k3"];
+const REASONING_IDS = ["claude-opus-5-5", "gemini-4-neon", "MiniMax-M4", "qwen4-max"];
 
 function model(id: string, inputModalities: InputModality[] = ["text"]): ChoiceCatalogModel {
   return { id, inputModalities };
@@ -40,29 +40,26 @@ describe("Everyday", () => {
     expect(run({ kind: "everyday" })).toEqual({
       ok: true,
       ran: "everyday",
-      model: "deepseek-v4-1-flash",
+      model: "deepseek-v4.1-flash",
       effort: "none",
       crossedOver: false,
     });
   });
 
   it("skips a held-down candidate and takes the next one", () => {
-    expect(run({ kind: "everyday" }, { isDown: heldDown("deepseek-v4-1-flash") })).toEqual({
+    expect(run({ kind: "everyday" }, { isDown: heldDown("deepseek-v4.1-flash") })).toEqual({
       ok: true,
       ran: "everyday",
-      model: "gpt-6-luna",
+      model: "glm-5.3-flash",
       effort: "none",
       crossedOver: false,
     });
   });
 
-  it("walks past the whole fast list to the chat default head at medium", () => {
+  it("reports choice_unavailable when every Everyday candidate is held down", () => {
     expect(run({ kind: "everyday" }, { isDown: heldDown(...FAST_IDS) })).toEqual({
-      ok: true,
-      ran: "everyday",
-      model: "claude-sonnet-5-5",
-      effort: "medium",
-      crossedOver: false,
+      ok: false,
+      error: "choice_unavailable",
     });
   });
 
@@ -146,7 +143,7 @@ describe("Reasoning", () => {
     expect(run({ kind: "reasoning" }, { isDown: heldDown("claude-opus-5-5") })).toEqual({
       ok: true,
       ran: "reasoning",
-      model: "gpt-6-astra",
+      model: "gemini-4-neon",
       effort: "high",
       crossedOver: false,
     });
@@ -179,7 +176,7 @@ describe("Auto with a decided kind", () => {
     expect(run({ kind: "auto", pick: "everyday" })).toEqual({
       ok: true,
       ran: "everyday",
-      model: "deepseek-v4-1-flash",
+      model: "deepseek-v4.1-flash",
       effort: "none",
       crossedOver: false,
     });
@@ -210,7 +207,7 @@ describe("Auto with a decided kind", () => {
     expect(run({ kind: "auto", pick: "reasoning" }, { catalog: everydayOnly })).toEqual({
       ok: true,
       ran: "everyday",
-      model: "deepseek-v4-1-flash",
+      model: "deepseek-v4.1-flash",
       effort: "none",
       crossedOver: true,
     });
@@ -272,10 +269,10 @@ describe("Custom", () => {
   });
 
   it("accepts low on a GPT-6 model, whose levels start at low", () => {
-    expect(run({ kind: "custom", model: "gpt-6-astra", effort: "low" })).toEqual({
+    expect(run({ kind: "custom", model: "gpt-6-luna", effort: "low" })).toEqual({
       ok: true,
       ran: "custom",
-      model: "gpt-6-astra",
+      model: "gpt-6-luna",
       effort: "low",
       crossedOver: false,
     });

@@ -150,11 +150,12 @@ export function initialChatTier(
 
 /**
  * A specialist's saved tier (`UnifiedAgentView.tier`, set in the agent editor) as a chat tier id:
- * the editor's `fastest` is the chat picker's `fast`. Anything else unknown reads as no preference.
- * A new conversation with that agent starts on it, ahead of the person's last global choice.
+ * the editor's `fastest` and the retired `fast` both read as `daily`. Anything else unknown reads as
+ * no preference. A new conversation with that agent starts on it, ahead of the person's last global
+ * choice.
  */
 export function agentChatTier(tier: unknown): ModelTierId | "" {
-  const id = tier === "fastest" ? "fast" : tier;
+  const id = tier === "fastest" || tier === "fast" ? "daily" : tier;
   return isModelTierId(id) ? id : "";
 }
 
@@ -228,20 +229,20 @@ export function readTierCatalog(payload: unknown): ChatTierCatalog {
 }
 
 /**
- * Does the reply show its Thinking row? Fastest runs with Thinking off, so it does not; Daily and
- * Reasoning do, because both can think (model tiers spec, section 1).
+ * Does the reply show its Thinking row? Both tiers can think (model tiers spec, section 1), so it
+ * does.
  */
-export function tierThinkingEnabled(tier: ModelTierId): boolean {
-  return tier !== "fast";
+export function tierThinkingEnabled(_tier: ModelTierId): boolean {
+  return true;
 }
 
 /**
  * How long the client lets the stream stay quiet, as an override for `armStreamWatchdog`. The watchdog
- * used to read the model's id to pick its budget, but the renderer never learns the id now. So Daily and
- * Reasoning get the long budget a model that thinks quietly needs, because the model behind a Daily
- * run can be one (the walk falls through a list that includes such models), and an early abort would
- * cut a working run. Fastest keeps the short default. An override can only lengthen a limit.
+ * used to read the model's id to pick its budget, but the renderer never learns the id now. Both tiers
+ * get the long budget a model that thinks quietly needs, because the model behind a Daily run can be
+ * one (the walk falls through a list that includes such models), and an early abort would cut a
+ * working run. An override can only lengthen a limit.
  */
-export function tierStreamLimits(tier: ModelTierId): { ttfbMs: number; idleMs: number } | undefined {
-  return tier === "fast" ? undefined : { ttfbMs: STREAM_REASONING_TTFB_MS, idleMs: STREAM_REASONING_IDLE_MS };
+export function tierStreamLimits(_tier: ModelTierId): { ttfbMs: number; idleMs: number } | undefined {
+  return { ttfbMs: STREAM_REASONING_TTFB_MS, idleMs: STREAM_REASONING_IDLE_MS };
 }
