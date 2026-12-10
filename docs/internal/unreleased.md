@@ -1,5 +1,12 @@
 # Unreleased changes (web / OPC desk)
 
+### Wrap-key rotation finishes on a re-run and carries session endpoint secrets (SR-304, 2026-12-10, target `nultron-enterprise`)
+
+Lanes: enterprise, tester
+
+- **Resumable rotation (DFIND-240).** `scripts/rotate-wrap-key.ts` now exits `3` with an `Incomplete:` message when a run fails after it began writing, instead of exit `1` and "nothing written". Running the same command again finishes it: payloads already sealed under the new key are left as they are. Under `AGENTFORGE_STORAGE=cos` the drill refuses before writing when desk file versions exist, rather than skip them.
+- **Session endpoint secrets (DFIND-239).** The rotation now re-seals `auth_sessions.endpoint_key_sealed` and recomputes `gateway_endpoint_mac` under the new key, refusing before writing if either does not open. Before this, every assigned-endpoint session lost its endpoint and key after a rotation.
+
 ### Hosted assigned-endpoint self-service gateway keys and formal key-isolation proof (SR-297, 2026-12-09, target `nultron-enterprise`)
 
 Lanes: enterprise, tester

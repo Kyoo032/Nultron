@@ -12,7 +12,7 @@
  * out the other side. It is the slowest test in the package, and worth it once.
  */
 import { execFile } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -33,6 +33,8 @@ const TSX_CLI = createRequire(path.join(REPO, "package.json")).resolve("tsx/cli"
 
 const OLD_KEY = "11aa22bb33cc44dd55ee66ff7788990011aa22bb33cc44dd55ee66ff77889900";
 const NEW_KEY = "f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f";
+/** Neither key in the drill: a store sealed under OLD_KEY or NEW_KEY does not open with it. */
+const STRANGER_KEY = "9c3e5a7b1d2f40688a6c4e2b0d9f7135a1b3c5d7e9f20416283a4c5e6f708192";
 const TENANT = "tenant-alpha";
 const PAYLOAD = { version: 2, workspaces: { "desk-a": { openaiApiKey: "sk-alpha-key-0000" } } };
 
@@ -332,7 +334,9 @@ describe("scripts/rotate-wrap-key.ts against the hosted store", () => {
     const before = storedValue();
     const isolatedTmp = mkdtempSync(path.join(tmpdir(), "agentforge-rotate-refused-tmp-"));
     try {
-      const dryRunRefused = await run(["--from", NEW_KEY, "--to", OLD_KEY, "--dry-run"], { tmpDir: isolatedTmp });
+      const dryRunRefused = await run(["--from", STRANGER_KEY, "--to", NEW_KEY, "--dry-run"], {
+        tmpDir: isolatedTmp,
+      });
       expect(dryRunRefused.status).toBe(1);
       expect(dryRunRefused.out).toContain("Refused");
       expect(readdirSync(isolatedTmp).filter((e) => e.startsWith("nultron-dry-run-db-"))).toEqual([]);
@@ -341,24 +345,54 @@ describe("scripts/rotate-wrap-key.ts against the hosted store", () => {
       rmSync(isolatedTmp, { recursive: true, force: true });
     }
 
-    const result = await run(["--from", NEW_KEY, "--to", OLD_KEY]);
+    const result = await run(["--from", STRANGER_KEY, "--to", NEW_KEY]);
 
     expect(result.status).toBe(1);
     expect(result.out).toContain("Refused");
     expect(storedValue()).toBe(before);
   }, 60_000);
 
-  it("prints neither key, whatever happens", async () => {
-    const rotated = await run(["--from", OLD_KEY, "--to", NEW_KEY]);
-    const refused = await run(["--from", OLD_KEY, "--to", NEW_KEY]);
+  it("says a run that failed after it began writing is incomplete, exits 3, and a re-run finishes (DFIND-240)", async () => {
+    const delegations = path.join(dataDir, "delegations");
+    const delegationFile = path.join(delegations, "thread-1.json");
+    const delegated = [{ id: "del-1", task: "secret delegated task" }];
+    mkdirSync(delegations, { recursive: true });
+    writeFileSync(delegationFile, JSON.stringify(encryptJson(delegated, wrappingKeyFromSecret(OLD_KEY))), "utf8");
+    // The delegation files are written last, through `<file>.tmp`. A directory in that spot makes
+    // the write fail after the settings row has already been re-sealed.
+    mkdirSync(`${delegationFile}.tmp`);
+    try {
+      const stopped = await run(["--from", OLD_KEY, "--to", NEW_KEY]);
 
-    // Both paths really ran — a rotation and then a refusal — so the checks below read real output.
-    expect(rotated.out).toContain("db store: re-sealed 1 tenant(s).");
+      expect(stopped.status).toBe(3);
+      expect(stopped.out).not.toMatch(/Refused|NOTHING has been rotated|nothing has been written/i);
+      expect(stopped.out).toMatch(/same --from and --to/);
+      expect(decryptJson<unknown>(JSON.parse(storedValue()), wrappingKeyFromSecret(NEW_KEY))).toEqual(PAYLOAD);
+
+      rmSync(`${delegationFile}.tmp`, { recursive: true, force: true });
+      const finished = await run(["--from", OLD_KEY, "--to", NEW_KEY]);
+
+      expect(finished.status).toBe(0);
+      expect(decryptJson<unknown>(JSON.parse(storedValue()), wrappingKeyFromSecret(NEW_KEY))).toEqual(PAYLOAD);
+      const delegationAfter = JSON.parse(readFileSync(delegationFile, "utf8"));
+      expect(decryptJson<unknown>(delegationAfter, wrappingKeyFromSecret(NEW_KEY))).toEqual(delegated);
+    } finally {
+      rmSync(delegations, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it("prints neither key, whatever happens", async () => {
+    const refused = await run(["--from", STRANGER_KEY, "--to", NEW_KEY]);
+    const rotated = await run(["--from", OLD_KEY, "--to", NEW_KEY]);
+
+    // Both paths really ran — a refusal and then a rotation — so the checks below read real output.
     expect(refused.status).toBe(1);
     expect(refused.out).toContain("Refused");
+    expect(rotated.out).toContain("db store: re-sealed 1 tenant(s).");
     for (const output of [rotated.out, refused.out]) {
       expect(output).not.toContain(OLD_KEY);
       expect(output).not.toContain(NEW_KEY);
+      expect(output).not.toContain(STRANGER_KEY);
     }
   }, 120_000);
 });
