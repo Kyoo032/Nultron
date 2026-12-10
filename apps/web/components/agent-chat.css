@@ -104,9 +104,9 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  border-radius: 10px;
+  border-radius: var(--r-sm);
   background: var(--mode, var(--accent));
-  color: var(--on-mode, #fff);
+  color: var(--on-mode, var(--on-accent));
 }
 
 .agent-tile-brand {
@@ -185,7 +185,7 @@
 
 .agent-history-note {
   padding: 0.5rem;
-  font-size: 0.8125rem;
+  font-size: var(--t-xs, 13px);
   font-weight: 450;
   color: var(--ink-3);
 }
@@ -203,8 +203,8 @@
   align-items: center;
   height: 2.125rem;
   padding: 0 0.5rem;
-  border-radius: 8px;
-  font-size: 0.8125rem;
+  border-radius: var(--r-xs);
+  font-size: var(--t-xs, 13px);
   font-weight: 500;
   color: var(--ink-2);
 }
@@ -225,7 +225,7 @@
   width: 1.75rem;
   height: 1.75rem;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-xs);
   background: transparent;
   color: var(--text-3);
   cursor: pointer;
