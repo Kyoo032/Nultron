@@ -56,7 +56,6 @@ function world(options: World = {}): TierLiveness {
 function definitionsWith(tier: ModelTierId, candidates: TierDefinition["candidates"]): TierDefinitions {
   return {
     daily: tier === "daily" ? { ...TIER_DEFINITIONS.daily, candidates } : TIER_DEFINITIONS.daily,
-    fast: tier === "fast" ? { ...TIER_DEFINITIONS.fast, candidates } : TIER_DEFINITIONS.fast,
     reasoning: tier === "reasoning" ? { ...TIER_DEFINITIONS.reasoning, candidates } : TIER_DEFINITIONS.reasoning,
   };
 }
@@ -137,14 +136,13 @@ function gatewayList(tier: ModelTierId): readonly string[] {
 /** What a `verified` note says when the id was tried live: "probe 2026-09-30 (...)". "Not yet probed" does not match. */
 const PROBED_NOTE = /probe \d{4}-\d{2}-\d{2}/;
 
-describe("the three tiers", () => {
-  it("are daily, fast and reasoning, and daily is the default", () => {
-    expect([...MODEL_TIERS]).toEqual(["daily", "fast", "reasoning"]);
+describe("the two tiers", () => {
+  it("are daily and reasoning, and daily is the default", () => {
+    expect([...MODEL_TIERS]).toEqual(["daily", "reasoning"]);
     expect(DEFAULT_MODEL_TIER).toBe("daily");
   });
 
-  it("decide how much the model thinks: fast off, daily the model's own default, reasoning deep", () => {
-    expect(TIER_DEFINITIONS.fast.thinking).toBe("off");
+  it("decide how much the model thinks: daily the model's own default, reasoning deep", () => {
     expect(TIER_DEFINITIONS.daily.thinking).toBe("default");
     expect(TIER_DEFINITIONS.reasoning.thinking).toBe("deep");
   });
@@ -187,6 +185,13 @@ describe("candidate lists", () => {
     }
   });
 
+  it("give Daily and Reasoning at least three candidates, so one outage or refusal is not the tier", () => {
+    for (const tier of ["daily", "reasoning"] as const) {
+      const ids = TIER_DEFINITIONS[tier].candidates[GATEWAY_PROVIDER_ID] ?? [];
+      expect(ids.length, tier).toBeGreaterThanOrEqual(3);
+    }
+  });
+
   it("only name providers the registry knows", () => {
     for (const tier of MODEL_TIERS) {
       for (const provider of Object.keys(TIER_DEFINITIONS[tier].candidates)) {
@@ -204,12 +209,6 @@ describe("candidate lists", () => {
           expect(policy.verified.trim().length, `${tier}: ${id}`).toBeGreaterThan(10);
         }
       }
-    }
-  });
-
-  it("name only models that fit the Fastest tier: role Fast drafts, and Thinking can be turned off", () => {
-    for (const id of TIER_DEFINITIONS.fast.candidates[GATEWAY_PROVIDER_ID] ?? []) {
-      expect(fastProblems(id), id).toEqual([]);
     }
   });
 
@@ -337,18 +336,21 @@ describe("resolveTier", () => {
         return false;
       },
     };
-    const result = resolveTier("fast", liveness);
+    const result = resolveTier("daily", liveness);
     expect(result).toMatchObject({
       ok: true,
       model: "GPT-6-Luna",
-      skipped: [{ model: "deepseek-v4-1-flash", reason: "unlisted" }],
+      skipped: [
+        { model: "deepseek-v4.1-flash", reason: "unlisted" },
+        { model: "glm-5.3-flash", reason: "unlisted" },
+      ],
     });
     expect(asked).toEqual(["GPT-6-Luna"]);
   });
 
   it("answers tier_unavailable when nothing is live", () => {
-    const result = resolveTier("fast", world({ listed: { [GATEWAY_PROVIDER_ID]: [] } }));
-    expect(result).toMatchObject({ ok: false, tier: "fast", error: "tier_unavailable" });
+    const result = resolveTier("daily", world({ listed: { [GATEWAY_PROVIDER_ID]: [] } }));
+    expect(result).toMatchObject({ ok: false, tier: "daily", error: "tier_unavailable" });
   });
 
   it("answers tier_unavailable when no provider is allowed", () => {
@@ -363,12 +365,12 @@ describe("resolveTier", () => {
     const reasoningOnly = (TIER_DEFINITIONS.reasoning.candidates[GATEWAY_PROVIDER_ID] ?? []).filter(
       (id) =>
         !(TIER_DEFINITIONS.daily.candidates[GATEWAY_PROVIDER_ID] ?? []).includes(id) &&
-        !(TIER_DEFINITIONS.fast.candidates[GATEWAY_PROVIDER_ID] ?? []).includes(id),
+        !(TIER_DEFINITIONS.daily.candidates[GATEWAY_PROVIDER_ID] ?? []).includes(id),
     );
     expect(reasoningOnly.length).toBeGreaterThan(0);
     const onlyReasoningIsLive = world({ listed: { [GATEWAY_PROVIDER_ID]: reasoningOnly } });
     expect(resolveTier("daily", onlyReasoningIsLive).ok).toBe(false);
-    expect(resolveTier("fast", onlyReasoningIsLive).ok).toBe(false);
+    expect(resolveTier("daily", onlyReasoningIsLive).ok).toBe(false);
     expect(resolveTier("reasoning", onlyReasoningIsLive).ok).toBe(true);
   });
 
@@ -404,10 +406,10 @@ describe("resolveTier", () => {
   });
 
   it("never reads an inherited property as a provider's list", () => {
-    const plainObjectLists = definitionsWith("fast", { [GATEWAY_PROVIDER_ID]: ["deepseek-v4-1-flash"] });
+    const plainObjectLists = definitionsWith("daily", { [GATEWAY_PROVIDER_ID]: ["deepseek-v4.1-flash"] });
     for (const provider of ["constructor", "toString", "__proto__", "hasOwnProperty"] as unknown as ProviderId[]) {
       for (const definitions of [plainObjectLists, TIER_DEFINITIONS]) {
-        const result = resolveTier("fast", world({ providers: [provider], listed: {} }), definitions);
+        const result = resolveTier("daily", world({ providers: [provider], listed: {} }), definitions);
         expect(result, provider).toMatchObject({ ok: false, error: "tier_unavailable", skipped: [] });
       }
     }
@@ -496,14 +498,14 @@ describe("resolveTier across providers", () => {
 
   it("skips a provider that has no list for the tier", () => {
     const gatewayOnly = definitionsWith(
-      "fast",
-      Object.freeze({ [GATEWAY_PROVIDER_ID]: Object.freeze(["deepseek-v4-1-flash"]) }),
+      "daily",
+      Object.freeze({ [GATEWAY_PROVIDER_ID]: Object.freeze(["deepseek-v4.1-flash"]) }),
     );
-    const result = resolveTier("fast", world({ providers: ["openrouter", GATEWAY_PROVIDER_ID] }), gatewayOnly);
+    const result = resolveTier("daily", world({ providers: ["openrouter", GATEWAY_PROVIDER_ID] }), gatewayOnly);
     expect(result).toMatchObject({
       ok: true,
       provider: GATEWAY_PROVIDER_ID,
-      model: "deepseek-v4-1-flash",
+      model: "deepseek-v4.1-flash",
       skipped: [],
     });
   });
@@ -651,7 +653,7 @@ describe("readRequestedTier", () => {
   });
 
   it("returns results nobody can change afterwards", () => {
-    expect(Object.isFrozen(readRequestedTier("fast"))).toBe(true);
+    expect(Object.isFrozen(readRequestedTier("daily"))).toBe(true);
     expect(Object.isFrozen(readRequestedTier("nope"))).toBe(true);
     expect(Object.isFrozen(readRequestedTier(undefined))).toBe(true);
   });

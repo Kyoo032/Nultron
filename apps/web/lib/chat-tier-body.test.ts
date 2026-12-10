@@ -27,7 +27,7 @@ describe("buildChatRunBody", () => {
       { type: "text", text: "What is in this image?" },
       { type: "image_url", image_url: { url: "/media/a.png", detail: "high" } },
     ];
-    const body = buildChatRunBody(parts, "fast");
+    const body = buildChatRunBody(parts, "daily");
     expect(body.content).toBe(parts);
     expect(Object.keys(body).sort()).toEqual(["content", "tier"]);
   });

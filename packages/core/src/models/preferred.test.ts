@@ -95,22 +95,14 @@ describe("recommendedChatModels", () => {
       model("gpt-6-sol"),
       model("gemini-3.5-flash"),
       model("gemini-3.8-flash"),
-      model("deepseek-v4-1-flash"),
+      model("deepseek-v4.1-flash"),
       model("claude-sonnet-5-5"),
       model("gpt-6-luna"),
       model("hy3"),
       model("kimi-k2.6"),
       model("gpt-4o-mini"),
     ]);
-    expect(picks.map((item) => item.id)).toEqual([
-      "gpt-6-luna",
-      "claude-sonnet-5-5",
-      "deepseek-v4-1-flash",
-      "gemini-3.8-flash",
-      "gpt-6-sol",
-      "glm-5.3-flash",
-      "qwen3.7-plus",
-    ]);
+    expect(picks.map((item) => item.id)).toEqual(["deepseek-v4.1-flash", "glm-5.3-flash", "gpt-6-luna"]);
   });
 
   it("keeps the deep-reasoning picks out of Recommended, in their brand groups, and leaves superseded ids out", () => {
@@ -124,11 +116,12 @@ describe("recommendedChatModels", () => {
       model("claude-sonnet-5"),
       model("MiniMax-M3"),
     ]);
-    expect(groups[0]?.models.map((item) => item.id)).toEqual(["gpt-6-luna", "claude-sonnet-5-5"]);
+    expect(groups[0]?.models.map((item) => item.id)).toEqual(["gpt-6-luna"]);
     // GPT 5.6 Terra and Luna and Claude Sonnet 5 are superseded (superseded.ts), so no group shows them.
     expect(groups.find((group) => group.label === "GPT")?.models.map((item) => item.id)).toEqual(["gpt-6-astra"]);
     expect(groups.find((group) => group.label === "Claude")?.models.map((item) => item.id)).toEqual([
       "claude-opus-5-5",
+      "claude-sonnet-5-5",
     ]);
     expect(groups.find((group) => group.label === "MiniMax")?.models.map((item) => item.id)).toEqual(["MiniMax-M3"]);
   });
@@ -141,7 +134,7 @@ describe("recommendedChatModels", () => {
       model("claude-haiku-5-5"),
       model("MiniMax-M3"),
     ]);
-    expect(picks.map((item) => item.id)).toEqual(["claude-haiku-5-5", "qwen3.8-flash"]);
+    expect(picks.map((item) => item.id)).toEqual(["gpt-5.6-sol"]);
   });
 
   it("contains only everyday models when everyday models exist", () => {
@@ -153,20 +146,20 @@ describe("recommendedChatModels", () => {
       model("weird-lab-model"),
       model("gpt-4o-mini"),
     ]);
-    expect(picks.map((item) => item.id)).toEqual(["qwen3.7-plus"]);
+    expect(picks.map((item) => item.id)).toEqual(["gpt-5.6-sol"]);
   });
 
   it("keeps Recommended to the preference set even when older gpt ids are live", () => {
     const picks = recommendedChatModels([
       model("gpt-6-luna"),
-      model("deepseek-v4-1-flash"),
+      model("deepseek-v4.1-flash"),
       model("MiniMax-M3"),
       model("gpt-4o-mini"),
       model("gpt-5.4"),
       model("gpt-5.6-sol"),
       model("gpt-6-sol"),
     ]);
-    expect(picks.map((item) => item.id)).toEqual(["gpt-6-luna", "deepseek-v4-1-flash", "gpt-6-sol"]);
+    expect(picks.map((item) => item.id)).toEqual(["deepseek-v4.1-flash", "gpt-6-luna"]);
   });
 
   it("puts the gateway default model first in Recommended", () => {
@@ -232,7 +225,6 @@ describe("pickerGroups", () => {
       "Recommended",
       "GPT",
       "Claude",
-      "DeepSeek",
       "Grok",
       "Qwen",
     ]);
@@ -242,14 +234,11 @@ describe("pickerGroups", () => {
       "openai/gpt-4.1",
       "gpt-4o-mini",
     ]);
-    expect(groups.find((group) => group.label === "DeepSeek")?.models.map((item) => item.id)).toEqual([
-      "deepseek-v4-pro",
-    ]);
     expect(groups.find((group) => group.label === "Grok")?.models.map((item) => item.id)).toEqual(["grok-4.5"]);
     expect(groups.find((group) => group.label === "Claude")?.models.map((item) => item.id)).toEqual([
       "claude-sonnet-4-6",
     ]);
-    expect(groups.find((group) => group.label === "Qwen")?.models.map((item) => item.id)).toEqual(["qwen3.6-flash"]);
+    expect(groups.find((group) => group.label === "Qwen")?.models.map((item) => item.id)).toEqual(["qwen3.7-plus", "qwen3.6-flash"]);
     expect(groups.some((group) => group.models.some((item) => /embedding|20251001/.test(item.id)))).toBe(false);
   });
 
@@ -283,15 +272,16 @@ describe("pickerGroups", () => {
   it("lists the GPT models the Recommended group did not take newest first", () => {
     const groups = pickerGroups([
       model("gpt-6-luna"),
-      model("deepseek-v4-1-flash"),
+      model("deepseek-v4.1-flash"),
       model("gpt-6-sol"),
       model("gpt-5.6-sol"),
       model("gpt-5.4"),
       model("gpt-4o-mini"),
       model("o3"),
     ]);
-    expect(groups[0]?.models.map((item) => item.id)).toEqual(["gpt-6-luna", "deepseek-v4-1-flash", "gpt-6-sol"]);
+    expect(groups[0]?.models.map((item) => item.id)).toEqual(["deepseek-v4.1-flash", "gpt-6-luna"]);
     expect(groups.find((group) => group.label === "GPT")?.models.map((item) => item.id)).toEqual([
+      "gpt-6-sol",
       "o3",
       "gpt-5.4",
       "gpt-4o-mini",
@@ -340,11 +330,11 @@ describe("chooseDefaultModel", () => {
   it("uses DeepSeek V4.1 Flash when Luna is absent, even if Sol is live", () => {
     expect(
       chooseDefaultModel(
-        [model("gpt-5.6-sol"), model("deepseek-v4-1-flash"), model("deepseek-v4-pro")],
-        ["gpt-5.6-sol", "deepseek-v4-1-flash", "deepseek-v4-pro"],
+        [model("gpt-5.6-sol"), model("deepseek-v4.1-flash"), model("deepseek-v4-pro")],
+        ["gpt-5.6-sol", "deepseek-v4.1-flash", "deepseek-v4-pro"],
         "gpt-5.6-sol",
       ),
-    ).toBe("deepseek-v4-1-flash");
+    ).toBe("deepseek-v4.1-flash");
   });
 
   it("matches a preferred id case-insensitively and returns the live spelling", () => {
@@ -408,8 +398,8 @@ describe("family ranking keeps newer generations", () => {
   });
 
   it("puts DeepSeek V4.1 ahead of V4 of the same role, in either spelling, and keeps flash before pro", () => {
-    expect(sortChatModels([model("deepseek-v4-flash"), model("deepseek-v4-1-flash")]).map((item) => item.id)).toEqual([
-      "deepseek-v4-1-flash",
+    expect(sortChatModels([model("deepseek-v4-flash"), model("deepseek-v4.1-flash")]).map((item) => item.id)).toEqual([
+      "deepseek-v4.1-flash",
       "deepseek-v4-flash",
     ]);
     expect(sortChatModels([model("deepseek-v4-flash"), model("deepseek-v4.1-flash")]).map((item) => item.id)).toEqual([
@@ -489,7 +479,7 @@ const LIVE_2026_09_30 = [
   "claude-sonnet-5-5",
   "claude-opus-5-5",
   "claude-sonnet-5",
-  "deepseek-v4-1-flash",
+  "deepseek-v4.1-flash",
   "deepseek-v4-flash",
   "gemini-3.5-flash",
   "glm-5.3-flash",
@@ -505,23 +495,13 @@ const LIVE_2026_09_30 = [
 
 describe("the Chat default of 2026-09-30, refreshed 2026-11-10", () => {
   it("lists the preference order the owner set", () => {
-    expect(CHAT_DEFAULT_PREFERENCES).toEqual([
-      "gpt-6-luna",
-      "claude-sonnet-5-5",
-      "deepseek-v4-1-flash",
-      "gemini-3.8-flash",
-      "gpt-6-sol",
-      "glm-5.3-flash",
-      "qwen3.7-plus",
-      "claude-haiku-5-5",
-      "qwen3.8-flash",
-    ]);
+    expect(CHAT_DEFAULT_PREFERENCES).toEqual(["deepseek-v4.1-flash", "glm-5.3-flash", "gpt-6-luna"]);
   });
 
-  it("picks GPT 6 Luna from the live list", () => {
+  it("picks DeepSeek V4.1 Flash from the live list", () => {
     const models = LIVE_2026_09_30.map(model);
-    expect(chooseDefaultModel(models, LIVE_2026_09_30, "gpt-5.6-sol")).toBe("gpt-6-luna");
-    expect(chooseDefaultModel(models, undefined, "gpt-5.6-sol")).toBe("gpt-6-luna");
+    expect(chooseDefaultModel(models, LIVE_2026_09_30, "gpt-5.6-sol")).toBe("deepseek-v4.1-flash");
+    expect(chooseDefaultModel(models, undefined, "gpt-5.6-sol")).toBe("deepseek-v4.1-flash");
   });
 
   it("still lets the gateway's own default alias win", () => {
@@ -529,10 +509,10 @@ describe("the Chat default of 2026-09-30, refreshed 2026-11-10", () => {
     expect(chooseDefaultModel(models, undefined, "gpt-5.6-sol")).toBe("default");
   });
 
-  it("skips a Luna the key's live list does not include, and falls to Claude Sonnet 5.5", () => {
+  it("skips a DeepSeek the key's live list does not include, and falls to GLM 5.3 Flash", () => {
     const models = LIVE_2026_09_30.map(model);
-    const live = LIVE_2026_09_30.filter((id) => id !== "gpt-6-luna");
-    expect(chooseDefaultModel(models, live, "gpt-5.6-sol")).toBe("claude-sonnet-5-5");
+    const live = LIVE_2026_09_30.filter((id) => id !== "deepseek-v4.1-flash");
+    expect(chooseDefaultModel(models, live, "gpt-5.6-sol")).toBe("glm-5.3-flash");
   });
 
   it("walks the whole list in order as the leaders go missing one at a time", () => {

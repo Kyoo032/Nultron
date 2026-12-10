@@ -2,6 +2,10 @@
   "skills": {
     "chat": {
       "answer-this-turn": "Menjawab giliran ini",
+      "understand-the-request": "Pahami masalahnya dulu",
+      "research-the-world": "Riset sebelum menyatakan",
+      "build-the-deliverable": "Bangun yang diminta",
+      "check-before-claiming": "Periksa sebelum mengklaim",
       "ground-in-desk": "Berpijak pada meja kerja, hanya dari sumber yang tersedia",
       "say-the-result": "Mengerjakan tugas kecil dan melaporkan hasilnya",
       "look-not-make": "Melihat lampiran, menolak yang tidak sesuai",

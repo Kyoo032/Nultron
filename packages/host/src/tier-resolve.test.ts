@@ -119,9 +119,9 @@ describe("resolveTierForCatalog", () => {
   });
 
   it("skips a model the breaker holds down", () => {
-    const [head, second] = gatewayCandidates("fast") as [string, string];
+    const [head, second] = gatewayCandidates("daily") as [string, string];
     markJobModelDown(head);
-    const resolved = resolveTierForCatalog("fast", fullCatalog());
+    const resolved = resolveTierForCatalog("daily", fullCatalog());
     expect(resolved.ok && resolved.model).toBe(second);
   });
 
@@ -171,33 +171,26 @@ describe("a turn that carries a picture", () => {
     return resolved.ok ? resolved.model : undefined;
   }
 
-  it("is the walk the tester measured: Daily, Fastest and Reasoning on an image run", () => {
+  it("is the walk the tester measured: Daily and Reasoning on an image run", () => {
     const catalog = fullCatalog(TEXT_IMAGE);
-    // Daily's head is gpt-6-luna, which misread the picture; its next candidate is claude-sonnet-5-5.
-    expect(gatewayCandidates("daily")[0]).toBe("gpt-6-luna");
-    expect(picked("daily", catalog, "image")).toBe("claude-sonnet-5-5");
-    // Fastest already leads with an unmarked model, and Reasoning has none.
-    expect(picked("fast", catalog, "image")).toBe("deepseek-v4-1-flash");
-    expect(picked("reasoning", catalog, "image")).toBe("claude-opus-5-5");
     for (const tier of MODEL_TIERS) {
       expect(picked(tier, catalog, "image"), tier).toBe(firstUnmarked(tier));
     }
   });
 
-  it("leaves a text turn alone: Daily still answers from gpt-6-luna", () => {
+  it("leaves a text turn alone: each tier answers from its head", () => {
     const catalog = fullCatalog(TEXT_IMAGE);
-    expect(picked("daily", catalog, "text")).toBe("gpt-6-luna");
-    expect(picked("daily", catalog, "text", false)).toBe("gpt-6-luna");
     for (const tier of MODEL_TIERS) {
       expect(picked(tier, catalog, "text"), tier).toBe(gatewayCandidates(tier)[0]);
+      expect(picked(tier, catalog, "text", false), tier).toBe(gatewayCandidates(tier)[0]);
     }
   });
 
   it("demotes the same way on a text turn whose thread replays an earlier picture", () => {
     const catalog = fullCatalog(TEXT_IMAGE);
-    expect(picked("daily", catalog, "text", true)).toBe("claude-sonnet-5-5");
-    expect(picked("fast", catalog, "text", true)).toBe("deepseek-v4-1-flash");
-    expect(picked("reasoning", catalog, "text", true)).toBe("claude-opus-5-5");
+    for (const tier of MODEL_TIERS) {
+      expect(picked(tier, catalog, "text", true), tier).toBe(firstUnmarked(tier));
+    }
   });
 
   it("does not demote a video run, even one whose catalog lists a Luna as taking video", () => {
@@ -208,7 +201,7 @@ describe("a turn that carries a picture", () => {
   });
 
   it("answers from the marked models, in the list's order, when they are all the tier has live", () => {
-    for (const tier of ["daily", "fast"] as const) {
+    for (const tier of ["daily"] as const) {
       const catalog = LUNAS.map((id) => row(id, TEXT_IMAGE));
       expect(picked(tier, catalog, "image"), tier).toBe("gpt-6-luna");
       expect(picked(tier, [row("gpt-6-luna", TEXT_IMAGE)], "image"), tier).toBe("gpt-6-luna");
@@ -217,24 +210,23 @@ describe("a turn that carries a picture", () => {
 
   it("does not drop a marked model that is the only one left because the others are held down", () => {
     const catalog = fullCatalog(TEXT_IMAGE);
-    for (const id of gatewayCandidates("fast").filter((candidate) => !modelMisreadsPictures(candidate))) {
+    for (const id of gatewayCandidates("daily").filter((candidate) => !modelMisreadsPictures(candidate))) {
       markJobModelDown(id);
     }
-    expect(picked("fast", catalog, "image")).toBe("gpt-6-luna");
+    expect(picked("daily", catalog, "image")).toBe("gpt-6-luna");
     markJobModelDown("gpt-6-luna");
-    expect(picked("fast", catalog, "image")).toBeUndefined();
+    expect(picked("daily", catalog, "image")).toBeUndefined();
   });
 
   it("keeps the order of the unmarked candidates, and the catalog's spelling", () => {
     const catalog = [
       row("GPT-6-Luna", TEXT_IMAGE),
       row("Claude-Sonnet-5-5", TEXT_IMAGE),
-      row("DeepSeek-V4-1-Flash", TEXT_IMAGE),
+      row("DeepSeek-V4.1-Flash", TEXT_IMAGE),
     ];
-    expect(picked("daily", catalog, "image")).toBe("Claude-Sonnet-5-5");
-    markJobModelDown("claude-sonnet-5-5");
-    expect(picked("daily", catalog, "image")).toBe("DeepSeek-V4-1-Flash");
-    markJobModelDown("deepseek-v4-1-flash");
+    // Daily's list is deepseek, glm, gpt-6-luna; Claude Sonnet is not in it, so it never answers.
+    expect(picked("daily", catalog, "image")).toBe("DeepSeek-V4.1-Flash");
+    markJobModelDown("deepseek-v4.1-flash");
     expect(picked("daily", catalog, "image")).toBe("GPT-6-Luna");
   });
 
@@ -278,7 +270,6 @@ describe("a turn that carries a picture", () => {
     expect(full.map((entry) => entry.inputModalities)).toEqual([
       ["text", "image"],
       ["text", "image"],
-      ["text", "image"],
     ]);
     expect(full.every((entry) => entry.available)).toBe(true);
   });
@@ -312,9 +303,9 @@ describe("tierCatalog", () => {
     const entries = tierCatalog([row(head, TEXT), row(second, TEXT_IMAGE)]);
     expect(entries.find((entry) => entry.id === "daily")?.inputModalities).toEqual(["text", "image"]);
     // A tier whose only listed candidate is text only offers text only.
-    const [fastHead] = gatewayCandidates("fast") as [string];
+    const [fastHead] = gatewayCandidates("daily") as [string];
     const textOnly = tierCatalog([row(fastHead, TEXT)]);
-    expect(textOnly.find((entry) => entry.id === "fast")?.inputModalities).toEqual(["text"]);
+    expect(textOnly.find((entry) => entry.id === "daily")?.inputModalities).toEqual(["text"]);
   });
 
   it("keeps the modalities in the registry's order and never repeats one", () => {
@@ -343,7 +334,7 @@ describe("tierCatalog", () => {
 
   it("marks every tier unavailable for an empty catalog", () => {
     const entries = tierCatalog([]);
-    expect(entries.map((entry) => entry.available)).toEqual([false, false, false]);
+    expect(entries.map((entry) => entry.available)).toEqual([false, false]);
     expect(entries.every((entry) => entry.inputModalities.length === 1 && entry.inputModalities[0] === "text")).toBe(
       true,
     );
@@ -417,7 +408,7 @@ describe("chooseTierRun", () => {
     expect(chooseTierRun(undefined, "text", catalog)).toBeNull();
     expect(chooseTierRun(null, "text", catalog)).toBeNull();
     expect(chooseTierRun(["tier"], "text", catalog)).toBeNull();
-    expect(chooseTierRun("fast", "text", catalog)).toBeNull();
+    expect(chooseTierRun("daily", "text", catalog)).toBeNull();
   });
 
   it("refuses a tier together with a model before it looks at the tier", () => {
@@ -449,7 +440,6 @@ describe("chooseTierRun", () => {
   });
 
   it("maps the Thinking of each tier to a reasoning choice", () => {
-    expect(chooseTierRun({ tier: "fast" }, "text", catalog)?.reasoning).toEqual({ effort: "none", explicit: true });
     expect(chooseTierRun({ tier: "reasoning" }, "text", catalog)?.reasoning).toEqual({
       effort: "high",
       explicit: true,
@@ -482,15 +472,14 @@ describe("chooseTierRun", () => {
     expect(failure({ tier: "daily" }, "image", fullCatalog(TEXT)).code).toBe("tier_unavailable");
   });
 
-  it("sends a picture turn on Daily to claude-sonnet-5-5 and keeps the tier's Thinking", () => {
+  it("sends a picture turn on Daily to its first unmarked candidate", () => {
     const pictures = fullCatalog(TEXT_IMAGE);
     const image = chooseTierRun({ tier: "daily" }, "image", pictures);
-    expect(image?.model).toBe("claude-sonnet-5-5");
+    expect(image?.model).toBe("deepseek-v4.1-flash");
     expect(image?.reasoning).toEqual({ effort: "medium", explicit: false });
     const followUp = chooseTierRun({ tier: "daily" }, "text", pictures, undefined, true);
-    expect(followUp?.model).toBe("claude-sonnet-5-5");
-    expect(chooseTierRun({ tier: "daily" }, "text", pictures)?.model).toBe("gpt-6-luna");
-    expect(chooseTierRun({ tier: "fast" }, "image", pictures)?.model).toBe("deepseek-v4-1-flash");
+    expect(followUp?.model).toBe("deepseek-v4.1-flash");
+    expect(chooseTierRun({ tier: "daily" }, "text", pictures)?.model).toBe("deepseek-v4.1-flash");
   });
 
   it("still answers a picture turn when a marked model is all the tier has", () => {

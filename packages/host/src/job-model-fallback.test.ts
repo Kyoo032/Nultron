@@ -5,6 +5,7 @@ import {
   isJobModelDown,
   jobFailureMessage,
   markJobModelDown,
+  maySwapModel,
   resetJobModelCircuit,
   resetModelReliabilityState,
   runWithJobModelFallback,
@@ -54,6 +55,32 @@ describe("jobFailureMessage", () => {
     expect(jobFailureMessage(new ApiError("generation_failed", GATEWAY_503, 502))).toBe(GATEWAY_503);
     expect(jobFailureMessage("plain")).toBe("plain");
     expect(jobFailureMessage(null)).toBe("");
+  });
+});
+
+describe("maySwapModel", () => {
+  const options = { model: "claude-opus-5-5" };
+
+  it("moves to the next model when the gateway cannot answer", () => {
+    expect(maySwapModel({ error: new Error(GATEWAY_503), streamed: false }, options)).toBe(true);
+  });
+
+  it("moves to the next model when the model itself refused the task", () => {
+    const blocked = new ApiError("generation_failed", "400 content_filter: the model refused this prompt", 400);
+    expect(maySwapModel({ error: blocked, streamed: false }, options)).toBe(true);
+  });
+
+  it("does not move a prompt on a bad key, a gateway gate or a half-streamed answer", () => {
+    expect(maySwapModel({ error: new ApiError("unauthorized", "401 invalid api key", 401), streamed: false }, options)).toBe(false);
+    expect(maySwapModel({ error: new ApiError("forbidden", "403 gateway_blocked", 403), streamed: false }, options)).toBe(false);
+    expect(maySwapModel({ error: new Error("content policy"), streamed: true }, options)).toBe(false);
+  });
+
+  it("never moves a model the person pinned", () => {
+    expect(maySwapModel({ error: new Error(GATEWAY_503), streamed: false }, { ...options, modelExplicit: true })).toBe(false);
+    expect(
+      maySwapModel({ error: new Error("400 content_filter"), streamed: false }, { ...options, modelExplicit: true }),
+    ).toBe(false);
   });
 });
 

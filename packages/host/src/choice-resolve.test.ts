@@ -111,7 +111,7 @@ describe("readRunChoice reads the body's choice", () => {
 
   it("maps a legacy tier to its choice, and refuses a tier it does not know", () => {
     expect(readRunChoice({ tier: "daily" })).toEqual({ kind: "auto" });
-    expect(readRunChoice({ tier: "fast" })).toEqual({ kind: "everyday" });
+    expect(readRunChoice({ tier: "fast" })).toEqual({ kind: "auto" });
     expect(readRunChoice({ tier: "reasoning" })).toEqual({ kind: "reasoning" });
     const unknown = apiErrorOf(() => readRunChoice({ tier: "bogus" }));
     expect(unknown.code).toBe("unknown_choice");
@@ -136,7 +136,14 @@ describe("resolveRunChoice on the desk catalogue", () => {
     cacheDir = mkdtempSync(join(tmpdir(), "af-choice-resolve-"));
     process.env.AGENTFORGE_MODELS_CACHE_PATH = join(cacheDir, "models-cache.json");
     resetJobModelCircuit();
-    useDeskCache([chat("gpt-6-luna"), chat("deepseek-v4-1-flash"), chat("deepseek-v4-pro"), chat("alpha-only-chat")]);
+    useDeskCache([
+      chat("deepseek-v4.1-flash"),
+      chat("glm-5.3-flash"),
+      chat("gpt-6-luna"),
+      chat("claude-opus-5-5"),
+      chat("gemini-4-neon"),
+      chat("alpha-only-chat"),
+    ]);
   });
 
   afterEach(() => {
@@ -158,7 +165,7 @@ describe("resolveRunChoice on the desk catalogue", () => {
     const result = resolveWith({ request: { kind: "everyday" } });
     expect(result.requested).toBe("everyday");
     expect(result.ran).toBe("everyday");
-    expect(result.model).toBe("deepseek-v4-1-flash");
+    expect(result.model).toBe("deepseek-v4.1-flash");
     expect(["none", "low", "medium"]).toContain(result.reasoning.effort);
     expect(result.reasoning.explicit).toBe(true);
     expect(result.autoReason).toBeUndefined();
@@ -168,7 +175,7 @@ describe("resolveRunChoice on the desk catalogue", () => {
     expect(resolveWith({ request: { kind: "reasoning" } })).toEqual({
       requested: "reasoning",
       ran: "reasoning",
-      model: "deepseek-v4-pro",
+      model: "claude-opus-5-5",
       reasoning: { effort: "high", explicit: true },
     });
   });
@@ -183,7 +190,7 @@ describe("resolveRunChoice on the desk catalogue", () => {
   });
 
   it("everyday never falls onto a reasoning model when no everyday model is live", () => {
-    useDeskCache([chat("deepseek-v4-pro")]);
+    useDeskCache([chat("claude-opus-5-5")]);
     const error = apiErrorOf(() => resolveWith({ request: { kind: "everyday" } }));
     expect(error.code).toBe("choice_unavailable");
     expect((error as ChoiceUnavailableError).choice).toBe("everyday");
@@ -191,14 +198,14 @@ describe("resolveRunChoice on the desk catalogue", () => {
 
   it("a model held down for one company is skipped for that company only", () => {
     const now = Date.now();
-    markJobModelDown("deepseek-v4-1-flash", now, TENANT);
-    expect(isJobModelDown("deepseek-v4-1-flash", now, TENANT)).toBe(true);
-    expect(isJobModelDown("deepseek-v4-1-flash", now, OTHER_TENANT)).toBe(false);
-    expect(isJobModelDown("deepseek-v4-1-flash", now)).toBe(false);
+    markJobModelDown("deepseek-v4.1-flash", now, TENANT);
+    expect(isJobModelDown("deepseek-v4.1-flash", now, TENANT)).toBe(true);
+    expect(isJobModelDown("deepseek-v4.1-flash", now, OTHER_TENANT)).toBe(false);
+    expect(isJobModelDown("deepseek-v4.1-flash", now)).toBe(false);
 
-    expect(resolveWith({ request: { kind: "everyday" }, now }).model).toBe("gpt-6-luna");
+    expect(resolveWith({ request: { kind: "everyday" }, now }).model).toBe("glm-5.3-flash");
     expect(resolveWith({ request: { kind: "everyday" }, tenant: OTHER_TENANT, now }).model).toBe(
-      "deepseek-v4-1-flash",
+      "deepseek-v4.1-flash",
     );
   });
 
@@ -226,7 +233,7 @@ describe("resolveRunChoice on the desk catalogue", () => {
     const outside = apiErrorOf(() =>
       resolveWith({
         request: { kind: "custom", model: "gpt-6-luna", effort: "default" },
-        allowance: allowOnly(["deepseek-v4-1-flash"]),
+        allowance: allowOnly(["deepseek-v4.1-flash"]),
       }),
     );
     expect(outside.code).toBe("custom_model_not_allowed");
@@ -237,7 +244,7 @@ describe("resolveRunChoice on the desk catalogue", () => {
     expect(resolveWith({ request: { kind: "auto" }, currentText: "hello there" })).toEqual({
       requested: "auto",
       ran: "everyday",
-      model: "deepseek-v4-1-flash",
+      model: "deepseek-v4.1-flash",
       reasoning: expect.objectContaining({ explicit: true }),
       autoReason: "default",
     });
@@ -245,7 +252,7 @@ describe("resolveRunChoice on the desk catalogue", () => {
 
   it("auto picks reasoning for a wording cue in English or Bahasa Indonesia", () => {
     const english = resolveWith({ request: { kind: "auto" }, currentText: "Please analyze the churn numbers" });
-    expect(english).toMatchObject({ ran: "reasoning", model: "deepseek-v4-pro", autoReason: "wording_cue" });
+    expect(english).toMatchObject({ ran: "reasoning", model: "claude-opus-5-5", autoReason: "wording_cue" });
     const indonesian = resolveWith({ request: { kind: "auto" }, currentText: "tolong bandingkan dua vendor ini" });
     expect(indonesian).toMatchObject({ ran: "reasoning", autoReason: "wording_cue" });
   });
@@ -259,13 +266,13 @@ describe("resolveRunChoice on the desk catalogue", () => {
   });
 
   it("auto counts a picture or video as an attachment, and needs a model that reads that modality", () => {
-    useDeskCache([chat("deepseek-v4-pro", ["text", "image"]), chat("gpt-6-luna")]);
+    useDeskCache([chat("claude-opus-5-5", ["text", "image"]), chat("gpt-6-luna")]);
     expect(resolveWith({ request: { kind: "auto" }, modality: "image", currentText: "what is this" })).toMatchObject({
       ran: "reasoning",
-      model: "deepseek-v4-pro",
+      model: "claude-opus-5-5",
       autoReason: "attachment",
     });
-    useDeskCache([chat("gpt-6-luna"), chat("deepseek-v4-pro")]);
+    useDeskCache([chat("gpt-6-luna"), chat("claude-opus-5-5")]);
     const error = apiErrorOf(() =>
       resolveWith({ request: { kind: "auto" }, modality: "image", currentText: "what is this" }),
     );

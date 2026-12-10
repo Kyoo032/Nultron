@@ -289,6 +289,14 @@ export const MODEL_POLICY_TABLE: readonly ModelPolicyEntry[] = Object.freeze([
     verified: `Haiku 4.5, Opus 4.5 and 4.6 stay on Completions (chat-wire.ts). ${SHIPPED}`,
   },
   {
+    key: "gemini-4-neon",
+    ids: ["gemini-4-neon"],
+    chatOnly: true,
+    wire: "google_generate_content",
+    verified:
+      "probe 2026-12-10 (eval/chat-tiers, gateway Completions): answered HTTP 200. Behaviour is the gemini family's; the Thinking levels were not separately tried.",
+  },
+  {
     key: "gemini-3.8-flash",
     ids: ["gemini-3.8-flash"],
     chatOnly: true,
@@ -326,14 +334,15 @@ export const MODEL_POLICY_TABLE: readonly ModelPolicyEntry[] = Object.freeze([
     wire: "chat_completions",
     jobThinking: QUIET_JOB_KNOB,
     verified:
-      "2026-09-15 driven against the gateway: reasoning_effort low answers HTTP 200, thinking.disabled answers 400 (job-thinking.ts).",
+      "probe 2026-09-15 driven against the gateway: reasoning_effort low answers HTTP 200, thinking.disabled answers 400 (job-thinking.ts). The dotted spelling (`deepseek-v4.1-flash`) answered HTTP 200 through the running app on 2026-12-10 (eval/chat-tiers); the gateway intermittently answers 503 under load, which the tier walk fails over on.",
   },
   {
     key: "glm-5.3",
     pattern: /^glm-5\.3/,
     wire: "chat_completions",
     jobThinking: QUIET_JOB_KNOB,
-    verified: "2026-09-15 driven against the gateway: reasoning_effort low answers HTTP 200 (job-thinking.ts).",
+    verified:
+      "probe 2026-09-15 driven against the gateway: reasoning_effort low answers HTTP 200 (job-thinking.ts). Flash answered HTTP 200 on 2026-12-10 (eval/chat-tiers).",
   },
   {
     key: "glm-5",
@@ -364,6 +373,14 @@ export const MODEL_POLICY_TABLE: readonly ModelPolicyEntry[] = Object.freeze([
     verified: `Kimi K2.x. ${SHIPPED}`,
   },
   {
+    key: "qwen4-max",
+    ids: ["qwen4-max"],
+    wire: "chat_completions",
+    jobThinking: QUIET_JOB_KNOB,
+    verified:
+      "probe 2026-12-10 (eval/chat-tiers, gateway Completions): answered HTTP 200. The vendor enable_thinking field has never been seen accepted, so it gets the reasoning_effort knob Chat sends.",
+  },
+  {
     key: "qwen3.8-max",
     pattern: /^qwen3\.8-max/,
     wire: "chat_completions",
@@ -383,6 +400,14 @@ export const MODEL_POLICY_TABLE: readonly ModelPolicyEntry[] = Object.freeze([
     pattern: /^qwen(?:3(?:\.[5-8])?)?-/,
     wire: "chat_completions",
     verified: `Qwen 3 to 3.8 and the unversioned qwen-* ids. ${SHIPPED}`,
+  },
+  {
+    key: "MiniMax-M4",
+    ids: ["minimax-m4"],
+    wire: "chat_completions",
+    jobThinking: QUIET_JOB_KNOB,
+    verified:
+      "probe 2026-12-10 (eval/chat-tiers, gateway Completions): answered HTTP 200. Its reasoning rides minimax-compat.ts, like M2.x and M3.",
   },
   {
     key: "minimax",

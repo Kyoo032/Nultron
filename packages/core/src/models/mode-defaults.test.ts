@@ -14,12 +14,12 @@ import { DEFAULT_GATEWAY_IMAGE_MODEL, DEFAULT_GATEWAY_VIDEO_MODEL } from "./medi
 describe("JOB_MODE_PREFERENCES", () => {
   it("holds the lists of 2026-11-10 exactly", () => {
     expect(JOB_MODE_PREFERENCES).toEqual({
-      documents: ["hy3", "deepseek-v4-1-flash", "qwen3.8-flash"],
+      documents: ["hy3", "deepseek-v4.1-flash", "qwen3.8-flash"],
       research: ["gpt-6-luna", "gpt-6-sol", "claude-haiku-5-5", "MiniMax-M3", "minimax-m3"],
       presentations: ["glm-5.3-flash", "claude-sonnet-5-5", "glm-5.3", "kimi-k3.1-pro"],
-      finance: ["hy3", "deepseek-v4-1-flash", "qwen3.8-flash"],
+      finance: ["hy3", "deepseek-v4.1-flash", "qwen3.8-flash"],
       data: ["gpt-6-luna", "gpt-6-sol", "claude-haiku-5-5", "MiniMax-M3", "minimax-m3"],
-      market: ["hy3", "deepseek-v4-1-flash", "qwen3.8-flash"],
+      market: ["hy3", "deepseek-v4.1-flash", "qwen3.8-flash"],
       legal: ["gpt-6-sol", "claude-sonnet-5-5", "claude-opus-5-5", "kimi-k3.1-pro"],
       meeting: ["gpt-6-sol", "claude-sonnet-5-5", "gemini-3.8-flash", "claude-opus-5-5"],
     });
@@ -42,15 +42,15 @@ describe("JOB_MODE_PREFERENCES", () => {
 
 describe("pickPreferredJobModel", () => {
   it("picks hy3 for documents when it is live, as it is on the gateway (probe 2026-09-30)", () => {
-    expect(pickPreferredJobModel("documents", ["hy3", "deepseek-v4-1-flash", "deepseek-v4-flash"], "gpt-6-luna")).toBe(
+    expect(pickPreferredJobModel("documents", ["hy3", "deepseek-v4.1-flash", "deepseek-v4-flash"], "gpt-6-luna")).toBe(
       "hy3",
     );
   });
 
   it("picks DeepSeek V4.1 Flash for documents when hy3 is absent, then Qwen3.8 Flash, never V4 Flash", () => {
     expect(
-      pickPreferredJobModel("documents", ["gpt-6-sol", "kimi-k3", "deepseek-v4-1-flash", "qwen3.8-flash"], "gpt-6-sol"),
-    ).toBe("deepseek-v4-1-flash");
+      pickPreferredJobModel("documents", ["gpt-6-sol", "kimi-k3", "deepseek-v4.1-flash", "qwen3.8-flash"], "gpt-6-sol"),
+    ).toBe("deepseek-v4.1-flash");
     expect(pickPreferredJobModel("documents", ["gpt-6-sol", "qwen3.8-flash", "deepseek-v4-flash"], "gpt-6-sol")).toBe(
       "qwen3.8-flash",
     );
@@ -109,7 +109,7 @@ describe("resolveModeDefaults", () => {
         "gpt-6-sol",
         "gpt-5.6-luna",
         "claude-sonnet-5-5",
-        "deepseek-v4-1-flash",
+        "deepseek-v4.1-flash",
         "deepseek-v4-flash",
         "hy3",
         "glm-5.3-flash",
@@ -138,14 +138,14 @@ describe("resolveModeDefaults", () => {
 
   it("lands Documents, Finance and Market on DeepSeek V4.1 Flash while hy3 is not listed", () => {
     const defaults = resolveModeDefaults({
-      chatIds: ["gpt-6-luna", "deepseek-v4-1-flash", "deepseek-v4-flash"],
+      chatIds: ["gpt-6-luna", "deepseek-v4.1-flash", "deepseek-v4-flash"],
       imageIds: [],
       videoIds: [],
       chatDefault: "gpt-6-luna",
     });
-    expect(defaults.documents).toBe("deepseek-v4-1-flash");
-    expect(defaults.finance).toBe("deepseek-v4-1-flash");
-    expect(defaults.market).toBe("deepseek-v4-1-flash");
+    expect(defaults.documents).toBe("deepseek-v4.1-flash");
+    expect(defaults.finance).toBe("deepseek-v4.1-flash");
+    expect(defaults.market).toBe("deepseek-v4.1-flash");
   });
 
   it("falls back to kernel media defaults when buckets are empty", () => {

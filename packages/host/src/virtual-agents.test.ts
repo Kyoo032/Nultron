@@ -574,7 +574,7 @@ describe("a run on the Research agent's thread", () => {
     expect(run.version.systemPrompt).not.toContain("Who is speaking");
     expect(run.budget?.perTool?.research_dossier).toBe(2);
     expect(run.budget?.perTool?.delegate).toBe(3);
-    expect(run.budget?.maxSteps).toBe(12);
+    expect(run.budget?.maxSteps).toBe(16);
     expect(run.budget?.perTool?.build_deck).toBe(4);
   });
 });

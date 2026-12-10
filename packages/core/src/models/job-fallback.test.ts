@@ -3,6 +3,7 @@ import {
   JOB_FALLBACK_TAIL,
   MODEL_FALLBACK_NOTICE,
   isGatewayUnavailableFailure,
+  isModelBlockedFailure,
   jobFallbackChain,
   nextJobFallbackModel,
 } from "./job-fallback";
@@ -21,7 +22,7 @@ const LIVE = [
   "gpt-5.6-terra",
   "claude-sonnet-5-5",
   "claude-sonnet-5",
-  "deepseek-v4-1-flash",
+  "deepseek-v4.1-flash",
   "deepseek-v4-flash",
   "hy3",
   "gemini-3.5-flash",
@@ -34,6 +35,31 @@ const LIVE = [
   "gemini-3.8-flash",
   "kimi-k3.1-pro",
 ];
+
+describe("isModelBlockedFailure", () => {
+  it("treats a content filter or policy refusal as a reason to try another model", () => {
+    expect(isModelBlockedFailure("400 content_filter: the model refused this prompt")).toBe(true);
+    expect(isModelBlockedFailure("HTTP 403: content policy violation")).toBe(true);
+    expect(isModelBlockedFailure("The model refused the request.")).toBe(true);
+    expect(isModelBlockedFailure("Kebijakan konten: permintaan diblokir")).toBe(true);
+  });
+
+  it("treats the gateway's per-model 403 as a reason to try another model", () => {
+    expect(
+      isModelBlockedFailure(
+        "The gateway refused this request for this key (status_code=403). Check what the key is allowed to use in Settings.",
+      ),
+    ).toBe(true);
+  });
+
+  it("does not move a prompt on an auth, key, context or gateway-gate failure", () => {
+    expect(isModelBlockedFailure("401 invalid api key")).toBe(false);
+    expect(isModelBlockedFailure("403 gateway_blocked")).toBe(false);
+    expect(isModelBlockedFailure("maximum context length exceeded")).toBe(false);
+    expect(isModelBlockedFailure("model_not_found: deepseek-v4.1-flash")).toBe(false);
+    expect(isModelBlockedFailure("")).toBe(false);
+  });
+});
 
 describe("isGatewayUnavailableFailure", () => {
   it("matches the 503 the Finance default returned on the live eval run", () => {
@@ -115,10 +141,10 @@ describe("isGatewayUnavailableFailure", () => {
 
 describe("jobFallbackChain", () => {
   it("keeps the mode ranking first, then the shared tail, and never repeats an id", () => {
-    // The tail's own deepseek-v4-1-flash is already in the Finance ranking, so it is not offered twice.
+    // The tail's own deepseek-v4.1-flash is already in the Finance ranking, so it is not offered twice.
     expect(jobFallbackChain("finance", LIVE)).toEqual([
       "hy3",
-      "deepseek-v4-1-flash",
+      "deepseek-v4.1-flash",
       "qwen3.8-flash",
       "gpt-6-luna",
       "claude-sonnet-5-5",
@@ -139,7 +165,7 @@ describe("jobFallbackChain", () => {
       "gpt-6-luna",
       "claude-sonnet-5-5",
       "gpt-6-sol",
-      "deepseek-v4-1-flash",
+      "deepseek-v4.1-flash",
     ]);
   });
 
@@ -156,7 +182,7 @@ describe("jobFallbackChain", () => {
 
 describe("nextJobFallbackModel", () => {
   it("skips the model that just failed", () => {
-    expect(nextJobFallbackModel({ mode: "finance", current: "hy3", availableIds: LIVE })).toBe("deepseek-v4-1-flash");
+    expect(nextJobFallbackModel({ mode: "finance", current: "hy3", availableIds: LIVE })).toBe("deepseek-v4.1-flash");
     expect(nextJobFallbackModel({ mode: "research", current: "gpt-6-luna", availableIds: LIVE })).toBe("gpt-6-sol");
   });
 
@@ -166,13 +192,13 @@ describe("nextJobFallbackModel", () => {
         mode: "finance",
         current: "hy3",
         availableIds: LIVE,
-        isDown: (id) => id === "deepseek-v4-1-flash",
+        isDown: (id) => id === "deepseek-v4.1-flash",
       }),
     ).toBe("qwen3.8-flash");
   });
 
   it("walks past the mode's own list into the shared tail when the whole list is down", () => {
-    const own = new Set(["hy3", "deepseek-v4-1-flash", "qwen3.8-flash"]);
+    const own = new Set(["hy3", "deepseek-v4.1-flash", "qwen3.8-flash"]);
     expect(
       nextJobFallbackModel({ mode: "finance", current: "hy3", availableIds: LIVE, isDown: (id) => own.has(id) }),
     ).toBe("gpt-6-luna");
@@ -206,6 +232,6 @@ describe("notice contract", () => {
   });
 
   it("ranks the tail by what answered on the live gateway (probe 2026-09-30), with no superseded id", () => {
-    expect(JOB_FALLBACK_TAIL).toEqual(["gpt-6-luna", "claude-sonnet-5-5", "gpt-6-sol", "deepseek-v4-1-flash"]);
+    expect(JOB_FALLBACK_TAIL).toEqual(["gpt-6-luna", "claude-sonnet-5-5", "gpt-6-sol", "deepseek-v4.1-flash"]);
   });
 });

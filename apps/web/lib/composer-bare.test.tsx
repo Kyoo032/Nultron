@@ -23,7 +23,7 @@ const read = (...parts: string[]) => readFileSync(join(web, ...parts), "utf8").r
 const css = read("components", "composer-bare.css");
 const composerSource = read("components", "chat-composer.tsx");
 
-const TIERS: ChatTierInfo[] = (["daily", "fast", "reasoning"] as const).map((id) => ({
+const TIERS: ChatTierInfo[] = (["daily", "reasoning"] as const).map((id) => ({
   id,
   available: true,
   inputModalities: ["text"],

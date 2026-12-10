@@ -8,10 +8,9 @@ type ModelRef = { id: string };
 export { formatContextLength } from "./context-length";
 
 /**
- * Chat defaults, best first (2026-09-30): the default is GPT 6 Luna, the cheapest ($0.10 / $0.50 per 1M)
- * and among the fastest; the rest follow by price and speed. The first seven are the Recommended group
- * (`EVERYDAY_MODEL_IDS`, same order); the last two are only stand-ins for `chooseDefaultModel` when
- * none of those is listed, and stay out of Recommended. This list is also the Daily tier.
+ * Chat defaults, best first (owner, 2026-12-10): DeepSeek V4.1 Flash heads the list, then GLM 5.3
+ * Flash and GPT 6 Luna. Three ids across three vendors — one vendor's outage or one model's refusal
+ * never empties the tier. The list is exactly the Daily tier, and all three are the Recommended set.
  *
  * 2026-11-10 (owner: newest and cheapest): Gemini 3.8 Flash replaces 3.5 Flash in fourth place, and the
  * stand-ins are Claude Haiku 5.5 ($0.10 / $0.50) and Qwen3.8 Flash ($0.15 / $0.47) in place of GPT 5.6
@@ -19,15 +18,9 @@ export { formatContextLength } from "./context-length";
  * the four ahead of them were (probe 2026-09-30), so the new ones answer only when those cannot.
  */
 export const CHAT_DEFAULT_PREFERENCES = [
-  "gpt-6-luna",
-  "claude-sonnet-5-5",
-  "deepseek-v4-1-flash",
-  "gemini-3.8-flash",
-  "gpt-6-sol",
+  "deepseek-v4.1-flash",
   "glm-5.3-flash",
-  "qwen3.7-plus",
-  "claude-haiku-5-5",
-  "qwen3.8-flash",
+  "gpt-6-luna",
 ];
 
 function tierRank(id: string): number {

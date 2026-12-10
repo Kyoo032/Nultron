@@ -1,5 +1,6 @@
 import {
   isGatewayUnavailableFailure,
+  isModelBlockedFailure,
   modelFallbackNotice,
   nextJobFallbackModel,
   resetLearnedEffortLimits,
@@ -10,9 +11,10 @@ import type { ModelCacheScope } from "./model-cache";
 import { listSelectableModels } from "./selectable-models";
 
 /**
- * A job must not die because the model its mode defaults to is down. When the gateway cannot be
- * reached at all — a 503, a refused socket, no response headers, no first token — the same prompt
- * is retried once on the next model of that mode's ranked list that the workspace actually lists.
+ * A job must not die because the model its mode defaults to is down or refused the task. When the
+ * gateway cannot be reached at all — a 503, a refused socket, no response headers, no first token —
+ * or when the model itself filters or refuses the prompt, the same prompt is retried once on the
+ * next model of that mode's ranked list that the workspace actually lists.
  *
  * Only the model id changes. The endpoint, the key and the request body are the ones
  * `createRuntime(loadSettings(...))` already built, so a fallback can never move a financial prompt
@@ -164,7 +166,11 @@ export function maySwapModel(
   if (options.modelExplicit === true || failure.streamed || options.signal?.aborted === true) {
     return false;
   }
-  return isGatewayUnavailableFailure(jobFailureMessage(failure.error));
+  const message = jobFailureMessage(failure.error);
+  // A model that cannot be reached, or one that refused the task itself, is worth one try on the
+  // next candidate. A bad key, a rejected prompt or a half-streamed answer is not: another model
+  // would hit it the same way, or the person must see it.
+  return isGatewayUnavailableFailure(message) || isModelBlockedFailure(message);
 }
 
 function finish<T>(requested: string, used: string, value: T): JobModelRun<T> {
