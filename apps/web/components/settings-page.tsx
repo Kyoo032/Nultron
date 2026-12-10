@@ -912,7 +912,7 @@ export function SettingsPage() {
               <p className="text-control text-[var(--ink-2)]">{t("common.restartHint")}</p>
               <Button
                 type="button"
-                variant="primary"
+                variant="secondary"
                 busy={localeBusy}
                 data-testid="settings-locale-restart-button"
                 onClick={() => void onRestart()}
@@ -950,7 +950,7 @@ export function SettingsPage() {
               viewBox="0 0 16 16"
               fill="none"
               aria-hidden="true"
-              className="shrink-0 text-[var(--ink-3)] transition group-open:rotate-180"
+              className="shrink-0 text-[var(--ink-3)] transition group-open:rotate-180 motion-reduce:transition-none"
             >
               <path
                 d="M4 6l4 4 4-4"

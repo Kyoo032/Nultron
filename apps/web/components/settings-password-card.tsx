@@ -8,7 +8,7 @@ import { PasswordInput } from "./password-input";
 
 const PASSWORD_PATH = "/api/v1/settings/password";
 const inputClass =
-  "w-full rounded-xl border border-[var(--line)] bg-[var(--surface-2)]/50 px-3 py-2 text-sm text-[var(--text)] placeholder:text-[var(--text-3)] focus:border-[var(--accent)] focus:bg-[var(--surface)] focus:outline-none";
+  "w-full rounded-xl border border-[var(--line)] bg-[var(--surface-2)]/50 px-3 py-2 text-sm text-[var(--text)] placeholder:text-[var(--ink-3)] focus:border-[var(--accent)] focus:bg-[var(--surface)] focus:outline-none";
 const primaryButtonClass = "btn btn-primary disabled:opacity-50";
 const secondaryButtonClass = "btn btn-secondary disabled:opacity-50";
 
@@ -160,11 +160,11 @@ export function SettingsPasswordCard({ initialOpen = false }: { readonly initial
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1 basis-64">
           <h3 className="text-sm font-semibold text-[var(--text)]">{t("settings.password.title")}</h3>
-          <p className="mt-1 text-xs text-[var(--text-3)]">{t("settings.password.help")}</p>
+          <p className="mt-1 text-xs text-[var(--ink-3)]">{t("settings.password.help")}</p>
         </div>
       </div>
       {success ? (
-        <p className="mt-2 text-sm text-[var(--text-2)]" data-testid="settings-password-success">
+        <p className="mt-2 text-sm text-[var(--ink-2)]" data-testid="settings-password-success">
           {t("settings.password.success")}
         </p>
       ) : null}
@@ -192,7 +192,7 @@ export function SettingsPasswordCard({ initialOpen = false }: { readonly initial
             void submit();
           }}
         >
-          <label className="block text-sm text-[var(--text-2)]">
+          <label className="block text-sm text-[var(--ink-2)]">
             {t("settings.password.currentLabel")}
             <PasswordInput
               containerClassName="relative mt-1.5 block"
@@ -206,7 +206,7 @@ export function SettingsPasswordCard({ initialOpen = false }: { readonly initial
               toggleTestId="settings-password-current-toggle"
             />
           </label>
-          <label className="block text-sm text-[var(--text-2)]">
+          <label className="block text-sm text-[var(--ink-2)]">
             {t("settings.password.newLabel")}
             <PasswordInput
               containerClassName="relative mt-1.5 block"
@@ -220,7 +220,7 @@ export function SettingsPasswordCard({ initialOpen = false }: { readonly initial
               toggleTestId="settings-password-new-toggle"
             />
           </label>
-          <label className="block text-sm text-[var(--text-2)]">
+          <label className="block text-sm text-[var(--ink-2)]">
             {t("settings.password.confirmLabel")}
             <PasswordInput
               containerClassName="relative mt-1.5 block"
@@ -234,9 +234,9 @@ export function SettingsPasswordCard({ initialOpen = false }: { readonly initial
               toggleTestId="settings-password-confirm-toggle"
             />
           </label>
-          <p className="text-xs text-[var(--text-3)]">{t("settings.password.hint")}</p>
+          <p className="text-xs text-[var(--ink-3)]">{t("settings.password.hint")}</p>
           {needsCode ? (
-            <label className="block text-sm text-[var(--text-2)]">
+            <label className="block text-sm text-[var(--ink-2)]">
               {t("settings.password.codeLabel")}
               <input
                 className={`${inputClass} mt-1.5`}

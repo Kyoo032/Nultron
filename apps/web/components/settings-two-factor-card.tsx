@@ -446,7 +446,7 @@ export function SettingsTwoFactorCard({
           <div>
             <Button
               type="button"
-              variant="primary"
+              variant="secondary"
               data-testid="settings-mfa-start"
               busy={busy}
               disabled={busy}
@@ -481,7 +481,7 @@ export function SettingsTwoFactorCard({
               />
             </Field>
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" variant="primary" busy={busy} disabled={busy || !password}>
+              <Button type="submit" variant="secondary" busy={busy} disabled={busy || !password}>
                 {t("settings.mfa.continue")}
               </Button>
               <Button type="button" variant="ghost" disabled={busy} onClick={closeSetup}>
@@ -569,7 +569,7 @@ export function SettingsTwoFactorCard({
               <div className="flex flex-wrap gap-2">
                 <Button
                   type="submit"
-                  variant="primary"
+                  variant="secondary"
                   busy={busy}
                   disabled={busy || !/^\d{6}$/.test(code)}
                   data-testid="settings-mfa-confirm"
@@ -634,7 +634,7 @@ export function SettingsTwoFactorCard({
                   </Button>
                 </>
               ) : null}
-              <Button type="button" variant="primary" size="sm" onClick={finishRecovery} data-testid="settings-mfa-done">
+              <Button type="button" variant="secondary" size="sm" onClick={finishRecovery} data-testid="settings-mfa-done">
                 {t("settings.mfa.done")}
               </Button>
             </div>
