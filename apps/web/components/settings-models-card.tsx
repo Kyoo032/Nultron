@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { ModelStatus } from "@agentforge/core/model-availability";
 import type { ModelKind } from "@agentforge/core/gateway-catalog";
+import { Button, Card, CardBody, CardHead } from "@/components/ui";
 import { apiFetch } from "@/lib/api-client";
 import { t } from "@/lib/i18n";
 
@@ -123,72 +124,87 @@ export function SettingsModelsCard(props: {
   }
 
   return (
-    <section
-      className="mt-6 space-y-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4"
-      data-testid="settings-models"
-    >
-      <h2 className="text-base font-medium text-[var(--text)]">{t("settings.models.heading")}</h2>
-      <p className="text-xs text-[var(--text-3)]">{t("settings.models.help")}</p>
-      <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-[var(--text-2)]" data-testid="settings-models-counts">
-        {COUNTED_KINDS.map((kind) => {
-          const offered = availability.kinds[kind]?.offered;
-          if (offered === undefined) {
-            return null;
-          }
-          return (
-            <li key={kind} data-testid={`settings-models-count-${kind}`}>
-              {t(kindLabelKey(kind))}:{" "}
-              {offered > 0 ? t("settings.models.offered", { count: offered }) : t("settings.models.none")}
-            </li>
-          );
-        })}
-      </ul>
+    <Card as="section" data-testid="settings-models">
+      <CardHead
+        level={2}
+        title={t("settings.models.heading")}
+        sub={t("settings.models.help")}
+        actions={
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            busy={busy}
+            disabled={busy}
+            onClick={() => void refresh()}
+            data-testid="settings-models-refresh"
+          >
+            {busy ? t("settings.models.refreshing") : t("settings.models.refresh")}
+          </Button>
+        }
+      />
+      <CardBody className="space-y-3.5">
+        <ul className="flex flex-wrap gap-2" data-testid="settings-models-counts">
+          {COUNTED_KINDS.map((kind) => {
+            const offered = availability.kinds[kind]?.offered;
+            if (offered === undefined) {
+              return null;
+            }
+            return (
+              <li
+                key={kind}
+                className="rounded-chip border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 text-label font-medium text-[var(--ink-2)]"
+                data-testid={`settings-models-count-${kind}`}
+              >
+                {t(kindLabelKey(kind))}:{" "}
+                {offered > 0 ? t("settings.models.offered", { count: offered }) : t("settings.models.none")}
+              </li>
+            );
+          })}
+        </ul>
 
-      {mayChangeKey ? (
-        <details className="text-sm text-[var(--text-2)]" data-testid="settings-models-unavailable">
-          <summary className="cursor-pointer text-[var(--text)]">
-            {t("settings.models.unavailableSummary", { count: availability.unavailable.length })}
-          </summary>
-          {availability.unavailable.length === 0 ? (
-            <p className="mt-2 text-xs text-[var(--text-3)]">{t("settings.models.unavailableEmpty")}</p>
-          ) : (
-            <div className="mt-2 space-y-3">
-              {[...grouped.entries()].map(([kind, rows]) => (
-                <div key={kind}>
-                  <h3 className="text-xs font-medium uppercase tracking-wide text-[var(--text-3)]">
-                    {t(kindLabelKey(kind))}
-                  </h3>
-                  <ul className="mt-1 space-y-1">
-                    {rows.map((row) => (
-                      <li key={row.id} data-testid={`settings-models-row-${row.id}`}>
-                        <span className="font-mono text-xs text-[var(--text)]">{row.id}</span>
-                        <span className="text-xs text-[var(--text-3)]"> — {t(reasonKey(row))}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
-          )}
-        </details>
-      ) : null}
+        {mayChangeKey ? (
+          <details
+            className="rounded-control border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5 text-control text-[var(--ink-2)]"
+            data-testid="settings-models-unavailable"
+          >
+            <summary className="cursor-pointer select-none font-semibold text-[var(--ink)]">
+              {t("settings.models.unavailableSummary", { count: availability.unavailable.length })}
+            </summary>
+            {availability.unavailable.length === 0 ? (
+              <p className="mt-2 text-label text-[var(--ink-3)]">{t("settings.models.unavailableEmpty")}</p>
+            ) : (
+              <div className="mt-3 space-y-3 border-t border-[var(--line)] pt-3">
+                {[...grouped.entries()].map(([kind, rows]) => (
+                  <div key={kind}>
+                    <h3 className="text-label font-bold uppercase tracking-[0.04em] text-[var(--ink-3)]">
+                      {t(kindLabelKey(kind))}
+                    </h3>
+                    <ul className="mt-1.5 space-y-1.5">
+                      {rows.map((row) => (
+                        <li key={row.id} className="text-label" data-testid={`settings-models-row-${row.id}`}>
+                          <span className="font-mono font-medium text-[var(--ink)]">{row.id}</span>
+                          <span className="text-[var(--ink-3)]"> — {t(reasonKey(row))}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            )}
+          </details>
+        ) : null}
 
-      <div className="flex items-center gap-3">
-        <button
-          type="button"
-          onClick={() => void refresh()}
-          disabled={busy}
-          className="rounded-md border border-[var(--line)] px-3 py-1.5 text-sm text-[var(--text)] disabled:opacity-50"
-          data-testid="settings-models-refresh"
-        >
-          {busy ? t("settings.models.refreshing") : t("settings.models.refresh")}
-        </button>
         {error ? (
-          <p className="text-sm text-[var(--danger)]" role="alert" data-testid="settings-models-error">
+          <p
+            className="rounded-control border border-[color-mix(in_srgb,var(--danger)_35%,var(--line))] bg-[var(--danger-soft)] px-3 py-2 text-label font-medium text-[var(--danger)]"
+            role="alert"
+            data-testid="settings-models-error"
+          >
             {error}
           </p>
         ) : null}
-      </div>
-    </section>
+      </CardBody>
+    </Card>
   );
 }

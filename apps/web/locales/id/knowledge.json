@@ -38,7 +38,13 @@
     "chunksOne": "{count} potongan",
     "remove": "Hapus",
     "embedLocal": "Tersimpan. Embedding langsung kehabisan waktu, jadi sumber ini memakai indeks lokal sampai gateway merespons.",
-    "syncedTitle": "Tersinkron dari sumber data"
+    "syncedTitle": "Tersinkron dari sumber data",
+    "columns": {
+      "source": "Sumber",
+      "type": "Jenis",
+      "chunks": "Potongan",
+      "status": "Status"
+    }
   },
   "status": {
     "Indexed": "Terindeks",

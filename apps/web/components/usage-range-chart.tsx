@@ -48,7 +48,7 @@ export function UsageRangeChart({ buckets, productName = "Nultron", minKeep = 7 
   const hasRuns = visible.some((bucket) => bucket.models.length > 0);
   if (visible.length === 0 || !hasRuns) {
     return (
-      <p className="mt-4 text-sm text-[var(--text-2)]" data-testid="usage-range-empty">
+      <p className="py-6 text-center text-control text-[var(--ink-2)]" data-testid="usage-range-empty">
         {t("usage.chart.empty", { productName })}
       </p>
     );
@@ -56,7 +56,7 @@ export function UsageRangeChart({ buckets, productName = "Nultron", minKeep = 7 
   const hasTokens = visible.some((bucket) => bucket.models.some((row) => totalTokens(row) > 0));
   if (!hasTokens) {
     return (
-      <p className="mt-4 text-sm text-[var(--text-2)]" data-testid="usage-range-empty">
+      <p className="py-6 text-center text-control text-[var(--ink-2)]" data-testid="usage-range-empty">
         {t("usage.chart.noTokens", { productName })}
       </p>
     );
@@ -82,10 +82,10 @@ export function UsageRangeChart({ buckets, productName = "Nultron", minKeep = 7 
   const labelEvery = visible.length > 8 ? 2 : 1;
 
   return (
-    <div className="mt-3 overflow-x-auto" data-testid="usage-range-chart">
+    <div className="overflow-x-auto" data-testid="usage-range-chart">
       <svg
         viewBox={`0 0 ${CHART_W} ${CHART_H}`}
-        className="h-auto w-full text-[var(--text)]"
+        className="h-auto w-full text-[var(--ink)]"
         role="img"
         aria-label={t("usage.chart.aria")}
       >
@@ -93,20 +93,13 @@ export function UsageRangeChart({ buckets, productName = "Nultron", minKeep = 7 
           const y = PAD_T + (maxTokens > 0 ? (1 - tick / maxTokens) * plotH : plotH);
           return (
             <g key={`tick-${tick}`}>
-              <line
-                x1={PAD_L}
-                x2={CHART_W - PAD_R}
-                y1={y}
-                y2={y}
-                stroke="currentColor"
-                strokeOpacity="0.12"
-              />
+              <line x1={PAD_L} x2={CHART_W - PAD_R} y1={y} y2={y} stroke="var(--line)" strokeWidth="1" />
               <text
-                x={PAD_L - 6}
-                y={y + 3}
+                x={PAD_L - 8}
+                y={y + 4}
                 textAnchor="end"
-                className="fill-current"
-                style={{ fontSize: 12, opacity: 0.55 }}
+                fill="var(--ink-3)"
+                style={{ fontSize: 13, fontFamily: "var(--mono)" }}
               >
                 {axisTokens(tick)}
               </text>
@@ -131,13 +124,13 @@ export function UsageRangeChart({ buckets, productName = "Nultron", minKeep = 7 
                 x2={x + barW / 2}
                 y1={PAD_T + plotH}
                 y2={PAD_T + plotH + 4}
-                stroke="currentColor"
-                strokeOpacity="0.25"
+                stroke="var(--line-strong)"
               />
-              {segments.map((seg) => {
+              {segments.map((seg, segIndex) => {
                 const h = maxTokens > 0 ? (seg.tokens / maxTokens) * plotH : 0;
                 y -= h;
                 const colorIndex = modelOrder.indexOf(seg.model);
+                const isTop = segIndex === segments.length - 1;
                 return (
                   <rect
                     key={seg.model}
@@ -145,6 +138,7 @@ export function UsageRangeChart({ buckets, productName = "Nultron", minKeep = 7 
                     y={y}
                     width={barW}
                     height={Math.max(h, 0)}
+                    rx={isTop && h >= 6 ? 4 : 0}
                     fill={BAR_COLORS[colorIndex % BAR_COLORS.length]}
                   >
                     <title>
@@ -160,10 +154,10 @@ export function UsageRangeChart({ buckets, productName = "Nultron", minKeep = 7 
               {showLabel ? (
                 <text
                   x={x + barW / 2}
-                  y={CHART_H - 10}
+                  y={CHART_H - 8}
                   textAnchor="middle"
-                  className="fill-current"
-                  style={{ fontSize: 12, opacity: 0.6 }}
+                  fill="var(--ink-3)"
+                  style={{ fontSize: 13, fontFamily: "var(--font)" }}
                 >
                   {bucket.label}
                 </text>
@@ -173,15 +167,15 @@ export function UsageRangeChart({ buckets, productName = "Nultron", minKeep = 7 
         })}
       </svg>
       {modelOrder.length > 0 ? (
-        <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--text-2)]">
+        <ul className="mt-4 flex flex-wrap gap-x-4 gap-y-1.5 text-label text-[var(--ink-2)]">
           {modelOrder.map((model, index) => (
-            <li key={model} className="flex items-center gap-1.5">
+            <li key={model} className="flex items-center gap-2">
               <span
-                className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm"
+                className="inline-block h-2.5 w-2.5 shrink-0 rounded-[var(--r-xs)]"
                 style={{ backgroundColor: BAR_COLORS[index % BAR_COLORS.length] }}
                 aria-hidden
               />
-              <span className="truncate" title={model}>
+              <span className="truncate font-mono" title={model}>
                 {model}
               </span>
             </li>

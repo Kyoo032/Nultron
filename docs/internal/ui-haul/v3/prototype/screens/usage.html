@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-rail="expanded">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nultron · Usage</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;750;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../system.css">
+  <script src="../shell.js"></script>
+  <script src="../mascot.js"></script>
+</head>
+<body data-page="usage">
+  <div class="app">
+    <main class="pane">
+      <div class="topbar">
+        <div class="topbar-title"><h1>Usage</h1></div>
+        <div class="seg" role="group" aria-label="Usage range"><button aria-pressed="false" data-range="Day">Day</button><button aria-pressed="true" data-range="Week">Week</button><button aria-pressed="false" data-range="Month">Month</button></div>
+      </div>
+
+      <div class="page">
+        <div class="page-wrap">
+          <header class="page-head">
+            <h1 class="h1">Usage</h1>
+            <p class="page-desc">How much of this key’s quota is used, and the tokens this desk used over time. Usage is shown as a percentage; the quota resets every month.</p>
+          </header>
+
+          <div class="grid" style="grid-template-columns:minmax(0,1fr) 380px;align-items:start">
+            <div class="stack" style="--gap:var(--s5)">
+              <section class="card card-pad">
+                <div class="cluster" style="justify-content:space-between"><div><p class="label">This key</p><h2 class="h2" style="margin-top:2px">34% of quota used</h2></div><span class="badge" data-tone="ok">Pro plan</span></div>
+                <div class="progress" role="progressbar" aria-label="Quota used" aria-valuenow="34" aria-valuemin="0" aria-valuemax="100" style="margin-top:var(--s4);height:12px"><i style="width:34%"></i></div>
+                <div class="cluster" style="justify-content:space-between;margin-top:var(--s2)"><span class="t-xs muted">Resets Jan 1</span><span class="t-xs muted mono">181.6k tokens free of 200k</span></div>
+                <div class="divider"></div>
+                <div class="meter" role="img" aria-label="Usage by area"><i class="m1" style="width:22%"></i><i class="m2" style="width:8%"></i><i class="m3" style="width:4%"></i></div>
+                <dl class="legend">
+                  <div><dt><span class="sw m1"></span>Chat and agents</dt><dd>22.0%</dd></div>
+                  <div><dt><span class="sw m2"></span>Studios</dt><dd>8.0%</dd></div>
+                  <div><dt><span class="sw m3"></span>Knowledge index</dt><dd>4.0%</dd></div>
+                  <div><dt><span class="sw sw-free"></span>Free</dt><dd>66.0%</dd></div>
+                </dl>
+              </section>
+
+              <section class="card">
+                <div class="card-head"><div><h2 class="card-title">Tokens over time</h2><p class="card-sub">This week · every bar is a day</p></div></div>
+                <div class="card-body">
+                  <svg viewBox="0 0 720 220" style="width:100%;height:220px" aria-label="Daily token use for the last seven days">
+                    <g stroke="#e8e5dc" stroke-width="1"><line x1="0" y1="40" x2="720" y2="40"/><line x1="0" y1="90" x2="720" y2="90"/><line x1="0" y1="140" x2="720" y2="140"/><line x1="0" y1="190" x2="720" y2="190"/></g>
+                    <g fill="#1559ff">
+                      <rect x="30" y="120" width="56" height="70" rx="6" opacity=".85"/><rect x="130" y="96" width="56" height="94" rx="6" opacity=".85"/><rect x="230" y="140" width="56" height="50" rx="6" opacity=".85"/><rect x="330" y="70" width="56" height="120" rx="6"/><rect x="430" y="98" width="56" height="92" rx="6" opacity=".85"/><rect x="530" y="52" width="56" height="138" rx="6"/><rect x="630" y="84" width="56" height="106" rx="6" opacity=".85"/>
+                    </g>
+                    <g fill="#5f6677" font-family="Plus Jakarta Sans" font-size="12" text-anchor="middle"><text x="58" y="212">Mon</text><text x="158" y="212">Tue</text><text x="258" y="212">Wed</text><text x="358" y="212">Thu</text><text x="458" y="212">Fri</text><text x="558" y="212">Sat</text><text x="658" y="212">Sun</text></g>
+                  </svg>
+                </div>
+              </section>
+
+              <section class="card table-wrap">
+                <div class="card-head"><div><h2 class="card-title">By model</h2><p class="card-sub">Billable tokens this month</p></div></div>
+                <table class="table">
+                  <thead><tr><th>Model</th><th>Used by</th><th class="num">Tokens</th><th class="num">Share</th></tr></thead>
+                  <tbody>
+                    <tr><td><span class="cell-main"><b>claude-sonnet-5</b><span class="muted">default daily model</span></span></td><td>Chat, most studios</td><td class="num">38,400</td><td class="num">57%</td></tr>
+                    <tr><td><span class="cell-main"><b>claude-opus-5-5</b><span class="muted">reasoning mode</span></span></td><td>Research, Finance</td><td class="num">19,200</td><td class="num">28%</td></tr>
+                    <tr><td><span class="cell-main"><b>text-embed-3</b><span class="muted">knowledge index</span></span></td><td>Knowledge</td><td class="num">10,400</td><td class="num">15%</td></tr>
+                  </tbody>
+                </table>
+              </section>
+            </div>
+
+            <aside class="stack" style="--gap:var(--s4)">
+              <div class="card card-pad">
+                <p class="label">Plan</p>
+                <div class="cluster" style="justify-content:space-between;margin-top:var(--s2)"><b class="h2">Pro</b><span class="badge" data-tone="accent">Your plan</span></div>
+                <p class="t-sm soft" style="margin-top:var(--s2)">Heavier monthly quota, plus a bigger dedicated VPS for this desk.</p>
+                <a class="btn btn-secondary btn-block" style="margin-top:var(--s3)" href="pricing.html">Compare plans</a>
+              </div>
+              <div class="card card-pad">
+                <p class="label">Quota rules</p>
+                <ul class="stack t-sm soft" style="--gap:var(--s2);margin-top:var(--s2)">
+                  <li>The quota resets every month; unused quota is forfeited.</li>
+                  <li>Usage is shown as a percentage of your quota.</li>
+                  <li>When the quota runs out, long jobs pause and chat keeps working until you top up.</li>
+                </ul>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script>Nx.ready(function () {
+    document.querySelectorAll('[data-range]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        document.querySelectorAll('[data-range]').forEach(function (x) { x.setAttribute('aria-pressed', 'false'); });
+        b.setAttribute('aria-pressed', 'true');
+        Nx.toast({ text: 'Prototype: showing ' + b.dataset.range.toLowerCase() + ' usage.', tone: 'info' });
+      });
+    });
+  });</script>
+</body>
+</html>

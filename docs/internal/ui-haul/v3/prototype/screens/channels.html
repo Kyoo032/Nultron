@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-rail="expanded">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nultron · Channels</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;750;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../system.css">
+  <script src="../shell.js"></script>
+  <script src="../mascot.js"></script>
+</head>
+<body data-page="channels">
+  <div class="app">
+    <main class="pane">
+      <div class="topbar">
+        <div class="topbar-title"><h1>Channels</h1></div>
+        <span class="badge" data-tone="ok"><i class="dot" data-live></i>2 live</span>
+      </div>
+
+      <div class="page">
+        <div class="page-wrap">
+          <header class="page-head">
+            <h1 class="h1">Channels</h1>
+            <p class="page-desc">Post to a Telegram group or channel from this desk, and read what comes back. WhatsApp and email sit beside it. Every message lands in one inbox.</p>
+          </header>
+
+          <div class="grid" style="grid-template-columns:minmax(0,1fr) 380px;align-items:start">
+            <div class="stack" style="--gap:var(--s5)">
+              <div class="card table-wrap">
+                <div class="card-head"><div><h2 class="card-title">Channels on this desk</h2><p class="card-sub">3 connected · 1 needs a token</p></div><button class="btn btn-primary btn-sm"><svg class="i i-sm"><use href="#i-plus"/></svg>Add channel</button></div>
+                <table class="table">
+                  <thead><tr><th>Channel</th><th>Kind</th><th>Scope</th><th>Status</th><th></th></tr></thead>
+                  <tbody>
+                    <tr><td><span class="cell-main"><span class="icon-tile icon-tile-sm"><svg class="i i-sm"><use href="#i-channels"/></svg></span><b>@kopisenja_id</b></span></td><td>Telegram channel</td><td class="muted">Broadcast + replies</td><td><span class="badge" data-tone="ok"><i class="dot"></i>Live</span></td><td><button class="btn btn-ghost btn-sm">Manage</button></td></tr>
+                    <tr><td><span class="cell-main"><span class="icon-tile icon-tile-sm"><svg class="i i-sm"><use href="#i-team"/></svg></span><b>Kopi Senja Team</b></span></td><td>Telegram group</td><td class="muted">Read + post</td><td><span class="badge" data-tone="ok"><i class="dot"></i>Live</span></td><td><button class="btn btn-ghost btn-sm">Manage</button></td></tr>
+                    <tr><td><span class="cell-main"><span class="icon-tile icon-tile-sm"><svg class="i i-sm"><use href="#i-customers"/></svg></span><b>WhatsApp Business</b></span></td><td>WhatsApp</td><td class="muted">Inbox only</td><td><span class="badge" data-tone="ok"><i class="dot"></i>Live</span></td><td><a class="btn btn-ghost btn-sm" href="customers.html">Open inbox</a></td></tr>
+                    <tr><td><span class="cell-main"><span class="icon-tile icon-tile-sm"><svg class="i i-sm"><use href="#i-doc"/></svg></span><b>orders@kopisenja.id</b></span></td><td>Email</td><td class="muted">Forwarded mail</td><td><span class="badge" data-tone="warn">Needs token</span></td><td><button class="btn btn-ghost btn-sm">Finish setup</button></td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <section class="card">
+                <div class="card-head"><div><h2 class="card-title">Recent traffic</h2><p class="card-sub">Last 24 hours across all channels</p></div><div class="seg seg-sm" role="group" aria-label="Range"><button aria-pressed="true">24 h</button><button aria-pressed="false">7 d</button></div></div>
+                <div class="card-body">
+                  <div class="grid grid-3">
+                    <div class="card stat" style="box-shadow:none"><p class="stat-label">In</p><p class="stat-value">42</p><p class="stat-foot"><span class="delta" data-dir="up">+9</span> vs yesterday</p></div>
+                    <div class="card stat" style="box-shadow:none"><p class="stat-label">Out</p><p class="stat-value">31</p><p class="stat-foot"><span class="delta" data-dir="flat">0</span> steady</p></div>
+                    <div class="card stat" style="box-shadow:none"><p class="stat-label">Drafted by agents</p><p class="stat-value">18</p><p class="stat-foot">14 sent after review</p></div>
+                  </div>
+                </div>
+              </section>
+
+              <section class="card">
+                <div class="card-head"><div><h2 class="card-title">Message inbox</h2><p class="card-sub">Everything that came in, newest first</p></div><a class="link t-sm" href="customers.html">Open customers</a></div>
+                <ul class="list">
+                  <li class="row"><span class="row-lead"><span class="avatar avatar-ink">DH</span></span><span class="row-main"><b class="row-title">Dewi Hartono · WhatsApp</b><span class="row-sub">“Is the December delivery still on the 14th?”</span></span><span class="row-meta"><span class="badge" data-tone="warn">Draft ready</span></span></li>
+                  <li class="row"><span class="row-lead"><span class="avatar">RA</span></span><span class="row-main"><b class="row-title">Rizky A. · Telegram group</b><span class="row-sub">“Supplier quote came in 8% higher, see attached.”</span></span><span class="row-meta"><span class="muted t-xs mono">09:12</span></span></li>
+                  <li class="row"><span class="row-lead"><span class="avatar">BS</span></span><span class="row-main"><b class="row-title">Budi Santoso · WhatsApp</b><span class="row-sub">“Can you resend the invoice for November?”</span></span><span class="row-meta"><span class="badge" data-tone="warn">Needs you</span></span></li>
+                </ul>
+              </section>
+            </div>
+
+            <aside class="stack" style="--gap:var(--s4)">
+              <section class="card">
+                <div class="card-head"><div><h2 class="card-title">Telegram bot</h2><p class="card-sub">Create a bot with @BotFather in Telegram, then paste the token it gives you.</p></div></div>
+                <div class="card-body">
+                  <label class="field"><span class="field-label">Bot token</span><input class="input" value="__________:AA••••••••••••••••••••••••" aria-label="Bot token"></label>
+                  <div class="cluster" style="margin-top:var(--s3)"><button class="btn btn-primary">Connect bot</button><button class="btn btn-ghost">How to create a bot</button></div>
+                  <div class="divider"></div>
+                  <div class="cluster" style="justify-content:space-between"><span class="t-sm soft">Connected as <b>@kopisenja_bot</b></span><button class="btn btn-ghost btn-sm" data-tone="danger">Disconnect</button></div>
+                </div>
+              </section>
+              <div class="card card-pad" style="background:var(--surface)">
+                <p class="label">Privacy</p>
+                <p class="t-sm soft" style="margin-top:var(--s2)">Everything sent or received here travels through Telegram in the clear. Don’t paste secrets into a channel.</p>
+              </div>
+              <div class="card card-pad">
+                <p class="label">WhatsApp number</p>
+                <p class="t-sm soft" style="margin-top:var(--s2)">Connect the WhatsApp Business number your customers write to. The access token stays in the desk’s secret store.</p>
+                <a class="btn btn-secondary btn-block" style="margin-top:var(--s3)" href="customers.html">Open WhatsApp setup</a>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script>Nx.ready(function () {
+    document.querySelectorAll('.seg button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        b.parentElement.querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-pressed', 'false'); });
+        b.setAttribute('aria-pressed', 'true');
+      });
+    });
+  });</script>
+</body>
+</html>

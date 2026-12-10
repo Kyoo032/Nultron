@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { capText, decodeEntities, extractHtmlTitle, htmlToText, isHtmlContent, plainToText } from "./html-text";
+import {
+  HTML_TEXT_DEFAULT_MAX_CHARS,
+  capText,
+  decodeEntities,
+  extractHtmlTitle,
+  htmlToText,
+  isHtmlContent,
+  plainToText,
+} from "./html-text";
 
 const PAGE = `<!doctype html><html><head><title>Lithium &amp; recycling &mdash; report</title>
 <style>.x{color:red}</style><script>alert(1)</script></head>
@@ -42,6 +50,16 @@ describe("htmlToText", () => {
     expect(out.title).toBe("Only heading");
     expect(out.text).toBe("Only heading\n\ntext here");
     expect(extractHtmlTitle("<p>no title</p>")).toBe("");
+  });
+
+  it("scans a hostile page of unclosed script starts in linear time", () => {
+    const hostile = "<script ".repeat(Math.ceil(1_500_000 / "<script ".length)).slice(0, 1_500_000);
+    const started = performance.now();
+    const out = htmlToText(hostile);
+    const elapsed = performance.now() - started;
+    expect(elapsed).toBeLessThan(200);
+    expect(out.text.length).toBeLessThanOrEqual(HTML_TEXT_DEFAULT_MAX_CHARS + "\n[truncated]".length);
+    expect(out.truncated).toBe(true);
   });
 
   it("decodes entities and detects html", () => {

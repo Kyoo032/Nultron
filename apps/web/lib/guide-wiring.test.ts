@@ -19,7 +19,7 @@ const card = read("components/guide-card.tsx");
 const replay = read("components/settings-guide-card.tsx");
 const store = read("lib/guide-store.ts");
 const settingsPage = read("components/settings-page.tsx");
-const rail = read("components/app-rail.tsx");
+const rail = read("components/agent-rail.tsx");
 
 const GUIDE_SOURCES: Record<string, string> = {
   "components/guide-tour.tsx": tour,

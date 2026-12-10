@@ -86,14 +86,19 @@ describe("SignInScreen", () => {
     expect(markup).toContain("Sign in to Nultron");
   });
 
-  it("opens with the Nultron brand header inside the elevated sign-in card", () => {
+  it("opens with the Nultron brand header above the v3 Direction C card", () => {
     const markup = render();
     expect(markup).toContain("wordmark-nultron");
     expect(markup).toContain('width="32" height="32"');
     expect(markup).toContain("h-9 w-9");
-    expect(markup).toContain("shadow-float");
+    expect(markup).toContain('data-ui="card"');
+    expect(markup).toContain('data-ui="button"');
+    expect(markup).toContain('data-variant="primary"');
+    expect(markup).toContain('data-size="lg"');
+    expect(markup).toContain('data-block=""');
+    expect(markup).toContain("shadow-e2");
     expect(markup).toContain("max-w-[420px]");
-    expect(markup).toContain("signin-backdrop");
+    expect(markup).toContain("var(--glow)");
     expect(markup).not.toContain("style=");
   });
 

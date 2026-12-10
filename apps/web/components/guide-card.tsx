@@ -1,5 +1,6 @@
 import type { CSSProperties, Ref } from "react";
 import { NultronMascot } from "@/components/nultron/nultron-mascot";
+import { Button } from "@/components/ui";
 import type { GuidePlacement } from "@/lib/guide-placement";
 import { t } from "@/lib/i18n";
 
@@ -40,8 +41,6 @@ export const GUIDE_TITLE_ID = "guide-title";
 export const GUIDE_BODY_ID = "guide-body";
 export const GUIDE_PROGRESS_ID = "guide-progress";
 
-const buttonTouch = "min-h-[40px]";
-
 function Dots({ index, total }: { index: number; total: number }) {
   const positions = Array.from({ length: total }, (_, position) => position);
   return (
@@ -51,7 +50,7 @@ function Dots({ index, total }: { index: number; total: number }) {
           key={position}
           data-current={position === index ? "true" : undefined}
           className={`h-1.5 rounded-pill transition-[width,background-color] ${
-            position === index ? "w-5 bg-[var(--accent)]" : "w-1.5 bg-[var(--line)]"
+            position === index ? "w-5 bg-[var(--accent)]" : "w-1.5 bg-[var(--line-strong)]"
           }`}
         />
       ))}
@@ -88,12 +87,13 @@ export function GuideCard({
       aria-label={t("guide.dialogLabel", { productName })}
       aria-describedby={offer ? `${GUIDE_TITLE_ID} ${GUIDE_BODY_ID}` : `${GUIDE_PROGRESS_ID} ${GUIDE_TITLE_ID} ${GUIDE_BODY_ID}`}
       tabIndex={-1}
+      data-ui="guide-card"
       data-testid="guide-card"
       data-guide-mode={mode}
       data-guide-step={stepId ?? undefined}
       data-guide-index={offer ? undefined : index}
       data-guide-placement={placement}
-      className="enter-fade fixed z-[100] max-h-[calc(100dvh-24px)] overflow-y-auto rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4 text-[var(--text)] shadow-float focus:outline-none"
+      className="enter-fade fixed z-[100] max-h-[calc(100dvh-24px)] overflow-y-auto rounded-sheet border border-[var(--line)] bg-[var(--card)] p-5 font-sans text-[var(--ink)] shadow-e3 focus:outline-none"
       style={style}
     >
       <div className="flex items-start gap-3">
@@ -102,21 +102,28 @@ export function GuideCard({
         </span>
         <div className="min-w-0 flex-1">
           {offer ? null : (
-            <p id={GUIDE_PROGRESS_ID} className="text-xs text-[var(--text-3)]" data-testid="guide-progress">
+            <p
+              id={GUIDE_PROGRESS_ID}
+              className="text-label font-semibold text-[var(--ink-3)]"
+              data-testid="guide-progress"
+            >
               {progress}
             </p>
           )}
           <h2
             id={GUIDE_TITLE_ID}
-            className="font-heading text-lg font-semibold leading-[var(--lh-tight)] tracking-[var(--track)]"
+            className="font-heading text-lead font-bold leading-[var(--lh-lg)] tracking-[var(--track-snug)] text-[var(--ink)]"
             data-testid="guide-title"
           >
             {title}
           </h2>
         </div>
-        <button
+        <Button
           type="button"
-          className="btn btn-ghost btn-icon -mr-1 -mt-1 h-10 w-10 shrink-0 text-[var(--text-2)]"
+          variant="ghost"
+          size="md"
+          iconOnly
+          className="-mr-2 -mt-1.5 shrink-0 text-[var(--ink-3)]"
           onClick={onClose}
           aria-label={t("guide.close")}
           title={t("guide.close")}
@@ -125,30 +132,25 @@ export function GuideCard({
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
           </svg>
-        </button>
+        </Button>
       </div>
-      <p id={GUIDE_BODY_ID} className="mt-2 text-sm text-[var(--text-2)]" data-testid="guide-body">
+      <p id={GUIDE_BODY_ID} className="mt-2.5 text-control leading-[var(--lh-sm)] text-[var(--ink-2)]" data-testid="guide-body">
         {body}
       </p>
       {offer ? null : <Dots index={index} total={total} />}
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-        <button
-          type="button"
-          className={`${buttonTouch} rounded-md px-1 text-sm text-[var(--text-2)] underline underline-offset-2 hover:text-[var(--text)]`}
-          onClick={onSkip}
-          data-testid="guide-skip"
-        >
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-[var(--line)] pt-3.5">
+        <Button type="button" variant="ghost" size="md" onClick={onSkip} data-testid="guide-skip">
           {t("guide.skip")}
-        </button>
+        </Button>
         <div className="ml-auto flex items-center gap-2">
           {offer || index === 0 ? null : (
-            <button type="button" className={`btn ${buttonTouch}`} onClick={onBack} data-testid="guide-back">
+            <Button type="button" variant="secondary" size="md" onClick={onBack} data-testid="guide-back">
               {t("guide.back")}
-            </button>
+            </Button>
           )}
-          <button type="button" className={`btn btn-primary ${buttonTouch}`} onClick={onNext} data-testid="guide-next">
+          <Button type="button" variant="primary" size="md" onClick={onNext} data-testid="guide-next">
             {nextLabel}
-          </button>
+          </Button>
         </div>
       </div>
     </div>
