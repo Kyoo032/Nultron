@@ -4,13 +4,14 @@
  * The plan's test for this phase is "a wrap-key rotation re-encrypts without data loss"
  * (`docs/internal/web-migration-plan.md`, Phase 4). Data loss here has a specific shape: a rotation
  * that gets partway through leaves some tenants sealed under the old key and some under the new
- * one, which is a state no single key can read and no second run can repair. So the cases that
- * matter most are the refusals — the ones that prove nothing was written.
+ * one, which is a state no single key can read. So the cases that matter most are the refusals —
+ * the ones that prove nothing was written — and the re-run that finishes a run that stopped while
+ * writing (DFIND-240). A payload under neither key is the refusal case; `STRANGER_KEY` seals it.
  *
  * Both backends are driven, because the drill has to work on a desk (files) and on the hosted
  * server (rows), and the whole reason it can is that the stored bytes are the same in both.
  */
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -23,13 +24,17 @@ process.env.AGENTFORGE_DATA_DIR = dataDir;
 delete process.env.AGENTFORGE_SERVER;
 
 const { rotateWrapKey, sqlSessionTokens, WrapKeyRotationError } = await import("./wrap-key-rotation");
-const { openRefresh, sealRefresh } = await import("./auth/session-secrets");
+const { endpointMac, endpointMacVerify, openEndpointKey, openRefresh, sealEndpointKey, sealRefresh } = await import(
+  "./auth/session-secrets"
+);
 const { dataSourceSealingKeyFor, tryOpenDataSourceColumnWithWrapKey } = await import("./data-sources/store");
 const stateStore = await import("./tenant-state-store");
 const { TENANTS_DIR } = await import("./tenant-paths");
 
 const OLD_KEY = "11aa22bb33cc44dd55ee66ff7788990011aa22bb33cc44dd55ee66ff77889900";
 const NEW_KEY = "f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f";
+/** Neither key in the drill: a payload sealed under it opens with neither `from` nor `to`. */
+const STRANGER_KEY = "9c3e5a7b1d2f40688a6c4e2b0d9f7135a1b3c5d7e9f20416283a4c5e6f708192";
 
 const A = "tenant-alpha";
 const B = "tenant-beta";
@@ -103,7 +108,7 @@ describe("rotating the file store (a desk, or a webdev instance)", () => {
 
   it("writes NOTHING when one tenant will not open with the current key", () => {
     const goodA = sealed(payloadFor("desk-a", "sk-alpha-key-0000"), OLD_KEY);
-    const strangerB = sealed(payloadFor("desk-b", "sk-beta-key-00000"), NEW_KEY);
+    const strangerB = sealed(payloadFor("desk-b", "sk-beta-key-00000"), STRANGER_KEY);
     writeFileState(A, goodA);
     writeFileState(B, strangerB);
 
@@ -116,8 +121,20 @@ describe("rotating the file store (a desk, or a webdev instance)", () => {
     expect(readFileSync(tenantFile(B), "utf8")).toBe(strangerB);
   });
 
+  it("leaves a tenant already sealed under the new key as it is, and rotates the rest", () => {
+    const doneA = sealed(payloadFor("desk-a", "sk-alpha-key-0000"), NEW_KEY);
+    writeFileState(A, doneA);
+    writeFileState(B, sealed(payloadFor("desk-b", "sk-beta-key-00000"), OLD_KEY));
+
+    const result = rotateWrapKey({ from: OLD_KEY, to: NEW_KEY, backend: stateStore.fileTenantStateBackend });
+
+    expect(result).toMatchObject({ rotated: [B], alreadyRotated: 1 });
+    expect(readFileSync(tenantFile(A), "utf8")).toBe(doneA);
+    expect(openWith(readFileSync(tenantFile(B), "utf8"), NEW_KEY)).toEqual(payloadFor("desk-b", "sk-beta-key-00000"));
+  });
+
   it("names the tenant that would not open, and nothing about the key", () => {
-    writeFileState(A, sealed(payloadFor("desk-a", "sk-alpha-key-0000"), NEW_KEY));
+    writeFileState(A, sealed(payloadFor("desk-a", "sk-alpha-key-0000"), STRANGER_KEY));
     try {
       rotateWrapKey({ from: OLD_KEY, to: NEW_KEY, backend: stateStore.fileTenantStateBackend });
       throw new Error("expected the rotation to refuse");
@@ -222,7 +239,7 @@ describe("rotating the hosted row store", () => {
   it("writes NOTHING when one row will not open with the current key", () => {
     const goodA = sealed(payloadFor("desk-a", "sk-alpha-key-0000"), OLD_KEY);
     putRow(A, goodA);
-    putRow(B, sealed(payloadFor("desk-b", "sk-beta-key-00000"), NEW_KEY));
+    putRow(B, sealed(payloadFor("desk-b", "sk-beta-key-00000"), STRANGER_KEY));
 
     expect(() => rotateWrapKey({ from: OLD_KEY, to: NEW_KEY, backend: stateStore.dbTenantStateBackend })).toThrow(
       WrapKeyRotationError,
@@ -357,7 +374,7 @@ describe("rotating the session refresh tokens sealed on auth_sessions", () => {
       .prepare("INSERT INTO tenant_state (tenant_id, key, value, updated_at) VALUES (?, 'settings', ?, ?)")
       .run(A, goodSettings, Date.now());
     putSession(S1, "refresh-one", OLD_KEY);
-    putSession(S2, "refresh-two", NEW_KEY);
+    putSession(S2, "refresh-two", STRANGER_KEY);
     const before1 = storedFor(S1);
 
     expect(() =>
@@ -378,7 +395,7 @@ describe("rotating the session refresh tokens sealed on auth_sessions", () => {
   });
 
   it("names the session by the first characters of its digest, and says nothing about any key or token", () => {
-    putSession(S1, "refresh-one", NEW_KEY);
+    putSession(S1, "refresh-one", STRANGER_KEY);
     try {
       rotateWrapKey({
         from: OLD_KEY,
@@ -433,6 +450,93 @@ describe("rotating the session refresh tokens sealed on auth_sessions", () => {
     } finally {
       delete process.env.AGENTFORGE_SERVER;
     }
+  });
+
+  /*
+   * DFIND-239. The same row carries two more wrap-key secrets (migration 0025): the MAC that
+   * authenticates `gateway_endpoint` and the sealed per-endpoint bearer key. Left under the retired
+   * key, the restarted app drops every assigned endpoint (the MAC no longer verifies) and can no
+   * longer open the bearer key, while the retired key still can.
+   */
+  const ENDPOINT = "https://gw.example.test/v1";
+  const BEARER = "sk-endpoint-bearer-0001";
+
+  function putEndpointSession(idHash: string, secrets: { mac: string | null; keySealed: string | null }): void {
+    putSession(idHash, "refresh-one", OLD_KEY);
+    sqlite
+      .prepare(
+        "UPDATE auth_sessions SET gateway_endpoint = ?, gateway_endpoint_mac = ?, endpoint_key_sealed = ? WHERE id = ?",
+      )
+      .run(ENDPOINT, secrets.mac, secrets.keySealed, idHash);
+  }
+
+  function endpointRow(idHash: string): { mac: string | null; keySealed: string | null } {
+    return sqlite
+      .prepare("SELECT gateway_endpoint_mac AS mac, endpoint_key_sealed AS keySealed FROM auth_sessions WHERE id = ?")
+      .get(idHash) as { mac: string | null; keySealed: string | null };
+  }
+
+  function inServerMode(body: () => void): void {
+    process.env.AGENTFORGE_SERVER = "1";
+    try {
+      body();
+    } finally {
+      delete process.env.AGENTFORGE_SERVER;
+    }
+  }
+
+  it("re-seals each live session's endpoint key and re-MACs its endpoint under the new key (DFIND-239)", () => {
+    inServerMode(() => {
+      putEndpointSession(S1, {
+        mac: endpointMac(S1, ENDPOINT, wrap(OLD_KEY)),
+        keySealed: sealEndpointKey(S1, ENDPOINT, BEARER, wrap(OLD_KEY)),
+      });
+
+      rotateWrapKey({ from: OLD_KEY, to: NEW_KEY });
+
+      const row = endpointRow(S1);
+      expect(openEndpointKey(S1, row.keySealed as string, ENDPOINT, wrap(NEW_KEY))).toBe(BEARER);
+      expect(openEndpointKey(S1, row.keySealed as string, ENDPOINT, wrap(OLD_KEY))).toBeNull();
+      expect(endpointMacVerify(S1, ENDPOINT, row.mac, wrap(NEW_KEY))).toBe(true);
+      expect(endpointMacVerify(S1, ENDPOINT, row.mac, wrap(OLD_KEY))).toBe(false);
+    });
+  });
+
+  it.each([
+    ["endpoint key", () => endpointMac(S1, ENDPOINT, wrap(OLD_KEY)), () => sealEndpointKey(S1, ENDPOINT, BEARER, wrap(STRANGER_KEY))],
+    ["endpoint MAC", () => endpointMac(S1, ENDPOINT, wrap(STRANGER_KEY)), () => sealEndpointKey(S1, ENDPOINT, BEARER, wrap(OLD_KEY))],
+  ])("writes NOTHING when one session's %s will not open with the current key (DFIND-239)", (_what, mac, keySealed) => {
+    inServerMode(() => {
+      const goodSettings = sealed(payloadFor("desk-a", "sk-alpha-key-0000"), OLD_KEY);
+      sqlite
+        .prepare("INSERT OR IGNORE INTO tenants (id, slug, name, status, created_at) VALUES (?, ?, ?, ?, ?)")
+        .run(A, A, A, "active", Date.now());
+      sqlite
+        .prepare("INSERT INTO tenant_state (tenant_id, key, value, updated_at) VALUES (?, 'settings', ?, ?)")
+        .run(A, goodSettings, Date.now());
+      putEndpointSession(S1, { mac: mac(), keySealed: keySealed() });
+      const endpointBefore = endpointRow(S1);
+      const refreshBefore = storedFor(S1);
+
+      expect(() => rotateWrapKey({ from: OLD_KEY, to: NEW_KEY })).toThrow(WrapKeyRotationError);
+
+      expect(endpointRow(S1)).toEqual(endpointBefore);
+      expect(storedFor(S1)).toBe(refreshBefore);
+      const settings = sqlite
+        .prepare("SELECT value FROM tenant_state WHERE tenant_id = ? AND key = 'settings'")
+        .get(A) as { value: string };
+      expect(settings.value).toBe(goodSettings);
+    });
+  });
+
+  it("never authenticates an endpoint that had no MAC: the rotation leaves it unauthenticated", () => {
+    inServerMode(() => {
+      putEndpointSession(S1, { mac: null, keySealed: null });
+
+      rotateWrapKey({ from: OLD_KEY, to: NEW_KEY });
+
+      expect(endpointRow(S1)).toEqual({ mac: null, keySealed: null });
+    });
   });
 });
 
@@ -567,7 +671,7 @@ describe("rotating every encrypted database store and desk file object", () => {
         "draft",
         "Memo",
         "text/markdown",
-        options.corruptTable === "artifacts" ? sealStr("bad", NEW_KEY) : sealStr("# Secret artifact body", keySecret),
+        options.corruptTable === "artifacts" ? sealStr("bad", STRANGER_KEY) : sealStr("# Secret artifact body", keySecret),
         "{}",
         20,
         now,
@@ -636,7 +740,7 @@ describe("rotating every encrypted database store and desk file object", () => {
     writeFileSync(
       deskObjectPath,
       options.corruptTable === "desk_files"
-        ? sealStr("wrong", NEW_KEY)
+        ? sealStr("wrong", STRANGER_KEY)
         : sealStr("Secret desk file content", keySecret),
       "utf8",
     );
@@ -960,6 +1064,112 @@ describe("rotating every encrypted database store and desk file object", () => {
     } finally {
       process.env.AGENTFORGE_DATA_DIR = prevDataDir;
       rmSync(delegRoot, { recursive: true, force: true });
+      rmSync(deskMediaRoot, { recursive: true, force: true });
+    }
+  });
+
+  function settingsValue(): string {
+    return (
+      sqlite.prepare("SELECT value FROM tenant_state WHERE tenant_id = ? AND key = 'settings'").get(A) as {
+        value: string;
+      }
+    ).value;
+  }
+
+  function messageContent(): string {
+    return (sqlite.prepare("SELECT content FROM messages WHERE id = 'msg-1'").get() as { content: string }).content;
+  }
+
+  /*
+   * DFIND-240. The writes in phase two go store by store, and only the SQL columns share a
+   * transaction. A failure after the settings and the SQL columns but before the desk files leaves
+   * both keys in use; the fix is that running the same command again finishes the job.
+   */
+  it("finishes on a re-run after a run that stopped partway through writing (DFIND-240)", () => {
+    const { deskObjectPath } = seedAllStores(OLD_KEY);
+    const S1 = "1".repeat(64);
+    const ENDPOINT = "https://gw.example.test/v1";
+    const oldBuf = wrappingKeyFromSecret(OLD_KEY);
+    const newBuf = wrappingKeyFromSecret(NEW_KEY);
+    sqlite
+      .prepare(
+        `INSERT INTO auth_sessions (id, tenant_id, user_id, org_id, created_at, last_seen_at, expires_at,
+           absolute_expires_at, revoked_at, portal_checked_at, refresh_sealed, gateway_endpoint,
+           gateway_endpoint_mac, endpoint_key_sealed)
+         VALUES (?, 't', 'u', 'o', 1, 1, 9999999999999, 9999999999999, NULL, 1, ?, ?, ?, ?)`,
+      )
+      .run(
+        S1,
+        sealRefresh(S1, { refreshToken: "refresh-one", deviceId: null }, oldBuf),
+        ENDPOINT,
+        endpointMac(S1, ENDPOINT, oldBuf),
+        sealEndpointKey(S1, ENDPOINT, "sk-endpoint-bearer-0001", oldBuf),
+      );
+    let deskWritesFail = true;
+    const objectPath = (objectKey: string) => path.join(deskMediaRoot, ...objectKey.split("/"));
+    const deskFiles = {
+      read: (objectKey: string) => (existsSync(objectPath(objectKey)) ? readFileSync(objectPath(objectKey), "utf8") : null),
+      write: (objectKey: string, content: string) => {
+        if (deskWritesFail) {
+          throw new Error("ENOSPC: no space left on device");
+        }
+        writeFileSync(objectPath(objectKey), content, "utf8");
+      },
+    };
+    process.env.AGENTFORGE_SERVER = "1";
+    try {
+      let stopped: unknown;
+      try {
+        rotateWrapKey({ from: OLD_KEY, to: NEW_KEY, backend: stateStore.dbTenantStateBackend, deskFiles });
+      } catch (error) {
+        stopped = error;
+      }
+      expect(stopped).toBeInstanceOf(WrapKeyRotationError);
+      expect((stopped as { written?: unknown }).written).toBe(true);
+      expect((stopped as Error).message).not.toMatch(/NOTHING has been rotated/);
+      // The split state: the settings and the SQL columns are under the new key, the desk file is not.
+      expect(openWith(settingsValue(), NEW_KEY)).toEqual(payloadFor("desk-a", "sk-alpha-key-0000"));
+      expect(openStr(messageContent(), NEW_KEY)).toEqual([{ type: "text", text: "secret message" }]);
+      expect(openStr(readFileSync(deskObjectPath, "utf8"), OLD_KEY)).toBe("Secret desk file content");
+
+      deskWritesFail = false;
+      rotateWrapKey({ from: OLD_KEY, to: NEW_KEY, backend: stateStore.dbTenantStateBackend, deskFiles });
+
+      expect(openWith(settingsValue(), NEW_KEY)).toEqual(payloadFor("desk-a", "sk-alpha-key-0000"));
+      expect(openStr(messageContent(), NEW_KEY)).toEqual([{ type: "text", text: "secret message" }]);
+      expect(() => openStr(messageContent(), OLD_KEY)).toThrow();
+      const deskBody = readFileSync(deskObjectPath, "utf8");
+      expect(openStr(deskBody, NEW_KEY)).toBe("Secret desk file content");
+      expect(() => openStr(deskBody, OLD_KEY)).toThrow();
+      const session = sqlite
+        .prepare(
+          "SELECT refresh_sealed, gateway_endpoint_mac, endpoint_key_sealed FROM auth_sessions WHERE id = ?",
+        )
+        .get(S1) as { refresh_sealed: string; gateway_endpoint_mac: string; endpoint_key_sealed: string };
+      expect(openRefresh(S1, session.refresh_sealed, newBuf)).toEqual({ refreshToken: "refresh-one", deviceId: null });
+      expect(endpointMacVerify(S1, ENDPOINT, session.gateway_endpoint_mac, newBuf)).toBe(true);
+      expect(openEndpointKey(S1, session.endpoint_key_sealed, ENDPOINT, newBuf)).toBe("sk-endpoint-bearer-0001");
+    } finally {
+      delete process.env.AGENTFORGE_SERVER;
+      rmSync(deskMediaRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses under COS object storage, before writing anything, rather than skip the desk files (DFIND-240)", () => {
+    const { deskObjectPath } = seedAllStores(OLD_KEY);
+    const settingsBefore = settingsValue();
+    const messageBefore = messageContent();
+    const deskBefore = readFileSync(deskObjectPath, "utf8");
+    process.env.AGENTFORGE_STORAGE = "cos";
+    try {
+      expect(() => rotateWrapKey({ from: OLD_KEY, to: NEW_KEY, backend: stateStore.dbTenantStateBackend })).toThrow(
+        WrapKeyRotationError,
+      );
+      expect(settingsValue()).toBe(settingsBefore);
+      expect(messageContent()).toBe(messageBefore);
+      expect(readFileSync(deskObjectPath, "utf8")).toBe(deskBefore);
+    } finally {
+      delete process.env.AGENTFORGE_STORAGE;
       rmSync(deskMediaRoot, { recursive: true, force: true });
     }
   });

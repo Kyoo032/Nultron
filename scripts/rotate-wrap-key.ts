@@ -24,6 +24,8 @@
  *   0  rotated (or, with --dry-run, would rotate) and every payload opened with the new key
  *   1  refused before writing anything — a bad key, or a payload that would not open
  *   2  called wrongly (missing arguments)
+ *   3  stopped after it had started writing: the stores hold both keys until the same command,
+ *      with the same --from and --to, runs again and finishes. Do not start the app before then.
  *
  * AGENTFORGE_SERVER decides which store is rotated, exactly as it decides which one the app uses:
  * set it to 1 for a hosted deployment (rows in `tenant_state`), leave it unset for a desk (the
@@ -138,6 +140,14 @@ async function main(): Promise<void> {
     if (result.sessionTokens > 0) {
       console.log(`  ${verb} ${result.sessionTokens} signed-in session token(s).`);
     }
+    if (result.sessionEndpoints > 0) {
+      console.log(`  ${verb} ${result.sessionEndpoints} session gateway endpoint key(s) and MAC(s).`);
+    }
+    if (result.alreadyRotated > 0) {
+      console.log(
+        `  ${result.alreadyRotated} payload(s) were already sealed under the new key by an earlier run and were left as they are.`,
+      );
+    }
     if (result.sessionTokensChanged > 0) {
       console.log(
         `  ${result.sessionTokensChanged} session token(s) changed while this ran and were left alone; ` +
@@ -151,6 +161,13 @@ async function main(): Promise<void> {
       console.log("Set AGENTFORGE_SECRETS_KEY to the new key and restart the app.");
     }
   } catch (error) {
+    if (error instanceof WrapKeyRotationError && error.written) {
+      console.error(
+        error.tenantId ? `Incomplete (tenant ${error.tenantId}): ${error.message}` : `Incomplete: ${error.message}`,
+      );
+      process.exitCode = 3;
+      return;
+    }
     if (error instanceof WrapKeyRotationError) {
       console.error(
         error.tenantId ? `Refused (tenant ${error.tenantId}): ${error.message}` : `Refused: ${error.message}`,
@@ -166,7 +183,8 @@ async function main(): Promise<void> {
 
 main().catch((error: unknown) => {
   // A throw past `main`'s own handler is a bug, not a refusal; it exits 1 like any other failure to
-  // rotate, but with its stack, because nothing has been written at that point either.
+  // rotate, but with its stack. Nothing has been written at that point either: `rotateWrapKey`
+  // reports every failure after its first write as a `WrapKeyRotationError` with `written` set.
   console.error(error);
   process.exit(1);
 });
