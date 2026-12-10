@@ -8805,3 +8805,24 @@ Fix: a payload that opens with the new key is left as it is and counted in `alre
 What goes wrong if ignored: the first production rotation either strands every assigned-endpoint session's key and endpoint under the retired key, or, on any mid-run failure, leaves the hosted store split between two keys with an operator message that says nothing was written and a re-run that refuses.
 
 Gate: `packages/host/src/wrap-key-rotation.test.ts` (endpoint re-seal and MAC under the new key, refusal on an unopenable endpoint key or MAC, resume after an injected desk-file write failure, COS refusal) and `packages/host/src/wrap-key-rotation-script.test.ts` (exit `3` with an accurate message after a partial write, exit `0` on the re-run).
+### SR-298 {#sr-298}
+
+**Edit export download treated a client-controlled job output as a server filesystem path (Devin Security `sfind-ca114ac3dfdb4562b7333d6efe673930`).** High. Status: fixed on `devin/1796787660-edit-export-traversal` (`nultron-enterprise`); not deployed.
+
+Evidence: an `add_asset` op accepted any non-empty id, a `matchLook` ffmpeg job copied the clip's asset id into `outputAssetIdsJson`, and `GET /api/v1/edit/projects/:projectId/export/:jobId/file` passed the first output of any succeeded job to `rangedFileResult`. An asset id spelled `/etc/hostname` or `/data/agentforge.sqlite` therefore became an arbitrary server-file download across the hosted tenant boundary.
+
+Fix: new `add_asset` writes are limited to `[A-Za-z0-9_-]+` asset ids (`assetWriteSchema` via `parseOpPayloadForWrite` in `packages/core/src/edit/ops.ts`); replay keeps the permissive document schema so a project saved before this rule still opens; `packages/host/src/edit/jobs.ts:263-265,345-357` makes `matchLook` produce no file output and completes a zero-output ffmpeg op by restoring pending target clips rather than inventing or copying an asset; and `packages/host/src/handlers/edit.ts:623-653` serves only succeeded `render` jobs whose canonical output exists inside the same tenant and project's edit scratch directory, with every other job kind or path answering the same 404.
+
+Gate: `packages/core/src/edit/ops.test.ts`; `packages/host/src/edit/job-completion.test.ts`; `packages/host/src/edit/export-file-route.test.ts` (`/etc/hostname` refusal for render and non-render outputs, foreign-project scratch refusal, and valid render 200/206/416 behavior); `packages/host/src/edit/jobs-route.test.ts`; host and core `tsc --noEmit`.
+
+### SR-299 {#sr-299}
+
+**Postgres `ts_rewrite` and tablefunc dynamic readers bypassed the external data-source table allowlist.** Medium. Status: fixed on `devin/1796787637-sqlguard` (`nultron-enterprise`); not deployed.
+
+Evidence: Devin Security finding `sfind-e986cd9e4c934fec8aa0a87d51a88031` showed that `FORBIDDEN_FUNCTIONS` named `query_to_xml` and `ts_stat` but omitted `ts_rewrite`; the inner SELECT remains a string literal, so `tableReferences` never saw the relation it read. Review of common SQL-text and relation-name executors also found tablefunc `crosstab`, predefined `crosstab2`/`crosstab3`/`crosstab4`, and `connectby` paths.
+
+Fix: `packages/host/src/data-sources/sql-guard.ts:84-109,236-242` exports `SQL_TEXT_OR_RELATION_EXECUTORS` and folds those names into `FORBIDDEN_FUNCTIONS`, so direct, quoted, schema-qualified, and whitespace-separated calls fail closed while same-named columns on allowlisted tables remain readable. `packages/host/src/data-sources/sql-query.ts` `guardedSelect` hands the FROM/JOIN scanner's consumed alias token indexes to the guard, so `FROM orders AS crosstab(order_id)` remains an alias declaration rather than a blocked call. Review follow-ups: the exemption applies only to an **explicit `AS`** alias (a bare alias can be a scanner misread of a join keyword/column, so it stays refused), and when the table scan cannot read a shape it re-runs the read-only guard first, so a blocked function used as a row source still returns `sql_read_only` (400) rather than a table-permission 403.
+
+What goes wrong if ignored: a member, or a prompt planted in content the agent reads, could use `query_data_source` to read tables in the connected organization's own Postgres database that its admin did not allowlist.
+
+Gate: `packages/host/src/data-sources/sql-guard.test.ts:65-95` covers direct, quoted, schema-qualified `ts_rewrite`/tablefunc spellings and the exact nested-SELECT `ts_rewrite` attack shape; `packages/host/src/data-sources/sql-guard.property.test.ts:117-134` pins alias-versus-call behavior and `:258-283` iterates every exported executor across generated spellings. Targeted Vitest passed (39 tests, including `mysql.test.ts` regression coverage).

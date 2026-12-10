@@ -262,10 +262,7 @@ async function defaultRunner(
     const doc = await foldProject(job.projectId, workspaceId);
     if (request.recipe === "matchLook") {
       onProgress(1);
-      const clipId = request.clipId;
-      const clip = clipId ? doc.clips.find((item) => item.id === clipId) : undefined;
-      const assetId = clip?.source?.assetId;
-      return { outputAssetIds: assetId ? [assetId] : [] };
+      return { outputAssetIds: [] };
     }
     const asset = request.assetId ? doc.assets[request.assetId] : undefined;
     if (request.recipe === "silenceDetect" && asset) {
@@ -346,21 +343,37 @@ async function completeSucceeded(job: JobRow, outputAssetIds: string[]): Promise
   const doc = await foldProject(job.projectId, workspaceId);
   const existing = job.targetClipIdsJson.filter((id) => doc.clips.some((clip) => clip.id === id));
   if (existing.length > 0) {
-    const resolved = await resolveGenerateAsset(job, doc, outputAssetIds[0], tenantId);
-    const assetId = resolved.assetId;
-    const ensureAsset: Array<
-      | { type: "add_asset"; payload: unknown }
-      | { type: "set_source"; payload: unknown }
-      | { type: "set_clip_status"; payload: unknown }
-    > = [...resolved.addOps];
-    const ops = [
-      ...ensureAsset,
-      ...existing.flatMap((clipId) => [
-        { type: "set_source" as const, payload: { clipId, assetId, inFrame: 0 } },
-        { type: "set_clip_status" as const, payload: { clipId, status: "ready" as const } },
-      ]),
-    ];
-    await appendOps(job.projectId, ops, { actor: "owner", workspaceId });
+    if (job.kind === "ffmpeg_op" && outputAssetIds.length === 0) {
+      const clipsToReady = existing.filter(
+        (clipId) => doc.clips.find((clip) => clip.id === clipId)?.status !== "ready",
+      );
+      if (clipsToReady.length > 0) {
+        await appendOps(
+          job.projectId,
+          clipsToReady.map((clipId) => ({
+            type: "set_clip_status" as const,
+            payload: { clipId, status: "ready" as const },
+          })),
+          { actor: "owner", workspaceId },
+        );
+      }
+    } else {
+      const resolved = await resolveGenerateAsset(job, doc, outputAssetIds[0], tenantId);
+      const assetId = resolved.assetId;
+      const ensureAsset: Array<
+        | { type: "add_asset"; payload: unknown }
+        | { type: "set_source"; payload: unknown }
+        | { type: "set_clip_status"; payload: unknown }
+      > = [...resolved.addOps];
+      const ops = [
+        ...ensureAsset,
+        ...existing.flatMap((clipId) => [
+          { type: "set_source" as const, payload: { clipId, assetId, inFrame: 0 } },
+          { type: "set_clip_status" as const, payload: { clipId, status: "ready" as const } },
+        ]),
+      ];
+      await appendOps(job.projectId, ops, { actor: "owner", workspaceId });
+    }
   } else if (outputAssetIds.length > 0) {
     const resolved = await resolveGenerateAsset(job, doc, outputAssetIds[0], tenantId);
     if (resolved.addOps.length > 0) {

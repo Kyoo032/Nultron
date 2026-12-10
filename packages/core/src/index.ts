@@ -492,6 +492,7 @@ export {
   buildAssDocument,
   layoutTitle,
   parseOpPayload,
+  parseOpPayloadForWrite,
   OP_TYPES,
   ASPECT_SIZE,
   matchEditHarnessSkill,
