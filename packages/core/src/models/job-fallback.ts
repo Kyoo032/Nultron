@@ -82,7 +82,7 @@ export function isGatewayUnavailableFailure(message: string): boolean {
  * must name a content policy, filter or refusal.
  */
 const MODEL_BLOCKED =
-  /content[ _]filter|content[ _]policy|moderation|safety[ _](?:filter|policy|block)|refus(?:ed|al)|blocked by (?:the )?(?:model|provider|policy)|menolak permintaan|diblokir|tidak diizinkan|kebijakan konten/i;
+  /content[ _]filter|content[ _]policy|moderation|safety[ _](?:filter|policy|block)|refus(?:ed|al)|blocked by (?:the )?(?:model|provider|policy)|refused this request for this key|not allowed to use|check what the key is allowed to use|menolak permintaan|diblokir|tidak diizinkan|kebijakan konten/i;
 
 const BLOCKED_NOT_A_MODEL_BLOCK =
   /\b(401|404|422|429)\b|unauthorized|invalid api key|incorrect api key|model_not_found|unknown model|not a valid model|context length|maximum context|too many tokens|gateway_blocked/i;

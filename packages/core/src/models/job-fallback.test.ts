@@ -44,6 +44,14 @@ describe("isModelBlockedFailure", () => {
     expect(isModelBlockedFailure("Kebijakan konten: permintaan diblokir")).toBe(true);
   });
 
+  it("treats the gateway's per-model 403 as a reason to try another model", () => {
+    expect(
+      isModelBlockedFailure(
+        "The gateway refused this request for this key (status_code=403). Check what the key is allowed to use in Settings.",
+      ),
+    ).toBe(true);
+  });
+
   it("does not move a prompt on an auth, key, context or gateway-gate failure", () => {
     expect(isModelBlockedFailure("401 invalid api key")).toBe(false);
     expect(isModelBlockedFailure("403 gateway_blocked")).toBe(false);
