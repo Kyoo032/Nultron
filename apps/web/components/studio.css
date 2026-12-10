@@ -1,107 +1,3 @@
-.dash-page {
-  box-sizing: border-box;
-  width: 100%;
-  max-width: var(--page-max);
-  margin: 0 auto;
-  padding: var(--s8) var(--s4) var(--s12);
-  color: var(--ink);
-}
-
-@media (min-width: 640px) {
-  .dash-page {
-    padding-inline: var(--s6);
-  }
-}
-
-@media (min-width: 1024px) {
-  .dash-page {
-    padding-inline: var(--s8);
-  }
-}
-
-.dash-section {
-  margin-top: var(--s8);
-}
-
-.dash-section-head {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  margin-bottom: var(--s3);
-}
-
-.dash-section-title {
-  margin: 0;
-  font-size: var(--t-lg);
-  line-height: var(--lh-lg);
-  font-weight: 700;
-  letter-spacing: var(--track-snug);
-  color: var(--ink);
-}
-
-.dash-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
-  gap: var(--s4);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.dash-card {
-  display: flex;
-  min-width: 0;
-  height: 100%;
-  flex-direction: column;
-  gap: var(--s2);
-}
-
-.dash-card-head {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: var(--s3);
-}
-
-.dash-card-title {
-  min-width: 0;
-  font-size: var(--t-md);
-  line-height: var(--lh-md);
-  font-weight: 700;
-  letter-spacing: var(--track-snug);
-  overflow-wrap: anywhere;
-  color: var(--ink);
-}
-
-.dash-card-desc {
-  margin: 0;
-  font-size: var(--t-sm);
-  line-height: var(--lh-sm);
-  font-weight: 450;
-  color: var(--ink-2);
-}
-
-.dash-card-open {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s1);
-  margin-top: auto;
-  padding-top: var(--s2);
-  font-size: var(--t-xs);
-  line-height: var(--lh-xs);
-  font-weight: 650;
-  color: var(--accent-ink);
-}
-
-.dash-card-open svg {
-  transition: transform var(--dur-2) var(--ease);
-}
-
-.dash-card:hover .dash-card-open svg,
-.dash-card:focus-visible .dash-card-open svg {
-  transform: translateX(2px);
-}
-
 .dash-studio-shell {
   display: flex;
   flex-direction: column;
@@ -726,7 +622,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dash-card-open svg,
   .dash-back,
   .dash-pill,
   .studio-composer,
@@ -737,8 +632,6 @@
     transition: none;
   }
 
-  .dash-card:hover .dash-card-open svg,
-  .dash-card:focus-visible .dash-card-open svg,
   .studio-chip:hover:not(:disabled),
   .studio-gallery-card:hover {
     transform: none;
