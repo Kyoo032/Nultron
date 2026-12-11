@@ -57,7 +57,10 @@ describe("htmlToText", () => {
     const started = performance.now();
     const out = htmlToText(hostile);
     const elapsed = performance.now() - started;
-    expect(elapsed).toBeLessThan(200);
+    // This is a blowup guard, not a performance budget. A quadratic scan of 1.5 MB does not finish
+    // in seconds; a linear one takes ~100 ms idle. 2 s keeps the two apart and still holds when the
+    // full suite runs four packages at once (a 200 ms bound failed at 271 ms under that load).
+    expect(elapsed).toBeLessThan(2_000);
     expect(out.text.length).toBeLessThanOrEqual(HTML_TEXT_DEFAULT_MAX_CHARS + "\n[truncated]".length);
     expect(out.truncated).toBe(true);
   });
