@@ -155,10 +155,10 @@ export const HANDOFF_SYSTEM_PROMPT =
 
 export type HandoffOrder = { name: string; tiers: readonly [ModelTierId, ModelTierId, ModelTierId] };
 
-/** The forward run, then the same three prompts with the tiers reversed. Turn 2 is always the deep one. */
+/** Two alternating runs: the same three prompts, handed off across tiers in opposite directions. */
 export const HANDOFF_ORDERS: readonly HandoffOrder[] = [
-  { name: "forward", tiers: ["fast", "reasoning", "daily"] },
-  { name: "reverse", tiers: ["daily", "reasoning", "fast"] },
+  { name: "forward", tiers: ["daily", "reasoning", "daily"] },
+  { name: "reverse", tiers: ["reasoning", "daily", "reasoning"] },
 ];
 
 export type Check = { name: string; pass: boolean; detail: string };

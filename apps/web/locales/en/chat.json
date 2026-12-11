@@ -370,10 +370,6 @@
       "label": "Daily",
       "hint": "Good answers at a sensible speed"
     },
-    "fast": {
-      "label": "Fastest",
-      "hint": "Answers first, for short questions and drafts"
-    },
     "reasoning": {
       "label": "Reasoning",
       "hint": "Thinks before it answers, for hard problems"
