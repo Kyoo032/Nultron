@@ -43,6 +43,9 @@ export default defineConfig({
     include: ["src/**/*.test.ts"],
     // The default 5 s fails the source-tree scanners and the desk-booting tests whenever the machine is busy.
     testTimeout: 30_000,
+    // The default 10 s fails a beforeAll that boots mock gateways and a portal under `turbo test
+    // --concurrency=4` (gateway-key-isolation hit it while the rest of the host suite ran).
+    hookTimeout: 30_000,
     sequence: {
       sequencer: SlowFirstSequencer,
     },
