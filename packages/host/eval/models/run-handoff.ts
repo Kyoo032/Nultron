@@ -34,12 +34,12 @@ import { requireDataDir, requireEvalDesk } from "./credentials";
 export const DEFAULT_TIMEOUT_MS = 120_000;
 export const DEFAULT_DELAY_MS = 500;
 
-export const HANDOFF_USAGE = `handoff: do the three Chat tiers answer, and can models of different vendors carry one conversation?
+export const HANDOFF_USAGE = `handoff: do both Chat tiers answer, and can models of different vendors carry one conversation?
 
   AGENTFORGE_DATA_DIR=<desk> pnpm --filter @agentforge/host eval:models:handoff [flags]
 
-  (default)          the hand-off run: one three-turn conversation, each turn on a different tier, forward
-                     (fast, reasoning, daily) and then reversed (daily, reasoning, fast)
+  (default)          the hand-off run: one three-turn conversation, alternating tiers, forward
+                     (daily, reasoning, daily) and then reversed (reasoning, daily, reasoning)
   --handoff          run the hand-off (implied unless --all-candidates is the only mode flag)
   --all-candidates   one tiny "Say ok." call per listed candidate of every tier, at that tier's Thinking
                      level, to show every model a tier may pick answers. With no --handoff it runs alone.

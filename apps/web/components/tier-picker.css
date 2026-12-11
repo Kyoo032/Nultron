@@ -1,4 +1,4 @@
-/* The tier picker: Daily, Fastest, Reasoning (tester code, chat-first plan track M1).
+/* The tier picker: Daily and Reasoning (tester code, chat-first plan track M1).
 
    The trigger sits in the composer's toolbar and wears the toolbar's `.model-picker` and
    `.model-picker-trigger` classes, so the grid areas, the compact chip height and the narrow layouts in
