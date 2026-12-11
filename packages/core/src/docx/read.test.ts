@@ -278,7 +278,9 @@ describe("readDocx zip-bomb cap", () => {
     await expect(readDocx(archive)).rejects.toThrow(/inflated XML exceeds 104857600 bytes/);
     const growth = process.memoryUsage().rss - before;
     expect(growth).toBeLessThan(200 * 1024 * 1024);
-  }, 20_000);
+    // Building the 500 MB archive takes ~3 s idle and passed 20 s under `turbo test --concurrency=4`.
+    // 60 s keeps the hang guard with margin; the memory assertion is the real zip-bomb check.
+  }, 60_000);
 });
 
 describe("readDocx errors", () => {

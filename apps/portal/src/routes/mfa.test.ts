@@ -797,7 +797,8 @@ describe("authenticated in-app MFA management over HTTP", () => {
     } finally {
       await officePilot.portal.close();
     }
-  });
+    // 15 staff over one IP; ~6 s idle, and it hit the 30 s default under `turbo test --concurrency=4`.
+  }, 90_000);
 
   it("never deadlocks when concurrent enrollment confirmation overlaps password sign-in on the same account", async () => {
     for (let round = 0; round < 6; round += 1) {
@@ -833,5 +834,6 @@ describe("authenticated in-app MFA management over HTTP", () => {
       expect(confirmed.status).toBe(200);
       expect([200, 302]).toContain(signIn.status);
     }
-  });
+    // Six rounds of overlapping enrollment and sign-in; it hit the 30 s default under parallel load.
+  }, 90_000);
 });
