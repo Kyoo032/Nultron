@@ -1,4 +1,17 @@
+import type { GatewayFailure } from "../gateway-http-copy";
 import type { RuntimeEvent } from "./types";
+
+/**
+ * A `run.failed` event. The raw gateway answer rides along non-enumerable, as `GatewayHttpError.body`
+ * does: the host reads it to decide on a fallback, and it never reaches a log line or an SSE frame.
+ */
+export function runFailedEvent(message: string, failure?: GatewayFailure): Extract<RuntimeEvent, { type: "run.failed" }> {
+  const event: Extract<RuntimeEvent, { type: "run.failed" }> = { type: "run.failed", message };
+  if (failure) {
+    Object.defineProperty(event, "failure", { value: failure, enumerable: false });
+  }
+  return event;
+}
 
 function asText(part: Record<string, unknown>): string {
   if (typeof part.textDelta === "string" && part.textDelta.length > 0) {

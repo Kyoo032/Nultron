@@ -1,4 +1,5 @@
 import type { ContentPart } from "../content/types";
+import type { GatewayFailure } from "../gateway-http-copy";
 import type { InputModality, TenantContext } from "../tenancy/types";
 import type { AgentVersionRecord, ToolBindingRecord } from "../agents/service";
 import type { AppLocale } from "../locale";
@@ -28,7 +29,12 @@ export type RuntimeEvent =
    * section 3). The host sends it, never the runtime. A caller that does not care ignores it.
    */
   | { type: "tool.progress"; toolKey: string; job: JobEvent }
-  | { type: "run.failed"; message: string }
+  /**
+   * `failure` is what the gateway actually answered, for deciding whether another model is worth a try
+   * (`isModelBlockedGatewayFailure`). Build the event with `runFailedEvent`: it keeps `failure`
+   * non-enumerable, so a spread or a serialised frame never carries the raw upstream body to a screen.
+   */
+  | { type: "run.failed"; message: string; failure?: GatewayFailure }
   /**
    * The tool loop used all `steps` model calls it was allowed and the last one asked for tools, so no
    * closing answer followed. Sent once, just before `run.completed`. A caller that does not care ignores it.

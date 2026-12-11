@@ -630,6 +630,7 @@ export {
 } from "./runtime/effort-selfheal";
 export type { LearnedEffort, LearnedEffortLimit, EffortRejection } from "./runtime/effort-selfheal";
 export { GatewayHttpError, gatewayFailureOf } from "./gateway-http-copy";
+export type { GatewayFailure } from "./gateway-http-copy";
 export {
   DEFAULT_FALLBACK_CONTEXT,
   extractContextLength,
@@ -712,7 +713,9 @@ export {
   JOB_FALLBACK_TAIL,
   MODEL_FALLBACK_NOTICE,
   isGatewayUnavailableFailure,
+  isGatewayUnavailableStatus,
   isModelBlockedFailure,
+  isModelBlockedGatewayFailure,
   jobFallbackChain,
   modelFallbackNotice,
   nextJobFallbackModel,
@@ -1039,7 +1042,7 @@ export type {
 export { runWithToolIoSink, reportToolIo, takeLastToolIo } from "./runtime/tool-io";
 export type { ToolIoRecord } from "./runtime/tool-io";
 export type { AgentRuntime, RuntimeEvent, RunUsage } from "./runtime/types";
-export { mapStreamPart } from "./runtime/stream-parts";
+export { mapStreamPart, runFailedEvent } from "./runtime/stream-parts";
 export {
   isMinimaxChatModel,
   applyMinimaxRequest,

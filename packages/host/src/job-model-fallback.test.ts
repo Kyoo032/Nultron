@@ -1,4 +1,4 @@
-import { ApiError, learnedEffortLimit, rememberEffortLimit } from "@agentforge/core";
+import { ApiError, GatewayHttpError, learnedEffortLimit, rememberEffortLimit } from "@agentforge/core";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   JOB_MODEL_DOWN_MS,
@@ -65,9 +65,23 @@ describe("maySwapModel", () => {
     expect(maySwapModel({ error: new Error(GATEWAY_503), streamed: false }, options)).toBe(true);
   });
 
-  it("moves to the next model when the model itself refused the task", () => {
-    const blocked = new ApiError("generation_failed", "400 content_filter: the model refused this prompt", 400);
-    expect(maySwapModel({ error: blocked, streamed: false }, options)).toBe(true);
+  const CONTENT_FILTER = '{"error":{"code":"content_filter","message":"The prompt was filtered."}}';
+  const INVALID = '{"error":{"message":"messages: field required","type":"invalid_request_error"}}';
+  /** What `gatewayHttpFailure` says for every gateway 400 on an Indonesian desk, whatever the body was. */
+  const ID_400 = "Gateway menolak permintaan ini (status_code=400). Coba model lain, atau kirim lagi dengan prompt yang lebih pendek.";
+
+  it("moves to the next model when the gateway says the model filtered the task", () => {
+    const raw = { status: 400, body: CONTENT_FILTER };
+    expect(maySwapModel({ error: new Error(ID_400), streamed: false, raw }, options)).toBe(true);
+    const carried = new GatewayHttpError(ID_400, 400, CONTENT_FILTER);
+    expect(maySwapModel({ error: carried, streamed: false }, options)).toBe(true);
+  });
+
+  it("does not move on a gateway 400 that is not a filter, though its Indonesian copy says 'menolak'", () => {
+    expect(maySwapModel({ error: new Error(ID_400), streamed: false }, options)).toBe(false);
+    expect(maySwapModel({ error: new GatewayHttpError(ID_400, 400, INVALID), streamed: false }, options)).toBe(
+      false,
+    );
   });
 
   it("does not move a prompt on a bad key, a gateway gate or a half-streamed answer", () => {
