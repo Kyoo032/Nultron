@@ -107,7 +107,8 @@ describe("SettingsResetCard", () => {
       const markup = await render(HOSTED, session);
       expect(markup).not.toContain("settings-reset-tenant");
     }
-  });
+    // Five renders; the 5 s default timed out at 5.1 s while the full suite ran four packages at once.
+  }, 20_000);
 
   // M4: forgetting the key is the company's, so the host answers a member 403 (`settings_key_forbidden`)
   // and the screen stops offering it to them. An admin keeps it (the bar is canAdminister, not owner).
