@@ -18,9 +18,9 @@ import { placePickerPanel, viewportBounds, type PickerPanelPos } from "@/lib/pic
 import "@/components/tier-picker.css";
 
 /**
- * The three choices in Chat's composer: Daily, Fastest, Reasoning (tester code, chat-first plan track M1,
+ * The two choices in Chat's composer: Daily and Reasoning (tester code, chat-first plan track M1,
  * model tiers spec sections 1 and 5). It replaces the model picker there. The trigger shows the current
- * choice's label and nothing else; the panel lists the three with a line on what each is for. No search,
+ * choice's label and nothing else; the panel lists the two with a line on what each is for. No search,
  * no groups, and no model name anywhere, because the renderer is never told one.
  *
  * The wrapper wears the model picker's `model-picker` and `model-picker-trigger` classes. They are the

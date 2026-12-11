@@ -53,7 +53,7 @@ export function unifiedAgentsProposePrompt(catalog: readonly AgentTemplate[]): s
     "Answer with JSON only, no prose and no code fence:",
     '{"summary":"one sentence","drafts":[{"id":"draft-1","name":"Analyst","role":"one line","rationale":"one line","prompt":"system prompt","templateId":"research","suggestedToolKeys":["web_search"],"tier":"daily"}]}',
     "",
-    `Rules: drafts is 1 to ${PROPOSE_MAX_DRAFTS} entries. rationale is one line. name is at most ${UNIFIED_AGENT_NAME_MAX} characters, role at most ${UNIFIED_AGENT_ROLE_MAX}, prompt at most ${UNIFIED_AGENT_PROMPT_MAX}. tier is fastest, daily or reasoning. templateId is optional and must be one of the listed ids when present. suggestedToolKeys may only use these host tools: ${FULL_CHAT_TOOLS.join(", ")}. Keep a template's required worker tool when you use that template. Prefer a template when it already owns the specialty; draft custom agents only for work no template covers.`,
+    `Rules: drafts is 1 to ${PROPOSE_MAX_DRAFTS} entries. rationale is one line. name is at most ${UNIFIED_AGENT_NAME_MAX} characters, role at most ${UNIFIED_AGENT_ROLE_MAX}, prompt at most ${UNIFIED_AGENT_PROMPT_MAX}. tier is daily or reasoning. templateId is optional and must be one of the listed ids when present. suggestedToolKeys may only use these host tools: ${FULL_CHAT_TOOLS.join(", ")}. Keep a template's required worker tool when you use that template. Prefer a template when it already owns the specialty; draft custom agents only for work no template covers.`,
   ].join("\n");
 }
 

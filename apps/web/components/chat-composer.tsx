@@ -53,9 +53,9 @@ type Props = {
   threadId: string | null;
   onEnsureThread?: () => Promise<string>;
   modalities: string[];
-  /** The choice a send carries: Daily, Fastest or Reasoning. The host turns it into a model; this never sees one. */
+  /** The choice a send carries: Daily or Reasoning. The host turns it into a model; this never sees one. */
   tier?: ModelTierId;
-  /** The three choices as the host reports them, for the picker. */
+  /** The two choices as the host reports them, for the picker. */
   tiers?: readonly ChatTierInfo[];
   onTierChange?: (tier: ModelTierId) => void;
   onUserSend?: (payload: ComposerUserSendPayload) => void;

@@ -1,5 +1,5 @@
 /**
- * What Chat remembers about the person's tier (Daily, Fastest or Reasoning), and what the pane reads off one.
+ * What Chat remembers about the person's tier (Daily or Reasoning), and what the pane reads off one.
  *
  * Tester code, chat-first plan track M1. The person chooses a tier and the host turns it into a model, so
  * nothing here names a model. Three jobs:
