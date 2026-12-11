@@ -737,7 +737,9 @@ describe("preview migration engine", () => {
     } finally {
       await Promise.all(runners.map((runner) => runner.close()));
     }
-  }, 120000);
+    // Two import waves and a full host router per desk: ~40 s idle, and it passed 120 s under
+    // `turbo test --concurrency=4`. 240 s keeps the hang guard with margin.
+  }, 240_000);
 
   it("operator CLI runs inventory, preflight, import, and verify without leaking secrets", async () => {
     const manifest = fixture();
