@@ -117,16 +117,24 @@ export function isModelTierId(value: unknown): value is ModelTierId {
 export type RequestedTier = Readonly<{ ok: true; tier: ModelTierId }> | Readonly<{ ok: false; error: "unknown_tier" }>;
 
 /**
+ * Names a tab left open across the 2026-12-10 cut can still send. They mean Daily now, exactly as the
+ * renderer's own `agentChatTier` reads them, so an old tab is not answered with `unknown_tier`.
+ */
+const LEGACY_TIER_ALIASES: Readonly<Record<string, ModelTierId>> = Object.freeze({ fast: "daily", fastest: "daily" });
+
+/**
  * The tier a request names. A request that names none gets Daily, and so does a JSON `null`, which is
- * how a client says "none". A request that names something that is not a tier gets `unknown_tier` and
- * never a default, so a typo cannot quietly pick a model. The match is exact: "Daily" is not "daily".
+ * how a client says "none". The two retired names above are read as Daily. Any other value that is not
+ * a tier gets `unknown_tier` and never a default, so a typo cannot quietly pick a model. The match is
+ * exact: "Daily" is not "daily".
  */
 export function readRequestedTier(value: unknown): RequestedTier {
   if (value === undefined || value === null) {
     return Object.freeze({ ok: true, tier: DEFAULT_MODEL_TIER });
   }
-  return isModelTierId(value)
-    ? Object.freeze({ ok: true, tier: value })
+  const named = typeof value === "string" ? (LEGACY_TIER_ALIASES[value] ?? value) : value;
+  return isModelTierId(named)
+    ? Object.freeze({ ok: true, tier: named })
     : Object.freeze({ ok: false, error: "unknown_tier" });
 }
 

@@ -645,6 +645,11 @@ describe("readRequestedTier", () => {
     }
   });
 
+  it("reads the two retired names as daily, so a tab left open across the cut still runs", () => {
+    expect(readRequestedTier("fast")).toEqual({ ok: true, tier: "daily" });
+    expect(readRequestedTier("fastest")).toEqual({ ok: true, tier: "daily" });
+  });
+
   it("refuses anything else instead of defaulting, so a typo never quietly picks a model", () => {
     for (const value of ["Daily", "DAILY", " daily", "", "turbo", "best", "constructor", 5, true, {}, []]) {
       expect(readRequestedTier(value), JSON.stringify(value)).toEqual({ ok: false, error: "unknown_tier" });

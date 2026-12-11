@@ -54,15 +54,12 @@ describe("tier copy", () => {
     expect(lookup(id, key)).not.toBe(lookup(en, key));
   });
 
-  it("names the three choices as the spec does", () => {
+  it("names the two choices as the spec does", () => {
     expect(lookup(en, "tiers.daily.label")).toBe("Daily");
-    expect(lookup(en, "tiers.fast.label")).toBe("Fastest");
     expect(lookup(en, "tiers.reasoning.label")).toBe("Reasoning");
     expect(lookup(id, "tiers.daily.label")).toBe("Harian");
-    expect(lookup(id, "tiers.fast.label")).toBe("Tercepat");
     expect(lookup(id, "tiers.reasoning.label")).toBe("Penalaran");
     expect(lookup(en, "tiers.daily.hint")).toBe("Good answers at a sensible speed");
-    expect(lookup(en, "tiers.fast.hint")).toBe("Answers first, for short questions and drafts");
     expect(lookup(en, "tiers.reasoning.hint")).toBe("Thinks before it answers, for hard problems");
   });
 

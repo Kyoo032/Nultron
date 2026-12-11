@@ -24,7 +24,7 @@ const AGENT_TOOL_GROUPS = [
   { id: "connectors", tools: ["mcp_list_sources", "mcp_fetch"] },
 ] as const;
 
-const TIERS: readonly AgentModelTier[] = ["fastest", "daily", "reasoning"];
+const TIERS: readonly AgentModelTier[] = ["daily", "reasoning"];
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;

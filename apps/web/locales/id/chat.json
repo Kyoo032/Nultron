@@ -370,10 +370,6 @@
       "label": "Harian",
       "hint": "Jawaban bagus dengan kecepatan yang pas"
     },
-    "fast": {
-      "label": "Tercepat",
-      "hint": "Jawaban paling cepat, cocok untuk pertanyaan singkat dan draft"
-    },
     "reasoning": {
       "label": "Penalaran",
       "hint": "Berpikir dulu sebelum menjawab, untuk persoalan yang rumit"

@@ -46,7 +46,7 @@ import {
 import "@/components/agents-page.css";
 
 const MAX_INSTALL_DRAFTS = 8;
-const TIERS: readonly AgentModelTier[] = ["fastest", "daily", "reasoning"];
+const TIERS: readonly AgentModelTier[] = ["daily", "reasoning"];
 
 type EditableDraft = {
   id: string;
