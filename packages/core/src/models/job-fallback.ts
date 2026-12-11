@@ -1,3 +1,4 @@
+import type { GatewayFailure } from "../gateway-http-copy";
 import { firstLiveId } from "./media-kind";
 import { JOB_MODE_PREFERENCES, type JobMode } from "./mode-defaults";
 
@@ -73,19 +74,59 @@ export function isGatewayUnavailableFailure(message: string): boolean {
 }
 
 /**
+ * A 5xx: the gateway could not answer at all. Every 5xx shares one headline in `gatewayHttpFailure`
+ * ("unavailable right now"), which `isGatewayUnavailableFailure` has always read as a reason to move.
+ */
+export function isGatewayUnavailableStatus(status: number): boolean {
+  return status >= 500 && status < 600;
+}
+
+/** Upstream words for a prompt or answer the model's filter stopped. */
+const CONTENT_FILTERED =
+  /content[ _-]?filter|content[ _-]?policy|moderation|safety[ _-]?(?:filter|policy|block)|flagged|kebijakan konten|filter konten/i;
+
+/** A 403 that names the model: this key may not use this model, and may well use the next one. */
+const MODEL_ACCESS_DENIED = (() => {
+  const denied = "not allowed|not permitted|no access|access denied|tidak diizinkan|tidak (?:memiliki|punya) akses|akses ditolak";
+  return new RegExp(`\\bmodel[\\s\\S]{0,80}?(?:${denied})|(?:${denied})[\\s\\S]{0,80}?\\bmodel`, "i");
+})();
+
+/**
+ * The gateway's own answer says this model refused the task, so the same prompt on another model is
+ * worth one try. Read from the raw status and body, never from our translated copy: `gatewayHttpFailure`
+ * gives every 400 and 403 the same generic sentence, so the copy cannot tell a content filter from a
+ * malformed request or a key that may use nothing.
+ */
+export function isModelBlockedGatewayFailure(failure: GatewayFailure): boolean {
+  const { status, body } = failure;
+  if (status === 400 || status === 403 || status === 422) {
+    if (CONTENT_FILTERED.test(body)) {
+      return true;
+    }
+  }
+  return status === 403 && MODEL_ACCESS_DENIED.test(body);
+}
+
+/**
  * A model that refused or filtered the task itself, rather than the gateway being unable to answer.
  * The same prompt on another model may well be accepted, so a tier run or an unpinned job may move
  * to the next candidate. Auth, key, context-length and unknown-model failures are not this class:
  * another model would hit them the same way, and swapping would hide the real cause.
  *
- * A bare `403` is not enough on its own — the host answers `403 gateway_blocked` — so the message
- * must name a content policy, filter or refusal.
+ * This reads only a message. A gateway HTTP failure carries its raw answer, and callers that have it
+ * use `isModelBlockedGatewayFailure` instead. A bare `403` is not enough on its own — the host
+ * answers `403 gateway_blocked` — so the message must name a content policy, filter or refusal.
  */
 const MODEL_BLOCKED =
-  /content[ _]filter|content[ _]policy|moderation|safety[ _](?:filter|policy|block)|refus(?:ed|al)|blocked by (?:the )?(?:model|provider|policy)|refused this request for this key|not allowed to use|check what the key is allowed to use|menolak permintaan|diblokir|tidak diizinkan|kebijakan konten/i;
+  /content[ _]filter|content[ _]policy|moderation|safety[ _](?:filter|policy|block)|refus(?:ed|al)|blocked by (?:the )?(?:model|provider|policy)|not allowed to use|menolak permintaan|diblokir|tidak diizinkan|kebijakan konten/i;
 
+/**
+ * Includes the generic 400 and 403 headlines from `gatewayHttpFailure`, in both locales. They say
+ * nothing about which model, so they must never move a run: on an Indonesian desk "menolak permintaan"
+ * read every 400 as a model refusal and benched the model for the whole company.
+ */
 const BLOCKED_NOT_A_MODEL_BLOCK =
-  /\b(401|404|422|429)\b|unauthorized|invalid api key|incorrect api key|model_not_found|unknown model|not a valid model|context length|maximum context|too many tokens|gateway_blocked/i;
+  /\b(401|404|422|429)\b|unauthorized|invalid api key|incorrect api key|model_not_found|unknown model|not a valid model|context length|maximum context|too many tokens|gateway_blocked|the gateway rejected this request|gateway menolak permintaan ini|refused this request for this key|menolak permintaan ini untuk key/i;
 
 /** True when the model itself declined the task and another model is worth one try. */
 export function isModelBlockedFailure(message: string): boolean {

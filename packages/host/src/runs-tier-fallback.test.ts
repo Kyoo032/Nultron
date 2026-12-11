@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentRuntime, InputModality, TenantContext } from "@agentforge/core";
-import { GATEWAY_PROVIDER_ID } from "@agentforge/core";
+import { GATEWAY_PROVIDER_ID, runFailedEvent, type GatewayFailure } from "@agentforge/core";
 import { MODEL_TIERS, TIER_DEFINITIONS, type ModelTierId } from "@agentforge/core/tiers";
 import { ROUTER_IMPORT_BUDGET_MS } from "./__fixtures__/test-budgets";
 import type { SelectableModel } from "./selectable-models";
@@ -109,6 +109,21 @@ async function postTurn(tier: ModelTierId): Promise<Frame[]> {
 async function failWith(input: ExecuteInput, message: string): Promise<never> {
   await input.onEvent({ type: "run.failed", message });
   throw new Error(message);
+}
+
+/** The real runtime's gateway 400 on an Indonesian desk: one generic sentence, the raw answer beside it. */
+const ID_400 = "Gateway menolak permintaan ini (status_code=400). Coba model lain, atau kirim lagi dengan prompt yang lebih pendek.";
+
+/** The head gets a gateway 400 carrying `body`; every later attempt answers. */
+function headGateway400(body: string): (input: ExecuteInput, attempt: number) => Promise<void> {
+  return async (input, attempt) => {
+    if (attempt === 1) {
+      const failure: GatewayFailure = { status: 400, body };
+      await input.onEvent(runFailedEvent(ID_400, failure));
+      throw new Error(ID_400);
+    }
+    await answer(input, "from the same tier");
+  };
 }
 
 async function answer(input: ExecuteInput, text: string): Promise<void> {
@@ -224,5 +239,28 @@ describe("a tier run whose model cannot be reached", () => {
     const frames = await postTurn("reasoning");
     expect(executed.map((run) => run.version.model)).toEqual([head]);
     expect(frames.some((frame) => frame.event === "run.failed")).toBe(true);
+  });
+});
+
+describe("a tier run whose model the gateway refused with a 400", () => {
+  const FILTERED = '{"error":{"code":"content_filter","message":"secret-upstream-words: the prompt was filtered"}}';
+  const INVALID = '{"error":{"message":"secret-upstream-words: messages field required","type":"invalid_request_error"}}';
+
+  it("moves to the next model of the tier when the gateway says the model filtered the prompt", async () => {
+    script = headGateway400(FILTERED);
+    const frames = await postTurn("daily");
+    expect(executed.map((run) => run.version.model)).toEqual(candidates("daily").slice(0, 2));
+    expect(frames.some((frame) => frame.event === "run.failed")).toBe(false);
+  });
+
+  it("does not move on any other 400, and the screen never sees the gateway's raw answer", async () => {
+    script = headGateway400(INVALID);
+    const frames = await postTurn("daily");
+    expect(executed).toHaveLength(1);
+    const failed = frames.find((frame) => frame.event === "run.failed");
+    expect(failed?.data.message).toBe(ID_400);
+    expect(frames.some((frame) => frame.raw.includes("secret-upstream-words"))).toBe(false);
+    const { isJobModelDown } = await import("./job-model-fallback");
+    expect(isJobModelDown(candidates("daily")[0] as string, Date.now(), tenant)).toBe(false);
   });
 });

@@ -3,10 +3,13 @@ import {
   JOB_FALLBACK_TAIL,
   MODEL_FALLBACK_NOTICE,
   isGatewayUnavailableFailure,
+  isGatewayUnavailableStatus,
   isModelBlockedFailure,
+  isModelBlockedGatewayFailure,
   jobFallbackChain,
   nextJobFallbackModel,
 } from "./job-fallback";
+import { gatewayHttpFailure } from "../gateway-http-copy";
 import { HEADERS_TIMEOUT_MS, formatHeadersTimeoutError } from "../runtime/stream-watchdog";
 
 /**
@@ -36,20 +39,31 @@ const LIVE = [
   "kimi-k3.1-pro",
 ];
 
+/** Upstream bodies in the shapes OpenAI-compatible gateways send. */
+const CONTENT_FILTER_400 =
+  '{"error":{"code":"content_filter","message":"The response was filtered due to the prompt triggering content management policy."}}';
+const MODEL_NOT_ALLOWED_403 = '{"error":{"message":"model gemini-4-neon is not allowed for this key","type":"forbidden"}}';
+const INVALID_400 = '{"error":{"message":"messages: field required","type":"invalid_request_error"}}';
+
 describe("isModelBlockedFailure", () => {
-  it("treats a content filter or policy refusal as a reason to try another model", () => {
-    expect(isModelBlockedFailure("400 content_filter: the model refused this prompt")).toBe(true);
-    expect(isModelBlockedFailure("HTTP 403: content policy violation")).toBe(true);
+  it("treats a refusal or content policy named in the message as a reason to try another model", () => {
     expect(isModelBlockedFailure("The model refused the request.")).toBe(true);
     expect(isModelBlockedFailure("Kebijakan konten: permintaan diblokir")).toBe(true);
   });
 
-  it("treats the gateway's per-model 403 as a reason to try another model", () => {
-    expect(
-      isModelBlockedFailure(
-        "The gateway refused this request for this key (status_code=403). Check what the key is allowed to use in Settings.",
-      ),
-    ).toBe(true);
+  it("never reads the generic 400 or 403 copy as a model refusal, in either locale", () => {
+    // The copy is the same sentence whatever the gateway said, a content filter included.
+    for (const locale of ["en", "id"] as const) {
+      for (const [status, body] of [
+        [400, CONTENT_FILTER_400],
+        [400, INVALID_400],
+        [403, MODEL_NOT_ALLOWED_403],
+        [403, "forbidden"],
+      ] as const) {
+        const { message } = gatewayHttpFailure(status, body, locale);
+        expect(isModelBlockedFailure(message), message).toBe(false);
+      }
+    }
   });
 
   it("does not move a prompt on an auth, key, context or gateway-gate failure", () => {
@@ -58,6 +72,48 @@ describe("isModelBlockedFailure", () => {
     expect(isModelBlockedFailure("maximum context length exceeded")).toBe(false);
     expect(isModelBlockedFailure("model_not_found: deepseek-v4.1-flash")).toBe(false);
     expect(isModelBlockedFailure("")).toBe(false);
+  });
+});
+
+describe("isModelBlockedGatewayFailure", () => {
+  it("moves on a content filter the gateway reports", () => {
+    expect(isModelBlockedGatewayFailure({ status: 400, body: CONTENT_FILTER_400 })).toBe(true);
+    expect(isModelBlockedGatewayFailure({ status: 400, body: "content_filter: prompt blocked" })).toBe(true);
+    expect(isModelBlockedGatewayFailure({ status: 422, body: '{"error":{"message":"Input was flagged by moderation"}}' })).toBe(true);
+    expect(isModelBlockedGatewayFailure({ status: 403, body: "content policy violation" })).toBe(true);
+  });
+
+  it("moves on a 403 that says this key may not use this model", () => {
+    expect(isModelBlockedGatewayFailure({ status: 403, body: MODEL_NOT_ALLOWED_403 })).toBe(true);
+    expect(isModelBlockedGatewayFailure({ status: 403, body: "Access denied: this token cannot call model glm-5.3" })).toBe(true);
+  });
+
+  it("does not move on a 403 that names no model, or a 400 that is not a filter", () => {
+    expect(isModelBlockedGatewayFailure({ status: 403, body: "forbidden" })).toBe(false);
+    expect(isModelBlockedGatewayFailure({ status: 403, body: '{"error":{"code":"gateway_blocked"}}' })).toBe(false);
+    expect(isModelBlockedGatewayFailure({ status: 400, body: INVALID_400 })).toBe(false);
+    expect(
+      isModelBlockedGatewayFailure({ status: 400, body: "This model's maximum context length is 128000 tokens." }),
+    ).toBe(false);
+    expect(isModelBlockedGatewayFailure({ status: 400, body: "model gpt-x does not exist (not allowed)" })).toBe(false);
+  });
+
+  it("never moves on auth, missing model, rate limit or outage statuses, whatever the body says", () => {
+    for (const status of [401, 404, 429, 500, 503]) {
+      expect(isModelBlockedGatewayFailure({ status, body: CONTENT_FILTER_400 }), String(status)).toBe(false);
+      expect(isModelBlockedGatewayFailure({ status, body: MODEL_NOT_ALLOWED_403 }), String(status)).toBe(false);
+    }
+  });
+});
+
+describe("isGatewayUnavailableStatus", () => {
+  it("is true for a 5xx and false for a 4xx", () => {
+    for (const status of [500, 502, 503, 504]) {
+      expect(isGatewayUnavailableStatus(status), String(status)).toBe(true);
+    }
+    for (const status of [400, 401, 403, 404, 422, 429]) {
+      expect(isGatewayUnavailableStatus(status), String(status)).toBe(false);
+    }
   });
 });
 

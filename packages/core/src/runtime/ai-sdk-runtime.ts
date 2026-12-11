@@ -8,7 +8,7 @@ import { jobThinkingPlan } from "../models/job-thinking";
 import { DEFAULT_OPENAI_BASE_URL, isOfficialOpenAIBaseUrl } from "../models/probe";
 import { isOpenRouterBaseUrl } from "../privacy/openrouter";
 import { getDisabledTools, getSecret } from "../tools/secret-scope";
-import { mapStreamPart } from "./stream-parts";
+import { mapStreamPart, runFailedEvent } from "./stream-parts";
 import { buildAiTools, type AiToolSet } from "./ai-tools";
 import { createStepTracker } from "./step-tracker";
 import { createEgressGuard, userTextOf } from "./egress-guard";
@@ -643,7 +643,7 @@ export class AiSdkRuntime implements AgentRuntime {
       const message = isRetryableModelFailure(result.failed)
         ? formatModelContactError(input.version.model, contactAttempts, result.failed, parseAppLocale(input.locale))
         : result.failed;
-      await input.onEvent({ type: "run.failed", message });
+      await input.onEvent(runFailedEvent(message, result.failure));
       throw new Error(message);
     }
     // Tool-only or thinking-only success must still complete so the transcript persists.

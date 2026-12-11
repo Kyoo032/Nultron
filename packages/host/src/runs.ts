@@ -27,6 +27,7 @@ import {
   takeLastToolIo,
   type AppLocale,
   type ContentPart,
+  type GatewayFailure,
   type InputModality,
   type TenantContext,
   type ToolBindingRecord,
@@ -690,7 +691,7 @@ export async function* startModalityRun(options: {
           return false;
         }
       };
-      const fallbackFor = (from: string, failure: string): string | undefined => {
+      const fallbackFor = (from: string, failure: string, raw?: GatewayFailure): string | undefined => {
         if (retried || settled) {
           return undefined;
         }
@@ -699,7 +700,7 @@ export async function* startModalityRun(options: {
           // failures a stand-in covers (model tiers spec, section 3). Never to another tier: a person who
           // chose Reasoning and got a fast model was told something untrue.
           if (
-            !maySwapModel({ error: new Error(failure), streamed: false }, { model: from, signal: modelAbort.signal })
+            !maySwapModel({ error: new Error(failure), streamed: false, raw }, { model: from, signal: modelAbort.signal })
           ) {
             return undefined;
           }
@@ -708,7 +709,7 @@ export async function* startModalityRun(options: {
         if (!fallbackOptions) {
           return undefined;
         }
-        if (!maySwapModel({ error: new Error(failure), streamed: false }, fallbackOptions)) {
+        if (!maySwapModel({ error: new Error(failure), streamed: false, raw }, fallbackOptions)) {
           return undefined;
         }
         const next = pickNext(fallbackOptions, from, Date.now());
@@ -847,7 +848,7 @@ export async function* startModalityRun(options: {
                 modelSpoke = true;
               }
               if (event.type === "run.failed") {
-                const next = modelSpoke ? undefined : fallbackFor(activeModel, event.message);
+                const next = modelSpoke ? undefined : fallbackFor(activeModel, event.message, event.failure);
                 if (next) {
                   // Held, not sent: the catch below retries once on `next` and the person never sees this one.
                   heldNext = next;

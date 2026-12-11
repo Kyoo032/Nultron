@@ -106,8 +106,11 @@ export class GatewayHttpError extends Error {
   }
 }
 
+/** What the gateway actually answered: its HTTP status and raw body, before any copy replaced it. */
+export type GatewayFailure = { status: number; body: string };
+
 /** The status and raw body behind `error`, or undefined when it was not a gateway HTTP failure. */
-export function gatewayFailureOf(error: unknown): { status: number; body: string } | undefined {
+export function gatewayFailureOf(error: unknown): GatewayFailure | undefined {
   let current: unknown = error;
   for (let depth = 0; depth < 4 && current instanceof Error; depth += 1) {
     if (current instanceof GatewayHttpError) {

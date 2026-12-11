@@ -1,9 +1,13 @@
 import {
+  gatewayFailureOf,
   isGatewayUnavailableFailure,
+  isGatewayUnavailableStatus,
   isModelBlockedFailure,
+  isModelBlockedGatewayFailure,
   modelFallbackNotice,
   nextJobFallbackModel,
   resetLearnedEffortLimits,
+  type GatewayFailure,
   type JobMode,
   type JobModelFallbackNotice,
 } from "@agentforge/core";
@@ -160,16 +164,22 @@ export function startModel(options: JobModelFallbackOptions, now: number): strin
 }
 
 export function maySwapModel(
-  failure: { error: unknown; streamed: boolean },
+  /** `raw`: what the gateway answered, when the caller holds it apart from `error` (a `run.failed` event). */
+  failure: { error: unknown; streamed: boolean; raw?: GatewayFailure },
   options: JobModelFallbackOptions,
 ): boolean {
   if (options.modelExplicit === true || failure.streamed || options.signal?.aborted === true) {
     return false;
   }
-  const message = jobFailureMessage(failure.error);
   // A model that cannot be reached, or one that refused the task itself, is worth one try on the
   // next candidate. A bad key, a rejected prompt or a half-streamed answer is not: another model
-  // would hit it the same way, or the person must see it.
+  // would hit it the same way, or the person must see it. The gateway's own answer decides when it
+  // is known; the message is translated copy and only decides for failures that never reached it.
+  const raw = failure.raw ?? gatewayFailureOf(failure.error);
+  if (raw) {
+    return isGatewayUnavailableStatus(raw.status) || isModelBlockedGatewayFailure(raw);
+  }
+  const message = jobFailureMessage(failure.error);
   return isGatewayUnavailableFailure(message) || isModelBlockedFailure(message);
 }
 
