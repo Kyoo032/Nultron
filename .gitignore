@@ -44,6 +44,10 @@ __pycache__/
 # isolated verification instance data (PORT=3100)
 .verify-*/
 
+# Retired Electron desktop build tree (DFIND-139). Local leftover output only, never committed; the
+# bare `dist` rule above misses its sibling folders (`dist-014b/`, `branding/`, `resources/`, `host.cjs`).
+/apps/desktop/
+
 # Webdev and review data directories. These hold `.master-key` and the desk SQLite file, so an
 # untracked one is a `git add -A` away from a committed wrap key. `.webdev-data*` also covers the
 # dated backups (`.webdev-data.bak-20260921/`). See docs/internal/security-register.md, SR-02.
