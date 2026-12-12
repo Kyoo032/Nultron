@@ -1,0 +1,54 @@
+name: Bug
+description: Something is broken. For security problems, use a private advisory instead.
+title: "fix: "
+labels: ["type: bug"]
+body:
+  - type: input
+    id: where
+    attributes:
+      label: Where
+      description: Page, URL, harness or package.
+      placeholder: app.nultron-ai.xyz/chat, packages/host, ...
+    validations:
+      required: true
+  - type: textarea
+    id: current
+    attributes:
+      label: Current behavior
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1.
+        2.
+        3.
+  - type: dropdown
+    id: env
+    attributes:
+      label: Environment
+      options:
+        - Production (main)
+        - Preview (dev)
+        - Local
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      options:
+        - P0 (blocks a release or users)
+        - P1 (this sprint)
+        - P2 (later)
+  - type: input
+    id: ref
+    attributes:
+      label: Notion / QA reference
+      description: Optional. Such as DFIND-166 or a daily QA date.

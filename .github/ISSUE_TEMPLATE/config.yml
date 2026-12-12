@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability (private)
+    url: https://github.com/Kyoo032/Nultron/security/advisories/new
+    about: This repo is public. Report security problems privately here, not as an issue.
